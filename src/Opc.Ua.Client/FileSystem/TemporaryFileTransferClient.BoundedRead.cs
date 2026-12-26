@@ -117,12 +117,18 @@ namespace Opc.Ua.Client.FileSystem
             var transfer = new TemporaryFileTransferTypeClient(session, ObjectId, telemetry);
             NodeId generateMethod = await ResolveBoundedReadMethodAsync(
                 transfer, sessionId, BrowseNames.GenerateFileForRead, ct).ConfigureAwait(false);
-            CallResponse generatedResponse = await SendBoundedReadMethodAsync(
-                transfer,
-                sessionId,
-                generateMethod,
-                [generateOptions],
-                ct).ConfigureAwait(false);
+            CallResponse generatedResponse;
+            ComplexTypeDeliveryException? deliveryError = null;
+            try
+            {
+                generatedResponse = await SendBoundedReadMethodAsync(
+                    transfer, sessionId, generateMethod, [generateOptions], ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received)
+            {
+                generatedResponse = received;
+                deliveryError = ex;
+            }
             ArrayOf<Variant> generated =
                 generatedResponse.Results.Count > 0 && generatedResponse.Results[0] is { } generationResult
                     ? generationResult.OutputArguments
@@ -133,6 +139,7 @@ namespace Opc.Ua.Client.FileSystem
                 fileNodeId.IsNull ||
                 !generated[1].TryGetValue(out uint handle))
             {
+                deliveryError?.Rethrow();
                 _ = GetBoundedReadOutputs(generatedResponse, 1);
                 throw new ServiceResultException(
                     StatusCodes.BadUnexpectedError,
@@ -144,6 +151,7 @@ namespace Opc.Ua.Client.FileSystem
             long copied = 0;
             try
             {
+                deliveryError?.Rethrow();
                 ct.ThrowIfCancellationRequested();
                 _ = GetBoundedReadOutputs(generatedResponse, 1);
                 if (generated.Count != 3 ||
@@ -175,6 +183,12 @@ namespace Opc.Ua.Client.FileSystem
             using var cleanup = new CancellationTokenSource(s_boundedReadCleanupTimeout);
             try
             {
+                if (deliveryError?.CleanupClient is ISessionClient pinned)
+                {
+                    // The operation may have completed during a recreate with the same public session ID.
+                    file = new FileTypeClient(pinned, fileNodeId, telemetry);
+                    sessionId = pinned.SessionId;
+                }
                 await CloseBoundedReadFileAsync(file, sessionId, handle, cleanup.Token)
                     .AsTask().WaitAsync(cleanup.Token).ConfigureAwait(false);
             }

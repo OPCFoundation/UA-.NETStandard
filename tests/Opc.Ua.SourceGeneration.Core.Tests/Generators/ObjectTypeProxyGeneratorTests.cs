@@ -180,8 +180,17 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Contain(" ExecuteAsync("));
             Assert.That(content, Does.Contain("int request,"));
             Assert.That(content, Does.Contain("Variant.From(request)"));
-            Assert.That(content, Does.Contain("await CallMethodWithStatusAsync("));
-            Assert.That(content, Does.Contain("await CallMethodAsync("));
+            if (outputCount == 0)
+            {
+                Assert.That(content, Does.Contain("await CallMethodWithStatusAsync("));
+                Assert.That(content, Does.Contain("await CallMethodAsync("));
+            }
+            else
+            {
+                Assert.That(content, Does.Contain("await base.CallMethodForProjectionAsync("));
+                Assert.That(content, Does.Contain("var _callStatus = _completedCall.Results[0].StatusCode;"));
+                Assert.That(content, Does.Not.Contain("await CallMethodWithStatusAsync("));
+            }
             Assert.That(content, Does.Contain($"global::{kTestNamespacePrefix}.MethodIds.FooType_Execute"));
             Assert.That(content, Does.Contain($"\"{kTestNamespaceUri}\","));
             Assert.That(content, Does.Contain("\"Execute\","));
@@ -217,8 +226,37 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Contain("ValueTask<uint> ExecuteAsync("));
             Assert.That(content, Does.Contain("StatusCode CallStatus, uint callStatusOut)> ExecuteWithStatusAsync("));
             Assert.That(content, Does.Contain("int _callStatus,"));
-            Assert.That(content, Does.Contain("var (_callStatus_, _outputArguments)"));
+            Assert.That(content, Does.Contain("var _callStatus_ = _completedCall.Results[0].StatusCode;"));
             Assert.That(content, Does.Contain("return (_callStatus_, _callStatusOut);"));
+        }
+
+        /// <summary>
+        /// Projection locals must not rename public parameters or tuple members when a model uses the same names.
+        /// </summary>
+        [Test]
+        public void ProjectionLocalsAvoidExistingMethodArguments()
+        {
+            MethodDesign method = CreateMethod("Execute",
+                inputs: [CreateParameter("_typedSession", BasicDataType.Int32)],
+                outputs:
+                [
+                    CreateParameter("CompletedCall", BasicDataType.UInt32),
+                    CreateParameter("ProjectionError", BasicDataType.UserDefined, symbolicName: "MyStruct")
+                ]);
+            ObjectTypeDesign objectType = CreateObjectType("FooType", method);
+            m_mockModelDesign.Setup(m => m.GetNodeDesigns()).Returns([objectType]);
+            using var stream = new MemoryStream();
+            m_mockFileSystem.Setup(fs => fs.OpenWrite(It.IsAny<string>())).Returns(stream);
+
+            new ObjectTypeProxyGenerator(CreateContext()).Emit();
+            string content = Encoding.UTF8.GetString(stream.ToArray());
+
+            Assert.That(content, Does.Contain("int _typedSession,"));
+            Assert.That(content, Does.Contain("(uint completedCall, global::Test.MyStruct projectionError)"));
+            Assert.That(content, Does.Contain("var _typedSession_ = base.EnsureTypedOutputsSupported()"));
+            Assert.That(content, Does.Contain("out _projectionError, _typedSession_.MessageContext"));
+            Assert.That(content, Does.Contain("var _completedCall_ = await base.CallMethodForProjectionAsync("));
+            Assert.That(content, Does.Contain("_completedCall_, _projectionError_);"));
         }
 
         [Test]
@@ -293,7 +331,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(
                 content,
                 Does.Contain($"global::{kTestNamespacePrefix}.MethodIds.FooType_DoIt"));
-            Assert.That(content, Does.Contain("await CallMethodAsync"));
+            Assert.That(content, Does.Contain("await base.CallMethodForProjectionAsync("));
             Assert.That(content, Does.Contain("ConfigureAwait(false)"));
             Assert.That(content, Does.Contain("global::Opc.Ua.NodeId _result;"));
             Assert.That(content, Does.Contain("_outputArguments[0].IsNull"));
@@ -473,9 +511,13 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(content, Does.Contain("global::Test.MyStruct _payload;"));
+                Assert.That(content, Does.Contain("base.EnsureTypedOutputsSupported();"));
+                Assert.That(content.IndexOf("base.EnsureTypedOutputsSupported();", StringComparison.Ordinal),
+                    Is.LessThan(content.IndexOf("await base.CallMethodForProjectionAsync(", StringComparison.Ordinal)));
+                Assert.That(content, Does.Contain("throw new global::Opc.Ua.MethodOutputException("));
                 Assert.That(
                     content,
-                    Does.Contain("TryGetValue(out _payload, base.Session.MessageContext)"));
+                    Does.Contain("TryGetValue(out _payload, _typedSession.MessageContext)"));
 
                 // A Server may leave an unused output argument unset, which arrives as a Null
                 // Variant. Strict decoding of that would surface a refusal as a thrown fault,

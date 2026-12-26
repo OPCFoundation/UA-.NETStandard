@@ -110,10 +110,10 @@ namespace Opc.Ua.XRegistry.Client
                 throw new ArgumentOutOfRangeException(nameof(chunkSize));
             }
 
-            uint fileHandle = await resource.OpenAsync(kReadMode, ct).ConfigureAwait(false);
+            using var document = new MemoryStream();
+            uint fileHandle = await resource.OpenOwnedAsync(kReadMode, ct).ConfigureAwait(false);
             try
             {
-                using var document = new MemoryStream();
                 while (true)
                 {
                     ByteString chunk = await resource.ReadAsync(fileHandle, chunkSize, ct)
@@ -129,12 +129,14 @@ namespace Opc.Ua.XRegistry.Client
                     document.Write(chunk.Span);
 #endif
                 }
-                return ByteString.From(document.ToArray());
             }
-            finally
+            catch
             {
-                await resource.CloseAsync(fileHandle, CancellationToken.None).ConfigureAwait(false);
+                await resource.CloseAfterFailureAsync(fileHandle).ConfigureAwait(false);
+                throw;
             }
+            await resource.CloseAsync(fileHandle, CancellationToken.None).ConfigureAwait(false);
+            return ByteString.From(document.ToArray());
         }
 
         /// <summary>
@@ -166,8 +168,9 @@ namespace Opc.Ua.XRegistry.Client
 
         private static bool IsTransferFailure(Exception error)
         {
-            return error is ServiceResultException or IOException or OperationCanceledException or
-                InvalidOperationException or ArgumentException or NotSupportedException or TimeoutException;
+            return error is IReceivedCallFailure or ServiceResultException or IOException or
+                OperationCanceledException or InvalidOperationException or ArgumentException or
+                NotSupportedException or TimeoutException;
         }
 
         private const byte kReadMode = 1;
@@ -191,6 +194,13 @@ namespace Opc.Ua.XRegistry.Client
                 using var cleanup = Failure is null
                     ? null
                     : new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                if (Failure is IReceivedCallFailure received)
+                {
+                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(
+                        new CallOwner(resource.Session, resource.ValidateOwner), resource.ObjectId, handle,
+                        received, ct: cleanup!.Token).ConfigureAwait(false);
+                    return;
+                }
                 try
                 {
                     await resource.CloseAsync(handle, cleanup?.Token ?? cancellationToken).ConfigureAwait(false);

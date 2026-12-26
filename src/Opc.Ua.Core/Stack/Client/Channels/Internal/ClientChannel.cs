@@ -6,7 +6,12 @@ using System.Threading.Tasks;
 
 namespace Opc.Ua
 {
-    internal sealed class ClientChannel : ITransportChannel
+    /// <summary>
+    /// Forwards client requests and their per-response decoding policies to a managed transport.
+    /// </summary>
+    internal sealed class ClientChannel :
+        ITransportChannel,
+        IResponsePolicyChannel
     {
         /// <inheritdoc/>
         public TransportChannelFeatures SupportedFeatures => m_channel.SupportedFeatures;
@@ -36,6 +41,9 @@ namespace Opc.Ua
             set => m_channel.OperationTimeout = value;
         }
 
+        /// <summary>
+        /// Wraps the transport registered with the channel manager.
+        /// </summary>
         internal ClientChannel(ClientChannelManager factory, ITransportChannel channel)
         {
             m_channel = channel;
@@ -56,6 +64,15 @@ namespace Opc.Ua
             CancellationToken ct = default)
         {
             return m_channel.SendRequestAsync(request, ct);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
+            IServiceRequest request,
+            IResponseContextFactory responseContextFactory,
+            CancellationToken ct)
+        {
+            return ResponsePolicyChannel.SendAsync(m_channel, request, responseContextFactory, ct);
         }
 
         /// <inheritdoc/>

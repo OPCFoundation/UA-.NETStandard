@@ -14,6 +14,7 @@ using Opc.Ua.Client.ModelChange;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.MonitoredItems;
 using Opc.Ua.Client.Subscriptions.Streaming;
+using Opc.Ua.Client.TestFramework;
 using MonitoringOptions = Opc.Ua.Client.Subscriptions.MonitoredItems.MonitoredItemOptions;
 
 // Tests run on the default TaskScheduler so CA2007's sync-context
@@ -463,6 +464,93 @@ namespace Opc.Ua.Client.Tests.ModelChange
             Assert.That(observed!.NamespaceTableRefreshed, Is.True);
             Assert.That(namespaces.NamespaceUris.GetIndex("urn:live:model"),
                 Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Standalone tracking refreshes the private type image before observers run,
+        /// without retiring the generation used by an open handle.
+        /// </summary>
+        [Test]
+        public async Task StandaloneModelChangeRefreshesMetadataWithoutRetiringHandlesAsync()
+        {
+            await using SessionMock transport = SessionMock.Create();
+            transport.SetConnected();
+            await using SessionRequestContext context = transport.CreateRequestContext(owner: null);
+            var session = (Client.Session)context.Session;
+            session.ConfigureComplexTypes(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit });
+            ComplexTypeCoordinator coordinator = session.GetComplexTypes();
+            await using SessionRequestContext handle = session.CreateRequestContext(owner: null);
+
+            // A late registration distinguishes a refreshed image without triggering a lookup.
+            Assert.That(session.Factory.TryGetEncodeableType(DataTypeIds.Range, out IEncodeableType? codec), Is.True);
+            var affected = new NodeId(987654u);
+            session.Factory.Builder.AddEncodeableType(affected, codec!).Commit();
+            Assert.That(coordinator.RegistrationsCurrent, Is.False);
+
+            var fake = new FakeStreamingSubscription();
+            await using var tracker = new ModelChangeTracker(fake, session.NodeCache, namespaceTables: session);
+            bool refreshed = false;
+            tracker.ModelChanged += (_, _) => refreshed = coordinator.RegistrationsCurrent;
+            await tracker.StartTrackingAsync();
+            await fake.WaitForSubscribeAsync();
+            fake.Push(CreateGeneralModelChangeNotification(affected, DataTypeIds.Range));
+            await fake.QuiesceAsync();
+
+            Assert.That(refreshed, Is.True);
+            Assert.That(session.GetComplexTypes(), Is.SameAs(coordinator));
+            Assert.That(handle.Invalidated.IsCompleted, Is.False);
+        }
+
+        /// <summary>
+        /// The tracker invalidates the affected node and refreshes namespaces without replacing the raw event data.
+        /// </summary>
+        [Test]
+        public async Task ExplicitModelChangeInvalidatesTheAffectedNodeWithoutChangingTheEvent()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session,
+                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);
+            NodeId affected = VariableIds.Server_NamespaceArray;
+            using var encoder = new BinaryEncoder(owner.Source);
+            encoder.WriteVariant(null, CreateGeneralModelChangeNotification(affected, DataTypeIds.String).Fields[2]);
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, owner.Origin.Create(owner.Source));
+            Variant changes = decoder.ReadVariant(null);
+            var fake = new FakeStreamingSubscription();
+            var namespaces = new FakeNamespaceTableRefresher();
+            var cache = new Mock<INodeCache>();
+            await using var tracker = new ModelChangeTracker(fake, cache.Object, namespaceTables: namespaces);
+            ModelChangedEventArgs? observed = null;
+            tracker.ModelChanged += (_, args) => observed = args;
+            await tracker.StartTrackingAsync();
+            await fake.WaitForSubscribeAsync();
+            fake.Push(new EventNotification(null, ArrayOf.Wrapped(default, default, changes)));
+            await fake.QuiesceAsync();
+
+            Assert.That(observed!.Changes, Has.Count.EqualTo(1));
+            Assert.That(observed.Changes[0].AffectedNode, Is.EqualTo(affected));
+            Assert.That(namespaces.RefreshCount, Is.EqualTo(1));
+            cache.Verify(value => value.InvalidateNode(affected), Times.Once);
+            Assert.That(changes.GetExtensionObjectArray()[0].TryGetAsBinary(out _), Is.True);
+        }
+
+        /// <summary>
+        /// An unreadable change forces a full cache clear and a namespace refresh.
+        /// </summary>
+        [Test]
+        public async Task UnreadableChangeEntryInvalidatesTheEntireCache()
+        {
+            var fake = new FakeStreamingSubscription();
+            var cache = new Mock<INodeCache>();
+            var namespaces = new FakeNamespaceTableRefresher();
+            await using var tracker = new ModelChangeTracker(fake, cache.Object, namespaceTables: namespaces);
+            await tracker.StartTrackingAsync();
+            await fake.WaitForSubscribeAsync();
+            ArrayOf<ExtensionObject> changes = [new ExtensionObject(new BuildInfo())];
+            fake.Push(new EventNotification(null, ArrayOf.Wrapped(default, default, Variant.From(changes))));
+            await fake.QuiesceAsync();
+            cache.Verify(value => value.Clear(), Times.Once);
+            Assert.That(namespaces.RefreshCount, Is.EqualTo(1));
         }
 
         [Test]

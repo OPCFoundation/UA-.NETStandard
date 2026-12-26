@@ -25,6 +25,7 @@ harness measures it, and [regression/](regression/README.md) checks the measurem
 
 - [Build](#build)
 - [Run](#run): `ServerLoadHarness run` scenarios and options
+- [Complex type discovery and reads](#complex-type-discovery-and-reads): cold sessions, warmed reads and explicit resolution
 - [External benchmark workers](#external-benchmark-workers): `native-read`, `native-counters`,
   [steady-state parameters](#steady-state-parameters)
 - [Analyse a trace](#analyse-a-trace): `TraceAnalyzer` modes for CPU, allocations, lock
@@ -55,10 +56,10 @@ perf/ServerLoadHarness/bin/Release/net10.0/ServerLoadHarness.exe run --scenario 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--scenario` | `read` | `read`, `write`, `browse` (Server object), `translate` (`--nodes` TranslateBrowsePaths of Server/ServerStatus/CurrentTime per request), `call` (`--nodes` calls of the reference server's `Methods_Void` per request), `churn` (CreateMonitoredItems plus DeleteMonitoredItems of `--nodes` items on one subscription per session), `sub` (data-change subscriptions plus writers), `events` (event subscriptions on the Server object, events reported by the server), `counters`, `lifecycle-reload` and `historyread-paging` (see [NodeManager lifecycle under load](#nodemanager-lifecycle-under-load-lifecycle-reload)), `connect` (`--workers` concurrent loops of open channel, CreateSession, ActivateSession, CloseSession; run with `--sessions 1`), `channel` (`--workers` concurrent loops of OpenSecureChannel and close), or `native-read`/`native-counters` (see below). |
+| `--scenario` | `read` | `read`, `write`, [`complex-load`/`complex-read`](#complex-type-discovery-and-reads), `browse` (Server object), `translate` (`--nodes` TranslateBrowsePaths of Server/ServerStatus/CurrentTime per request), `call` (`--nodes` calls of the reference server's `Methods_Void` per request), `churn` (CreateMonitoredItems plus DeleteMonitoredItems of `--nodes` items on one subscription per session), `sub` (data-change subscriptions plus writers), `events` (event subscriptions on the Server object, events reported by the server), `counters`, `lifecycle-reload` and `historyread-paging` (see [NodeManager lifecycle under load](#nodemanager-lifecycle-under-load-lifecycle-reload)), `connect` (`--workers` concurrent loops of open channel, CreateSession, ActivateSession, CloseSession; run with `--sessions 1`), `channel` (`--workers` concurrent loops of OpenSecureChannel and close), or `native-read`/`native-counters` (see below). |
 | `--workers` | 8 | Concurrent connection loops (`connect`, `channel`). |
-| `--sessions` | 20 (`counters`: 1) | Concurrent sessions. |
-| `--nodes` | 100 | Values per Read/Write request, or monitored items per subscription. |
+| `--sessions` | 20 (`counters`, `complex-load`, `complex-read`: 1) | Concurrent sessions. |
+| `--nodes` | 100 (`complex-load`, `complex-read`: 1) | Values per Read/Write request, or monitored items per subscription. |
 | `--inflight` | 1 | Outstanding requests per session (closed loop). |
 | `--security` | `none` | `none`, `sign` or `encrypt` (Basic256Sha256). |
 | `--security-policy`, `--security-mode` | from `--security` | Any policy the server child offers, by name (`Basic256Sha256`, `Aes256_Sha256_RsaPss`, ...) or URI, and `None`, `Sign` or `SignAndEncrypt` (default `SignAndEncrypt` when only the policy is given). The run lists the offered endpoints if none matches. |
@@ -68,13 +69,15 @@ perf/ServerLoadHarness/bin/Release/net10.0/ServerLoadHarness.exe run --scenario 
 | `--connection-rate` | `off` | The server's connection rate limiter. `off`: disabled. `server`: the server defaults (500 connections per second, burst 1000). `N`: N per second, burst 2N. With the limiter on, `connect` and `channel` at 8 workers exceed the rate and the server answers every further socket with `Bad_TcpNotEnoughResources`; the client retries at once, so the run measures rejections instead of sessions. |
 | `--client` | `managed` | `managed`: `ManagedSession` with the V2 subscription engine (`DefaultSubscriptionEngineFactory`), used by `sub`, `events` and `counters`. `classic`: `Session` with the classic subscription engine. `shared`: classic sessions on secure channels shared through one `ClientChannelManager`, created one at a time (`--connect-parallel`). |
 | `--pool-notifications` | 0 | 1: the V2 subscription manager recycles notification objects after the handler returns (`ManagedSessionBuilder.WithPoolNotifications`). |
+| [`--complex-types`][types] | `off` (`complex-load`, `complex-read`: `eager`) | Managed except `connect`/`channel`: `off`, `eager`, `materialized`, `explicit`. |
+| `--resolve` | 0 | [Complex type scenarios](#complex-type-discovery-and-reads) with `explicit`: 1 calls `ResolveAsync` on every received value. |
 | `--callback` | `fast` | Classic engine only: data changes through a whole-message `Subscription.NotificationMessageHandler` (`fast`) or the per-item `MonitoredItem.Notification` event (`item`). |
 | `--subs`, `--pub`, `--write-interval` | 5, 100, 100 | Subscriptions per session, publishing interval and writer interval in ms (`sub`). `events` defaults to 15 subscriptions; `counters` to 1 subscription and a 1000 ms publishing interval. |
 | `--write-nodes` | all | Number of the monitored nodes the writer changes (`sub`), for large subscriptions in which few items change. |
 | `--writers` | 0 | Dedicated writer sessions in addition to `--sessions` (`sub`). 0: the first subscriber session writes. |
 | `--write-interval 0` | | Writers write in a closed loop instead of on a timer (`sub`). |
 | `--write-batch` | all | Values per Write request; writers rotate through the written nodes in slices (`sub`). |
-| `--node-type` | `int` | `int`: Int32 mass nodes. `all`: the Int16…UInt64 mass node set of the Sessions `LoadTest` (up to 600 nodes) (`sub`). |
+| `--node-type` | `int` | `int`: Int32 mass nodes. `all`: the Int16…UInt64 mass node set of the Sessions `LoadTest` (up to 600 nodes) (`sub`). `structure`: read `--nodes` copies of the registered `ServerStatus.BuildInfo` value without a metadata miss (`read`). Explicit measures receipt without resolution. |
 | `--queue-size` | 1 (`sub`), 10000 (`events`) | Monitored item queue size. |
 | `--publish-requests` | engine default (`counters`: subscriptions + 1, at least 4) | Minimum outstanding Publish requests per session. `counters` also sets the server's `MaxPublishRequestCount` to it. |
 | `--event-rate` | 0 | Events per second the server reports (`events`); 0 reports as fast as one thread can. |
@@ -97,6 +100,8 @@ perf/ServerLoadHarness/bin/Release/net10.0/ServerLoadHarness.exe run --scenario 
 | `--client-cores` | all | Windows only. Relaunch the client with `DOTNET_PROCESSOR_COUNT=N` (thread pool, GC and `ConcurrentDictionary` sizing) and affinity to the last N allowed processors. If processors remain, pin the server to them. On Linux the process-affinity API changes only the main thread's affinity; use a cgroup (`docker --cpuset-cpus`) or launch under `taskset` instead. |
 | `--server-affinity`, `--client-affinity` | all | Windows only. Hexadecimal processor masks of the server child and of the client; they override the masks `--client-cores` derives. The server runtime is sized for the processors of its mask (`DOTNET_PROCESSOR_COUNT`). On a processor with cores of different speed, compare runs on the same core type: see [Processors with cores of different speed](#processors-with-cores-of-different-speed). |
 | `--client-memory` | unlimited | Emulated client memory budget in MB. Sets the GC heap hard limit to 75 % of that budget; native memory is not capped. |
+
+[types]: ../docs/ComplexTypes.md#lazy-complex-types-in-the-client
 
 Environment variables prefixed `SERVER_` are passed to the server process without the prefix,
 for example `SERVER_DOTNET_gcServer=1` to compare garbage collector modes. GC settings set for
@@ -131,6 +136,49 @@ alongside their collection counts. `CollectionCount` in `client-process:` counts
 collection under both `gen0` and `gen1`; `client-gc:` counts each collection once.
 The fixed log-linear latency histogram (about 1.6 % resolution) records each observation
 without allocating or retaining individual samples.
+
+## Complex type discovery and reads
+
+Unlike `read --node-type structure` (registered `BuildInfo`), these two scenarios start the
+TestData node manager in the server child and read its static `Vector` (three doubles).
+The client issues one request at a time for one value on one managed session.
+
+- `complex-load`: one operation opens a fresh session, reads the first value and closes the
+  session. This includes full discovery on connect (`eager`) or discovery on first use
+  (`materialized`, `explicit --resolve 1`). The process, endpoint and application credentials
+  are warm, so this measures the session lifecycle, not process startup or discovery alone.
+- `complex-read`: setup connects and reads once. Each measured operation reads the same
+  value on that session. `explicit --resolve 1` resolves each new body, not the same retained
+  instance repeatedly.
+
+```powershell
+$harness = '.\perf\ServerLoadHarness\bin\Release\net10.0\ServerLoadHarness.exe'
+foreach ($scenario in 'complex-load', 'complex-read') {
+    $options = 'run', '--scenario', $scenario, '--simulation', '0', '--gc-events', '0'
+    $options += '--warmup', '5', '--duration', '12'
+    & $harness @options --complex-types eager
+    & $harness @options --complex-types materialized
+    & $harness @options --complex-types explicit
+    & $harness @options --complex-types explicit --resolve 1
+}
+```
+
+`eager` verifies registration of both the requested and an unrelated TestData type. Lazy modes
+start without either registration. Reads must return a decoded structure with a `Double` X field,
+except `explicit` without resolution and `off`, which check only the 24-byte raw body. Those
+two cases measure receipt, not the cost of obtaining a usable structure.
+
+To compare [delivery modes for one Vector](../docs/ComplexTypes.md#example-one-server-defined-vector),
+run the four cases serially without concurrent builds. Reverse the order each round and take the
+median of five rounds per case. On a host with suitable CPU sets, add `--client-cores 4
+--client-affinity 0xF0 --server-affinity 0xF` to isolate client and server work. For the registered-type
+control, use `--scenario read --node-type structure --nodes 10 --sessions 1` without `--resolve 1`.
+
+Compare `client-per-op:` (`allocB`, `cpuUs`) and `client:` (`elapsedUs`, wall time divided by
+completed operations). Allocation is process-wide managed allocation, not retained memory.
+CPU excludes the child, but loopback and server time affect elapsed time. Use long measurement
+windows because a cycle crossing a measurement boundary can contribute partial work. Pass the
+same `--server-harness` executable for all clients to hold the server build fixed.
 
 ## NodeManager lifecycle under load (`lifecycle-reload`)
 

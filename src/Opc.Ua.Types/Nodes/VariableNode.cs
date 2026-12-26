@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Runtime.Serialization;
 using Opc.Ua.Types;
 
@@ -10,7 +11,10 @@ namespace Opc.Ua
     /// Variable node
     /// </summary>
     [DataContract(Namespace = Namespaces.OpcUaXsd)]
-    public class VariableNode : InstanceNode, IVariable
+    public class VariableNode :
+        InstanceNode,
+        IVariable,
+        IVisitableEncodeable
     {
         /// <summary>
         /// Creates a node from another node (copies attributes - not references).
@@ -129,6 +133,16 @@ namespace Opc.Ua
 
         /// <inheritdoc/>
         public override ExpandedNodeId XmlEncodingId => ObjectIds.VariableNode_Encoding_DefaultXml;
+
+        /// <inheritdoc/>
+        void IVisitableEncodeable.VisitFields(IEncodeableVisitor visitor)
+        {
+            if (visitor is null)
+            {
+                throw new ArgumentNullException(nameof(visitor));
+            }
+            Value = visitor.VisitVariant(nameof(Value), Value);
+        }
 
         /// <inheritdoc/>
         public override void Encode(IEncoder encoder)

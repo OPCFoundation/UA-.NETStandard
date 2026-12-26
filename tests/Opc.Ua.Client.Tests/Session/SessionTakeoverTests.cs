@@ -73,6 +73,22 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// A cloned session forwards delivery failures to the original handlers only when handler copying is enabled.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CloneHonorsDeliveryFailureHandlerCopyOptionAsync(bool copyEventHandlers)
+        {
+            await using TakeoverSession session = CreateSession();
+            var failures = new List<uint>();
+            session.ComplexTypeDeliveryFailed += (_, args) => failures.Add(args.Message.SequenceNumber);
+            await using Session clone = session.CloneSession(session.TransportChannel, copyEventHandlers);
+            clone.ReportDeliveryFailure(1, new NotificationMessage { SequenceNumber = 42 },
+                new ServiceResult(StatusCodes.BadDecodingError), default);
+            Assert.That(failures, Has.Count.EqualTo(copyEventHandlers ? 1 : 0));
+        }
+
+        /// <summary>
         /// Retaining the server session for another owner fences every request, including
         /// CreateSession and ActivateSession, which a closed session still allows.
         /// </summary>

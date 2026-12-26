@@ -273,15 +273,15 @@ namespace Opc.Ua.XRegistry.Client
                 throw new ArgumentOutOfRangeException(nameof(chunkSize));
             }
 
-            GroupTypeClient group = GetGroup(groupNodeId);
-            (NodeId resourceNodeId, string assignedVersionId, uint fileHandle) =
-                await group.CreateResourceAsync(resourceId, versionId ?? string.Empty, true, ct)
+            return await ResourceWriteOperation.RunAsync(GetGroup(groupNodeId), async operation =>
+            {
+                (NodeId resourceNodeId, string assignedVersionId, uint fileHandle) =
+                    await operation.CreateResourceAsync(resourceId, versionId ?? string.Empty, ct)
+                        .ConfigureAwait(false);
+                await operation.GetResource(resourceNodeId).WriteDocumentAsync(fileHandle, document, chunkSize, ct)
                     .ConfigureAwait(false);
-
-            ResourceTypeClient resource = GetResource(resourceNodeId);
-            await resource.WriteDocumentAsync(fileHandle, document, chunkSize, ct).ConfigureAwait(false);
-
-            return new ResourceRegistrationResult(resourceNodeId, assignedVersionId, Created: true);
+                return new ResourceRegistrationResult(resourceNodeId, assignedVersionId, Created: true);
+            }, ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -367,26 +367,23 @@ namespace Opc.Ua.XRegistry.Client
                 throw new ArgumentOutOfRangeException(nameof(chunkSize));
             }
 
-            GroupTypeClient group = GetGroup(groupNodeId);
-            (NodeId resourceNodeId, string assignedVersionId, uint fileHandle, bool created) =
-                await group.GetOrCreateResourceAsync(resourceId, versionId ?? string.Empty, true, ct)
-                    .ConfigureAwait(false);
-
-            ResourceTypeClient resource = GetResource(resourceNodeId);
-            if (created)
+            return await ResourceWriteOperation.RunAsync(GetGroup(groupNodeId), async operation =>
             {
-                await resource.WriteDocumentAsync(fileHandle, document, chunkSize, ct)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                // The server opened a write handle for us either way. Nothing is written to an
-                // existing version, but the handle still has to be released or it leaks and
-                // eventually exhausts the server's upload budget.
-                await resource.CloseAsync(fileHandle, CancellationToken.None).ConfigureAwait(false);
-            }
-
-            return new ResourceRegistrationResult(resourceNodeId, assignedVersionId, created);
+                (NodeId resourceNodeId, string assignedVersionId, uint fileHandle, bool created) =
+                    await operation.GetOrCreateResourceAsync(resourceId, versionId ?? string.Empty, ct)
+                        .ConfigureAwait(false);
+                ResourceTypeClient resource = operation.GetResource(resourceNodeId);
+                if (created)
+                {
+                    await resource.WriteDocumentAsync(fileHandle, document, chunkSize, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    // The server also opens a handle for an existing Version. Release it without writing.
+                    await resource.CloseAsync(fileHandle, CancellationToken.None).ConfigureAwait(false);
+                }
+                return new ResourceRegistrationResult(resourceNodeId, assignedVersionId, created);
+            }, ct).ConfigureAwait(false);
         }
 
         /// <summary>

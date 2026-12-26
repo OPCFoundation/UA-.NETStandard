@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client.TestFramework;
 
 namespace Opc.Ua.Client.Tests.ManagedSession
 {
@@ -303,6 +304,33 @@ namespace Opc.Ua.Client.Tests.ManagedSession
                 It.IsAny<ArrayOf<uint>>(),
                 It.IsAny<bool>(),
                 It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// Failover extracts the active session's subscription IDs from diagnostics captured in explicit mode.
+        /// </summary>
+        [Test]
+        public async Task ExplicitDiagnosticsDoNotSilentlySkipActiveSubscriptionsAsync()
+        {
+            await using SessionMock owner = SessionMock.Create();
+            owner.SetConnected();
+            await using var coordinator = new ComplexTypeCoordinator(owner,
+                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);
+            var id = new NodeId(42);
+            ArrayOf<SubscriptionDiagnosticsDataType> entries =
+                [new SubscriptionDiagnosticsDataType { SessionId = id, SubscriptionId = 12 }];
+            using var encoder = new BinaryEncoder(owner.MessageContext);
+            encoder.WriteVariant(null, Variant.FromStructure(entries));
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!,
+                coordinator.Origin.Create(owner.MessageContext));
+            Mock<ISession> session = CreateSession("operator");
+            SetupRead(session, VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray,
+                new DataValue(decoder.ReadVariant(null)));
+            var failover = new ClientFailoverCoordinator();
+            ArrayOf<uint> ids = await failover.DiscoverActiveSubscriptionIdsAsync(
+                session.Object, new ClientRedundancyTransferOptions { ActiveSessionId = id }).ConfigureAwait(false);
+            Assert.That(ids.Count, Is.EqualTo(1));
+            Assert.That(ids[0], Is.EqualTo(12));
         }
 
         [Test]

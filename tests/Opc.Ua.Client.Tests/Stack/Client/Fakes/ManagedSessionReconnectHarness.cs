@@ -151,6 +151,11 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         public StatusCode ResendStatus { get; set; } = StatusCodes.Good;
 
         /// <summary>
+        /// Simulates header conversion failure after the server returned the ResendData result.
+        /// </summary>
+        public bool FailResendDelivery { get; set; }
+
+        /// <summary>
         /// Optional per-subscription override for ResendData method results.
         /// </summary>
         public Func<uint, StatusCode>? ResendResult { get; set; }
@@ -772,7 +777,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                 case CallRequest call when call.MethodsToCall.Count > 0 &&
                     call.MethodsToCall[0].MethodId == MethodIds.Server_ResendData:
                     m_resends.Writer.TryWrite(call);
-                    return new CallResponse
+                    var resend = new CallResponse
                     {
                         ResponseHeader = channel.CreateGoodHeader(),
                         Results = call.MethodsToCall.ToList()
@@ -784,6 +789,12 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                                         : ResendStatus
                             }).ToArrayOf()
                     };
+                    if (FailResendDelivery)
+                    {
+                        throw new ComplexTypeDeliveryException(resend, ["ResponseHeader.AdditionalHeader"],
+                            new ServiceResultException(StatusCodes.BadDecodingError));
+                    }
+                    return resend;
                 case CallRequest call when call.MethodsToCall.Count > 0 &&
                     call.MethodsToCall[0].MethodId == MethodIds.Server_GetMonitoredItems &&
                     StatusCode.IsGood(TransferStatus):

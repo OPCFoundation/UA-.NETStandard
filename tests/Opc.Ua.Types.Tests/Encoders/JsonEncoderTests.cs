@@ -246,6 +246,26 @@ namespace Opc.Ua.Types.Tests.Encoders
                 Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// Caller-supplied JSON retains its original encoding behavior without a lazy capture policy.
+        /// </summary>
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void WriteManualJsonBodyPreservesNestedArrays(int limit)
+        {
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            context.MaxArrayLength = limit;
+            var body = new ExtensionObject(new ExpandedNodeId(809),
+                """{"Groups":[{"Samples":[1,2],"Token":"AQIDBA==","Other":true}]}""");
+            using var encoder = new JsonEncoder(context);
+            encoder.WriteExtensionObject("Value", body);
+            using JsonDocument document = JsonDocument.Parse(encoder.CloseAndReturnText());
+            JsonElement group = document.RootElement.GetProperty("Value").GetProperty("Groups")[0];
+            Assert.That(group.GetProperty("Samples").GetArrayLength(), Is.EqualTo(2));
+            Assert.That(group.GetProperty("Token").GetString(), Is.EqualTo("AQIDBA=="));
+        }
+
         [Test]
         public void WriteExtensionObjectWithUnencodableBodylessTypeIdThrowsBadEncodingError()
         {

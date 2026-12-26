@@ -23,14 +23,46 @@ namespace Opc.Ua.Client
         internal bool IsGenerationBound => this is RequestContextSession;
 
         /// <summary>
-        /// Captures one identity consistently, including when recovery recreates this object in place.
+        /// Borrows a metadata-only session under the identity guard. Ownership transfers to
+        /// the generation's cache; no metadata fetch can follow a replacement.
         /// </summary>
-        internal SessionRequestContext CreateRequestContext(
-            ManagedSession? owner, bool requireConfidentiality = false)
+        internal async ValueTask<SessionRequestContext> CaptureTypeMetadataAsync(
+            ComplexTypeCoordinator expected, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (m_complexTypeOwner != null)
+            {
+                return await m_complexTypeOwner.CaptureMetadataAsync(expected, ct).ConfigureAwait(false);
+            }
+            return CaptureMetadata(expected, null);
+        }
+
+        /// <summary>
+        /// Verifies the selected generation before creating its private metadata client.
+        /// </summary>
+        internal SessionRequestContext CaptureMetadata(ComplexTypeCoordinator expected, ManagedSession? owner)
         {
             lock (m_requestContextIdentity)
             {
-                return new SessionRequestContext(owner, this, m_requestContextGeneration, requireConfidentiality);
+                if (!ReferenceEquals(m_complexTypes, expected) || !expected.IsCurrent)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return CreateRequestContext(owner, metadataOwner: expected);
+            }
+        }
+
+        /// <summary>
+        /// Captures one identity consistently, including when recovery recreates this object in place.
+        /// </summary>
+        internal SessionRequestContext CreateRequestContext(
+            ManagedSession? owner, bool requireConfidentiality = false, ComplexTypeCoordinator? metadataOwner = null,
+            bool applicationClient = false)
+        {
+            lock (m_requestContextIdentity)
+            {
+                return new SessionRequestContext(
+                    owner, this, m_requestContextGeneration, requireConfidentiality, metadataOwner, applicationClient);
             }
         }
 
@@ -38,11 +70,15 @@ namespace Opc.Ua.Client
         /// Begins dispatch before another session identity can replace the captured one.
         /// </summary>
         internal ValueTask<IServiceResponse> SendRequestContextAsync(
-            SessionRequestContext context, IServiceRequest request, CancellationToken ct)
+            SessionRequestContext context,
+            IServiceRequest request,
+            CancellationToken ct,
+            IResponseContextFactory? responseContextFactory = null)
         {
             lock (m_requestContextIdentity)
             {
-                return context.SendAsync(this, m_requestContextGeneration, AuthenticationToken, request, ct);
+                return context.SendAsync(
+                    this, m_requestContextGeneration, AuthenticationToken, request, ct, responseContextFactory);
             }
         }
 
@@ -52,6 +88,25 @@ namespace Opc.Ua.Client
         internal Session CreateRequestContextSession(ITransportChannel channel, SessionConfiguration configuration)
         {
             return new RequestContextSession(channel, this, configuration);
+        }
+
+        private void CopyOperationLimitsFrom(Session original)
+        {
+            OperationLimits target = OperationLimits;
+            OperationLimits source = original.OperationLimits;
+            target.MaxNodesPerRead = source.MaxNodesPerRead;
+            target.MaxNodesPerHistoryReadData = source.MaxNodesPerHistoryReadData;
+            target.MaxNodesPerHistoryReadEvents = source.MaxNodesPerHistoryReadEvents;
+            target.MaxNodesPerWrite = source.MaxNodesPerWrite;
+            target.MaxNodesPerHistoryUpdateData = source.MaxNodesPerHistoryUpdateData;
+            target.MaxNodesPerHistoryUpdateEvents = source.MaxNodesPerHistoryUpdateEvents;
+            target.MaxNodesPerMethodCall = source.MaxNodesPerMethodCall;
+            target.MaxNodesPerBrowse = source.MaxNodesPerBrowse;
+            target.MaxNodesPerRegisterNodes = source.MaxNodesPerRegisterNodes;
+            target.MaxNodesPerTranslateBrowsePathsToNodeIds = source.MaxNodesPerTranslateBrowsePathsToNodeIds;
+            target.MaxNodesPerNodeManagement = source.MaxNodesPerNodeManagement;
+            target.MaxMonitoredItemsPerCall = source.MaxMonitoredItemsPerCall;
+            ServerCapabilities.MaxBrowseContinuationPoints = original.ServerCapabilities.MaxBrowseContinuationPoints;
         }
 
         /// <summary>
@@ -82,22 +137,7 @@ namespace Opc.Ua.Client
                 m_preferredLocales = original.m_preferredLocales;
                 ReturnDiagnostics = original.ReturnDiagnostics;
                 DefaultTimeoutHint = original.DefaultTimeoutHint;
-                OperationLimits.MaxNodesPerRead = original.OperationLimits.MaxNodesPerRead;
-                OperationLimits.MaxNodesPerHistoryReadData = original.OperationLimits.MaxNodesPerHistoryReadData;
-                OperationLimits.MaxNodesPerHistoryReadEvents = original.OperationLimits.MaxNodesPerHistoryReadEvents;
-                OperationLimits.MaxNodesPerWrite = original.OperationLimits.MaxNodesPerWrite;
-                OperationLimits.MaxNodesPerHistoryUpdateData = original.OperationLimits.MaxNodesPerHistoryUpdateData;
-                OperationLimits.MaxNodesPerHistoryUpdateEvents =
-                    original.OperationLimits.MaxNodesPerHistoryUpdateEvents;
-                OperationLimits.MaxNodesPerMethodCall = original.OperationLimits.MaxNodesPerMethodCall;
-                OperationLimits.MaxNodesPerBrowse = original.OperationLimits.MaxNodesPerBrowse;
-                OperationLimits.MaxNodesPerRegisterNodes = original.OperationLimits.MaxNodesPerRegisterNodes;
-                OperationLimits.MaxNodesPerTranslateBrowsePathsToNodeIds =
-                    original.OperationLimits.MaxNodesPerTranslateBrowsePathsToNodeIds;
-                OperationLimits.MaxNodesPerNodeManagement = original.OperationLimits.MaxNodesPerNodeManagement;
-                OperationLimits.MaxMonitoredItemsPerCall = original.OperationLimits.MaxMonitoredItemsPerCall;
-                ServerCapabilities.MaxBrowseContinuationPoints =
-                    original.ServerCapabilities.MaxBrowseContinuationPoints;
+                CopyOperationLimitsFrom(original);
                 ServerCapabilities.MaxQueryContinuationPoints = original.ServerCapabilities.MaxQueryContinuationPoints;
                 ServerCapabilities.MaxHistoryContinuationPoints =
                     original.ServerCapabilities.MaxHistoryContinuationPoints;

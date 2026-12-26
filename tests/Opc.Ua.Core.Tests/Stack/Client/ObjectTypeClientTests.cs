@@ -132,6 +132,23 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()), Times.Once());
         }
 
+        /// <summary>
+        /// A typed method forwards both input arguments in order rather than nesting them in another array.
+        /// </summary>
+        [Test]
+        public async Task TypedMethodCallPreservesArgumentCardinalityAsync()
+        {
+            Mock<ISessionClient> session = CreateSession();
+            session.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateCallResponse(StatusCodes.Good, []));
+            var client = new TestObjectTypeClient(session.Object, new NodeId(1000), NUnitTelemetryContext.Create());
+            ArrayOf<Variant> arguments = [Variant.From(4), Variant.From("next")];
+            await client.CallTypedAsync(arguments).ConfigureAwait(false);
+            session.Verify(s => s.CallAsync(null,
+                It.Is<ArrayOf<CallMethodRequest>>(r => r[0].InputArguments.Equals(arguments)),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Test]
         public async Task CallMethodAsyncReturnsOutputArguments()
         {
@@ -372,6 +389,17 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 params Variant[] args)
             {
                 return CallMethodAsync(methodId, ct, args);
+            }
+
+            /// <summary>
+            /// Invokes the test method through the typed output guard with the supplied input arguments.
+            /// </summary>
+            public async ValueTask<ArrayOf<Variant>> CallTypedAsync(ArrayOf<Variant> args)
+            {
+                CallResponse response = await CallMethodForProjectionAsync(
+                    EnsureTypedOutputsSupported(), new NodeId(2000), "urn:test", "Method",
+                    CancellationToken.None, args).ConfigureAwait(false);
+                return response.Results[0].OutputArguments;
             }
 
             public ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallWithStatusAsync(

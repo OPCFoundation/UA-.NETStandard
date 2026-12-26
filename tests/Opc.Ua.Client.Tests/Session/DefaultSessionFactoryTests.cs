@@ -42,6 +42,86 @@ namespace Opc.Ua.Client.Tests
             Assert.That(factory.ReturnDiagnostics, Is.EqualTo(DiagnosticsMasks.None));
         }
 
+        /// <summary>
+        /// Invalid options prevent channel creation, while an unsupported channel is disposed exactly once.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task FailedLazyCreationDoesNotLeakAChannelAsync(bool invalidOptions)
+        {
+            var channel = new Mock<ITransportChannel>();
+            channel.SetupGet(c => c.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            var factory = new ChannelFactory(m_telemetry, channel.Object)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions
+                {
+                    Delivery = ComplexTypeDelivery.Materialized,
+                    MaxPendingTypes = invalidOptions ? 0 : 1
+                }
+            };
+            var config = new ApplicationConfiguration(m_telemetry) { ClientConfiguration = new ClientConfiguration() };
+            var endpoint = new ConfiguredEndpoint(null, new EndpointDescription
+            {
+                EndpointUrl = "opc.tcp://localhost:4840",
+                SecurityMode = MessageSecurityMode.None,
+                SecurityPolicyUri = SecurityPolicies.None
+            }, null);
+            Task<ISession> CreateAsync() => factory.CreateAsync(config, endpoint, false, "test", 1000, null, default);
+
+            if (invalidOptions)
+            {
+                await Assert.ThrowsAsync<ArgumentException>(() => CreateAsync()).ConfigureAwait(false);
+                Assert.That(factory.Requested, Is.False);
+            }
+            else
+            {
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(() => CreateAsync())
+                    .ConfigureAwait(false);
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+                channel.Verify(c => c.Dispose(), Times.Once);
+            }
+        }
+
+        /// <summary>
+        /// Tracks channel allocation so tests can distinguish option validation from transport rejection.
+        /// </summary>
+        private sealed class ChannelFactory : DefaultSessionFactory
+        {
+            /// <summary>
+            /// Supplies a controlled transport for the session creation attempt.
+            /// </summary>
+            public ChannelFactory(ITelemetryContext telemetry, ITransportChannel channel)
+                : base(telemetry)
+            {
+                m_channel = channel;
+            }
+
+            /// <summary>
+            /// Gets a value indicating whether session creation requested a transport.
+            /// </summary>
+            public bool Requested { get; private set; }
+
+            /// <summary>
+            /// Records the allocation request and returns the supplied transport without opening a connection.
+            /// </summary>
+            public override Task<ITransportChannel> CreateChannelAsync(
+                ApplicationConfiguration configuration,
+                ITransportWaitingConnection? connection,
+                ConfiguredEndpoint endpoint,
+                bool updateBeforeConnect,
+                bool checkDomain,
+                CancellationToken ct = default)
+            {
+                Requested = true;
+                return Task.FromResult(m_channel);
+            }
+
+            /// <summary>
+            /// Transport whose disposal the test observes after session creation fails.
+            /// </summary>
+            private readonly ITransportChannel m_channel;
+        }
+
         [Test]
         public void WithSubscriptionEngineReturnsAConfiguredCopyAndLeavesTheOriginal()
         {

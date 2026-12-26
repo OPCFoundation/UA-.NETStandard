@@ -4,10 +4,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Redaction;
 
@@ -16,7 +18,11 @@ namespace Opc.Ua.Client.ComplexTypes
     /// <summary>
     /// Implements the complex type resolver for a Session using a cache.
     /// </summary>
-    public class NodeCacheResolver : IComplexTypeResolver, IComplexTypeLoadScopeProvider, IDisposable
+    public class NodeCacheResolver :
+        IComplexTypeResolver,
+        IComplexTypeLoadScopeProvider,
+        IExactTypeResolver,
+        IDisposable
     {
         /// <summary>
         /// Initializes the type resolver with a session to load the custom type information.
@@ -62,6 +68,50 @@ namespace Opc.Ua.Client.ComplexTypes
             m_ownsNodeCache = true;
         }
 
+        /// <summary>
+        /// Initializes the type resolver with a session and node cache to load the
+        /// custom type information with the specified expiry and cache size.
+        /// </summary>
+        public NodeCacheResolver(
+            ISession session,
+            INodeCache nodeCache,
+            ITelemetryContext telemetry,
+            TimeProvider? timeProvider = null)
+            : this(session, nodeCache, telemetry, session.Factory.Builder)
+        {
+            m_timeProvider = timeProvider ?? TimeProvider.System;
+        }
+
+        /// <summary>
+        /// Uses a caller-owned cache and stages registrations on a private factory, not the session.
+        /// </summary>
+        internal NodeCacheResolver(
+            ISession session,
+            INodeCache nodeCache,
+            ITelemetryContext telemetry,
+            IEncodeableFactoryBuilder factoryBuilder)
+        {
+            m_timeProvider = TimeProvider.System;
+            m_session = session;
+            m_nodeCache = nodeCache;
+            m_logger = telemetry.CreateLogger<NodeCacheResolver>();
+            FactoryBuilder = factoryBuilder ?? throw new ArgumentNullException(nameof(factoryBuilder));
+        }
+
+        /// <inheritdoc/>
+        public NamespaceTable NamespaceUris => m_session.NamespaceUris;
+
+        /// <inheritdoc/>
+        public IEncodeableFactoryBuilder FactoryBuilder { get; }
+
+        /// <inheritdoc/>
+        public NodeIdDictionary<DataDictionary> DataTypeSystem { get; } = [];
+
+        /// <summary>
+        /// Limits the private on-demand resolver's legacy metadata. Manual and full loads remain unrestricted.
+        /// </summary>
+        internal int? MaxDictionaryTypes { get; init; }
+
         /// <inheritdoc/>
         public void Dispose()
         {
@@ -83,32 +133,6 @@ namespace Opc.Ua.Client.ComplexTypes
                 disposable.Dispose();
             }
         }
-
-        /// <summary>
-        /// Initializes the type resolver with a session and node cache to load the
-        /// custom type information with the specified expiry and cache size.
-        /// </summary>
-        public NodeCacheResolver(
-            ISession session,
-            INodeCache nodeCache,
-            ITelemetryContext telemetry,
-            TimeProvider? timeProvider = null)
-        {
-            m_timeProvider = timeProvider ?? TimeProvider.System;
-            m_session = session;
-            m_nodeCache = nodeCache;
-            m_logger = telemetry.CreateLogger<NodeCacheResolver>();
-            FactoryBuilder = m_session.Factory.Builder;
-        }
-
-        /// <inheritdoc/>
-        public NamespaceTable NamespaceUris => m_session.NamespaceUris;
-
-        /// <inheritdoc/>
-        public IEncodeableFactoryBuilder FactoryBuilder { get; }
-
-        /// <inheritdoc/>
-        public NodeIdDictionary<DataDictionary> DataTypeSystem { get; } = [];
 
         /// <inheritdoc/>
         IComplexTypeLoadScope? IComplexTypeLoadScopeProvider.BeginLoad()
@@ -214,10 +238,9 @@ namespace Opc.Ua.Client.ComplexTypes
                 .ConvertAll(r => ExpandedNodeId.ToNodeId(r.NodeId, NamespaceUris))
                 .Filter(n => n.NamespaceIndex != 0);
 
-            IDictionary<NodeId, byte[]> schemas = await ReadDictionariesAsync(
-                referenceExpandedNodeIds,
-                ct)
-                .ConfigureAwait(false);
+            IDictionary<NodeId, byte[]> schemas = MaxDictionaryTypes is int budget
+                ? await ReadBoundedDictionariesAsync(referenceExpandedNodeIds, budget, ct).ConfigureAwait(false)
+                : await ReadDictionariesAsync(referenceExpandedNodeIds, ct).ConfigureAwait(false);
 
             // read namespace property values
             var namespaces = new Dictionary<NodeId, string>();
@@ -294,7 +317,8 @@ namespace Opc.Ua.Client.ComplexTypes
                         }
                         DataTypeSystem[dictionaryId] = dictionaryToLoad;
                     }
-                    catch (Exception ex) when (ex is not UnstableTypeDiscoveryException)
+                    catch (Exception ex) when (ex is not (UnstableTypeDiscoveryException or OperationCanceledException)
+                        && MaxDictionaryTypes == null)
                     {
                         m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
                             r.NodeId,
@@ -349,6 +373,7 @@ namespace Opc.Ua.Client.ComplexTypes
             var ids = new List<NodeId>();
             ExpandedNodeId binary = default;
             ExpandedNodeId xml = default;
+            int encodingCount = 0;
 
             // A complete HasEncoding description saves a Read and Browse of the encoding object.
             if (m_nodeCache is NodeCache cache &&
@@ -385,6 +410,10 @@ namespace Opc.Ua.Client.ComplexTypes
 
             void AddEncoding(ExpandedNodeId id, string name)
             {
+                if (MaxDictionaryTypes.HasValue && ++encodingCount > kMaxEncodingsPerType)
+                {
+                    throw DictionaryLimitExceeded();
+                }
                 if (binary.IsNull && name == BrowseNames.DefaultBinary)
                 {
                     binary = id;
@@ -490,6 +519,11 @@ namespace Opc.Ua.Client.ComplexTypes
                     {
                         continue;
                     }
+                    if (MaxDictionaryTypes is int limit && reference.NodeId.NamespaceIndex != 0 &&
+                        result.Count >= limit)
+                    {
+                        throw DictionaryLimitExceeded();
+                    }
                     if (nestedSubTypes)
                     {
                         nextNodesToBrowse.Add(reference.NodeId);
@@ -558,6 +592,97 @@ namespace Opc.Ua.Client.ComplexTypes
         public async Task<INode?> FindAsync(ExpandedNodeId nodeId, CancellationToken ct = default)
         {
             return await GetNodeAsync(nodeId, ct).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<ArrayOf<INode>> IExactTypeResolver.FindDataTypesAsync(ArrayOf<NodeId> nodeIds, CancellationToken ct)
+        {
+            return m_nodeCache.GetNodesAsync(nodeIds, ct);
+        }
+
+        /// <summary>
+        /// Resolves each encoding to its unique local DataType, preserving duplicate inputs and their order.
+        /// </summary>
+        internal Task<ArrayOf<ExpandedNodeId>> ResolveEncodingIdsAsync(
+            ArrayOf<ExpandedNodeId> encodingIds,
+            CancellationToken ct)
+        {
+            return ResolveEncodingIdsAsync(encodingIds, allowDataTypeIds: false, ct);
+        }
+
+        /// <summary>
+        /// XML can carry the DataType itself. In that case a missing inverse reference returns a null
+        /// slot for the caller to verify as a DataType. A browse failure is never a missing reference.
+        /// </summary>
+        internal async Task<ArrayOf<ExpandedNodeId>> ResolveEncodingIdsAsync(
+            ArrayOf<ExpandedNodeId> encodingIds,
+            bool allowDataTypeIds,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (encodingIds.Count == 0)
+            {
+                return [];
+            }
+
+            var sources = new List<NodeId>();
+            var positions = new Dictionary<NodeId, int>();
+            var indices = new int[encodingIds.Count];
+            for (int i = 0; i < encodingIds.Count; i++)
+            {
+                NodeId id = ComplexTypeSystem.GetLocalTypeId(encodingIds[i], NamespaceUris);
+                if (!positions.TryGetValue(id, out int index))
+                {
+                    index = sources.Count;
+                    positions.Add(id, index);
+                    sources.Add(id);
+                }
+                indices[i] = index;
+            }
+
+            // INodeCache.GetReferencesAsync flattens the results, losing missing or ambiguous owners.
+            var browser = new Browser(m_session, new BrowserOptions
+            {
+                BrowseDirection = BrowseDirection.Inverse,
+                ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                IncludeSubtypes = false,
+                NodeClassMask = (int)NodeClass.DataType
+            });
+            ResultSet<ArrayOf<ReferenceDescription>> results =
+                await browser.BrowseAsync(sources.ToArrayOf(), ct).ConfigureAwait(false);
+            var owners = new ExpandedNodeId[sources.Count];
+            for (int i = 0; i < sources.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!ServiceResult.IsGood(results.Errors[i]))
+                {
+                    throw new ServiceResultException(results.Errors[i]);
+                }
+                NodeId owner = default;
+                foreach (ReferenceDescription reference in results.Results[i])
+                {
+                    if (reference is not { IsForward: false, NodeClass: NodeClass.DataType } ||
+                        reference.ReferenceTypeId != ReferenceTypeIds.HasEncoding)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadTypeMismatch, $"Invalid encoding owner for {sources[i]}.");
+                    }
+                    NodeId id = ComplexTypeSystem.GetLocalTypeId(reference.NodeId, NamespaceUris);
+                    if (!owner.IsNull && id != owner)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadTypeMismatch, $"Multiple encoding owners for {sources[i]}.");
+                    }
+                    owner = id;
+                }
+                if (owner.IsNull && !allowDataTypeIds)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadNodeIdUnknown, $"Missing encoding owner for {sources[i]}.");
+                }
+                owners[i] = NodeId.ToExpandedNodeId(owner, NamespaceUris);
+            }
+            return Array.ConvertAll(indices, index => owners[index]);
         }
 
         /// <summary>
@@ -727,6 +852,40 @@ namespace Opc.Ua.Client.ComplexTypes
             }
         }
 
+        private static ServiceResultException DictionaryLimitExceeded()
+        {
+            return new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                "The legacy data type dictionaries exceed the type discovery limit.");
+        }
+
+        private async Task<IDictionary<NodeId, byte[]>> ReadBoundedDictionariesAsync(
+            ArrayOf<NodeId> ids, int remaining, CancellationToken ct)
+        {
+            // Imports need the complete set of schemas. Stop at the first excess declaration
+            // before retaining another schema or constructing the schema object graph.
+            var schemas = new Dictionary<NodeId, byte[]>();
+            for (int i = 0; i < ids.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                byte[] bytes = await ReadDictionaryAsync(ids[i], ct).ConfigureAwait(false);
+                int length = Array.IndexOf<byte>(bytes, 0);
+                using var stream = new MemoryStream(bytes, 0, length < 0 ? bytes.Length : length, writable: false);
+                using var reader = XmlReader.Create(stream, CoreUtils.DefaultXmlReaderSettings());
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (reader.NodeType == XmlNodeType.Element && reader.Depth == 1 &&
+                        reader.LocalName is "StructuredType" or "EnumeratedType" or "OpaqueType" &&
+                        --remaining < 0)
+                    {
+                        throw DictionaryLimitExceeded();
+                    }
+                }
+                schemas.Add(ids[i], bytes);
+            }
+            return schemas;
+        }
+
         /// <summary>
         /// Loads the dictionary identified by the node id.
         /// </summary>
@@ -880,10 +1039,15 @@ namespace Opc.Ua.Client.ComplexTypes
                 {
                     continue;
                 }
+                int encodingCount = 0;
                 foreach (ReferenceDescription reference in references)
                 {
                     if (IsEncoding(reference))
                     {
+                        if (MaxDictionaryTypes.HasValue && ++encodingCount > kMaxEncodingsPerType)
+                        {
+                            throw DictionaryLimitExceeded();
+                        }
                         (targets ??= []).Add(ExpandedNodeId.ToNodeId(reference.NodeId, cache.NamespaceUris));
                     }
                 }
@@ -943,17 +1107,24 @@ namespace Opc.Ua.Client.ComplexTypes
         /// Returns the references of the specified node that meet the criteria specified.
         /// </summary>
         private ValueTask<ArrayOf<INode>> FindReferencesAsync(
-            ExpandedNodeId nodeIds,
+            ExpandedNodeId nodeId,
             NodeId referenceTypeId,
             bool isInverse,
             CancellationToken ct)
         {
-            return m_nodeCache.GetReferencesAsync(
-                nodeIds,
-                referenceTypeId,
-                isInverse,
-                false,
-                ct);
+            if (MaxDictionaryTypes.HasValue && isInverse && m_nodeCache is NodeCache cache &&
+                (referenceTypeId == ReferenceTypeIds.HasDescription ||
+                    referenceTypeId == ReferenceTypeIds.HasEncoding ||
+                    referenceTypeId == ReferenceTypeIds.HasComponent))
+            {
+                return cache.GetBoundedReferencesAsync([ExpandedNodeId.ToNodeId(nodeId, NamespaceUris)],
+                    referenceTypeId, true, 1, null, ct);
+            }
+            if (MaxDictionaryTypes.HasValue && !isInverse)
+            {
+                return FindReferencesAsync([nodeId], referenceTypeId, isInverse, ct);
+            }
+            return m_nodeCache.GetReferencesAsync(nodeId, referenceTypeId, isInverse, false, ct);
         }
 
         /// <summary>
@@ -965,6 +1136,35 @@ namespace Opc.Ua.Client.ComplexTypes
             bool isInverse,
             CancellationToken ct)
         {
+            if (MaxDictionaryTypes is int maximum && m_nodeCache is NodeCache cache && !isInverse &&
+                (referenceTypeId == ReferenceTypeIds.HasComponent || referenceTypeId == ReferenceTypeIds.HasSubtype ||
+                    referenceTypeId == ReferenceTypeIds.HasProperty ||
+                    referenceTypeId == ReferenceTypeIds.HasEncoding ||
+                    referenceTypeId == ReferenceTypeIds.HasDescription))
+            {
+                ArrayOf<NodeId> sources = nodeIds.ConvertAll(id => ExpandedNodeId.ToNodeId(id, NamespaceUris));
+                Func<ReferenceDescription, bool>? include = null;
+                if (referenceTypeId == ReferenceTypeIds.HasEncoding ||
+                    referenceTypeId == ReferenceTypeIds.HasDescription)
+                {
+                    maximum = sources.Count > int.MaxValue / kMaxEncodingsPerType
+                        ? int.MaxValue : sources.Count * kMaxEncodingsPerType;
+                }
+                else if (referenceTypeId == ReferenceTypeIds.HasProperty)
+                {
+                    // Metadata properties are not DataTypes. Only hydrate the fields the resolver reads.
+                    include = static r => r.BrowseName.IsNull || r.BrowseName.Name == BrowseNames.NamespaceUri ||
+                        s_enumDefinitionPropertyNames.Contains(r.BrowseName.Name, StringComparer.Ordinal);
+                    int perSource = s_enumDefinitionPropertyNames.Length + 1;
+                    maximum = sources.Count > int.MaxValue / perSource ? int.MaxValue : sources.Count * perSource;
+                }
+                else if (referenceTypeId == ReferenceTypeIds.HasSubtype ||
+                    (sources.Count == 1 && sources[0] == ObjectIds.OPCBinarySchema_TypeSystem))
+                {
+                    include = static r => r.NodeId.NamespaceIndex != 0 || r.NodeId.IsAbsolute;
+                }
+                return cache.GetBoundedReferencesAsync(sources, referenceTypeId, false, maximum, include, ct);
+            }
             return m_nodeCache.GetReferencesAsync(
                 nodeIds,
                 [referenceTypeId],
@@ -973,6 +1173,8 @@ namespace Opc.Ua.Client.ComplexTypes
                 ct);
         }
 
+        // Allow the standard binary, XML and JSON encodings plus vendor alternatives.
+        private const int kMaxEncodingsPerType = 16;
         private static readonly string[] s_enumDefinitionPropertyNames =
         [
             "EnumValues",

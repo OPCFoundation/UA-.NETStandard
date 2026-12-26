@@ -333,6 +333,43 @@ namespace Opc.Ua.Subscriptions.Tests
         }
 
         /// <summary>
+        /// The first structured value must survive handler return and pooled message release.
+        /// </summary>
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        [CancelAfter(60_000)]
+        public async Task LazyPooledFirstSampleAsync(ComplexTypeDelivery delivery, CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await ClientFixture.GetEndpointAsync(ServerUrl, SecurityPolicies.None)
+                .ConfigureAwait(false);
+            await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .WithPoolNotifications()
+                .WithLazyComplexTypes(delivery)
+                .ConnectAsync(ct).ConfigureAwait(false);
+            var handler = new CopyingHandler(expected: 1);
+            ISubscription subscription = session.AddSubscription(handler, new Client.Subscriptions.SubscriptionOptions
+            {
+                PublishingEnabled = true,
+                PublishingInterval = TimeSpan.FromMilliseconds(100),
+                KeepAliveCount = 10,
+                LifetimeCount = 100
+            });
+            Assert.That(subscription.TryAddMonitoredItem("BuildInfo", VariableIds.Server_ServerStatus_BuildInfo,
+                options => options with { SamplingInterval = TimeSpan.FromMilliseconds(100) }, out _), Is.True);
+            await handler.Completed.WaitAsync(TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+            DataValue sample = handler.Snapshot()[0].Value;
+            await subscription.DisposeAsync().ConfigureAwait(false);
+            Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+            Assert.That(body.TryGetAsBinary(out ByteString _), Is.EqualTo(delivery == ComplexTypeDelivery.Explicit));
+            if (delivery == ComplexTypeDelivery.Explicit)
+            {
+                body = await body.ResolveAsync(ct).ConfigureAwait(false);
+            }
+            Assert.That(body.TryGetValue(out BuildInfo? _), Is.True);
+        }
+
+        /// <summary>
         /// With pooled notifications the client recycles the Publish response, its
         /// notification message and the monitored item arrays of the notification
         /// bodies after every dispatch. Values copied by the handler must stay intact

@@ -70,6 +70,11 @@ namespace Opc.Ua.Client
         public ITelemetryContext Telemetry { get; }
 
         /// <summary>
+        /// Gets the optional delivery policy for this factory's sessions, not the shared channel.
+        /// </summary>
+        public LazyComplexTypeOptions? LazyComplexTypes { get; init; }
+
+        /// <summary>
         /// The security policy registry forwarded to created sessions, or
         /// <see langword="null"/> when <see cref="SecurityPolicies.Default"/>
         /// is used.
@@ -93,7 +98,10 @@ namespace Opc.Ua.Client
                 ReturnDiagnostics,
                 timeProvider ?? m_timeProvider,
                 engineFactory ?? throw new ArgumentNullException(nameof(engineFactory)),
-                SecurityPolicyRegistry);
+                SecurityPolicyRegistry)
+            {
+                LazyComplexTypes = LazyComplexTypes
+            };
         }
 
         /// <inheritdoc/>
@@ -113,7 +121,8 @@ namespace Opc.Ua.Client
             ArrayOf<EndpointDescription> availableEndpoints = default,
             ArrayOf<string> discoveryProfileUris = default)
         {
-            return m_innerFactory.Create(
+            LazyComplexTypes?.ValidateChannel(channel);
+            var session = (Session)m_innerFactory.Create(
                 channel,
                 configuration,
                 endpoint,
@@ -121,6 +130,8 @@ namespace Opc.Ua.Client
                 clientCertificateChain,
                 availableEndpoints.IsEmpty ? endpoint.DiscoveryEndpoints : availableEndpoints,
                 discoveryProfileUris);
+            session.ConfigureComplexTypes(LazyComplexTypes);
+            return session;
         }
 
         /// <inheritdoc/>
@@ -215,6 +226,7 @@ namespace Opc.Ua.Client
                 throw new ArgumentNullException(nameof(endpoint));
             }
 
+            LazyComplexTypes?.Validate();
             if (reverseConnectManager == null)
             {
                 return await CreateAsync(
@@ -383,6 +395,7 @@ namespace Opc.Ua.Client
             Func<Session, CancellationToken, Task> open,
             CancellationToken ct)
         {
+            LazyComplexTypes?.Validate();
             await PrepareEndpointAndManagerAsync(
                 configuration,
                 connection,
@@ -400,6 +413,7 @@ namespace Opc.Ua.Client
                     channel =>
                     {
                         session = new Session(
+                            LazyComplexTypes,
                             channel,
                             configuration,
                             endpoint,
@@ -422,7 +436,7 @@ namespace Opc.Ua.Client
             {
                 if (session != null)
                 {
-                    session.Dispose();
+                    await session.DisposeAsync().ConfigureAwait(false);
                 }
                 else
                 {

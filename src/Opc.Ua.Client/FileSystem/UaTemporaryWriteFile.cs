@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -26,11 +27,10 @@ namespace Opc.Ua.Client.FileSystem
             int chunkSize)
         {
             m_transferProxy = transferProxy ?? throw new ArgumentNullException(nameof(transferProxy));
-            m_fileProxy = fileProxy ?? throw new ArgumentNullException(nameof(fileProxy));
             FileNodeId = fileNodeId;
             m_handle = handle;
             m_inner = new UaFileStream(
-                fileProxy,
+                fileProxy ?? throw new ArgumentNullException(nameof(fileProxy)),
                 handle,
                 UaFileMode.Write,
                 initialLength: 0,
@@ -76,6 +76,7 @@ namespace Opc.Ua.Client.FileSystem
         {
             if (m_terminated)
             {
+                m_commitError?.Throw();
                 return m_completionStateMachine;
             }
             await m_lock.WaitAsync(ct).ConfigureAwait(false);
@@ -83,19 +84,31 @@ namespace Opc.Ua.Client.FileSystem
             {
                 if (m_terminated)
                 {
+                    m_commitError?.Throw();
                     return m_completionStateMachine;
                 }
                 // Mark the file terminated only once the server accepted the
                 // commit. Doing it up front turns a failed commit into a file
                 // that can neither be committed again nor closed, because both
                 // paths short-circuit on the flag.
-                NodeId completionStateMachine = await m_transferProxy
-                    .CloseAndCommitAsync(m_handle, ct)
-                    .ConfigureAwait(false);
-                m_completionStateMachine = completionStateMachine;
-                m_terminated = true;
-                m_inner.MarkDisposedWithoutClosing();
-                return completionStateMachine;
+                try
+                {
+                    m_completionStateMachine = await m_transferProxy.CloseAndCommitAsync(m_handle, ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (
+                    FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result))
+                {
+                    if (ex is MethodOutputException || result.OutputArguments.Count == 0 ||
+                        !result.OutputArguments[0].TryGetValue(out m_completionStateMachine))
+                    {
+                        m_commitError = ExceptionDispatchInfo.Capture(ex);
+                    }
+                    await TerminateAsync().ConfigureAwait(false);
+                    throw;
+                }
+                await TerminateAsync().ConfigureAwait(false);
+                return m_completionStateMachine;
             }
             finally
             {
@@ -116,6 +129,12 @@ namespace Opc.Ua.Client.FileSystem
         {
             Dispose(disposing: true);
             GC.SuppressFinalize(this);
+        }
+
+        private ValueTask TerminateAsync()
+        {
+            m_terminated = true;
+            return m_inner.MarkDisposedWithoutClosingAsync();
         }
 
         /// <summary>
@@ -144,17 +163,7 @@ namespace Opc.Ua.Client.FileSystem
                     return;
                 }
                 m_terminated = true;
-                try
-                {
-                    await m_fileProxy.CloseAsync(m_handle, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (ServiceResultException)
-                {
-                    // Best-effort: the server may roll back internally
-                    // or the session may already be torn down.
-                }
-                m_inner.MarkDisposedWithoutClosing();
+                await m_inner.DisposeAsync().ConfigureAwait(false);
             }
             finally
             {
@@ -185,14 +194,7 @@ namespace Opc.Ua.Client.FileSystem
         }
 
         private readonly TemporaryFileTransferTypeClient m_transferProxy;
-        private readonly FileTypeClient m_fileProxy;
-        // CA2213: m_inner is intentionally NOT disposed via the standard
-        // IDisposable pattern; ownership of the underlying server handle
-        // belongs to UaTemporaryWriteFile.CommitAsync / DisposeAsync.
-        // CA1816: see DisposeAsync below.
-#pragma warning disable CA2213
         private readonly UaFileStream m_inner;
-#pragma warning restore CA2213
         private readonly uint m_handle;
         // CA2213: the gate outlives every terminal call by design. A commit or
         // dispose that passed the m_terminated check and is already waiting is
@@ -206,7 +208,8 @@ namespace Opc.Ua.Client.FileSystem
         private readonly SemaphoreSlim m_lock = new(1, 1);
 #pragma warning restore CA2213
         private NodeId m_completionStateMachine = NodeId.Null;
-        private bool m_terminated;
+        private ExceptionDispatchInfo? m_commitError;
+        private volatile bool m_terminated;
 
         private sealed class NonClosingStreamWrapper : Stream
         {

@@ -1511,6 +1511,9 @@ developer guide: [Subscriptions § Unbounded monitored items](Subscriptions.md#u
 
 ### Deferred notification decoding
 
+This controls the **outer** notification, independently of
+[lazy complex type delivery](ComplexTypes.md#lazy-complex-types-in-the-client) for values inside the message.
+
 Both subscription engines decode the `DataChangeNotification` and
 `EventNotificationList` of a Publish response right before they are
 dispatched, not when the response arrives. Under load, responses

@@ -635,7 +635,8 @@ namespace Opc.Ua.SourceGeneration
                 inputs,
                 outputs,
                 s_methodArgumentCodeNameScope);
-            (string statusLocal, string statusLabel) = GetStatusIdentifiers(inputs, outputs);
+            var (statusLocal, statusLabel, typedSession, completedCall, projectionError) =
+                GetMethodIdentifiers(inputs, outputs);
 
             string methodIdConstant = CoreUtils.Format(
                 "global::{0}.MethodIds.{1}",
@@ -726,16 +727,24 @@ namespace Opc.Ua.SourceGeneration
                 }
             }
 
-            // Invoke the inherited CallMethodAsync helper with boxed inputs.
-            if (withStatus)
+            bool typed = Array.Exists(outputs, output =>
+                output.DataTypeNode!.BasicDataType == BasicDataType.UserDefined &&
+                output.DataTypeNode.GetMethodArgumentTypeAsCode(
+                    output.ValueRank, targetNamespace, namespaces, output.IsOptional) != "global::Opc.Ua.Variant");
+            if (typed)
             {
-                context.Out.WriteLine(
-                    "    var ({0}, _outputArguments) = await CallMethodWithStatusAsync(", statusLocal);
+                context.Out.WriteLine("    var {0} = base.EnsureTypedOutputsSupported();", typedSession);
             }
-            else if (outputs.Length > 0)
+
+            if (outputs.Length != 0)
+            {
+                context.Out.WriteLine("    var {0} = await base.CallMethodForProjectionAsync(", completedCall);
+                context.Out.WriteLine("        {0},", typed ? typedSession : "Session");
+            }
+            else if (withStatus)
             {
                 context.Out.WriteLine(
-                    "    global::Opc.Ua.ArrayOf<global::Opc.Ua.Variant> _outputArguments = await CallMethodAsync(");
+                    "    var ({0}, _) = await CallMethodWithStatusAsync(", statusLocal);
             }
             else
             {
@@ -743,31 +752,59 @@ namespace Opc.Ua.SourceGeneration
                     "    _ = await CallMethodAsync(");
             }
             context.Out.WriteLine(
-                "        global::Opc.Ua.ExpandedNodeId.ToNodeId({0}, Session.MessageContext.NamespaceUris),",
-                methodIdConstant);
+                "        global::Opc.Ua.ExpandedNodeId.ToNodeId({0}, {1}.MessageContext.NamespaceUris),",
+                methodIdConstant, typed ? typedSession : "Session");
             context.Out.WriteLine("        \"{0}\",", methodBrowseNamespaceLiteral);
             context.Out.WriteLine("        \"{0}\",", methodBrowseNameLiteral);
             context.Out.Write("        ct");
-            for (int ii = 0; ii < inputs.Length; ii++)
+            // Before C# 13 a params collection is an ordinary parameter.
+            if (inputs.Length == 0)
             {
-                context.Out.WriteLine(",");
-                context.Out.Write(
-                    "        {0}",
-                    BoxInputArgument(inputs[ii], targetNamespace, namespaces));
+                context.Out.Write(", global::System.Array.Empty<global::Opc.Ua.Variant>()");
+            }
+            else
+            {
+                context.Out.WriteLine(", new global::Opc.Ua.Variant[]");
+                context.Out.WriteLine("        {");
+                foreach (Parameter input in inputs)
+                {
+                    context.Out.WriteLine("            {0},", BoxInputArgument(input, targetNamespace, namespaces));
+                }
+                context.Out.Write("        }");
             }
             context.Out.WriteLine(").ConfigureAwait(false);");
 
+            if (outputs.Length != 0)
+            {
+                context.Out.WriteLine("    var _outputArguments = {0}.Results[0].OutputArguments;", completedCall);
+                if (withStatus)
+                {
+                    context.Out.WriteLine("    var {0} = {1}.Results[0].StatusCode;", statusLocal, completedCall);
+                }
+                context.Out.WriteLine("    try");
+                context.Out.WriteLine("    {");
+            }
             // Unpack the output arguments and produce the typed return value.
             EmitOutputUnpacking(
                 context,
                 outputs,
                 methodName,
-                methodIdConstant,
+                typedSession,
                 targetNamespace,
                 namespaces,
                 withStatus,
                 statusLocal);
 
+            if (outputs.Length != 0)
+            {
+                context.Out.WriteLine("    }");
+                context.Out.WriteLine("    catch (global::System.Exception {0})", projectionError);
+                context.Out.WriteLine("        when (!({0} is global::System.OutOfMemoryException))", projectionError);
+                context.Out.WriteLine("    {");
+                context.Out.WriteLine("        throw new global::Opc.Ua.MethodOutputException(");
+                context.Out.WriteLine("            {0}, {1});", completedCall, projectionError);
+                context.Out.WriteLine("    }");
+            }
             context.Out.WriteLine("}");
         }
 
@@ -830,7 +867,7 @@ namespace Opc.Ua.SourceGeneration
             ILoadContext context,
             Parameter[] outputs,
             string methodName,
-            string methodIdConstant,
+            string typedSession,
             string targetNamespace,
             Namespace[] namespaces,
             bool withStatus = false,
@@ -873,6 +910,7 @@ namespace Opc.Ua.SourceGeneration
                     outputs[ii],
                     ii,
                     methodName,
+                    typedSession,
                     targetNamespace,
                     namespaces);
             }
@@ -912,6 +950,7 @@ namespace Opc.Ua.SourceGeneration
             Parameter parameter,
             int index,
             string methodName,
+            string typedSession,
             string targetNamespace,
             Namespace[] namespaces)
         {
@@ -949,9 +988,10 @@ namespace Opc.Ua.SourceGeneration
                     context.Out.WriteLine("    }");
                     context.Out.WriteLine(
                         "    else if (!_outputArguments[{0}].TryGetValue(" +
-                        "out {1}, base.Session.MessageContext))",
+                        "out {1}, {2}.MessageContext))",
                         index,
-                        localName);
+                        localName,
+                        typedSession);
                     EmitConversionFailure(context, methodName, parameter.Name);
                     break;
                 default:
@@ -1068,9 +1108,10 @@ namespace Opc.Ua.SourceGeneration
         }
 
         /// <summary>
-        /// Allocates additive status names without changing the existing method argument identifiers.
+        /// Allocates implementation names after the public parameter and tuple names have been fixed.
         /// </summary>
-        private static (string Local, string Label) GetStatusIdentifiers(Parameter[] inputs, Parameter[] outputs)
+        private static (string Status, string Label, string Session, string Response, string Error)
+            GetMethodIdentifiers(Parameter[] inputs, Parameter[] outputs)
         {
             var locals = new HashSet<string>(StringComparer.Ordinal);
             var labels = new HashSet<string>(StringComparer.Ordinal);
@@ -1083,17 +1124,21 @@ namespace Opc.Ua.SourceGeneration
                 locals.Add(GetLocalVariableName(output));
                 labels.Add(GetMethodArgumentIdentifier(output).TrimStart('@'));
             }
-            string local = "_callStatus";
-            while (locals.Contains(local))
+            return (
+                Available(locals, "_callStatus"),
+                Available(labels, "CallStatus"),
+                Available(locals, "_typedSession"),
+                Available(locals, "_completedCall"),
+                Available(locals, "_projectionError"));
+
+            static string Available(HashSet<string> names, string name)
             {
-                local += "_";
+                while (names.Contains(name))
+                {
+                    name += "_";
+                }
+                return name;
             }
-            string label = "CallStatus";
-            while (labels.Contains(label))
-            {
-                label += "_";
-            }
-            return (local, label);
         }
 
         private static string GetOutputLocalVariableName(string identifier)

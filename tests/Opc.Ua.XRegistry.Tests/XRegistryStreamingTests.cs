@@ -36,6 +36,8 @@ namespace Opc.Ua.XRegistry.Tests
             m_namespace = context.NamespaceUris.GetIndexOrAppend(kRegistryNamespace);
             context.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
             m_session = new Mock<ISession>(MockBehavior.Strict);
+            m_session.SetupGet(s => s.SessionId).Returns(new NodeId(1));
+            m_session.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
             m_session.SetupGet(s => s.MessageContext).Returns(context);
             m_session.SetupGet(s => s.NamespaceUris).Returns(context.NamespaceUris);
             m_session.Setup(s => s.ReadAsync(

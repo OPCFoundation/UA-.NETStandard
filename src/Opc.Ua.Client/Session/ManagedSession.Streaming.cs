@@ -159,6 +159,14 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Drops discovered definitions on the current physical session without retiring its handles.
+        /// </summary>
+        internal void InvalidateTypeMetadata()
+        {
+            m_session?.InvalidateTypeMetadata();
+        }
+
+        /// <summary>
         /// Disposes the streaming subscription and model change tracker
         /// owned by this session. Called from
         /// <c>ManagedSession.DisposeAsync</c>.

@@ -172,7 +172,7 @@ namespace Opc.Ua.SourceGeneration
                 }
 
                 Model = BuildClassModel(
-                    symbol, dataTypeNamespace, dataTypeId,
+                    symbol, context.SemanticModel.Compilation, dataTypeNamespace, dataTypeId,
                     binaryEncodingId, xmlEncodingId,
                     cancellationToken);
 
@@ -470,6 +470,8 @@ namespace Opc.Ua.SourceGeneration
                 .Where(c => !c.HasErrors && c.Model != null)];
             Dictionary<string, (string Namespace, string SymbolName)> renamed =
                 GetUniqueSymbolNames(valid);
+            // Index the whole compilation before splitting it into namespace files.
+            var visitorTypes = TypeSourceGenerator.IndexVisitorTypes(valid.Select(c => c.Model));
             IEnumerable<IGrouping<string, DataTypeCompilation>> validByNamespace =
                 valid.GroupBy(c => c.Model.Namespace);
             foreach (IGrouping<string, DataTypeCompilation> group in validByNamespace)
@@ -507,7 +509,8 @@ namespace Opc.Ua.SourceGeneration
                     first.NamespaceUri,
                     publicExtensions,
                     allTypes,
-                    allActivators);
+                    allActivators,
+                    visitorTypes);
 
                 // Keyed on the namespace itself, not on NamespaceSymbol: the
                 // latter has the dots stripped to form a C# identifier, so
@@ -594,6 +597,7 @@ namespace Opc.Ua.SourceGeneration
 
         private static TypeSourceModel BuildClassModel(
             INamedTypeSymbol symbol,
+            Compilation compilation,
             string dataTypeNamespace,
             string dataTypeId,
             string binaryEncodingId,
@@ -633,6 +637,11 @@ namespace Opc.Ua.SourceGeneration
                 Fields = EquatableArray<TypeFieldModel>.From(CollectFields(symbol, ct)),
                 BaseClassName = symbol.BaseType?.Name == "Object"
                     ? null : symbol.BaseType?.Name,
+                EncodeableValueVisitorName = DataTypeGenerator.GetEncodeableValueVisitorName(
+                    symbol.Name, name => !symbol.GetMembers(name).IsEmpty),
+                BaseEncodeableValueVisitorName = baseTypeIsEncodeable
+                    ? ResolveBaseEncodeableValueVisitor(compilation, symbol)
+                    : null,
                 BaseDefinitionActivator = baseTypeIsEncodeable
                     ? ResolveBaseDefinitionActivator(symbol.BaseType)
                     : null,
@@ -996,6 +1005,32 @@ namespace Opc.Ua.SourceGeneration
         internal static string FormatNodeIdLiteral(uint identifier)
         {
             return $"new global::Opc.Ua.NodeId({identifier}u)";
+        }
+
+        private static string ResolveBaseEncodeableValueVisitor(Compilation compilation, INamedTypeSymbol derived)
+        {
+            // A user method can have the conventional name and signature. Only call the
+            // generated helper; interface dispatch would re-enter the derived visitor.
+            INamedTypeSymbol parent = derived.BaseType;
+            string prefix = $"Visit{parent.Name}Fields";
+            return parent.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(method =>
+                method.Name.StartsWith(prefix, StringComparison.Ordinal) &&
+                method is
+                {
+                    MethodKind: MethodKind.Ordinary,
+                    IsStatic: false,
+                    IsAbstract: false,
+                    Arity: 0,
+                    ReturnsVoid: true,
+                    Parameters: [{ RefKind: RefKind.None } parameter]
+                } &&
+                SymbolEqualityComparer.Default.Equals(
+                    parameter.Type, compilation.GetTypeByMetadataName("Opc.Ua.IEncodeableVisitor")) &&
+                compilation.IsSymbolAccessibleWithin(method, derived) &&
+                method.GetAttributes().Any(a =>
+                    a.AttributeClass?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute" &&
+                    a.ConstructorArguments is [{ Value: string tool }, _] &&
+                    tool == typeof(DataTypeGenerator).Assembly.GetName().Name))?.Name;
         }
 
         /// <summary>

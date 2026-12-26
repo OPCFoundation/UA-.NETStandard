@@ -39,6 +39,110 @@ namespace Opc.Ua.Client.Redundancy.Tests
             m_telemetry = NUnitTelemetryContext.Create();
         }
 
+        /// <summary>
+        /// Typed output support follows the current leader rather than the session active when the proxy was created.
+        /// </summary>
+        [Test]
+        public async Task TypedProxyGuardFollowsTheActiveLeaderAsync()
+        {
+            var leader = new Mock<ISession>();
+            leader.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            ISession current = leader.Object;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            var proxy = new TypedProxy(facade, m_telemetry);
+            Assert.That(proxy.CheckOutputs, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            current = Mock.Of<ISession>();
+            facade.RefreshActiveSessionForTesting();
+            Assert.That(proxy.CheckOutputs, Throws.Nothing);
+        }
+
+        /// <summary>
+        /// Method fallback stops before dispatch if leadership passes to a session that requires explicit resolution.
+        /// </summary>
+        [Test]
+        public async Task TypedFallbackCannotSwitchToExplicitLeaderAsync()
+        {
+            var first = new Mock<ISession>();
+            var second = new Mock<ISession>();
+            second.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            ISession current = first.Object;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            first.SetupGet(s => s.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            first.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CallResponse
+                {
+                    Results = [new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid }]
+                });
+            first.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
+                .Callback(() =>
+                {
+                    current = second.Object;
+                    facade.RefreshActiveSessionForTesting();
+                })
+                .ReturnsAsync(new TranslateBrowsePathsToNodeIdsResponse
+                {
+                    Results = [new BrowsePathResult
+                    {
+                        Targets = [new BrowsePathTarget
+                        {
+                            TargetId = new NodeId(12345),
+                            RemainingPathIndex = uint.MaxValue
+                        }]
+                    }]
+                });
+            var proxy = new TypedProxy(facade, m_telemetry);
+            await Assert.ThatAsync(async () => await proxy.InvokeAsync().ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            first.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+            second.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// Exposes the typed output guard and method fallback through a proxy bound to the redundant session.
+        /// </summary>
+        private sealed class TypedProxy : ObjectTypeClient
+        {
+            /// <summary>
+            /// Binds the test proxy to the Server object through the supplied session.
+            /// </summary>
+            public TypedProxy(ISession session, ITelemetryContext telemetry)
+                : base(session, ObjectIds.Server, telemetry)
+            {
+            }
+
+            /// <summary>
+            /// Checks typed output support against the session currently serving the proxy.
+            /// </summary>
+            public void CheckOutputs()
+            {
+                EnsureTypedOutputsSupported();
+            }
+
+            /// <summary>
+            /// Calls ReadStructure through the typed guard so the test can switch leaders during method fallback.
+            /// </summary>
+            public async ValueTask<ArrayOf<Variant>> InvokeAsync()
+            {
+                CallResponse response = await CallMethodForProjectionAsync(
+                    EnsureTypedOutputsSupported(), new NodeId(1234), Namespaces.OpcUa,
+                    "ReadStructure", CancellationToken.None).ConfigureAwait(false);
+                return response.Results[0].OutputArguments;
+            }
+        }
+
         [Test]
         public async Task AsyncCallBlocksUntilLeadershipHasLiveSessionAsync()
         {

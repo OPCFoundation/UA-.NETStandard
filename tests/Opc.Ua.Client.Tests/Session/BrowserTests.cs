@@ -25,6 +25,103 @@ namespace Opc.Ua.Client.Tests
     public sealed class BrowserTests
     {
         /// <summary>
+        /// A failed BrowseNext delivery does not release a continuation point the server has already consumed.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DeliveryFailureAfterBrowseNextDoesNotReleaseTheConsumedPointAgainAsync(bool useIterator)
+        {
+            await using SessionMock session = SessionMock.Create();
+            ByteString point = ByteString.From(1, 2, 3);
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new BrowseResponse
+                {
+                    Results = [new BrowseResult { ContinuationPoint = point }]
+                });
+            var error = new ComplexTypeDeliveryException(new BrowseNextResponse
+            {
+                Results = [new BrowseResult { ContinuationPoint = point }]
+            }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError))
+            {
+                CleanupResult = ServiceResult.Good
+            };
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(), It.IsAny<CancellationToken>()))
+                .Throws(error);
+            var browser = new Browser(session);
+            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                if (useIterator)
+                {
+                    await foreach (ReferenceDescription reference in session.EnumerateReferencesAsync(
+                        ObjectIds.ObjectsFolder, ReferenceTypeIds.References).ConfigureAwait(false))
+                    {
+                        Assert.Fail($"Unexpected reference: {reference.BrowseName}");
+                    }
+                    return;
+                }
+                await foreach (BrowseResult page in browser.BrowseStreamAsync(null, null,
+                    [new BrowseDescription { NodeId = ObjectIds.ObjectsFolder }]).ConfigureAwait(false))
+                {
+                    Assert.That(page.ContinuationPoint, Is.EqualTo(point));
+                }
+            }).ConfigureAwait(false);
+            session.Channel.Verify(c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// When BrowseNext returns too few results, cleanup releases only the points without a matching result.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task TruncatedBrowseNextReleasesOnlyUnansweredPointsAsync(bool stream)
+        {
+            await using SessionMock session = SessionMock.Create();
+            ByteString first = ByteString.From(1);
+            ByteString second = ByteString.From(2);
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new BrowseResponse
+                {
+                    Results = [new BrowseResult { ContinuationPoint = first },
+                        new BrowseResult { ContinuationPoint = second }]
+                });
+            var failure = new ComplexTypeDeliveryException(
+                new BrowseNextResponse { Results = [new BrowseResult { ContinuationPoint = first }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            session.Channel.Setup(c => c.SendRequestAsync(
+                It.Is<BrowseNextRequest>(r => !r.ReleaseContinuationPoints), It.IsAny<CancellationToken>()))
+                .Throws(failure);
+            var released = new List<ByteString>();
+            session.Channel.Setup(c => c.SendRequestAsync(
+                It.Is<BrowseNextRequest>(r => r.ReleaseContinuationPoints), It.IsAny<CancellationToken>()))
+                .Returns<IServiceRequest, CancellationToken>((request, _) =>
+                {
+                    foreach (ByteString point in ((BrowseNextRequest)request).ContinuationPoints)
+                    {
+                        released.Add(point);
+                    }
+                    return new ValueTask<IServiceResponse>(new BrowseNextResponse());
+                });
+            var browser = new Browser(session);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                if (!stream)
+                {
+                    ArrayOf<NodeId> nodes = [ObjectIds.ObjectsFolder, ObjectIds.TypesFolder];
+                    await browser.BrowseAsync(nodes, CancellationToken.None).ConfigureAwait(false);
+                    return;
+                }
+                await foreach (BrowseResult page in browser.BrowseStreamAsync(
+                    null, null, [new BrowseDescription(), new BrowseDescription()]).ConfigureAwait(false))
+                {
+                    Assert.That(page.ContinuationPoint.IsEmpty, Is.False);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(released, Is.EqualTo(new[] { second }));
+        }
+
+        /// <summary>
         /// Streaming discovery must send the configured page bound rather than requesting an unbounded first page.
         /// </summary>
         [TestCase(0u)]

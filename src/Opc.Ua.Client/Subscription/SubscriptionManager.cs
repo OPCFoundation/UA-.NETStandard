@@ -1258,8 +1258,7 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     else
                     {
-                        TransferSubscriptionsResponse response = await m_session.TransferSubscriptionsAsync(
-                            null,
+                        TransferSubscriptionsResponse response = await ReceiveTransferAsync(
                             subscriptionIds,
                             sendInitialValues: options.SendInitialValuesOnTransfer,
                             ct)
@@ -1591,9 +1590,8 @@ namespace Opc.Ua.Client.Subscriptions
                 else
                 {
                     TransferSubscriptionsResponse response =
-                        await m_session.TransferSubscriptionsAsync(
-                            null,
-                            new uint[] { snap.ServerId }.ToArrayOf(),
+                        await ReceiveTransferAsync(
+                            [snap.ServerId],
                             sendInitialValues: optionsMonitor.CurrentValue.SendInitialValuesOnTransfer,
                             ct).ConfigureAwait(false);
                     if (StatusCode.IsGood(response.ResponseHeader.ServiceResult) &&
@@ -1654,6 +1652,20 @@ namespace Opc.Ua.Client.Subscriptions
                 handlerFactory,
                 transferSubscriptions,
                 ct);
+        }
+
+        /// <summary>
+        /// Lets the partition readers recover captures invalidated by a new authenticated binding.
+        /// </summary>
+        internal void RecoverRetiredNotifications()
+        {
+            foreach (IManagedSubscription subscription in Created)
+            {
+                if (subscription is MessageProcessor processor)
+                {
+                    processor.RecoverAfterReactivation();
+                }
+            }
         }
 
         /// <summary>
@@ -1933,6 +1945,7 @@ namespace Opc.Ua.Client.Subscriptions
                 m_publishRecoveryWatermark = m_publishRequestSequence;
                 m_publishRecoveryReported = false;
             }
+            RecoverRetiredNotifications();
         }
 
         /// <summary>
@@ -2073,8 +2086,7 @@ namespace Opc.Ua.Client.Subscriptions
                 TransferSubscriptionsResponse response;
                 try
                 {
-                    response = await m_session.TransferSubscriptionsAsync(
-                        null,
+                    response = await ReceiveTransferAsync(
                         subscriptionIds,
                         sendInitialValues,
                         ct).ConfigureAwait(false);
@@ -2888,6 +2900,29 @@ namespace Opc.Ua.Client.Subscriptions
         internal AcknowledgementScope? GetSessionSubscriptionScope(uint subscriptionId)
         {
             return m_session.GetSessionSubscriptionScope(subscriptionId);
+        }
+
+        private async ValueTask<TransferSubscriptionsResponse> ReceiveTransferAsync(
+            ArrayOf<uint> subscriptionIds, bool sendInitialValues, CancellationToken ct)
+        {
+            (TransferSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() => m_session.TransferSubscriptionsAsync(
+                    null, subscriptionIds, sendInitialValues, ct)).ConfigureAwait(false);
+            if (error != null)
+            {
+                foreach (uint id in subscriptionIds)
+                {
+                    if (GetById(id) is IMonitoredItemManagerContext context)
+                    {
+                        context.ReportServiceDeliveryFailure(error);
+                    }
+                    else
+                    {
+                        m_logger.SubscriptionServiceDeliveryFailed(error, id, error.StatusCode);
+                    }
+                }
+            }
+            return response;
         }
 
         private void QueueSessionAcknowledgement(SessionAcknowledgement acknowledgement)

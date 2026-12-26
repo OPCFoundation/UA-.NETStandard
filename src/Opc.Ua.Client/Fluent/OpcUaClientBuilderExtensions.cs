@@ -1061,16 +1061,18 @@ namespace Microsoft.Extensions.DependencyInjection
                 options.Configuration ??= providedConfiguration;
             }
             ValidateClientOptions(options, sessionOptions);
+            sessionOptions.LazyComplexTypes?.Validate(sessionOptions.LoadComplexTypes);
             ITelemetryContext telemetry = sp.GetRequiredService<ITelemetryContext>();
             var builder = new ManagedSessionBuilder(options.Configuration!, telemetry);
             ApplyManagedSessionOptions(sp, builder, sessionOptions);
             configure(builder);
-
-            ManagedSession session = await builder.ConnectAsync(ct).ConfigureAwait(false);
+            ManagedSession session = await builder.ConnectCoreAsync(sessionOptions.LoadComplexTypes, ct)
+                .ConfigureAwait(false);
             try
             {
                 if (sessionOptions.LoadComplexTypes)
                 {
+                    session.InnerSession.LazyComplexTypes?.Validate(eager: true);
                     IComplexTypeSystemFactory complexTypeSystemFactory =
                         sp.GetService<IComplexTypeSystemFactory>() ??
                         new DefaultComplexTypeSystemFactory(telemetry);
@@ -1080,7 +1082,7 @@ namespace Microsoft.Extensions.DependencyInjection
             }
             catch
             {
-                await session.DisposeAsync().ConfigureAwait(false);
+                await session.DisposeAfterInitializationFailureAsync().ConfigureAwait(false);
                 throw;
             }
 
@@ -1324,6 +1326,13 @@ namespace Microsoft.Extensions.DependencyInjection
             ManagedSessionBuilder builder,
             ManagedSessionOptions sessionOptions)
         {
+            if (sessionOptions.LazyComplexTypes is { } lazy)
+            {
+                Func<IComplexTypeFactory>? factory = sp.GetService<Func<IComplexTypeFactory>>();
+                builder.WithLazyComplexTypes(lazy.Delivery, _ => factory == null
+                    ? lazy
+                    : lazy with { TypeBuilderFactory = factory });
+            }
             if (sessionOptions.Endpoint != null)
             {
                 builder.UseEndpoint(sessionOptions.Endpoint);

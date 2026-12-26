@@ -526,6 +526,9 @@ Timeout.InfiniteTimeSpan` for the publish endpoint so the server-side
 
 ## Client integration
 
+Web API sessions can select [lazy complex type delivery](ComplexTypes.md#lazy-complex-types-in-the-client).
+The choice applies to the decoded service body, not to the HTTP media type or route.
+
 The OPC Foundation publishes reference WebApi clients for several
 ecosystems:
 

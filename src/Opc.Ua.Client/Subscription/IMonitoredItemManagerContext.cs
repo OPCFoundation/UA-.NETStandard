@@ -49,5 +49,11 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         /// Requests recreation of the owning subscription on the next state-manager pass.
         /// </summary>
         void RequestRecreate();
+
+        /// <summary>
+        /// Reports a local delivery failure separately from the server's operation results.
+        /// </summary>
+        /// <param name="error">The conversion failure and the completed service response it belongs to.</param>
+        void ReportServiceDeliveryFailure(ComplexTypeDeliveryException error);
     }
 }

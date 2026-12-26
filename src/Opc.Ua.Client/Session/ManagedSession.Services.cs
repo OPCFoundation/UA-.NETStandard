@@ -14,8 +14,12 @@ namespace Opc.Ua.Client
     /// calls block during reconnection. Obsolete sync and APM methods
     /// delegate directly to the inner session without gating.
     /// </summary>
-    public partial class ManagedSession
+    public partial class ManagedSession : IApplicationValueDelivery
     {
+        /// <inheritdoc/>
+        ISessionClient? IApplicationValueDelivery.TypedOutputSession =>
+            m_lazyComplexTypes?.Delivery == ComplexTypeDelivery.Explicit ? null : this;
+
         /// <inheritdoc/>
         public ValueTask<ReadResponse> ReadAsync(
             RequestHeader? requestHeader,
@@ -478,7 +482,7 @@ namespace Opc.Ua.Client
             uint maxResponseMessageSize,
             CancellationToken ct)
         {
-            return CallServiceAsync(
+            return CallServiceCoreAsync(
                 (
                     requestHeader,
                     clientDescription,
@@ -513,7 +517,7 @@ namespace Opc.Ua.Client
             SignatureData? userTokenSignature,
             CancellationToken ct)
         {
-            return CallServiceAsync(
+            return CallServiceCoreAsync(
                 (
                     requestHeader,
                     clientSignature,
@@ -538,7 +542,7 @@ namespace Opc.Ua.Client
             bool deleteSubscriptions,
             CancellationToken ct)
         {
-            return CallServiceAsync(
+            return CallServiceCoreAsync(
                 (requestHeader, deleteSubscriptions),
                 static (session, a, ct) => session.CloseSessionAsync(
                     a.requestHeader, a.deleteSubscriptions, ct),
@@ -551,11 +555,34 @@ namespace Opc.Ua.Client
             uint requestHandle,
             CancellationToken ct)
         {
-            return CallServiceAsync(
+            return CallServiceCoreAsync(
                 (requestHeader, requestHandle),
                 static (session, a, ct) => session.CancelAsync(
                     a.requestHeader, a.requestHandle, ct),
                 ct);
+        }
+
+        private ValueTask<TResponse> CallServiceAsync<TArgs, TResponse>(
+            TArgs args,
+            Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
+            CancellationToken ct)
+        {
+            return m_lazyComplexTypes == null
+                ? CallServiceCoreAsync(args, call, ct)
+                : CallBoundServiceAsync(args, call, ct);
+        }
+
+        // Enter the reader for each wire send, never while waiting for discovery.
+        private async ValueTask<TResponse> CallBoundServiceAsync<TArgs, TResponse>(
+            TArgs args,
+            Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
+            CancellationToken ct)
+        {
+            Session client = await CallServiceCoreAsync(
+                this,
+                static (session, managed, _) => new ValueTask<Session>(session.GetApplicationClient(managed)),
+                ct).ConfigureAwait(false);
+            return await call(client, args, ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -570,7 +597,7 @@ namespace Opc.Ua.Client
         /// </remarks>
         /// <typeparam name="TArgs">The service arguments, passed to the static call.</typeparam>
         /// <typeparam name="TResponse">The service response.</typeparam>
-        private ValueTask<TResponse> CallServiceAsync<TArgs, TResponse>(
+        private ValueTask<TResponse> CallServiceCoreAsync<TArgs, TResponse>(
             TArgs args,
             Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
             CancellationToken ct)

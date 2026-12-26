@@ -294,12 +294,14 @@ namespace Opc.Ua.WotCon.Client
             string requestId = "",
             CancellationToken ct = default)
         {
+            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+            IServiceMessageContext context = target.MessageContext;
             var request = new CallMethodRequest
             {
                 ObjectId = RegistryNodeId,
                 MethodId = ExpandedNodeId.ToNodeId(
                     MethodIds.WoTRegistryType_Refresh,
-                    Session.NamespaceUris),
+                    context.NamespaceUris),
                 InputArguments =
                 [
                     Variant.FromStructure(selection),
@@ -308,7 +310,7 @@ namespace Opc.Ua.WotCon.Client
                     new Variant(requestId)
                 ]
             };
-            CallResponse response = await Session
+            CallResponse response = await target
                 .CallAsync(new RequestHeader(), [request], ct)
                 .ConfigureAwait(false);
             CallMethodResult callResult = GetFirstCallResult(response, "Refresh");
@@ -326,9 +328,9 @@ namespace Opc.Ua.WotCon.Client
                     "Refresh returned unexpected output arguments.");
             }
             bool hasSummary = TryDecodeStructure(
-                output[0], out WoTRefreshSummaryDataType? summary);
+                output[0], context, out WoTRefreshSummaryDataType? summary);
             bool hasResults = TryDecodeStructureArray(
-                output[1], out ArrayOf<WoTResourceLoadResultDataType> results);
+                output[1], context, out ArrayOf<WoTResourceLoadResultDataType> results);
             bool hasGeneration = output[2].TryGetValue(out uint newGeneration);
             if (!hasSummary || summary is null || !hasResults || !hasGeneration)
             {
@@ -340,12 +342,17 @@ namespace Opc.Ua.WotCon.Client
             return new WotRegistryRefreshResult(summary, results, newGeneration, callResult.StatusCode);
         }
 
-        private bool TryDecodeStructure<T>(Variant value, out T? result)
+        /// <summary>
+        /// Decodes legacy unbound values without interpreting Explicit captures.
+        /// </summary>
+        /// <typeparam name="T">The expected WoT method output structure.</typeparam>
+        internal static bool TryDecodeStructure<T>(Variant value, IServiceMessageContext context, out T? result)
             where T : class, IEncodeable, new()
         {
+            ExtensionObjectResolution.RequireTypedValue(value);
             result = null;
 #pragma warning disable CS8600 // TryGetStructure/TryGetValue annotate failed output as maybe-null.
-            if (value.TryGetStructure(Session.MessageContext, out T decoded))
+            if (value.TryGetStructure(context, out T decoded))
 #pragma warning restore CS8600
             {
                 result = decoded;
@@ -353,7 +360,7 @@ namespace Opc.Ua.WotCon.Client
             }
 #pragma warning disable CS8600 // TryGetValue annotates failed output as maybe-null.
             if (value.TryGetValue(out ExtensionObject extension) &&
-                extension.TryGetValue(out decoded, Session.MessageContext))
+                extension.TryGetValue(out decoded, context))
 #pragma warning restore CS8600
             {
                 result = decoded;
@@ -361,7 +368,7 @@ namespace Opc.Ua.WotCon.Client
             }
 #pragma warning disable CS8600 // TryGetValue annotates failed output as maybe-null.
             if (value.TryGetValue(out extension) &&
-                TryDecodeBinaryExtension(extension, out decoded))
+                TryDecodeBinaryExtension(extension, context, out decoded))
 #pragma warning restore CS8600
             {
                 result = decoded;
@@ -370,11 +377,13 @@ namespace Opc.Ua.WotCon.Client
             return false;
         }
 
-        private bool TryDecodeStructureArray<T>(Variant value, out ArrayOf<T> result)
+        private static bool TryDecodeStructureArray<T>(
+            Variant value, IServiceMessageContext context, out ArrayOf<T> result)
             where T : class, IEncodeable, new()
         {
+            ExtensionObjectResolution.RequireTypedValue(value);
             result = [];
-            if (value.TryGetStructure(Session.MessageContext, out result))
+            if (value.TryGetStructure(context, out result))
             {
                 return true;
             }
@@ -385,8 +394,8 @@ namespace Opc.Ua.WotCon.Client
             var decoded = new T[extensions.Count];
             for (int i = 0; i < extensions.Count; i++)
             {
-                if ((!extensions[i].TryGetValue(out T? item, Session.MessageContext) &&
-                    !TryDecodeBinaryExtension(extensions[i], out item)) ||
+                if ((!extensions[i].TryGetValue(out T? item, context) &&
+                    !TryDecodeBinaryExtension(extensions[i], context, out item)) ||
                     item is null)
                 {
                     return false;
@@ -397,17 +406,18 @@ namespace Opc.Ua.WotCon.Client
             return true;
         }
 
-        private bool TryDecodeBinaryExtension<T>(ExtensionObject extension, out T? value)
+        private static bool TryDecodeBinaryExtension<T>(
+            ExtensionObject extension, IServiceMessageContext context, out T? value)
             where T : class, IEncodeable, new()
         {
             value = null;
-            if (!extension.TryGetAsBinary(out ByteString body, Session.MessageContext) || body.IsNull)
+            if (!extension.TryGetAsBinary(out ByteString body, context) || body.IsNull)
             {
                 return false;
             }
             try
             {
-                using var decoder = new BinaryDecoder(body.Span.ToArray(), Session.MessageContext);
+                using var decoder = new BinaryDecoder(body.Span.ToArray(), context);
                 value = new T();
                 value.Decode(decoder);
                 return true;
@@ -474,6 +484,17 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentNullException(nameof(documents));
             }
+            WotRegistryClient owner = this;
+            if (refresh)
+            {
+                ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+                if (!ReferenceEquals(target, Session))
+                {
+                    owner = new WotRegistryClient(
+                        target as ISession ?? throw new ServiceResultException(StatusCodes.BadNotSupported),
+                        RegistryNodeId, Telemetry);
+                }
+            }
 
             WotRegistryDocument[] ordered = OrderThingModelsFirst(documents);
             var outcomes = new WotRegistryDocumentLoadOutcome[ordered.Length];
@@ -484,7 +505,7 @@ namespace Opc.Ua.WotCon.Client
                 WotRegistryDocument document = ordered[i];
                 if (!groups.TryGetValue(document.GroupId, out WotRegistryGroupClient? group))
                 {
-                    (group, _) = await GetOrCreateGroupAsync(document.GroupId, ct).ConfigureAwait(false);
+                    (group, _) = await owner.GetOrCreateGroupAsync(document.GroupId, ct).ConfigureAwait(false);
                     groups[document.GroupId] = group;
                 }
                 if (group.Kind != document.Kind)
@@ -521,7 +542,7 @@ namespace Opc.Ua.WotCon.Client
             WotRegistryRefreshResult? refreshResult = null;
             if (refresh)
             {
-                refreshResult = await RefreshAllAsync(
+                refreshResult = await owner.RefreshAllAsync(
                     refreshOptions,
                     requestId ?? Guid.NewGuid().ToString("N"),
                     ct: ct).ConfigureAwait(false);

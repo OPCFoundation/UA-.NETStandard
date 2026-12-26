@@ -40,6 +40,7 @@ namespace Opc.Ua.Di.Tests
         }
 
         [TestCase("GenerateFileForWrite")]
+        [TestCase("Open")]
         [TestCase("Write")]
         [TestCase("Close")]
         [TestCase("CloseAndCommit")]
@@ -56,6 +57,32 @@ namespace Opc.Ua.Di.Tests
                 Assert.That(fixture.Methods, Does.Not.Contain("CloseAndCommit"));
             }
             Assert.That(stream.CanRead, Is.True);
+        }
+
+        /// <summary>
+        /// An uncertain or malformed Open response still releases the issued handle without sending payload bytes.
+        /// </summary>
+        [TestCase("method")]
+        [TestCase("service")]
+        [TestCase("extra")]
+        [TestCase("diagnostics")]
+        public async Task UnconfirmedOrMalformedOpenReleasesTheHandleWithoutWritingAsync(string problem)
+        {
+            var fixture = new UploadResponses { OpenProblem = problem };
+            using var stream = new MemoryStream(s_payload, writable: false);
+            StatusCode expected = problem switch
+            {
+                "extra" => StatusCodes.BadDecodingError,
+                "diagnostics" => StatusCodes.BadUnexpectedError,
+                _ => StatusCodes.Uncertain
+            };
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(
+                () => fixture.Client.UploadPackageWithResultAsync(stream).AsTask()).ConfigureAwait(false);
+            Assert.That(failure!.StatusCode, Is.EqualTo(expected));
+            Assert.That(failure.Response.Results[0].OutputArguments.Count, Is.GreaterThanOrEqualTo(1));
+            Assert.That(failure.CleanupResult, Is.Not.Null);
+            Assert.That(fixture.Methods, Is.EqualTo(s_rejectedOpenMethods));
+            Assert.That(fixture.Payload, Is.Empty);
         }
 
         [TestCase("empty")]
@@ -124,6 +151,10 @@ namespace Opc.Ua.Di.Tests
         }
 
         private static readonly byte[] s_payload = [1, 3, 5, 7, 9];
+        /// <summary>
+        /// Expected method sequence when the update file is generated but Open cannot be accepted.
+        /// </summary>
+        private static readonly string[] s_rejectedOpenMethods = ["GenerateFileForWrite", "Open", "Close"];
         private static readonly string[] s_canceledMethods = ["GenerateFileForWrite", "Open", "Write", "Close"];
 
         private static readonly string[] s_successfulMethods =
@@ -136,6 +167,10 @@ namespace Opc.Ua.Di.Tests
                 var namespaces = new NamespaceTable();
                 namespaces.GetIndexOrAppend(Namespaces.OpcUaDi);
                 Session.SetupGet(value => value.NamespaceUris).Returns(namespaces);
+                Session.SetupGet(value => value.SessionId).Returns(new NodeId(1));
+                Session.SetupGet(value => value.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
+                Session.SetupGet(value => value.MessageContext)
+                    .Returns(ServiceMessageContext.Create(DefaultTelemetry.Create(static _ => { })));
                 Session.Setup(
                     value => value.TranslateBrowsePathsToNodeIdsAsync(
                         It.IsAny<RequestHeader?>(),
@@ -189,7 +224,8 @@ namespace Opc.Ua.Di.Tests
                                     output = [Variant.From(new NodeId("upload", 1)), Variant.From(0u)];
                                     break;
                                 case "Open":
-                                    output = [Variant.From(17u)];
+                                    output = OpenProblem == "extra"
+                                        ? [Variant.From(17u), Variant.From(1)] : [Variant.From(17u)];
                                     break;
                                 case "Write":
                                     if (CancelOnWrite is { } cancellation)
@@ -220,14 +256,18 @@ namespace Opc.Ua.Di.Tests
                                 {
                                     ResponseHeader = new ResponseHeader
                                     {
-                                        ServiceResult = method == HeaderFailure
-                                            ? StatusCodes.BadUserAccessDenied : StatusCodes.Good
+                                        ServiceResult = method == HeaderFailure ? StatusCodes.BadUserAccessDenied :
+                                            method == "Open" && OpenProblem == "service"
+                                                ? StatusCodes.Uncertain : StatusCodes.Good
                                     },
+                                    DiagnosticInfos = method == "Open" && OpenProblem == "diagnostics"
+                                        ? [new DiagnosticInfo(), new DiagnosticInfo()] : [],
                                     Results =
                                     [
                                         new CallMethodResult
                                         {
-                                            StatusCode = StatusCodes.Good,
+                                            StatusCode = method == "Open" && OpenProblem == "method"
+                                                ? StatusCodes.Uncertain : StatusCodes.Good,
                                             OutputArguments = output
                                         }
                                     ]
@@ -246,6 +286,10 @@ namespace Opc.Ua.Di.Tests
             public NodeId CompletionId { get; init; }
             public string? HeaderFailure { get; init; }
             public string? InvalidCommit { get; init; }
+            /// <summary>
+            /// Gets the simulated status, diagnostic or output problem applied to the Open response.
+            /// </summary>
+            public string? OpenProblem { get; init; }
             public bool TranslationFailure { get; init; }
             public CancellationTokenSource? CancelOnWrite { get; init; }
             public bool CloseWasCanceled { get; private set; }

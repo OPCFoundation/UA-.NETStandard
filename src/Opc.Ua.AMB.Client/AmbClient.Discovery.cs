@@ -120,6 +120,10 @@ namespace Opc.Ua.AMB.Client
 
             var aliases = new List<AssetAlias>();
             BrowseBudget budget = CreateBrowseBudget();
+            if (result.OutputArguments.Count > 0)
+            {
+                ExtensionObjectResolution.RequireTypedValue(result.OutputArguments[0]);
+            }
             if (m_options is not null)
             {
                 if (!result.OutputArguments[0].TryGetValue(out ArrayOf<ExtensionObject> encoded))
@@ -321,8 +325,12 @@ namespace Opc.Ua.AMB.Client
                 .ConfigureAwait(false))
             {
                 ArrayOf<Variant> fields = notification.Fields;
-                if (fields.Count < 2 ||
-                    !fields[1].TryGetValue(out ArrayOf<ModelChangeStructureDataType> changes, Session.MessageContext))
+                if (fields.Count < 2)
+                {
+                    continue;
+                }
+                ExtensionObjectResolution.RequireTypedValue(fields[1]);
+                if (!fields[1].TryGetValue(out ArrayOf<ModelChangeStructureDataType> changes, Session.MessageContext))
                 {
                     continue;
                 }

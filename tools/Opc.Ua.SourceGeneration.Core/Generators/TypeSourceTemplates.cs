@@ -23,6 +23,8 @@ namespace Opc.Ua.SourceGeneration
             {
                 {{Tokens.ListOfTypes}}
 
+                {{Tokens.EncodeableValueContainers}}
+
                 {{Tokens.ListOfTypeActivators}}
 
                 /// <summary>

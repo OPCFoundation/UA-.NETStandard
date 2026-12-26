@@ -10,7 +10,10 @@ namespace Opc.Ua
     /// <summary>
     /// Keeps a participant attached to a shared channel and routes its requests through the ready gate.
     /// </summary>
-    internal sealed class ManagedTransportChannelLease : IManagedTransportChannel, ITransportChannelBindingProvider
+    internal sealed class ManagedTransportChannelLease :
+        IManagedTransportChannel,
+        ITransportChannelBindingProvider,
+        IResponsePolicyChannel
     {
         internal ManagedTransportChannelLease(
             ChannelEntry entry, IReconnectParticipant participant)
@@ -226,24 +229,18 @@ namespace Opc.Ua
             return ReconnectAsync(connection, budget: null, ct);
         }
 
-        internal async ValueTask ReconnectAsync(
-            ITransportWaitingConnection? connection,
-            IRetryBudget? budget,
-            CancellationToken ct)
+        /// <inheritdoc/>
+        public ValueTask<IServiceResponse> SendRequestAsync(
+            IServiceRequest request, CancellationToken ct = default)
         {
-            bool reconnected = await Entry.RequestReconnectAsync(connection, budget, ct).ConfigureAwait(false);
-            if (!reconnected)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadSecureChannelClosed,
-                    "Channel reconnect did not complete successfully.");
-            }
+            return SendRequestAsync(request, null, ct);
         }
 
         /// <inheritdoc/>
-        /// <inheritdoc/>
         public async ValueTask<IServiceResponse> SendRequestAsync(
-            IServiceRequest request, CancellationToken ct = default)
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
         {
             int attempt = 0;
             while (true)
@@ -258,7 +255,8 @@ namespace Opc.Ua
                         "Channel has no underlying transport.");
                 try
                 {
-                    return await SendTransportRequestAsync(underlying, request, ct).ConfigureAwait(false);
+                    return await SendTransportRequestAsync(underlying, request, responseContextFactory, ct)
+                        .ConfigureAwait(false);
                 }
                 catch (ServiceResultException sre) when (
                     IsActive &&
@@ -314,59 +312,6 @@ namespace Opc.Ua
             }
         }
 
-        private static async ValueTask<IServiceResponse> SendTransportRequestAsync(
-            ITransportChannel transport,
-            IServiceRequest request,
-            CancellationToken ct)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!ct.CanBeCanceled)
-            {
-                return await transport.SendRequestAsync(request, ct).ConfigureAwait(false);
-            }
-            Task<IServiceResponse> work = transport.SendRequestAsync(request, ct).AsTask();
-            ChannelEntry.ObserveRecoveryTask(work);
-            IServiceResponse response = await work.WaitAsync(ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            return response;
-        }
-
-        private static bool IsIdempotentRequest(IServiceRequest request)
-        {
-            // Only requests with no server-side side effects are safe to
-            // transparently re-send after a transport drop: the request may
-            // already have been processed on the server before the
-            // connection died, so re-sending a non-idempotent request
-            // (Create*, Write, Call, AddNodes, HistoryUpdate, Publish,
-            // RegisterNodes, BrowseNext, Query*, ...) could double-apply it
-            // or corrupt continuation state. Non-idempotent requests surface
-            // the transport error instead, letting the caller or a
-            // higher-level recovery loop (for example the subscription
-            // engine's own re-create) decide how to retry.
-            return request is ReadRequest
-                or BrowseRequest
-                or TranslateBrowsePathsToNodeIdsRequest
-                or GetEndpointsRequest
-                or FindServersRequest
-                or FindServersOnNetworkRequest;
-        }
-
-        private static bool IsTransientChannelError(StatusCode statusCode)
-        {
-            uint code = statusCode.CodeBits;
-            return code == StatusCodes.BadConnectionClosed ||
-                code == StatusCodes.BadSecureChannelClosed ||
-                code == StatusCodes.BadSecureChannelIdInvalid ||
-                code == StatusCodes.BadNotConnected ||
-                code == StatusCodes.BadConnectionRejected ||
-                code == StatusCodes.BadServerNotConnected ||
-                code == StatusCodes.BadServerHalted ||
-                code == StatusCodes.BadNoCommunication ||
-                code == StatusCodes.BadCommunicationError ||
-                code == StatusCodes.BadTcpInternalError ||
-                code == StatusCodes.BadRequestInterrupted;
-        }
-
         /// <inheritdoc/>
         public ValueTask CloseAsync(CancellationToken ct = default)
         {
@@ -407,6 +352,84 @@ namespace Opc.Ua
             Entry.ReleaseLease(this);
         }
 
+        internal async ValueTask ReconnectAsync(
+            ITransportWaitingConnection? connection,
+            IRetryBudget? budget,
+            CancellationToken ct)
+        {
+            bool reconnected = await Entry.RequestReconnectAsync(connection, budget, ct).ConfigureAwait(false);
+            if (!reconnected)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecureChannelClosed,
+                    "Channel reconnect did not complete successfully.");
+            }
+        }
+
+        private static ValueTask<IServiceResponse> SendTransportRequestAsync(
+            ITransportChannel transport,
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            ValueTask<IServiceResponse> pending = responseContextFactory == null
+                ? transport.SendRequestAsync(request, ct)
+                : ResponsePolicyChannel.SendAsync(transport, request, responseContextFactory, ct);
+            if (responseContextFactory != null && !IsIdempotentRequest(request))
+            {
+                // The transport already owns cancellation. A second race here can discard an
+                // accepted mutation before the delivery layer sees its result or issued handles.
+                return pending;
+            }
+            return ct.CanBeCanceled ? AwaitCancellableAsync(pending.AsTask(), ct) : pending;
+
+            static async ValueTask<IServiceResponse> AwaitCancellableAsync(
+                Task<IServiceResponse> work, CancellationToken ct)
+            {
+                ChannelEntry.ObserveRecoveryTask(work);
+                IServiceResponse response = await work.WaitAsync(ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return response;
+            }
+        }
+
+        private static bool IsIdempotentRequest(IServiceRequest request)
+        {
+            // Only requests with no server-side side effects are safe to
+            // transparently re-send after a transport drop: the request may
+            // already have been processed on the server before the
+            // connection died, so re-sending a non-idempotent request
+            // (Create*, Write, Call, AddNodes, HistoryUpdate, Publish,
+            // RegisterNodes, BrowseNext, Query*, ...) could double-apply it
+            // or corrupt continuation state. Non-idempotent requests surface
+            // the transport error instead, letting the caller or a
+            // higher-level recovery loop (for example the subscription
+            // engine's own re-create) decide how to retry.
+            return request is ReadRequest
+                or BrowseRequest
+                or TranslateBrowsePathsToNodeIdsRequest
+                or GetEndpointsRequest
+                or FindServersRequest
+                or FindServersOnNetworkRequest;
+        }
+
+        private static bool IsTransientChannelError(StatusCode statusCode)
+        {
+            uint code = statusCode.CodeBits;
+            return code == StatusCodes.BadConnectionClosed ||
+                code == StatusCodes.BadSecureChannelClosed ||
+                code == StatusCodes.BadSecureChannelIdInvalid ||
+                code == StatusCodes.BadNotConnected ||
+                code == StatusCodes.BadConnectionRejected ||
+                code == StatusCodes.BadServerNotConnected ||
+                code == StatusCodes.BadServerHalted ||
+                code == StatusCodes.BadNoCommunication ||
+                code == StatusCodes.BadCommunicationError ||
+                code == StatusCodes.BadTcpInternalError ||
+                code == StatusCodes.BadRequestInterrupted;
+        }
+
         private async ValueTask DisposeAsyncCore()
         {
             if (Interlocked.Exchange(ref m_active, 0) == 0)
@@ -421,7 +444,7 @@ namespace Opc.Ua
             ChannelEntry entry,
             ITransportChannel transport,
             long generation,
-            CancellationToken scopeToken) : IManagedTransportChannel
+            CancellationToken scopeToken) : IManagedTransportChannel, IResponsePolicyChannel
         {
             public ManagedChannelKey Key => owner.Key;
             public ChannelState State => entry.State;
@@ -455,9 +478,18 @@ namespace Opc.Ua
             }
 
             /// <inheritdoc/>
-            public async ValueTask<IServiceResponse> SendRequestAsync(
+            public ValueTask<IServiceResponse> SendRequestAsync(
                 IServiceRequest request,
                 CancellationToken ct = default)
+            {
+                return SendRequestAsync(request, null, ct);
+            }
+
+            /// <inheritdoc/>
+            public async ValueTask<IServiceResponse> SendRequestAsync(
+                IServiceRequest request,
+                IResponseContextFactory? responseContextFactory,
+                CancellationToken ct)
             {
                 if (Volatile.Read(ref m_disposed) != 0 ||
                     !owner.IsActive ||
@@ -468,7 +500,8 @@ namespace Opc.Ua
                         StatusCodes.BadInvalidState, "The recovery send channel has expired.");
                 }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(scopeToken, ct);
-                return await SendTransportRequestAsync(transport, request, linked.Token).ConfigureAwait(false);
+                return await SendTransportRequestAsync(transport, request, responseContextFactory, linked.Token)
+                    .ConfigureAwait(false);
             }
 
             public ValueTask CloseAsync(CancellationToken ct = default)

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.AMB.Client
 {
@@ -250,6 +251,7 @@ namespace Opc.Ua.AMB.Client
         public static AssetAlarmRecord ToAlarm(IReadOnlyList<Variant> values, IServiceMessageContext context)
         {
             NodeId conditionClassId = NodeIdOf(values, ConditionClassId);
+            ExtensionObjectResolution.RequireTypedValue(values[PotentialRootCauses]);
             ushort severity = values[Severity].TryGetValue(out ushort value) ? value : (ushort)0;
             return new AssetAlarmRecord
             {
@@ -284,6 +286,8 @@ namespace Opc.Ua.AMB.Client
             IServiceMessageContext context)
         {
             NodeId conditionClassId = NodeIdOf(values, ConditionClassId);
+            ExtensionObjectResolution.RequireTypedValue(values[PartsOfAssetReplaced]);
+            ExtensionObjectResolution.RequireTypedValue(values[PartsOfAssetServiced]);
             return new MaintenanceActivityRecord
             {
                 ConditionId = NodeIdOf(values, ConditionId),
@@ -344,6 +348,7 @@ namespace Opc.Ua.AMB.Client
         private static T? StructureOf<T>(Variant value, IServiceMessageContext context)
             where T : class, IEncodeable, new()
         {
+            ExtensionObjectResolution.RequireTypedValue(value);
             T structure;
             return value.TryGetStructure(context, out structure!) ? structure : null;
         }

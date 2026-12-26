@@ -772,6 +772,28 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(sources, Has.Count.EqualTo(m_composed ? 2 : 1));
         }
 
+        /// <summary>
+        /// Typed reads of weight and engineering units reject unresolved values instead of returning defaults.
+        /// </summary>
+        [Test]
+        public async Task ExplicitWeightAndUnitReadsRejectCapturedStructuresAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            await using ManagedSession session = await new ManagedSessionBuilder(m_clientFixture!.Config, telemetry)
+                .UseEndpoint(m_session.ConfiguredEndpoint)
+                .WithLazyComplexTypes(ComplexTypeDelivery.Explicit)
+                .ConnectAsync().ConfigureAwait(false);
+            ScalesClient client = session.Scales(telemetry);
+            await Assert.ThatAsync(() => client.ReadCurrentWeightAsync(Id("Simple")).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            await Assert.ThatAsync(() => client.ReadAllowedEngineeringUnitsAsync(Id("Simple")).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+        }
+
         [Test]
         public async Task ClientReadsIdentificationRangesAndUnitsAsync()
         {

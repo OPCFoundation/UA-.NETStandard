@@ -315,7 +315,8 @@ namespace Opc.Ua.Client
                         !continuationPoint.IsEmpty);
                 }
             }
-            catch (Exception) when (!continuationPoint.IsEmpty)
+            catch (Exception ex) when (!continuationPoint.IsEmpty &&
+                ex is not ComplexTypeDeliveryException { AnsweredBrowsePoints: > 0 })
             {
                 // Release the continuation point before propagating: returning
                 // the partial list here would hand the caller a silently
@@ -731,8 +732,18 @@ namespace Opc.Ua.Client
                     }
 
                     ArrayOf<ByteString> requested = continuationPoints.ToArrayOf();
-                    BrowseNextResponse next = await session.BrowseNextAsync(
-                        requestHeader, false, requested, ct).ConfigureAwait(false);
+                    BrowseNextResponse next;
+                    try
+                    {
+                        next = await session.BrowseNextAsync(
+                            requestHeader, false, requested, ct).ConfigureAwait(false);
+                    }
+                    catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
+                    {
+                        // The adapter owns the revised points, even if the server reused the token.
+                        RemoveAnsweredPoints(continuationPoints, ex);
+                        throw;
+                    }
 
                     // The server consumed the points it answered; the revised
                     // ones are in the results.
@@ -854,6 +865,16 @@ namespace Opc.Ua.Client
                         await session.BrowseNextAsync(requestHeader, nextContinuationPoints, false, ct)
                             .ConfigureAwait(false);
                 }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
+                {
+                    RemoveAnsweredPoints(nextContinuationPoints, ex);
+                    if (nextContinuationPoints.Count != 0)
+                    {
+                        await ReleaseContinuationPointsAsync(session, nextContinuationPoints, logger)
+                            .ConfigureAwait(false);
+                    }
+                    throw;
+                }
                 catch (OperationCanceledException)
                 {
                     // The helper observes release failures. Do not wait for an unresponsive server.
@@ -973,6 +994,10 @@ namespace Opc.Ua.Client
             ResponseHeader responseHeader = browseResponse.ResponseHeader;
 
             // ensure that the server returned valid results.
+            if (cancel && results.Count == 0 && diagnosticInfos.Count == 0)
+            {
+                return (default, default);
+            }
             ClientBase.ValidateResponse(results, continuationPoints);
             ClientBase.ValidateDiagnosticInfos(diagnosticInfos, continuationPoints);
 
@@ -1084,6 +1109,11 @@ namespace Opc.Ua.Client
                     StatusCodes.BadNoData,
                     "The server kept returning a continuation point without references.");
             }
+        }
+
+        private static void RemoveAnsweredPoints(List<ByteString> points, ComplexTypeDeliveryException error)
+        {
+            points.RemoveRange(0, Math.Min(error.AnsweredBrowsePoints, points.Count));
         }
 
         /// <summary>

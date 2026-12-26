@@ -984,6 +984,7 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         private void WriteExtensionObject(string? fieldName, ExtensionObject value, bool isArrayElement)
         {
+            value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
             if (BeginField(fieldName, value.IsNull, true, isArrayElement))
             {
                 PushNamespace(Namespaces.OpcUaXsd);
@@ -1000,6 +1001,10 @@ namespace Opc.Ua
 
                 if (localTypeId.IsNull && !typeId.IsNull)
                 {
+                    if (value.CapturePolicy != null)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadEncodingError, "Unmapped retained TypeId.");
+                    }
                     if (encodeable != null)
                     {
                         throw ServiceResultException.Create(
@@ -1021,7 +1026,7 @@ namespace Opc.Ua
                     // write the body.
                     m_writer.WriteStartElement("Body", Namespaces.OpcUaXsd);
 
-                    WriteExtensionObjectBody(value);
+                    WriteExtensionObjectBodyCore(value);
 
                     // end of body.
                     m_writer.WriteEndElement();
@@ -2215,6 +2220,24 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         public void WriteExtensionObjectBody(ExtensionObject extensionObject)
         {
+            extensionObject.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
+            WriteExtensionObjectBodyCore(extensionObject);
+        }
+
+        /// <summary>
+        /// Maps NodeSet tables with their implicit local server at index zero.
+        /// </summary>
+        /// <param name="namespaceUris">The namespace URIs.</param>
+        /// <param name="serverUris">The server URIs.</param>
+        internal void SetNodeSetMappingTables(NamespaceTable namespaceUris, StringTable serverUris)
+        {
+            SetMappingTables(namespaceUris, null);
+            m_serverMappings = serverUris.CreateMapping(
+                Context.ServerUris, false, preserveLocalServerIndex: true);
+        }
+
+        private void WriteExtensionObjectBodyCore(ExtensionObject extensionObject)
+        {
             // nothing to do for null bodies.
             if (!extensionObject.IsNull)
             {
@@ -2263,18 +2286,6 @@ namespace Opc.Ua
                             extensionObject));
                 }
             }
-        }
-
-        /// <summary>
-        /// Maps NodeSet tables with their implicit local server at index zero.
-        /// </summary>
-        /// <param name="namespaceUris">The namespace URIs.</param>
-        /// <param name="serverUris">The server URIs.</param>
-        internal void SetNodeSetMappingTables(NamespaceTable namespaceUris, StringTable serverUris)
-        {
-            SetMappingTables(namespaceUris, null);
-            m_serverMappings = serverUris.CreateMapping(
-                Context.ServerUris, false, preserveLocalServerIndex: true);
         }
 
         /// <summary>

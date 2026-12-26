@@ -127,6 +127,36 @@ namespace Opc.Ua.Client.Tests
                 null, nodeId, It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        /// <summary>
+        /// Cancellation of discovery interrupts the in-flight read of enumeration metadata.
+        /// </summary>
+        [Test]
+        public async Task DiscoveryDeadlineCancelsPrivateEnumMetadataReadAsync()
+        {
+            var nodeId = new NodeId("EnumValues", 2);
+            using var deadline = new CancellationTokenSource();
+            var fetch = new TaskCompletionSource<DataValue>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>();
+            context.Setup(value => value.FetchValueAsync(null, nodeId, It.IsAny<CancellationToken>()))
+                .Returns((RequestHeader _, NodeId _, CancellationToken ct) =>
+                    new ValueTask<DataValue>(fetch.Task.WaitAsync(ct)));
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create())
+            {
+                ValueFetchLifetime = deadline.Token
+            };
+            Task<DataValue> read = cache.GetValueAsync(nodeId, CancellationToken.None).AsTask();
+            deadline.Cancel();
+            try
+            {
+                await Assert.ThatAsync(() => read.WaitAsync(TimeSpan.FromSeconds(5)),
+                    Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
+            }
+            finally
+            {
+                fetch.TrySetResult(default);
+            }
+        }
+
         [Test]
         public async Task GetValueCancellationDoesNotPoisonSharedFetchAsync()
         {

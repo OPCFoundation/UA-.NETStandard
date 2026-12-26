@@ -68,6 +68,26 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
             Assert.That(sp.GetService<IComplexTypeSystemFactory>(), Is.Not.Null);
         }
 
+        /// <summary>
+        /// Registering a managed client keeps the supplied lazy policy and leaves eager loading disabled.
+        /// </summary>
+        [Test]
+        public void AddManagedClientPreservesLazyDeliveryInsteadOfEnablingEagerLoading()
+        {
+            var services = new ServiceCollection();
+            var lazy = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit };
+            services.AddOpcUa().AddManagedClient(options =>
+            {
+                ConfigureValidClient(options);
+                options.Session = options.Session with { LazyComplexTypes = lazy };
+            });
+
+            using ServiceProvider sp = services.BuildServiceProvider();
+            ManagedSessionOptions session = sp.GetRequiredService<OpcUaClientOptions>().Session;
+            Assert.That(session.LoadComplexTypes, Is.False);
+            Assert.That(session.LazyComplexTypes, Is.SameAs(lazy));
+        }
+
         [Test]
         public void AddManagedClientConfigurationOverloadEnablesComplexTypes()
         {

@@ -6,6 +6,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.Di.Client
 {
@@ -129,18 +130,14 @@ namespace Opc.Ua.Di.Client
                 await ResolveFileMethodsAsync(fileNodeId, ct).ConfigureAwait(false);
 
             // 3) Open(mode=6) → openHandle
-            uint openHandle = await CallOpenAsync(
-                fileNodeId,
-                openId,
-                OpenModeWriteEraseExisting,
-                ct)
+            var file = new FileTypeClient(Session, fileNodeId, Telemetry);
+            uint openHandle = await file.OpenOwnedAsync(OpenModeWriteEraseExisting, openId, closeId, ct)
                 .ConfigureAwait(false);
 
             // 4) Chunked Write
             long totalWritten = 0;
             byte[] buffer = new byte[chunk];
-            bool closed = false;
-            Exception? failure = null;
+            bool closing = false;
             try
             {
                 while (true)
@@ -175,36 +172,26 @@ namespace Opc.Ua.Di.Client
                 }
 
                 // 5) Close(openHandle)
+                closing = true;
                 await CallCloseAsync(
                     fileNodeId,
                     closeId,
                     openHandle,
                     ct).ConfigureAwait(false);
-                closed = true;
             }
-            catch (Exception exception)
+            catch (Exception failure) when (FileTypeStreamExtensions.ShouldCloseAfterFailure(closing, failure))
             {
-                failure = exception;
-                throw;
-            }
-            finally
-            {
-                if (!closed)
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try
                 {
-                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    try
-                    {
-                        await CallCloseAsync(fileNodeId, closeId, openHandle, cleanup.Token).ConfigureAwait(false);
-                    }
-                    catch (Exception exception) when (failure is not null &&
-                        exception is ServiceResultException or IOException or OperationCanceledException or
-                            InvalidOperationException or TimeoutException)
-                    {
-                        SoftwareUpdateClientLog.UploadCleanupFailed(
-                            Telemetry.CreateLogger<SoftwareUpdateClient>(),
-                            exception);
-                    }
+                    await CallCloseAsync(fileNodeId, closeId, openHandle, cleanup.Token).ConfigureAwait(false);
                 }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    SoftwareUpdateClientLog.UploadCleanupFailed(
+                        Telemetry.CreateLogger<SoftwareUpdateClient>(), exception);
+                }
+                throw;
             }
 
             // 6) CloseAndCommit(commitHandle)
@@ -393,36 +380,6 @@ namespace Opc.Ua.Di.Client
                     "GenerateFileForWrite returned an invalid file NodeId or handle.");
             }
             return (fileNodeId, handle);
-        }
-
-        private async ValueTask<uint> CallOpenAsync(
-            NodeId fileNodeId,
-            NodeId openMethodId,
-            byte mode,
-            CancellationToken ct)
-        {
-            CallResponse response = await Session.CallAsync(
-                null,
-                ArrayOf.Wrapped(
-                    [
-                        new CallMethodRequest
-                        {
-                            ObjectId = fileNodeId,
-                            MethodId = openMethodId,
-                            InputArguments = ArrayOf.Wrapped([new Variant(mode)])
-                        }
-                    ]),
-                ct).ConfigureAwait(false);
-
-            CallMethodResult result = ExpectSingleCallResult(response, "FileState.Open");
-            if (result.OutputArguments.Count != 1 ||
-                !result.OutputArguments[0].TryGetValue(out uint handle))
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadDecodingError,
-                    "FileState.Open did not return a uint file handle.");
-            }
-            return handle;
         }
 
         private async ValueTask CallWriteAsync(

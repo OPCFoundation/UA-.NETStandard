@@ -9,6 +9,118 @@ using System.Threading.Tasks;
 namespace Opc.Ua
 {
     /// <summary>
+    /// Pairs a method's issuing client with the validity check needed when it cannot supply a binding.
+    /// </summary>
+    internal readonly struct CallOwner
+    {
+        /// <summary>
+        /// Captures the client and optional dispatch guard together.
+        /// </summary>
+        internal CallOwner(ISessionClient client, Func<bool>? isCurrent = null)
+        {
+            Client = client ?? throw new ArgumentNullException(nameof(client));
+            IsCurrent = isCurrent;
+        }
+
+        /// <summary>
+        /// Gets the client selected for this operation.
+        /// </summary>
+        internal ISessionClient Client { get; }
+
+        /// <summary>
+        /// Gets the guard to propagate to generated proxies on this client.
+        /// </summary>
+        internal Func<bool>? IsCurrent { get; }
+
+        /// <summary>
+        /// Rejects a dispatch after the issuing session has changed.
+        /// </summary>
+        internal void Validate()
+        {
+            if (IsCurrent != null && !IsCurrent())
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState, "The session owning the call changed.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Shares received method outcomes across application decoding and CLR projection failures.
+    /// </summary>
+    internal interface IReceivedCallFailure
+    {
+        /// <summary>
+        /// Gets the received call, or null for a failure in a different service.
+        /// </summary>
+        CallResponse? Call { get; }
+
+        /// <summary>
+        /// Records the outcome of compensating cleanup.
+        /// </summary>
+        void RecordCleanup(ServiceResult result);
+    }
+
+    /// <summary>
+    /// A method completed on the server, but the generated client could not project its outputs.
+    /// Inspect the response rather than retrying the method.
+    /// </summary>
+    public sealed class MethodOutputException : ServiceResultException, IReceivedCallFailure
+    {
+        /// <summary>
+        /// Retains the complete call result and the original conversion error.
+        /// </summary>
+        public MethodOutputException(CallResponse response, Exception cause)
+            : this(response, cause, StatusCodes.BadUnexpectedError)
+        {
+        }
+
+        /// <summary>
+        /// Preserves the existing status code of a local validation failure.
+        /// </summary>
+        internal MethodOutputException(CallResponse response, Exception cause, StatusCode statusCode)
+            : base(statusCode,
+                "The method completed, but its outputs could not be converted.",
+                cause ?? throw new ArgumentNullException(nameof(cause)))
+        {
+            Response = response ?? throw new ArgumentNullException(nameof(response));
+        }
+
+        /// <summary>
+        /// Gets the response received before projecting the method's output arguments.
+        /// </summary>
+        public CallResponse Response { get; }
+
+        /// <summary>
+        /// Gets the outcome of releasing a resource returned by the completed method, when applicable.
+        /// </summary>
+        public ServiceResult? CleanupResult { get; private set; }
+
+        /// <inheritdoc/>
+        CallResponse IReceivedCallFailure.Call => Response;
+
+        /// <inheritdoc/>
+        void IReceivedCallFailure.RecordCleanup(ServiceResult result)
+        {
+            CleanupResult = result;
+        }
+    }
+
+    /// <summary>
+    /// Describes the application value contract of an opted-in client to generated proxies.
+    /// </summary>
+    public interface IApplicationValueDelivery
+    {
+        /// <summary>
+        /// Gets the session to use for a method with typed structure outputs, or null
+        /// if the caller must explicitly resolve encoded application values.
+        /// </summary>
+        /// <value>
+        /// A non-owning reference. A facade returns its current target rather than itself.
+        /// </value>
+        ISessionClient? TypedOutputSession { get; }
+    }
+
+    /// <summary>
     /// Shared abstract base class for all source-generated OPC UA
     /// <c>ObjectType</c> client proxies.
     /// </summary>
@@ -65,6 +177,38 @@ namespace Opc.Ua
         public ITelemetryContext Telemetry { get; }
 
         /// <summary>
+        /// Verifies a borrowed custom session before each generated method and fallback dispatch.
+        /// </summary>
+        internal Func<bool>? ValidateOwner { get; init; }
+
+        /// <summary>
+        /// Selects the target for a typed operation before any method with side effects runs.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The session requires explicit resolution.</exception>
+        public static ISessionClient RequireTypedOutputs(ISessionClient session)
+        {
+            if (session == null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+            if (session is not IApplicationValueDelivery delivery)
+            {
+                return session;
+            }
+            return delivery.TypedOutputSession ?? throw new ServiceResultException(StatusCodes.BadNotSupported,
+                "Use CallAsync and resolve the returned ExtensionObjects explicitly.");
+        }
+
+        /// <summary>
+        /// Rejects a method with typed structure outputs before it can have server-side effects
+        /// when the session only delivers encoded application values.
+        /// </summary>
+        protected ISessionClient EnsureTypedOutputsSupported()
+        {
+            return RequireTypedOutputs(Session);
+        }
+
+        /// <summary>
         /// Calls the method identified by <paramref name="methodId"/> on
         /// the wrapped object and returns the raw output arguments. Used
         /// by every generated proxy method.
@@ -81,7 +225,7 @@ namespace Opc.Ua
             CancellationToken ct,
             params Variant[] args)
         {
-            CallResponse response = await CallOnceAsync(methodId, ct, args)
+            CallResponse response = await CallOnceAsync(Session, methodId, args, handleOwner: false, ct)
                 .ConfigureAwait(false);
             return ThrowOrGetOutputArguments(response);
         }
@@ -126,9 +270,9 @@ namespace Opc.Ua
             CancellationToken ct,
             params Variant[] args)
         {
-            (_, ArrayOf<Variant> outputArguments) = await CallMethodWithStatusAsync(
-                methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
-            return outputArguments;
+            CallResponse response = await CallMethodForProjectionAsync(
+                Session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
+            return response.Results[0].OutputArguments;
         }
 
         /// <summary>
@@ -154,42 +298,24 @@ namespace Opc.Ua
             CancellationToken ct,
             params Variant[] args)
         {
-            // Reuse a previously resolved instance MethodId if we already
-            // had to fall back for this method against a non-conformant
-            // server; otherwise start with the type-declaration MethodId.
-            bool usedTypeMethodId = !m_instanceMethodIdCache.TryGetValue(
-                methodId,
-                out NodeId callMethodId);
-            if (usedTypeMethodId)
-            {
-                callMethodId = methodId;
-            }
+            CallResponse response = await CallMethodForProjectionAsync(
+                Session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
+            return (response.Results[0].StatusCode, response.Results[0].OutputArguments);
+        }
 
-            CallResponse response = await CallOnceAsync(callMethodId, ct, args)
-                .ConfigureAwait(false);
-
-            // Interoperability fallback: a conformant server accepts the
-            // type-declaration MethodId, but a non-conformant one returns
-            // Bad_MethodInvalid. Resolve the instance MethodId via
-            // HasComponent, cache it, and retry once.
-            if (usedTypeMethodId &&
-                response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
-            {
-                NodeId instanceMethodId = await ResolveChildNodeIdAsync(
-                    methodNamespaceUri,
-                    methodBrowseName,
-                    ct).ConfigureAwait(false);
-
-                if (!instanceMethodId.IsNull && !instanceMethodId.Equals(methodId))
-                {
-                    m_instanceMethodIdCache[methodId] = instanceMethodId;
-                    response = await CallOnceAsync(instanceMethodId, ct, args)
-                        .ConfigureAwait(false);
-                }
-            }
-
-            ArrayOf<Variant> outputArguments = ThrowOrGetOutputArguments(response);
-            return (response.Results[0].StatusCode, outputArguments);
+        /// <summary>
+        /// Retains the response through projection so the caller can inspect a completed method on failure.
+        /// </summary>
+        protected ValueTask<CallResponse> CallMethodForProjectionAsync(
+            ISessionClient session,
+            NodeId methodId,
+            string methodNamespaceUri,
+            string methodBrowseName,
+            CancellationToken ct,
+            params ArrayOf<Variant> args)
+        {
+            return CallWithFallbackAsync(new CallOwner(session, ValidateOwner),
+                (methodId, methodNamespaceUri, methodBrowseName), args, handleOwner: false, ct);
         }
 
         /// <summary>
@@ -207,13 +333,90 @@ namespace Opc.Ua
         /// <param name="browseName">The unqualified child browse
         /// name.</param>
         /// <param name="ct">Cancellation token.</param>
-        protected async ValueTask<NodeId> ResolveChildNodeIdAsync(
+        protected ValueTask<NodeId> ResolveChildNodeIdAsync(
             string namespaceUri,
             string browseName,
             CancellationToken ct = default)
         {
+            return ResolveChildNodeIdAsync(Session, namespaceUri, browseName, ct);
+        }
+
+        /// <summary>
+        /// Shares method resolution with a handle owner. The owner must validate successful results
+        /// itself so that it can release an issued handle even if the diagnostic count is wrong.
+        /// </summary>
+        internal async ValueTask<CallResponse> CallWithFallbackAsync(
+            CallOwner owner, (NodeId Id, string NamespaceUri, string BrowseName) method,
+            ArrayOf<Variant> args, bool handleOwner, CancellationToken ct)
+        {
+            ISessionClient session = owner.Client;
+            // Reuse a previously resolved instance MethodId if we already
+            // had to fall back for this method against a non-conformant
+            // server; otherwise start with the type-declaration MethodId.
+            bool useCache = handleOwner || ReferenceEquals(session, Session);
+            NodeId callMethodId = default;
+            bool usedTypeMethodId = !useCache || !m_instanceMethodIdCache.TryGetValue(method.Id, out callMethodId);
+            if (usedTypeMethodId)
+            {
+                callMethodId = method.Id;
+            }
+
+            owner.Validate();
+            CallResponse response = await CallOnceAsync(session, callMethodId, args, handleOwner, ct)
+                .ConfigureAwait(false);
+
+            // Interoperability fallback: a conformant server accepts the
+            // type-declaration MethodId, but a non-conformant one returns
+            // Bad_MethodInvalid. Resolve the instance MethodId via
+            // HasComponent, cache it, and retry once.
+            if (usedTypeMethodId &&
+                response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
+            {
+                owner.Validate();
+                NodeId instanceMethodId = await ResolveChildNodeIdAsync(
+                    session,
+                    method.NamespaceUri,
+                    method.BrowseName,
+                    ct).ConfigureAwait(false);
+
+                if (!instanceMethodId.IsNull && !instanceMethodId.Equals(method.Id))
+                {
+                    owner.Validate();
+                    if (useCache)
+                    {
+                        m_instanceMethodIdCache[method.Id] = instanceMethodId;
+                    }
+                    response = await CallOnceAsync(session, instanceMethodId, args, handleOwner, ct)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            ThrowOrGetOutputArguments(response);
+            return response;
+        }
+
+        /// <summary>
+        /// Preserves a completed single method when the server returns surplus results or malformed diagnostics.
+        /// </summary>
+        internal static void ValidateCallResponse(CallResponse response, ArrayOf<CallMethodRequest> requests)
+        {
+            try
+            {
+                ClientBase.ValidateResponse(response.Results, requests);
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+            }
+            catch (ServiceResultException ex) when (requests.Count == 1 && response.Results.Count > 0 &&
+                response.Results[0] is { } first && StatusCode.IsNotBad(first.StatusCode))
+            {
+                throw new MethodOutputException(response, ex);
+            }
+        }
+
+        private async ValueTask<NodeId> ResolveChildNodeIdAsync(
+            ISessionClient session, string namespaceUri, string browseName, CancellationToken ct)
+        {
             ct.ThrowIfCancellationRequested();
-            int nsIdx = Session.MessageContext.NamespaceUris.GetIndex(namespaceUri);
+            int nsIdx = session.MessageContext.NamespaceUris.GetIndex(namespaceUri);
             if (nsIdx < 0)
             {
                 return NodeId.Null;
@@ -240,7 +443,7 @@ namespace Opc.Ua
             ]);
 
             TranslateBrowsePathsToNodeIdsResponse response =
-                await Session.TranslateBrowsePathsToNodeIdsAsync(null, paths, ct)
+                await session.TranslateBrowsePathsToNodeIdsAsync(null, paths, ct)
                     .ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, paths);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, paths);
@@ -266,7 +469,7 @@ namespace Opc.Ua
             }
             return ExpandedNodeId.ToNodeId(
                 result.Targets[0].TargetId,
-                Session.MessageContext.NamespaceUris);
+                session.MessageContext.NamespaceUris);
         }
 
         /// <summary>
@@ -274,13 +477,17 @@ namespace Opc.Ua
         /// the validated response without throwing on a Bad operation
         /// status, so callers can inspect the status and optionally retry.
         /// </summary>
+        /// <param name="session">The session selected for this method invocation.</param>
         /// <param name="methodId">The NodeId of the method to invoke.</param>
         /// <param name="ct">Cancellation token for the request.</param>
         /// <param name="args">The boxed input arguments.</param>
+        /// <param name="handleOwner">Defer successful response validation to the captured handle owner.</param>
         private async ValueTask<CallResponse> CallOnceAsync(
+            ISessionClient session,
             NodeId methodId,
-            CancellationToken ct,
-            params Variant[] args)
+            ArrayOf<Variant> args,
+            bool handleOwner,
+            CancellationToken ct)
         {
             var request = new CallMethodRequest
             {
@@ -291,7 +498,12 @@ namespace Opc.Ua
 
             ArrayOf<CallMethodRequest> requests = [request];
 
-            CallResponse response = await Session.CallAsync(
+            if (!handleOwner && !ReferenceEquals(session, Session) &&
+                !ReferenceEquals(session, EnsureTypedOutputsSupported()))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState, "The selected session has changed.");
+            }
+            CallResponse response = await session.CallAsync(
                 null,
                 requests,
                 ct).ConfigureAwait(false);
@@ -300,9 +512,11 @@ namespace Opc.Ua
             {
                 throw new ServiceResultException(response.ResponseHeader.ServiceResult);
             }
-            ClientBase.ValidateResponse(response.Results, requests);
-            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
-
+            if (handleOwner && response.Results.Count != 0 && StatusCode.IsNotBad(response.Results[0].StatusCode))
+            {
+                return response;
+            }
+            ValidateCallResponse(response, requests);
             return response;
         }
 

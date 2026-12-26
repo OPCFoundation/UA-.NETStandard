@@ -198,7 +198,7 @@ namespace Opc.Ua.Robotics.Client.Intent
             Logger = telemetry.CreateLogger<UaRobotIntentTransport>();
             m_streaming = streaming ?? RoboticsClient.GetDefaultStreaming(session);
             m_proxy = new IntentControllerTypeClient(session, controllerId, telemetry);
-            m_reconnectSource = observeReconnect ? session as ManagedSession : null;
+            m_observeReconnect = observeReconnect;
         }
 
         /// <inheritdoc/>
@@ -225,9 +225,9 @@ namespace Opc.Ua.Robotics.Client.Intent
                 {
                     bool attach = m_reconnected == null;
                     m_reconnected += value;
-                    if (attach && m_reconnected != null && m_reconnectSource != null)
+                    if (attach && m_reconnected != null && m_observeReconnect && m_session is ManagedSession source)
                     {
-                        m_reconnectSource.ConnectionStateChanged += OnConnectionStateChanged;
+                        source.ConnectionStateChanged += OnConnectionStateChanged;
                     }
                 }
             }
@@ -240,9 +240,9 @@ namespace Opc.Ua.Robotics.Client.Intent
                         return;
                     }
                     m_reconnected -= value;
-                    if (m_reconnected == null && m_reconnectSource != null)
+                    if (m_reconnected == null && m_observeReconnect && m_session is ManagedSession source)
                     {
-                        m_reconnectSource.ConnectionStateChanged -= OnConnectionStateChanged;
+                        source.ConnectionStateChanged -= OnConnectionStateChanged;
                     }
                 }
             }
@@ -650,6 +650,20 @@ namespace Opc.Ua.Robotics.Client.Intent
                     ResolveMonitoredNodeId(change.MonitoredItem, nodes),
                     change.Value.WrappedValue);
             }
+        }
+
+        /// <summary>
+        /// Selects one session for the submission and all typed reads made by its tracking handle.
+        /// </summary>
+        internal UaRobotIntentTransport ForTracking()
+        {
+            ISessionClient owner = ObjectTypeClient.RequireTypedOutputs(m_session);
+            return ReferenceEquals(owner, m_session) ? this : new UaRobotIntentTransport(
+                owner as ISession ?? throw new ServiceResultException(StatusCodes.BadNotSupported),
+                ControllerId,
+                m_proxy.Telemetry,
+                m_streaming,
+                m_observeReconnect);
         }
 
         private static NodeId ResolveMonitoredNodeId(IMonitoredItem? monitoredItem, List<NodeId> nodes)
@@ -1111,7 +1125,7 @@ namespace Opc.Ua.Robotics.Client.Intent
         private readonly ISession m_session;
         private readonly IStreamingSubscription m_streaming;
         private readonly IntentControllerTypeClient m_proxy;
-        private readonly ManagedSession? m_reconnectSource;
+        private readonly bool m_observeReconnect;
         private readonly Lock m_reconnectLock = new();
         private RobotIntentReconnectHandler? m_reconnected;
     }

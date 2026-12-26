@@ -666,6 +666,44 @@ namespace Opc.Ua.Robotics.Client.Tests
             Assert.That(transport.CloseChannelCount, Is.Zero);
         }
 
+        /// <summary>
+        /// A failed initial snapshot must not leave a subscription or reconnect listener on a custom transport.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task FailedTrackingDisposesUnreturnedHandleAsync(bool mission, bool submit)
+        {
+            using FakeRobotIntentTransport transport = new()
+            {
+                SnapshotException = new ServiceResultException(StatusCodes.BadNodeIdUnknown)
+            };
+            RobotIntentControllerClient controller = new(transport);
+
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+            {
+                if (mission)
+                {
+                    await using MissionHandle handle = submit
+                        ? await controller.SubmitAndTrackMissionAsync(new MissionDataType()).ConfigureAwait(false)
+                        : await controller.TrackMissionAsync("m1", new NodeId(20)).ConfigureAwait(false);
+                }
+                else
+                {
+                    await using IntentOperationHandle handle = submit
+                        ? await controller.SubmitIntentAsync(RobotIntentBuilder.Wait(1).Build()).ConfigureAwait(false)
+                        : await controller.TrackOperationAsync("i1", new NodeId(10)).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+
+            Assert.That(error, Is.SameAs(transport.SnapshotException));
+            Assert.That(transport.SubmitIntentCount + transport.SubmitMissionCount, Is.EqualTo(submit ? 1 : 0));
+            Assert.That(transport.SubscribeCount, Is.EqualTo(1));
+            Assert.That(transport.ActiveSubscriptionCount, Is.Zero);
+            Assert.That(transport.HasReconnectListener, Is.False);
+        }
+
         [Test]
         public async Task SubmitIntentRefusalThrowsAndTrySubmitReturnsRefusal()
         {
@@ -1066,6 +1104,10 @@ namespace Opc.Ua.Robotics.Client.Tests
 
             public int ActiveSubscriptionCount => Volatile.Read(ref m_activeSubscriptionCount);
 
+            public bool HasReconnectListener => Reconnected != null;
+
+            public Exception? SnapshotException { get; init; }
+
             public int ReleaseCount { get; private set; }
 
             public int UpdateMissionCount { get; private set; }
@@ -1344,6 +1386,10 @@ namespace Opc.Ua.Robotics.Client.Tests
                 CancellationToken ct = default)
             {
                 ReadSnapshotCount++;
+                if (SnapshotException != null)
+                {
+                    throw SnapshotException;
+                }
                 return new ValueTask<IntentOperationSnapshot>(Snapshot);
             }
 
@@ -1354,6 +1400,10 @@ namespace Opc.Ua.Robotics.Client.Tests
                 CancellationToken ct = default)
             {
                 ReadMissionSnapshotCount++;
+                if (SnapshotException != null)
+                {
+                    throw SnapshotException;
+                }
                 return new ValueTask<MissionSnapshot>(MissionSnapshot with { MissionNode = mission });
             }
 

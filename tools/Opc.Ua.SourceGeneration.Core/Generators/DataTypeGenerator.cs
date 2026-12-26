@@ -56,6 +56,12 @@ namespace Opc.Ua.SourceGeneration
                 LoadTemplate_ListOfTypes,
                 WriteTemplate_ListOfTypes);
             template.AddReplacement(
+                Tokens.EncodeableValueContainers,
+                DataTypeTemplates.EncodeableValueContainer,
+                datatypes.Where(t =>
+                    t.BasicDataType == BasicDataType.UserDefined && !t.IsPartOfOpcUaTypesLibrary()),
+                WriteEncodeableValueContainer);
+            template.AddReplacement(
                 Tokens.ListOfPooledExtensions,
                 datatypes,
                 LoadTemplate_ListOfPooledExtensions,
@@ -83,6 +89,61 @@ namespace Opc.Ua.SourceGeneration
                 return [fileName.AsTextFileResource(), initializers];
             }
             return [fileName.AsTextFileResource()];
+        }
+
+        /// <summary>
+        /// Disambiguates the traversal helper, leaving authored property and wire names intact.
+        /// </summary>
+        internal static string GetEncodeableValueVisitorName(string className, Func<string, bool> isTaken)
+        {
+            string name = $"Visit{className}Fields";
+            while (isTaken(name))
+            {
+                name += "_";
+            }
+            return name;
+        }
+
+        /// <summary>
+        /// Emits the same typed visit for model-design and source-annotated fields.
+        /// The element callback does not capture the visitor or the container.
+        /// </summary>
+        internal static void WriteEncodeableValue(
+            ITemplateWriter writer,
+            string kind,
+            string wireName,
+            string member,
+            bool isArray,
+            bool isMatrix,
+            string? condition = null)
+        {
+            const string helper = "global::Opc.Ua.EncodeableTraversal";
+            string target = $"this.{member}";
+            string expression;
+            if (isArray || isMatrix)
+            {
+                string method = isArray ? "VisitArray" : "VisitMatrix";
+                string callback = kind == "Encodeable"
+                    ? $"{helper}.VisitEncodeable(v, name, item)"
+                    : $"v.Visit{kind}(name, item)";
+                expression = $"{helper}.{method}(visitor, {wireName}, {target}, (v, name, item) => {callback})";
+            }
+            else
+            {
+                expression = kind == "Encodeable"
+                    ? $"{helper}.VisitEncodeable(visitor, {wireName}, {target})"
+                    : $"visitor.Visit{kind}({wireName}, {target})";
+            }
+
+            if (condition is null)
+            {
+                writer.WriteLine($"{target} = {expression};");
+                return;
+            }
+            writer.WriteLine($"if ({condition})");
+            writer.WriteLine("{");
+            writer.WriteLine($"    {target} = {expression};");
+            writer.WriteLine("}");
         }
 
         private TemplateString? LoadTemplate_ListOfActivatorClasses(ILoadContext context)
@@ -1422,7 +1483,7 @@ namespace Opc.Ua.SourceGeneration
                     m_context.ModelDesign.Namespaces,
                     nullable: NullableAnnotation.NonNullable);
                 return CoreUtils.Format(
-                    "GetStructureMatrix<{0}>()", elementName);
+                    "GetStructureMatrix<{0}>(context: decoder.Context)", elementName);
             }
 
             // User-defined typed enum.
@@ -2167,6 +2228,81 @@ namespace Opc.Ua.SourceGeneration
                 field.DefaultValue == null &&
                 field.DataTypeNode.BasicDataType == BasicDataType.UserDefined &&
                 !field.DataTypeNode.IsEnumeration;
+        }
+
+        private bool WriteEncodeableValueContainer(IWriteContext context)
+        {
+            var type = (DataTypeDesign)context.Target;
+            context.Template.AddReplacement(Tokens.AccessModifier, "public");
+            context.Template.AddReplacement(Tokens.NodeClass, type.IsValueType ? "struct" : "class");
+            context.Template.AddReplacement(Tokens.ClassName, type.SymbolicName.Name);
+            context.Template.AddReplacement(Tokens.AccessorSymbol, type.IsValueType ? "private" : "protected");
+            context.Template.AddReplacement(Tokens.BaseClassName, string.Empty);
+
+            // A referenced model may predate the visitor contract. Use its public
+            // properties rather than assuming it has a particular generated method.
+            var hierarchy = new Stack<DataTypeDesign>();
+            for (DataTypeDesign? current = type;
+                current?.BasicDataType == BasicDataType.UserDefined;
+                current = current.BaseTypeNode as DataTypeDesign)
+            {
+                hierarchy.Push(current);
+                if (current.IsUnion)
+                {
+                    break;
+                }
+            }
+            Parameter[] fields = [.. hierarchy.SelectMany(GetFields)];
+            Parameter[] values = [.. fields.Where(f => EncodeableValueKind(f) != null)];
+            if (values.Length == 0)
+            {
+                return false;
+            }
+            context.Template.AddReplacement(
+                Tokens.EncodeableValueVisitor,
+                GetEncodeableValueVisitorName(
+                    type.SymbolicName.Name, name => fields.Any(f => f.GetPropertyName() == name)));
+            context.Template.AddReplacement(
+                Tokens.EncodeableValueFields, values, fieldContext => WriteEncodeableValueField(fieldContext, type));
+            return context.Template.Render();
+        }
+
+        private static string? EncodeableValueKind(Parameter field)
+        {
+            return IsEncodedAsVariant(field) ? "Variant" : field.DataTypeNode!.BasicDataType switch
+            {
+                BasicDataType.BaseDataType or BasicDataType.Number or
+                    BasicDataType.Integer or BasicDataType.UInteger => "Variant",
+                BasicDataType.DataValue => "DataValue",
+                BasicDataType.Structure => "ExtensionObject",
+                BasicDataType.UserDefined when !field.DataTypeNode.IsEnumeration => "Encodeable",
+                BasicDataType.Enumeration when IsConcreteEncodeableMatrix(field) => "Encodeable",
+                _ => null
+            };
+        }
+
+        private TemplateString? WriteEncodeableValueField(ILoadContext context, DataTypeDesign type)
+        {
+            var field = (Parameter)context.Target;
+            var owner = (DataTypeDesign)field.Parent;
+            string? condition = null;
+            if (owner.IsUnion || field.IsOptional)
+            {
+                string fields = owner.SymbolicName.AsFullyQualifiedTypeSymbol(m_context.ModelDesign.Namespaces);
+                string member = $"{fields}Fields.{field.GetFieldsEnumMemberName()}";
+                condition = owner.IsUnion
+                    ? $"this.SwitchField == {member}"
+                    : $"(this.EncodingMask & (uint){member}) != 0";
+            }
+            WriteEncodeableValue(
+                context.Out,
+                EncodeableValueKind(field)!,
+                field.Name.AsStringLiteral(),
+                ReferenceEquals(type, owner) ? field.GetChildFieldName() : field.GetPropertyName(),
+                field.ValueRank == ValueRank.Array,
+                !IsEncodedAsVariant(field) && field.ValueRank == ValueRank.OneOrMoreDimensions,
+                condition);
+            return null;
         }
 
         private const string kNamespaceTableContextVariable = "namespaceUris";

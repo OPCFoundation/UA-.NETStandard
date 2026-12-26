@@ -178,6 +178,32 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             Assert.That(new ManagedSessionOptions().LoadComplexTypes, Is.False);
         }
 
+        /// <summary>
+        /// An eager client rejects a lazy session factory before connection cancellation can hide the conflict.
+        /// </summary>
+        [Test]
+        public async Task EagerDiLoadingRejectsLazySessionFactoryBeforeConnectingAsync()
+        {
+            var services = new ServiceCollection();
+            services.AddOpcUa().AddClient(options =>
+            {
+                ConfigureValidClient(options);
+                options.Session = options.Session with { LoadComplexTypes = true };
+            });
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            var lazy = new DefaultSessionFactory(NUnitTelemetryContext.Create())
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }
+            };
+            IManagedSessionFactory factory = provider.GetRequiredService<IManagedSessionFactory>();
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            await Assert.ThatAsync(
+                () => factory.ConnectAsync(CreateEndpoint(), builder => builder.UseSessionFactory(lazy),
+                    cancellation.Token),
+                Throws.ArgumentException.With.Message.Contains("Eager and lazy"));
+        }
+
         [Test]
         public void ManagedSessionBuilderWithLoadComplexTypesSetsOption()
         {

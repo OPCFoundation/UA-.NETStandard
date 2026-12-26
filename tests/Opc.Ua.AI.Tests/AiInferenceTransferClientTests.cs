@@ -67,6 +67,38 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
+        /// <summary>
+        /// A rejected Close neither masks the write error nor causes the client to reopen the request file.
+        /// </summary>
+        [Test]
+        public async Task WriteFailureSurvivesRejectedCloseWithoutReopeningAsync()
+        {
+            var harness = new AISessionHarness();
+            harness.AddChild(s_transferId, BrowseNames.Request, s_requestFileId);
+            NodeId open = StandardMethod(harness, Ua.MethodIds.FileType_Open);
+            NodeId write = StandardMethod(harness, Ua.MethodIds.FileType_Write);
+            NodeId close = StandardMethod(harness, Ua.MethodIds.FileType_Close);
+            var failure = new InvalidDataException("Local delivery failed.");
+            List<CallMethodRequest> calls = SetupCalls(harness, request =>
+            {
+                if (request.MethodId == open)
+                {
+                    return CallResult(StatusCodes.Good, [Variant.From(17u)]);
+                }
+                if (request.MethodId == write)
+                {
+                    throw failure;
+                }
+                return CallResult(StatusCodes.BadNodeIdUnknown);
+            });
+            InvalidDataException? thrown = await Assert.ThrowsAsync<InvalidDataException>(
+                async () => await harness.Client.Transfer(s_transferId)
+                    .WriteRequestAsync(ByteString.From([1, 2]), 2).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(calls, Has.Count.EqualTo(3));
+            Assert.That(calls[2].MethodId, Is.EqualTo(close));
+        }
+
         [Test]
         public async Task WriteRequestAsyncWithStreamWritesChunksAndClosesAsync()
         {
@@ -113,6 +145,9 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
+        /// <summary>
+        /// A short read is not EOF. Keep the original handle through the final empty read and close.
+        /// </summary>
         [Test]
         public async Task ReadResponseAsyncReturnsAllChunksAndClosesAsync()
         {
@@ -123,8 +158,9 @@ namespace Opc.Ua.AI.Tests
             NodeId close = StandardMethod(harness, Ua.MethodIds.FileType_Close);
             var chunks = new Queue<ByteString>(
             [
-                ByteString.From([1, 2]),
-                ByteString.From([3])
+                ByteString.From([1]),
+                ByteString.From([2, 3]),
+                ByteString.Empty
             ]);
             int closeCalls = 0;
             SetupCalls(harness, request =>
@@ -133,6 +169,8 @@ namespace Opc.Ua.AI.Tests
                 {
                     return CallResult(StatusCodes.Good, [Variant.From((uint)31)]);
                 }
+                Assert.That(request.InputArguments[0].TryGetValue(out uint handle), Is.True);
+                Assert.That(handle, Is.EqualTo(31u));
                 if (request.MethodId == read)
                 {
                     return CallResult(StatusCodes.Good, [Variant.From(chunks.Dequeue())]);
@@ -157,6 +195,9 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
+        /// <summary>
+        /// The stream overload writes successive short chunks in order until an empty read.
+        /// </summary>
         [Test]
         public async Task ReadResponseAsyncWithDestinationWritesContentAsync()
         {
@@ -165,6 +206,7 @@ namespace Opc.Ua.AI.Tests
             NodeId open = StandardMethod(harness, Ua.MethodIds.FileType_Open);
             NodeId read = StandardMethod(harness, Ua.MethodIds.FileType_Read);
             NodeId close = StandardMethod(harness, Ua.MethodIds.FileType_Close);
+            var chunks = new Queue<ByteString>([ByteString.From([4]), ByteString.From([5]), ByteString.Empty]);
             SetupCalls(harness, request =>
             {
                 if (request.MethodId == open)
@@ -173,7 +215,7 @@ namespace Opc.Ua.AI.Tests
                 }
                 if (request.MethodId == read)
                 {
-                    return CallResult(StatusCodes.Good, [Variant.From(ByteString.From([4, 5]))]);
+                    return CallResult(StatusCodes.Good, [Variant.From(chunks.Dequeue())]);
                 }
                 if (request.MethodId == close)
                 {
@@ -188,6 +230,7 @@ namespace Opc.Ua.AI.Tests
                 .ConfigureAwait(false);
 
             Assert.That(destination.ToArray(), Is.EqualTo(new byte[] { 4, 5 }));
+            Assert.That(chunks, Is.Empty);
         }
 
         [Test]
@@ -212,7 +255,7 @@ namespace Opc.Ua.AI.Tests
                 }
                 if (request.MethodId == instanceOpen)
                 {
-                    return CallResult(StatusCodes.Good, [Variant.From((uint)41)]);
+                    return CallResult(StatusCodes.Good, [Variant.From((uint)41), Variant.From("extra")]);
                 }
                 if (request.MethodId == instanceWrite)
                 {
@@ -243,8 +286,12 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
-        [Test]
-        public async Task ReadResponseAsyncWhenTypedOpenFailsUsesBrowseNameMethodsAsync()
+        /// <summary>
+        /// The fallback file method must return a ByteString, not silently truncate a malformed response.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ReadResponseAsyncWhenTypedOpenFailsUsesBrowseNameMethodsAsync(bool malformed)
         {
             var harness = new AISessionHarness();
             harness.AddChild(s_transferId, BrowseNames.Response, s_responseFileId);
@@ -255,6 +302,7 @@ namespace Opc.Ua.AI.Tests
             harness.AddChild(s_responseFileId, Ua.BrowseNames.Read, 0, instanceRead);
             harness.AddChild(s_responseFileId, Ua.BrowseNames.Close, 0, instanceClose);
             NodeId typeOpen = StandardMethod(harness, Ua.MethodIds.FileType_Open);
+            var chunks = new Queue<ByteString>([ByteString.From([14]), ByteString.From([15]), ByteString.Empty]);
             int closeCalls = 0;
             SetupCalls(harness, request =>
             {
@@ -266,9 +314,12 @@ namespace Opc.Ua.AI.Tests
                 {
                     return CallResult(StatusCodes.Good, [Variant.From((uint)43)]);
                 }
+                Assert.That(request.InputArguments[0].TryGetValue(out uint handle), Is.True);
+                Assert.That(handle, Is.EqualTo(43u));
                 if (request.MethodId == instanceRead)
                 {
-                    return CallResult(StatusCodes.Good, [Variant.From(ByteString.From([14, 15]))]);
+                    return CallResult(StatusCodes.Good,
+                        [malformed ? Variant.From(42) : Variant.From(chunks.Dequeue())]);
                 }
                 if (request.MethodId == instanceClose)
                 {
@@ -278,15 +329,21 @@ namespace Opc.Ua.AI.Tests
                 throw new InvalidOperationException($"Unexpected method {request.MethodId}.");
             });
 
-            ByteString result = await harness.Client.Transfer(s_transferId)
-                .ReadResponseAsync(4)
-                .ConfigureAwait(false);
-
-            Assert.Multiple(() =>
+            if (malformed)
             {
+                MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(
+                    async () => await harness.Client.Transfer(s_transferId).ReadResponseAsync(4)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(42)));
+            }
+            else
+            {
+                ByteString result = await harness.Client.Transfer(s_transferId)
+                    .ReadResponseAsync(4).ConfigureAwait(false);
                 Assert.That(result.Span.ToArray(), Is.EqualTo(new byte[] { 14, 15 }));
-                Assert.That(closeCalls, Is.EqualTo(1));
-            });
+                Assert.That(chunks, Is.Empty);
+            }
+            Assert.That(closeCalls, Is.EqualTo(1));
         }
 
         [Test]

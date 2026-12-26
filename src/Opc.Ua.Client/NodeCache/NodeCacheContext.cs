@@ -28,6 +28,11 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public StringTable ServerUris => m_session.MessageContext.ServerUris;
 
+        /// <summary>
+        /// Prevents lazy discovery from treating an inaccessible definition as a legacy server.
+        /// </summary>
+        internal bool CheckDataTypeDefinitionStatus { get; init; }
+
         /// <inheritdoc/>
         public async ValueTask<ArrayOf<ReferenceDescription>> FetchReferencesAsync(
             RequestHeader? requestHeader,
@@ -145,8 +150,7 @@ namespace Opc.Ua.Client
                 ArrayOf<DataValue> values = readResponse.Results;
                 diagnosticInfos = readResponse.DiagnosticInfos;
 
-                ClientBase.ValidateResponse(values, itemsToRead);
-                ClientBase.ValidateDiagnosticInfos(diagnosticInfos, itemsToRead);
+                ValidateAttributeResults(readResponse, itemsToRead);
 
                 ProcessAttributesReadNodesResponse(
                     readResponse.ResponseHeader,
@@ -207,8 +211,7 @@ namespace Opc.Ua.Client
             ArrayOf<DataValue> values = readResponse.Results;
             ArrayOf<DiagnosticInfo> diagnosticInfos = readResponse.DiagnosticInfos;
 
-            ClientBase.ValidateResponse(values, itemsToRead);
-            ClientBase.ValidateDiagnosticInfos(diagnosticInfos, itemsToRead);
+            ValidateAttributeResults(readResponse, itemsToRead);
 
             List<ServiceResult> serviceResults = new ServiceResult[nodeIds.Count].ToList();
             ProcessAttributesReadNodesResponse(
@@ -256,8 +259,7 @@ namespace Opc.Ua.Client
             ArrayOf<DataValue> values = readResponse.Results;
             ArrayOf<DiagnosticInfo> diagnosticInfos = readResponse.DiagnosticInfos;
 
-            ClientBase.ValidateResponse(values, itemsToRead);
-            ClientBase.ValidateDiagnosticInfos(diagnosticInfos, itemsToRead);
+            ValidateAttributeResults(readResponse, itemsToRead);
 
             return ProcessReadResponse(
                 readResponse.ResponseHeader,
@@ -443,6 +445,41 @@ namespace Opc.Ua.Client
                 nodeCollection.Add(node);
                 errors.Add(ServiceResult.Good);
                 attributesPerNodeId.Add(attributes);
+            }
+        }
+
+        private void ValidateAttributeResults(ReadResponse response, ArrayOf<ReadValueId> items)
+        {
+            ClientBase.ValidateResponse(response.Results, items);
+            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, items);
+            if (!CheckDataTypeDefinitionStatus)
+            {
+                return;
+            }
+
+            // The general node cache tolerates optional attribute errors. For discovery,
+            // preserve failures before the cache can replace them with a placeholder node.
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].AttributeId != Attributes.DataTypeDefinition)
+                {
+                    continue;
+                }
+                DataValue value = response.Results[i];
+                if (!value.IsGood)
+                {
+                    if (value.StatusCode != StatusCodes.BadAttributeIdInvalid &&
+                        value.StatusCode != StatusCodes.BadNotSupported)
+                    {
+                        throw ServiceResultException.Create(value.StatusCode, i, response.DiagnosticInfos,
+                            response.ResponseHeader.StringTable);
+                    }
+                }
+                else if (!value.WrappedValue.IsNull && !value.WrappedValue.TryGetValue(out ExtensionObject _))
+                {
+                    throw new ServiceResultException(StatusCodes.BadTypeMismatch,
+                        "DataTypeDefinition is not an ExtensionObject.");
+                }
             }
         }
 
@@ -933,6 +970,7 @@ namespace Opc.Ua.Client
             {
                 if (value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> rolePermissions))
                 {
+                    ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
                     // Preserve original behavior of inserting null entries when an
                     // ExtensionObject cannot be decoded into a RolePermissionType. The
                     // declared element type of node.RolePermissions is non-nullable so
@@ -953,6 +991,7 @@ namespace Opc.Ua.Client
             {
                 if (value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> userRolePermissions))
                 {
+                    ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
                     // See RolePermissions above for the rationale behind the null! casts.
                     var userRolePermissionList = new List<RolePermissionType>();
                     foreach (ExtensionObject rolePermission in userRolePermissions)

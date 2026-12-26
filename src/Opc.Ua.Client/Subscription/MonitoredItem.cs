@@ -20,6 +20,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
     internal abstract class MonitoredItem :
         IMonitoredItem,
         IMonitoredItemApplyState,
+        IMonitoredItemFilterResult,
         IAsyncDisposable
     {
         /// <inheritdoc/>
@@ -56,6 +57,12 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 
         /// <inheritdoc/>
         public MonitoringFilterResult? FilterResult { get; private set; }
+
+        /// <inheritdoc/>
+        public ExtensionObject RawFilterResult { get; private set; }
+
+        /// <inheritdoc/>
+        public ComplexTypeDeliveryException? FilterResultError { get; internal set; }
 
         /// <inheritdoc/>
         public MonitoringMode CurrentMonitoringMode { get; internal set; }
@@ -688,6 +695,8 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 
             m_logger.ItemRESET(this);
             ServerId = 0;
+            RawFilterResult = default;
+            FilterResultError = null;
             m_refreshParametersAfterTransfer = false;
 
             MonitoredItemOptions? options = m_currentOptions;
@@ -1137,10 +1146,8 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 
                 if (ServiceResult.IsGood(error))
                 {
-                    Item.CurrentSamplingInterval = TimeSpan.FromMilliseconds(
-                        request.RequestedParameters.SamplingInterval);
-                    Item.CurrentQueueSize = request.RequestedParameters.QueueSize;
-
+                    // A separate SetMonitoringMode may still fail. Retry only that change.
+                    Modify = null;
                     Item.CurrentSamplingInterval = SaturatingTimeSpan.FromMilliseconds(
                         result.RevisedSamplingInterval, Options.SamplingInterval);
                     Item.CurrentQueueSize = result.RevisedQueueSize;
@@ -1258,16 +1265,25 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             /// </summary>
             /// <param name="error"></param>
             /// <param name="final"></param>
-            /// <param name="filterResultExtensionObject"></param>
-            private void Notify(ServiceResult error, bool final,
-                ExtensionObject? filterResultExtensionObject = null)
+            private void Notify(ServiceResult error, bool final)
             {
-                MonitoringFilterResult? filterResult = null;
-                if (filterResultExtensionObject.HasValue &&
-                    filterResultExtensionObject.Value.TryGetValue(out MonitoringFilterResult? fr))
+                NotifyCore(error, final, null);
+            }
+
+            private void Notify(ServiceResult error, bool final, ExtensionObject result)
+            {
+                result.TryGetValue(out MonitoringFilterResult? filterResult);
+                // Raw diagnostics belong to this response, even when the server rejected the change.
+                Item.RawFilterResult = filterResult == null ? result : default;
+                if (!result.IsNull || Item.FilterResultError != null)
                 {
-                    filterResult = fr;
+                    Item.FilterResult = (MonitoringFilterResult?)filterResult?.Clone();
                 }
+                NotifyCore(error, final, filterResult);
+            }
+
+            private void NotifyCore(ServiceResult error, bool final, MonitoringFilterResult? filterResult)
+            {
                 bool stop = Item.Context.NotifyItemChangeResult(
                     Item, RetryCount, Options, error, final, filterResult);
                 if (final || stop)
@@ -1275,8 +1291,6 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     Item.CompleteChange(this);
                 }
                 Item.Error = error;
-                Item.FilterResult = filterResult == null ? Item.FilterResult :
-                    (MonitoringFilterResult)filterResult.Clone();
             }
 
             /// <summary>

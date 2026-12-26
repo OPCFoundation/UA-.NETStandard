@@ -6,6 +6,7 @@ using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.Gds.Client
 {
@@ -195,11 +196,12 @@ namespace Opc.Ua.Gds.Client
                     maxTrustListSize);
             }
 
-            uint fileHandle = await trustListClient.OpenAsync(
+            uint fileHandle = await trustListClient.OpenOwnedAsync(
                 (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
                 ct).ConfigureAwait(false);
 
             byte[] rentedBuffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+            bool committing = false;
             try
             {
                 while (true)
@@ -223,10 +225,12 @@ namespace Opc.Ua.Gds.Client
                     }
                 }
 
+                committing = true;
                 return await trustListClient.CloseAndUpdateAsync(fileHandle, ct)
                     .ConfigureAwait(false);
             }
-            catch (Exception transferError)
+            catch (Exception transferError) when (
+                FileTypeStreamExtensions.ShouldCloseAfterFailure(committing, transferError))
             {
                 await CloseAfterFailureAsync(trustListClient, fileHandle, transferError).ConfigureAwait(false);
                 throw;

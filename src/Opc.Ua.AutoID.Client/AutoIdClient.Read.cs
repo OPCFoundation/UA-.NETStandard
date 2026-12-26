@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.AutoID.Client
 {
@@ -136,17 +137,7 @@ namespace Opc.Ua.AutoID.Client
             DataValue lastTimestamp = Value(BrowseNames.LastScanTimestamp, false);
             DataValue lastAntenna = Value(BrowseNames.LastScanAntenna, false);
             DataValue lastRssi = Value(BrowseNames.LastScanRSSI, false);
-            DataValue deviceLocation = Value(BrowseNames.DeviceLocation, false);
-            DataValue antennas = Value(BrowseNames.AntennaNames, false);
             DataValue status = Value(BrowseNames.DeviceStatus, true);
-            Location? locationValue = null;
-#pragma warning disable CS8600 // The generic structure accessor declares its out value as possibly null.
-            if (deviceLocation.WrappedValue.TryGetValue(out Location decodedLocation, Session.MessageContext) &&
-                decodedLocation is not null)
-#pragma warning restore CS8600
-            {
-                locationValue = decodedLocation;
-            }
             return new AutoIdDeviceSnapshot
             {
                 NodeId = reader.NodeId,
@@ -164,12 +155,8 @@ namespace Opc.Ua.AutoID.Client
                 ModelVersion = TextOf(Value(BrowseNames.AutoIdModelVersion, false)),
                 DeviceInfo = TextOf(Value(BrowseNames.DeviceInfo, false)),
                 DeviceLocationName = TextOf(Value(BrowseNames.DeviceLocationName, false)),
-                DeviceLocation = locationValue,
-                AntennaNames = antennas.WrappedValue.TryGetValue(
-                    out ArrayOf<AntennaNameIdPair> names,
-                    Session.MessageContext)
-                    ? names
-                    : default,
+                DeviceLocation = ReadLocation(Value(BrowseNames.DeviceLocation, false)),
+                AntennaNames = ReadAntennaNames(Value(BrowseNames.AntennaNames, false)),
                 LastScanData = lastData.WrappedValue,
                 LastScanStatus = slots.ContainsKey(BrowseNames.LastScanData)
                     ? lastData.StatusCode
@@ -294,16 +281,6 @@ namespace Opc.Ua.AutoID.Client
             }
             DataValue lastData = Value(1);
             DataValue lastTimestamp = Value(2);
-            DataValue deviceLocation = Value(3);
-            Location? locationValue = null;
-#pragma warning disable CS8600 // The generic structure accessor declares its out value as possibly null.
-            if (StatusCode.IsNotBad(deviceLocation.StatusCode) &&
-                deviceLocation.WrappedValue.TryGetValue(out Location decodedLocation, Session.MessageContext) &&
-                decodedLocation is not null)
-#pragma warning restore CS8600
-            {
-                locationValue = decodedLocation;
-            }
             return device with
             {
                 DeviceStatus = status.WrappedValue.TryGetValue(out DeviceStatusEnumeration deviceStatus)
@@ -320,7 +297,7 @@ namespace Opc.Ua.AutoID.Client
                 LastScanAntennaStatus = StatusCodes.BadNotFound,
                 LastScanRssi = null,
                 LastScanRssiStatus = StatusCodes.BadNotFound,
-                DeviceLocation = locationValue
+                DeviceLocation = ReadLocation(Value(3))
             };
         }
 
@@ -444,6 +421,30 @@ namespace Opc.Ua.AutoID.Client
                 : value.WrappedValue.TryGetValue(out DateTimeUtc _)
                     ? value.StatusCode
                     : StatusCodes.BadTypeMismatch;
+        }
+
+        private Location? ReadLocation(in DataValue value)
+        {
+            if (StatusCode.IsBad(value.StatusCode))
+            {
+                return null;
+            }
+            if (value.WrappedValue.TryGetValue<Location>(out Location? location, Session.MessageContext))
+            {
+                return location;
+            }
+            ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
+            return null;
+        }
+
+        private ArrayOf<AntennaNameIdPair> ReadAntennaNames(in DataValue value)
+        {
+            if (value.WrappedValue.TryGetValue(out ArrayOf<AntennaNameIdPair> names, Session.MessageContext))
+            {
+                return names;
+            }
+            ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
+            return default;
         }
 
         private static string TextOf(DataValue value)

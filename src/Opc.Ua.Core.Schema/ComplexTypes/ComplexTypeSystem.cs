@@ -464,6 +464,186 @@ namespace Opc.Ua
         public bool DisableDataTypeDictionary { get; set; }
 
         /// <summary>
+        /// Loads exact DataTypes and their inline dependencies into the resolver's candidate factory.
+        /// The caller must discard the candidate and its builder if the load fails.
+        /// </summary>
+        internal Task LoadExactTypesAsync(ArrayOf<ExpandedNodeId> dataTypeIds, CancellationToken ct)
+        {
+            return LoadExactTypesAsync(dataTypeIds, maxTypesPerLoad: 4096, ct);
+        }
+
+        /// <summary>
+        /// Bounds the number of distinct cold nodes across all dependency frontiers, including aliases.
+        /// No subtype sweep or dictionary fallback is permitted on this path.
+        /// </summary>
+        internal Task LoadExactTypesAsync(
+            ArrayOf<ExpandedNodeId> dataTypeIds,
+            int maxTypesPerLoad,
+            CancellationToken ct)
+        {
+            return LoadOnDemandAsync(dataTypeIds, maxTypesPerLoad, allowDictionaryFallback: false, ct);
+        }
+
+        /// <summary>
+        /// Tries the requested definitions first. A demand load can also stage the server's
+        /// dictionaries when a required type has no DataTypeDefinition.
+        /// </summary>
+        internal async Task LoadOnDemandAsync(
+            ArrayOf<ExpandedNodeId> dataTypeIds,
+            int maxTypesPerLoad,
+            bool allowDictionaryFallback,
+            CancellationToken ct,
+            DiscoveryBudget? discovery = null)
+        {
+            ct.ThrowIfCancellationRequested();
+            NamespaceTable namespaces = m_complexTypeResolver.NamespaceUris;
+            var pending = new HashSet<NodeId>();
+            var required = new Dictionary<NodeId, bool>();
+            discovery ??= new DiscoveryBudget(maxTypesPerLoad);
+            foreach (ExpandedNodeId id in dataTypeIds)
+            {
+                Include(GetLocalTypeId(id, namespaces), inline: true);
+            }
+            if (pending.Count == 0)
+            {
+                return;
+            }
+            if (DisableDataTypeDefinition)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported, "DataTypeDefinition is disabled.");
+            }
+
+            using var load = new TypeLoad(m_complexTypeResolver, discovery);
+            var enums = new List<INode>();
+            var structures = new List<INode>();
+            for (int depth = 0; pending.Count > 0; depth++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (depth >= MaxLoopCount)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadEncodingLimitsExceeded, "DataType dependency hierarchy is too deep.");
+                }
+
+                var ids = pending.ToArrayOf();
+                pending.Clear();
+                ArrayOf<INode> nodes = default;
+                if (m_complexTypeResolver is IExactTypeResolver bulk)
+                {
+                    nodes = await bulk.FindDataTypesAsync(ids, ct).ConfigureAwait(false);
+                    if (nodes.Count != ids.Count)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadUnexpectedError, "Incomplete DataType batch.");
+                    }
+                }
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    NodeId id = ids[i];
+                    INode? node = nodes.IsNull
+                        ? await m_complexTypeResolver.FindAsync(id, ct).ConfigureAwait(false)
+                        : nodes[i];
+                    if (node is not DataTypeNode type || type.NodeId != id ||
+                        string.IsNullOrEmpty(type.BrowseName.Name))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadNodeIdUnknown, $"DataType {id} unavailable.");
+                    }
+
+                    // A subtype-capable field needs only its wire classification. If another field
+                    // later requires that same type inline, include its definition at that frontier.
+                    pending.Remove(id);
+                    NodeId baseType = await FindBaseTypeAsync(id, ct, discovery).ConfigureAwait(false);
+                    if (baseType == DataTypeIds.Enumeration)
+                    {
+                        required[id] = true;
+                        enums.Add(type);
+                    }
+                    else if (baseType == DataTypeIds.Structure && required[id])
+                    {
+                        if (type.IsAbstract)
+                        {
+                            throw new DataTypeNotSupportedException(id, "An inline structure must be concrete.");
+                        }
+                        structures.Add(type);
+                        if (GetStructureDefinition(type) is StructureDefinition definition)
+                        {
+                            bool allowSubtypes = IsAllowSubTypes(definition);
+                            foreach (StructureField field in definition.Fields)
+                            {
+                                Include(
+                                    GetLocalTypeId(field.DataType, namespaces),
+                                    inline: !allowSubtypes || !field.IsOptional, parent: id);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Start at the deepest frontier. The shared retry loop handles dependencies between
+            // roots at the same depth; a cycle that makes no progress must not commit partial work.
+            structures.Reverse();
+            await load.PrefetchEncodingsAsync(structures, ct).ConfigureAwait(false);
+            _ = await LoadBaseEnumDataTypesAsync(enums, ct).ConfigureAwait(false);
+            _ = await LoadBaseStructureDataTypesAsync(load, structures, ct).ConfigureAwait(false);
+            if (allowDictionaryFallback && !DisableDataTypeDictionary &&
+                (enums.Exists(NeedsDictionary) || structures.Exists(NeedsDictionary)))
+            {
+                ct.ThrowIfCancellationRequested();
+                _ = await LoadDictionaryDataTypesAsync(load, null, null, ct).ConfigureAwait(false);
+                // A modern parent can depend on a dictionary-only field type.
+                _ = await LoadBaseStructureDataTypesAsync(load, structures, ct).ConfigureAwait(false);
+            }
+            foreach (INode node in enums.Concat(structures))
+            {
+                if (GetSystemType(node.NodeId) == null)
+                {
+                    throw new DataTypeNotSupportedException(node.NodeId, "DataType definition unavailable or cyclic.");
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            if (load.InitialGeneration != load.Generation)
+            {
+                throw new UnstableTypeDiscoveryException();
+            }
+            m_complexTypeResolver.FactoryBuilder.Commit();
+
+            bool NeedsDictionary(INode node)
+            {
+                return node is DataTypeNode { DataTypeDefinition.IsNull: true } &&
+                    GetSystemType(node.NodeId) == null;
+            }
+
+            void Include(NodeId id, bool inline, NodeId parent = default)
+            {
+                if (GetKnownFieldType(id) != null)
+                {
+                    return;
+                }
+                discovery.Charge(id, parent);
+                if (required.TryGetValue(id, out bool isRequired) && (isRequired || !inline))
+                {
+                    return;
+                }
+                required[id] = inline;
+                pending.Add(id);
+            }
+        }
+
+        /// <summary>
+        /// Resolves a type or encoding against the current namespace table without appending mappings.
+        /// </summary>
+        internal static NodeId GetLocalTypeId(ExpandedNodeId id, NamespaceTable namespaces)
+        {
+            var localId = ExpandedNodeId.ToNodeId(id, namespaces);
+            if (id.ServerIndex != 0 || localId.IsNull ||
+                string.IsNullOrEmpty(namespaces.GetString(localId.NamespaceIndex)))
+            {
+                throw new ServiceResultException(StatusCodes.BadNodeIdInvalid, $"Invalid local type identifier {id}.");
+            }
+            return localId;
+        }
+
+        /// <summary>
         /// Load listed custom types from dictionaries
         /// into the sessions system type factory.
         /// </summary>
@@ -484,13 +664,28 @@ namespace Opc.Ua
             {
                 return true;
             }
+            if (load.Discovery?.Limit is int limit &&
+                typeSystem.Values.Sum(d => (long)(d.TypeDictionary?.Items?.Length ?? 0)) > limit)
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                    "The legacy data type dictionaries exceed the type discovery limit.");
+            }
 
-            // A dictionary can reference structures outside the requested type or namespace.
-            allEnumTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
-                .ConfigureAwait(false)).ToList();
-            allStructTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
-                .ConfigureAwait(false)).ToList();
-            await load.PrefetchDictionaryEncodingsAsync(allStructTypes, ct).ConfigureAwait(false);
+            if (!load.Exact || typeSystem.Values.Any(d =>
+                d.TypeDictionary?.Items?.Any(item => item is Schema.Binary.EnumeratedType) == true))
+            {
+                allEnumTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
+                    .ConfigureAwait(false)).ToList();
+            }
+            allEnumTypes ??= [];
+            // Exact loads resolve each dictionary component through its own encoding reference.
+            // Do not walk the entire Structure tree just to warm the encoding cache.
+            if (!load.Exact)
+            {
+                allStructTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
+                    .ConfigureAwait(false)).ToList();
+                await load.PrefetchDictionaryEncodingsAsync(allStructTypes, ct).ConfigureAwait(false);
+            }
             var typeDictionary = new Dictionary<XmlQualifiedName, NodeId>();
 
             // strip known types from list
@@ -539,6 +734,7 @@ namespace Opc.Ua
                             enumList,
                             allEnumTypes,
                             serverEnumTypes,
+                            load.Discovery,
                             ct)
                         .ConfigureAwait(false);
 
@@ -594,6 +790,7 @@ namespace Opc.Ua
                                     continue;
                                 }
 
+                                load.Discovery?.Charge(dataTypeNode.NodeId);
                                 List<ExpandedNodeId>? missingTypeIds;
                                 IEncodeableType? complexType;
                                 try
@@ -638,9 +835,9 @@ namespace Opc.Ua
                     }
                     allTypesLoaded = allTypesLoaded && structureList.Count == 0;
                 }
-                catch (UnstableTypeDiscoveryException)
+                catch (ServiceResultException ex) when (load.IsDiscoveryFailure(ex))
                 {
-                    // A changing model affects the load, not just this dictionary.
+                    // A changing model or exhausted budget affects the load, not just this dictionary.
                     throw;
                 }
                 catch (ServiceResultException sre)
@@ -866,7 +1063,7 @@ namespace Opc.Ua
                                     .ConfigureAwait(false);
                                 try
                                 {
-                                    if (missingTypeIds?.Count > 0)
+                                    if (!load.Exact && missingTypeIds?.Count > 0)
                                     {
                                         var missingTypeIdsFromWorkList
                                             = new List<ExpandedNodeId>();
@@ -939,7 +1136,7 @@ namespace Opc.Ua
                                                 ct)
                                             .ConfigureAwait(false);
                                     }
-                                    catch (Exception ex) when (
+                                    catch (Exception ex) when (!load.Exact &&
                                         ex is NotSupportedException or DataTypeNotSupportedException)
                                     {
                                         // a type the builder cannot create must not abort
@@ -1048,9 +1245,24 @@ namespace Opc.Ua
             IList<INode> serverStructTypes,
             CancellationToken ct = default)
         {
-            var superType = ExpandedNodeId.ToNodeId(
+            var id = ExpandedNodeId.ToNodeId(
                 dataTypeNode.NodeId,
                 m_complexTypeResolver.NamespaceUris);
+            NodeId baseType = await FindBaseTypeAsync(id, ct).ConfigureAwait(false);
+            if (baseType == DataTypeIds.Enumeration)
+            {
+                serverEnumTypes.Insert(0, dataTypeNode);
+            }
+            else if (baseType == DataTypeIds.Structure)
+            {
+                serverStructTypes.Insert(0, dataTypeNode);
+            }
+        }
+
+        private async Task<NodeId> FindBaseTypeAsync(
+            NodeId id, CancellationToken ct, DiscoveryBudget? discovery = null)
+        {
+            NodeId superType = id;
             int iterations = 0;
             while (true)
             {
@@ -1059,7 +1271,7 @@ namespace Opc.Ua
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdInvalid,
-                        $"SuperType hierarchy of {dataTypeNode.NodeId} is too deep or cyclic.");
+                        $"SuperType hierarchy of {id} is too deep or cyclic.");
                 }
                 ct.ThrowIfCancellationRequested();
                 superType = await m_complexTypeResolver.FindSuperTypeAsync(superType, ct)
@@ -1068,22 +1280,22 @@ namespace Opc.Ua
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdInvalid,
-                        $"SuperType for {dataTypeNode.NodeId} not found.");
+                        $"SuperType for {id} not found.");
                 }
-                if (superType == DataTypeIds.Enumeration)
+                if (TypeInfo.GetBuiltInType(superType) != BuiltInType.Null)
                 {
-                    serverEnumTypes.Insert(0, dataTypeNode);
-                    break;
+                    return superType;
                 }
-                else if (superType == DataTypeIds.Structure)
-                {
-                    serverStructTypes.Insert(0, dataTypeNode);
-                    break;
-                }
-                else if (TypeInfo.GetBuiltInType(superType) != BuiltInType.Null)
-                {
-                    break;
-                }
+                ChargeCustomAncestor(discovery, id, superType);
+            }
+        }
+
+        private void ChargeCustomAncestor(DiscoveryBudget? discovery, NodeId id, NodeId superType)
+        {
+            if (discovery != null && (superType.NamespaceIndex != 0 || GetKnownFieldType(superType) == null))
+            {
+                // A registered custom codec does not supply the server's HasSubtype edge.
+                discovery.ChargeAncestor(id, superType);
             }
         }
 
@@ -1124,6 +1336,7 @@ namespace Opc.Ua
             IList<Schema.Binary.TypeDescription> enumList,
             IList<INode> allEnumerationTypes,
             IList<INode> enumerationTypes,
+            DiscoveryBudget? discovery,
             CancellationToken ct = default)
         {
             foreach (Schema.Binary.TypeDescription item in enumList)
@@ -1140,6 +1353,7 @@ namespace Opc.Ua
                     ) as DataTypeNode;
                 if (enumType != null)
                 {
+                    discovery?.Charge(enumType.NodeId);
                     enumDescription = enumType;
 
                     // try dictionary enum definition
@@ -1406,7 +1620,8 @@ namespace Opc.Ua
                     if (definition != null)
                     {
                         (type, missingTypes, resolvedDefinition) = await AddStructuredTypeAsync(
-                            builder, definition, node.BrowseName, normalizedId, encodings, ct).ConfigureAwait(false);
+                            builder, definition, node.BrowseName, normalizedId, encodings, load.Discovery, ct)
+                            .ConfigureAwait(false);
                     }
                     else
                     {
@@ -1414,15 +1629,15 @@ namespace Opc.Ua
                             builder, node, normalizedId, encodings, ct).ConfigureAwait(false);
                     }
                 }
-                catch (Exception ex) when (ex is not UnstableTypeDiscoveryException and not OperationCanceledException
-                    and not OutOfMemoryException)
+                catch (Exception ex) when (!load.IsDiscoveryFailure(ex) &&
+                    ex is not OperationCanceledException and not OutOfMemoryException)
                 {
                     ct.ThrowIfCancellationRequested();
                     if (!encodings.IsCurrent)
                     {
                         continue;
                     }
-                    if (dictionary != null || definition == null)
+                    if (load.Exact || dictionary != null || definition == null)
                     {
                         throw;
                     }
@@ -1569,6 +1784,7 @@ namespace Opc.Ua
             QualifiedName typeName,
             ExpandedNodeId complexTypeId,
             EncodingSnapshot encodings,
+            DiscoveryBudget? discovery,
             CancellationToken ct = default)
         {
             // init missing type list
@@ -1617,7 +1833,8 @@ namespace Opc.Ua
 
                 var field = (StructureField)declaredFields[ii].Clone();
                 resolvedFields[ii] = field;
-                IType? fieldType = await GetFieldTypeAsync(field, allowSubTypes, ct).ConfigureAwait(false);
+                IType? fieldType = await GetFieldTypeAsync(field, allowSubTypes, localDataTypeId, discovery, ct)
+                    .ConfigureAwait(false);
                 fieldsResolved |= field.DataType != declaredFields[ii].DataType;
                 if (fieldType?.Type == null &&
                     !IsRecursiveDataType(localDataTypeId, field.DataType))
@@ -1759,6 +1976,13 @@ namespace Opc.Ua
             return fieldDataType.Equals(structureDataType);
         }
 
+        private IType? GetKnownFieldType(NodeId dataType)
+        {
+            return dataType.NamespaceIndex == 0
+                ? TypeInfo.GetSystemType(dataType, m_complexTypeResolver.FactoryBuilder)
+                : GetSystemType(dataType);
+        }
+
         /// <summary>
         /// Determine the type of a field in a StructureField definition.
         /// </summary>
@@ -1766,6 +1990,8 @@ namespace Opc.Ua
         private async Task<IType?> GetFieldTypeAsync(
             StructureField field,
             bool allowSubTypes,
+            NodeId parent,
+            DiscoveryBudget? discovery,
             CancellationToken ct = default)
         {
             if (field.ValueRank is not ValueRanks.Scalar and < ValueRanks.OneDimension)
@@ -1775,23 +2001,28 @@ namespace Opc.Ua
                     $"The ValueRank {field.ValueRank} is not supported.");
             }
 
-            IType? fieldType =
-                field.DataType.NamespaceIndex == 0
-                    ? TypeInfo.GetSystemType(field.DataType, m_complexTypeResolver.FactoryBuilder)
-                    : GetSystemType(field.DataType);
+            IType? fieldType = GetKnownFieldType(field.DataType);
 
             if (fieldType == null)
             {
+                if (discovery != null && field.DataType.IsNull)
+                {
+                    // A forward reference in a legacy dictionary has no ID to charge or browse until a retry.
+                    return null;
+                }
+                // Dictionary components can supply modern definitions that the exact frontier never visited.
+                discovery?.Charge(field.DataType, parent);
                 NodeId superType = await GetBuiltInSuperTypeAsync(
                     field.DataType,
                     allowSubTypes,
                     field.IsOptional,
+                    discovery,
                     ct)
                     .ConfigureAwait(false);
                 if (!superType.IsNull)
                 {
                     field.DataType = superType;
-                    return await GetFieldTypeAsync(field, allowSubTypes, ct).ConfigureAwait(false);
+                    return await GetFieldTypeAsync(field, allowSubTypes, parent, discovery, ct).ConfigureAwait(false);
                 }
                 return null;
             }
@@ -1806,6 +2037,7 @@ namespace Opc.Ua
             NodeId dataType,
             bool allowSubTypes,
             bool isOptional,
+            DiscoveryBudget? discovery,
             CancellationToken ct = default)
         {
             int iterations = 0;
@@ -1861,6 +2093,7 @@ namespace Opc.Ua
                         break;
                     }
                 }
+                ChargeCustomAncestor(discovery, dataType, superType);
             }
             return default;
         }
@@ -1939,17 +2172,110 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Counts each type once, retaining the classification path separately from codec dependencies.
+        /// </summary>
+        internal sealed class DiscoveryBudget
+        {
+            /// <summary>
+            /// Creates the budget for one exact load.
+            /// </summary>
+            internal DiscoveryBudget(int limit)
+            {
+                Limit = limit;
+            }
+
+            /// <summary>
+            /// Maximum distinct types per load and maximum entries in the legacy dictionaries.
+            /// </summary>
+            internal int Limit { get; }
+
+            /// <summary>
+            /// Charges a root, field dependency or ancestor before allowing more discovery.
+            /// Records the declared field identifier before normalization to a built-in wire type.
+            /// </summary>
+            internal void Charge(NodeId id, NodeId parent = default)
+            {
+                if (m_discovered.Add(id) && m_discovered.Count > Limit)
+                {
+                    throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                        "Too many DataTypes in the dependency closure.");
+                }
+                if (!parent.IsNull)
+                {
+                    AddEdge(m_fields ??= [], parent, id);
+                }
+            }
+
+            /// <summary>
+            /// Records custom ancestors so loading a parent of a cached field cannot bypass the limit.
+            /// </summary>
+            internal void ChargeAncestor(NodeId type, NodeId ancestor)
+            {
+                Charge(ancestor);
+                AddEdge(m_ancestors ??= [], type, ancestor);
+            }
+
+            /// <summary>
+            /// Returns the classification costs of this type and its fields, including unregistered aliases.
+            /// </summary>
+            internal ArrayOf<NodeId> GetClassificationDependencies(NodeId type)
+            {
+                HashSet<NodeId>? path = null;
+                m_ancestors?.TryGetValue(type, out path);
+                if (m_fields == null || !m_fields.TryGetValue(type, out HashSet<NodeId>? fields))
+                {
+                    return path == null ? [] : [.. path];
+                }
+                var dependencies = new HashSet<NodeId>(fields);
+                if (path != null)
+                {
+                    dependencies.UnionWith(path);
+                }
+                foreach (NodeId field in fields)
+                {
+                    if (m_ancestors != null && m_ancestors.TryGetValue(field, out HashSet<NodeId>? ancestors))
+                    {
+                        dependencies.UnionWith(ancestors);
+                    }
+                }
+                return [.. dependencies];
+            }
+
+            private static void AddEdge(Dictionary<NodeId, HashSet<NodeId>> edges, NodeId type, NodeId dependency)
+            {
+                if (!edges.TryGetValue(type, out HashSet<NodeId>? targets))
+                {
+                    targets = [];
+                    edges.Add(type, targets);
+                }
+                targets.Add(dependency);
+            }
+
+            private readonly HashSet<NodeId> m_discovered = [];
+            private Dictionary<NodeId, HashSet<NodeId>>? m_ancestors;
+            private Dictionary<NodeId, HashSet<NodeId>>? m_fields;
+        }
+
+        /// <summary>
         /// Reuse encoding lookups across dependency retries and the dictionary fallback, but not across loads.
         /// </summary>
         private sealed class TypeLoad : IDisposable
         {
-            public TypeLoad(IComplexTypeResolver resolver)
+            public TypeLoad(IComplexTypeResolver resolver, DiscoveryBudget? discovery = null)
             {
                 m_resolver = resolver;
                 m_scope = (resolver as IComplexTypeLoadScopeProvider)?.BeginLoad();
                 InitialGeneration = Generation;
                 m_generation = InitialGeneration;
+                Discovery = discovery;
             }
+
+            /// <summary>
+            /// The shared discovery budget for an exact load, or null for a full load.
+            /// </summary>
+            public DiscoveryBudget? Discovery { get; }
+
+            public bool Exact => Discovery != null;
 
             public long InitialGeneration { get; }
 
@@ -1958,6 +2284,16 @@ namespace Opc.Ua
             public void Dispose()
             {
                 m_scope?.Dispose();
+            }
+
+            /// <summary>
+            /// Identifies failures that must not be retried or skipped as a single invalid component.
+            /// </summary>
+            public bool IsDiscoveryFailure(Exception exception)
+            {
+                return exception is UnstableTypeDiscoveryException ||
+                    (Exact && exception is ServiceResultException error &&
+                        error.StatusCode == StatusCodes.BadEncodingLimitsExceeded);
             }
 
             public async ValueTask PrefetchEncodingsAsync(List<INode> types, CancellationToken ct)

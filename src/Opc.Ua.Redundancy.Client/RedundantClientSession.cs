@@ -14,7 +14,7 @@ namespace Opc.Ua.Redundancy.Client
     /// <summary>
     /// Transparent redundant-client session facade that exposes one stable <see cref="ISession"/> handle.
     /// </summary>
-    public sealed class RedundantClientSession : ISession
+    public sealed class RedundantClientSession : ISession, IApplicationValueDelivery, IActiveSessionSource
     {
         /// <summary>
         /// Initializes a new redundant client session facade.
@@ -49,6 +49,16 @@ namespace Opc.Ua.Redundancy.Client
         /// Gets the current leader session for this replica, if one is active.
         /// </summary>
         public ISession? Current => GetCurrentSession();
+
+        /// <inheritdoc/>
+        ISessionClient? IApplicationValueDelivery.TypedOutputSession
+        {
+            get
+            {
+                ISession leader = RequireCurrentSession();
+                return leader is IApplicationValueDelivery delivery ? delivery.TypedOutputSession : leader;
+            }
+        }
 
         /// <inheritdoc/>
         public ISessionFactory SessionFactory => RequireCurrentSession().SessionFactory;

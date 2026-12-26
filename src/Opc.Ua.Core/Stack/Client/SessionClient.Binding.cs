@@ -10,8 +10,27 @@ namespace Opc.Ua
     /// <summary>
     /// The client side interface with a UA server.
     /// </summary>
-    public partial class SessionClient
+    public partial class SessionClient : IApplicationValueDelivery
     {
+        /// <inheritdoc/>
+        ISessionClient? IApplicationValueDelivery.TypedOutputSession => RequiresExplicitResolution ? null : this;
+
+        /// <summary>
+        /// Carries the typed helper restriction into generation-bound clients.
+        /// </summary>
+        internal bool RequiresExplicitResolution { get; set; }
+
+        /// <summary>
+        /// Whether this client can lend a private response-preserving copy of its binding.
+        /// </summary>
+        internal bool IsNativeBinding => this is BoundSessionClient;
+
+        /// <summary>
+        /// A bound client invokes generated services directly, without an enclosing session batch.
+        /// </summary>
+        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>?
+            BindingDispatch { get; set; }
+
         /// <summary>
         /// Captures a client for the current authenticated binding.
         /// </summary>
@@ -119,12 +138,7 @@ namespace Opc.Ua
                 copiedMappingVersion = context.MappingVersion;
                 captured.AddValidation(IsCurrent, context);
                 captured.ThrowIfInvalid();
-                return new BoundSessionClient(captured, sessionId, authenticationToken, telemetry)
-                {
-                    ReturnDiagnostics = ReturnDiagnostics,
-                    DefaultTimeoutHint = DefaultTimeoutHint,
-                    ActivityTraceFlags = ActivityTraceFlags
-                };
+                return new BoundSessionClient(this, captured, sessionId, authenticationToken, telemetry);
             }
             catch
             {
@@ -133,19 +147,141 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>
+        /// Captures identity independently of dispatch so a custom client's overrides can run unchanged.
+        /// </summary>
+        internal Func<bool> CaptureDispatchValidation()
+        {
+            ITransportChannel channel = CaptureChannel(out long generation);
+            long incarnation;
+            lock (m_sessionBindingGate)
+            {
+                incarnation = m_sessionIncarnation;
+            }
+            return () =>
+            {
+                lock (m_sessionBindingGate)
+                {
+                    if (incarnation != m_sessionIncarnation)
+                    {
+                        return false;
+                    }
+                }
+                return IsChannelCurrent(channel, generation);
+            };
+        }
+
+        /// <summary>
+        /// Pins a client's session and channel for Open and any compensating Close.
+        /// A transport without a native binding does not expose a public generation-bound client.
+        /// </summary>
+        internal async ValueTask<ISessionClient> CaptureDispatchAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            ITransportChannel channel = CaptureChannel(out long generation);
+            if (this is BoundSessionClient && channel is TransportChannelBinding captured)
+            {
+                TransportChannelBinding owned = captured.CaptureForOwnedCall();
+                try
+                {
+                    return new BoundSessionClient(
+                        this, owned, SessionId, AuthenticationToken, channel.MessageContext.Telemetry);
+                }
+                catch
+                {
+                    owned.Dispose();
+                    throw;
+                }
+            }
+            var lease = channel as ManagedTransportChannelLease;
+            ChannelEntry? entry = lease?.Entry;
+            int swap = lease?.SwapCount ?? 0;
+            long reconnect = entry?.ReconnectGeneration ?? 0;
+            ITransportChannel transport = entry == null ? channel :
+                entry.Underlying ?? throw TransportChannelBinding.InvalidBinding();
+            if (transport is ITransportChannelBindingProvider)
+            {
+                ISessionClient bound = await CreateBindingAsync(ct).ConfigureAwait(false);
+                if (bound.TransportChannel is TransportChannelBinding binding)
+                {
+                    binding.PreserveCompletedResponse = true;
+                }
+                return bound;
+            }
+            IServiceMessageContext context = transport.MessageContext;
+            long incarnation;
+            NodeId sessionId;
+            NodeId token;
+            lock (m_sessionBindingGate)
+            {
+                incarnation = m_sessionIncarnation;
+                sessionId = SessionId;
+                token = AuthenticationToken;
+            }
+            if (sessionId.IsNull || token.IsNull)
+            {
+                throw new ServiceResultException(StatusCodes.BadSessionClosed);
+            }
+            var client = new DispatchClient(channel, context.Telemetry)
+            {
+                ServiceDispatch = SendAsync,
+                ReturnDiagnostics = ReturnDiagnostics,
+                DefaultTimeoutHint = DefaultTimeoutHint,
+                ActivityTraceFlags = ActivityTraceFlags
+            };
+            client.SessionCreated(sessionId, token);
+            return client;
+
+            ValueTask<IServiceResponse> SendAsync(
+                ITransportChannel source, IServiceRequest request, CancellationToken ct)
+            {
+                lock (m_sessionBindingGate)
+                {
+                    if (m_sessionIncarnation != incarnation)
+                    {
+                        throw TransportChannelBinding.InvalidBinding();
+                    }
+                }
+                if (!IsChannelCurrent(source, generation) || !ReferenceEquals(transport.MessageContext, context) ||
+                    (lease != null && (!lease.IsActive || !ReferenceEquals(lease.Entry, entry) ||
+                    lease.SwapCount != swap || entry!.ReconnectGeneration != reconnect ||
+                    entry.State != ChannelState.Ready || !ReferenceEquals(entry.Underlying, transport))))
+                {
+                    throw TransportChannelBinding.InvalidBinding();
+                }
+                return ServiceDispatch(transport, request, ct);
+            }
+        }
+
         private readonly Lock m_sessionBindingGate = new();
         private long m_sessionIncarnation;
+
+        private sealed class DispatchClient : SessionClient
+        {
+            public DispatchClient(ITransportChannel channel, ITelemetryContext telemetry)
+                : base(channel, telemetry)
+            {
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                DisposeBorrowedClient();
+                base.Dispose(disposing);
+            }
+        }
 
         private sealed class BoundSessionClient : SessionClient, ISessionBinding
         {
             /// <summary>
             /// Initializes a new <c>BoundSessionClient</c> instance.
             /// </summary>
+            /// <param name="owner">The client supplying the dispatch policy and request defaults.</param>
             /// <param name="binding">The binding used to initialize the instance.</param>
             /// <param name="sessionId">The session ID used to initialize the instance.</param>
             /// <param name="authenticationToken">The authentication token used to initialize the instance.</param>
             /// <param name="telemetry">The telemetry used to initialize the instance.</param>
             internal BoundSessionClient(
+                SessionClient owner,
                 TransportChannelBinding binding,
                 NodeId sessionId,
                 NodeId authenticationToken,
@@ -154,6 +290,11 @@ namespace Opc.Ua
             {
                 m_binding = binding;
                 base.SessionCreated(sessionId, authenticationToken);
+                ServiceDispatch = owner.BindingDispatch ?? owner.ServiceDispatch;
+                RequiresExplicitResolution = owner.RequiresExplicitResolution;
+                ReturnDiagnostics = owner.ReturnDiagnostics;
+                DefaultTimeoutHint = owner.DefaultTimeoutHint;
+                ActivityTraceFlags = owner.ActivityTraceFlags;
             }
 
             /// <summary>
@@ -187,8 +328,7 @@ namespace Opc.Ua
                 {
                     m_binding.Dispose();
                     base.SessionCreated(default, default);
-                    ReleaseChannel();
-                    DisposeClientResources();
+                    DisposeBorrowedClient();
                 }
                 base.Dispose(disposing);
             }

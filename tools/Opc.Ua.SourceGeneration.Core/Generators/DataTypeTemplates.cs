@@ -21,6 +21,8 @@ namespace Opc.Ua.SourceGeneration
             {
                 {{Tokens.ListOfTypes}}
 
+                {{Tokens.EncodeableValueContainers}}
+
                 {{Tokens.ListOfPooledExtensions}}
 
                 {{Tokens.ListOfTypeActivators}}
@@ -1633,6 +1635,39 @@ namespace Opc.Ua.SourceGeneration
             [global::System.Runtime.Serialization.EnumMember(Value = "{{Tokens.XmlIdentifier}}")]
             {{Tokens.EnumerationName}} = {{Tokens.Identifier}},
 
+            """);
+
+        /// <summary>
+        /// Keep assignments in the declaring type so derived types in other assemblies
+        /// can visit private and init-only fields through the protected helper.
+        /// </summary>
+        internal static readonly TemplateString EncodeableValueContainer = TemplateString.Parse(
+            $$"""
+            {{Tokens.AccessModifier}} partial {{Tokens.NodeClass}} {{Tokens.ClassName}} :
+                global::Opc.Ua.IVisitableEncodeable
+            {
+                /// <inheritdoc/>
+                void global::Opc.Ua.IVisitableEncodeable.VisitFields(
+                    global::Opc.Ua.IEncodeableVisitor visitor)
+                {
+                    if (visitor is null)
+                    {
+                        throw new global::System.ArgumentNullException(nameof(visitor));
+                    }
+                    {{Tokens.EncodeableValueVisitor}}(visitor);
+                }
+
+                /// <summary>
+                /// Visits the inherited and declared fields of this type.
+                /// </summary>
+                [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                {{Tokens.AccessorSymbol}} void {{Tokens.EncodeableValueVisitor}}(
+                    global::Opc.Ua.IEncodeableVisitor visitor)
+                {
+                    {{Tokens.BaseClassName}}
+                    {{Tokens.EncodeableValueFields}}
+                }
+            }
             """);
     }
 }

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Encoders;
 using Opc.Ua.Tests;
@@ -35,10 +36,11 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext context = CreateContext(out DynamicUnion type);
             byte[] unselected = Encode(context, 0, 0);
             byte[] selected = Encode(context, kFields, 42);
+            IEncodeableVisitor visitor = new Mock<IEncodeableVisitor>(MockBehavior.Strict).Object;
 
             // warm up
-            Decode(type, context, unselected);
-            Decode(type, context, selected);
+            ((IVisitableEncodeable)Decode(type, context, unselected)).VisitFields(visitor);
+            ((IVisitableEncodeable)Decode(type, context, selected)).VisitFields(visitor);
 
             const int kInstances = 200;
             var values = new DynamicUnion[2 * kInstances];
@@ -47,6 +49,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             {
                 values[2 * i] = Decode(type, context, unselected);
                 values[(2 * i) + 1] = Decode(type, context, selected);
+                ((IVisitableEncodeable)values[2 * i]).VisitFields(visitor);
+                ((IVisitableEncodeable)values[(2 * i) + 1]).VisitFields(visitor);
             }
             long perInstance = (GC.GetAllocatedBytesForCurrentThread() - before) / values.Length;
 

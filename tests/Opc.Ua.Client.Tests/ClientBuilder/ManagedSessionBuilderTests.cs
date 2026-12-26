@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -41,6 +42,41 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             Assert.That(opts.ReconnectPolicy.Strategy, Is.EqualTo(BackoffStrategy.Exponential));
             Assert.That(opts.Endpoint, Is.Null);
             Assert.That(opts.SubscriptionEngineFactory, Is.Null);
+        }
+
+        /// <summary>
+        /// The builder rejects zero cache and timeout limits and cannot combine lazy delivery with eager loading.
+        /// </summary>
+        [Test]
+        public void LazyDeliveryRejectsConflictingModesAndInvalidLimits()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry);
+            Assert.That(() => builder.WithLazyComplexTypes(
+                ComplexTypeDelivery.Materialized, o => o with { MaxCachedTypes = 0 }), Throws.ArgumentException);
+            Assert.That(() => builder.WithLazyComplexTypes(
+                ComplexTypeDelivery.Explicit, o => o with { ResolutionTimeout = TimeSpan.Zero }),
+                Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => builder.WithLoadComplexTypes().WithLazyComplexTypes(ComplexTypeDelivery.Explicit),
+                Throws.ArgumentException);
+        }
+
+        /// <summary>
+        /// Conflicting delivery modes on the builder and session factory fail before an endpoint is required.
+        /// </summary>
+        [Test]
+        public async Task ConflictingFactorySettingsFailBeforeEndpointSelectionAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var factory = new DefaultSessionFactory(telemetry)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }
+            };
+            var builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry)
+                .UseSessionFactory(factory)
+                .WithLazyComplexTypes(ComplexTypeDelivery.Materialized);
+            await Assert.ThatAsync(() => builder.ConnectAsync(), Throws.ArgumentException
+                .With.Message.Contains("different lazy complex type settings")).ConfigureAwait(false);
         }
 
         [Test]

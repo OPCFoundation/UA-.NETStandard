@@ -20,6 +20,7 @@ namespace Opc.Ua
         public const int ClientIdentityProviderExtensions = 50;
         public const int Client = 60;
         public const int ClientReplicaCoordinator = 70;
+
         public const int ConnectionStateMachine = 80;
         public const int ManagedSession = 110;
         public const int MessageProcessor = 150;
@@ -54,6 +55,15 @@ namespace Opc.Ua
 
         /// <summary>Part 22 discovery continuation cleanup diagnostics.</summary>
         public const int NetworkModelClient = 600;
+
+        /// <summary>Model change decoding diagnostics beyond the original block.</summary>
+        public const int ModelChangeTrackerContinued = 620;
+
+        /// <summary>Session delivery diagnostics beyond the original block.</summary>
+        public const int SessionContinued = 630;
+
+        /// <summary>Application value delivery diagnostics. Keep the existing refresh IDs stable.</summary>
+        public const int SubscriptionServiceDelivery = 640;
 
         /// <summary>
         /// Best-effort subscription value recovery diagnostics.

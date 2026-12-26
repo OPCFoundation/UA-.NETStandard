@@ -25,10 +25,31 @@ namespace Opc.Ua.Client
     /// </remarks>
     public class ManagedSessionFactory : ISessionFactory
     {
-        private DefaultSessionFactory m_innerFactory;
+        /// <summary>
+        /// Creates a new instance of the <see cref="ManagedSessionFactory"/>.
+        /// </summary>
+        /// <param name="telemetry">The telemetry context to use.</param>
+        public ManagedSessionFactory(ITelemetryContext telemetry)
+        {
+            Telemetry = telemetry;
+            m_innerFactory = new DefaultSessionFactory(telemetry);
+        }
 
         /// <inheritdoc/>
         public ITelemetryContext Telemetry { get; init; }
+
+        /// <summary>
+        /// Gets the optional lazy delivery policy for managed and direct creation.
+        /// </summary>
+        public LazyComplexTypeOptions? LazyComplexTypes
+        {
+            get => m_innerFactory.LazyComplexTypes;
+            init => m_innerFactory = new DefaultSessionFactory(Telemetry)
+            {
+                LazyComplexTypes = value,
+                ReturnDiagnostics = m_innerFactory.ReturnDiagnostics
+            };
+        }
 
         /// <inheritdoc/>
         public ISubscriptionEngineFactory? SubscriptionEngineFactory
@@ -55,16 +76,6 @@ namespace Opc.Ua.Client
         {
             get => m_innerFactory.ReturnDiagnostics;
             set => m_innerFactory.ReturnDiagnostics = value;
-        }
-
-        /// <summary>
-        /// Creates a new instance of the <see cref="ManagedSessionFactory"/>.
-        /// </summary>
-        /// <param name="telemetry">The telemetry context to use.</param>
-        public ManagedSessionFactory(ITelemetryContext telemetry)
-        {
-            Telemetry = telemetry;
-            m_innerFactory = new DefaultSessionFactory(telemetry);
         }
 
         /// <inheritdoc/>
@@ -264,5 +275,7 @@ namespace Opc.Ua.Client
                 updateBeforeConnect: updateBeforeConnect,
                 ct: ct);
         }
+
+        private DefaultSessionFactory m_innerFactory;
     }
 }

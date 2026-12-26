@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Security.Certificates;
 using ManagedSessionType = Opc.Ua.Client.ManagedSession;
 
 // CA2000: integration-test disposables are released by helper cleanup paths.
@@ -203,6 +204,159 @@ namespace Opc.Ua.Sessions.Tests
     public sealed class ChannelManagerSharingIntegrationTests
         : ChannelManagerIntegrationTestBase
     {
+        /// <summary>
+        /// A built-in structured application value must stay opaque on one session even
+        /// though the other session and their shared transport know the codec.
+        /// </summary>
+        [Test]
+        [CancelAfter(120_000)]
+        public async Task OppositeDeliveryPoliciesShareOneChannelAsync(CancellationToken ct)
+        {
+            await using ClientChannelManager manager = CreateChannelManager();
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            Task<ManagedSessionType> ConnectAsync(ComplexTypeDelivery delivery)
+            {
+                return new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                    .UseEndpoint(endpoint)
+                    .WithChannelManager(manager)
+                    .WithSessionName(delivery.ToString())
+                    .WithLazyComplexTypes(delivery)
+                    .ConnectAsync(ct);
+            }
+
+            await using ManagedSessionType typed = await ConnectAsync(ComplexTypeDelivery.Materialized)
+                .ConfigureAwait(false);
+            await using ManagedSessionType raw = await ConnectAsync(ComplexTypeDelivery.Explicit)
+                .ConfigureAwait(false);
+            Assert.That(GetManagedChannel(raw).Key, Is.EqualTo(GetManagedChannel(typed).Key));
+            Assert.That(GetDiagnostic(manager, GetManagedChannel(raw).Key).ParticipantCount, Is.EqualTo(2));
+
+            using ISessionClient binding = await raw.CreateBindingAsync(ct).ConfigureAwait(false);
+            DataValue captured = await binding.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct)
+                .ConfigureAwait(false);
+            Assert.That(captured.WrappedValue.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+            await binding.CloseAsync(ct).ConfigureAwait(false);
+
+            for (int i = 0; i < 2; i++)
+            {
+                Task<DataValue> first = typed.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct);
+                Task<DataValue> second = raw.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct);
+                DataValue[] values = await Task.WhenAll(first, second).ConfigureAwait(false);
+                Assert.That(values[0].WrappedValue.TryGetStructure<BuildInfo>(out BuildInfo? build), Is.True);
+                Assert.That(values[1].WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+                Assert.That(body.TryGetAsBinary(out ByteString bytes), Is.True);
+                Assert.That(body.TryGetValue(out IEncodeable? _, raw.MessageContext), Is.False);
+                ExtensionObject resolved = await body.ResolveAsync(ct).ConfigureAwait(false);
+                Assert.That(resolved.TryGetValue(out BuildInfo? converted), Is.True);
+                Assert.That(converted!.ProductUri, Is.EqualTo(build!.ProductUri));
+                Assert.That(body.TryGetValue(out IEncodeable? _), Is.False);
+                Assert.That(body.TryGetAsBinary(out ByteString unchanged), Is.True);
+                Assert.That(unchanged, Is.EqualTo(bytes));
+            }
+        }
+
+        /// <summary>
+        /// A managed client honors explicit delivery selected by the returned session and can resolve its raw values.
+        /// </summary>
+        [Test]
+        [CancelAfter(120_000)]
+        public async Task ManagedClientAdoptsPolicyFromReturnedSessionAsync(CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .UseSessionFactory(new ForwardingSessionFactory(Telemetry))
+                .ConnectAsync(ct).ConfigureAwait(false);
+            Assert.That(((IApplicationValueDelivery)session).TypedOutputSession, Is.Null);
+            DataValue value = await session.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct)
+                .ConfigureAwait(false);
+            ExtensionObject raw = value.WrappedValue.GetExtensionObject();
+            Assert.That(raw.TryGetAsBinary(out _), Is.True);
+            ExtensionObject resolved = await raw.ResolveAsync(ct).ConfigureAwait(false);
+            Assert.That(resolved.TryGetValue(out BuildInfo? _), Is.True);
+        }
+
+        /// <summary>
+        /// Invalidating type metadata refreshes decoded values without retiring the borrowed request context.
+        /// </summary>
+        [Test]
+        [CancelAfter(120_000)]
+        public async Task MetadataInvalidationKeepsBorrowedDispatchUsableAsync(CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .WithLazyComplexTypes(ComplexTypeDelivery.Materialized)
+                .ConnectAsync(ct).ConfigureAwait(false);
+            await using SessionRequestContext context = await SessionRequestContext.CaptureAsync(session, ct)
+                .ConfigureAwait(false);
+            DataValue first = await context.Session.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct)
+                .ConfigureAwait(false);
+            session.InnerSession.InvalidateTypeMetadata();
+            DataValue second = await context.Session.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct)
+                .ConfigureAwait(false);
+            Assert.That(first.WrappedValue.TryGetStructure<BuildInfo>(out BuildInfo? original), Is.True);
+            Assert.That(second.WrappedValue.TryGetStructure<BuildInfo>(out BuildInfo? refreshed), Is.True);
+            Assert.That(refreshed!.ProductUri, Is.EqualTo(original!.ProductUri));
+            Assert.That(context.Invalidated.IsCompleted, Is.False);
+        }
+
+        /// <summary>
+        /// A conflict with the returned session's delivery policy fails after a single connection attempt.
+        /// </summary>
+        [Test]
+        [CancelAfter(120_000)]
+        public async Task ForwardedPolicyConflictDoesNotRetryTheConnectionAsync(CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            var factory = new ForwardingSessionFactory(Telemetry)
+            {
+                SubscriptionEngineFactory = DefaultSubscriptionEngineFactory.Instance
+            };
+            var builder = new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .UseSessionFactory(factory)
+                .WithReconnectPolicy(p => p with { MaxRetries = 2, InitialDelay = TimeSpan.FromMilliseconds(10) })
+                .WithLoadComplexTypes();
+            await Assert.ThatAsync(async () =>
+            {
+                await using ManagedSessionType unexpected = await builder.ConnectAsync(ct).ConfigureAwait(false);
+            }, Throws.ArgumentException.With.Message.Contains("Eager and lazy")).ConfigureAwait(false);
+            Assert.That(factory.Created, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Managed reads update keep-alive activity and reuse a client that tracks changes to limits and diagnostics.
+        /// </summary>
+        [Test]
+        [CancelAfter(120_000)]
+        public async Task LazyManagedCallsUseLiveRequestSettingsAsync(CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .WithLazyComplexTypes(ComplexTypeDelivery.Explicit)
+                .ConnectAsync(ct).ConfigureAwait(false);
+            await AssertReadServerStatusAsync(session, ct).ConfigureAwait(false);
+            Session application = session.InnerSession.GetApplicationClient(session);
+            session.DefaultTimeoutHint = 27_000;
+            session.ReturnDiagnostics = DiagnosticsMasks.ServiceSymbolicId;
+            session.ActivityTraceFlags = ClientTraceFlags.Traces;
+            session.OperationLimits.MaxNodesPerRead = 1;
+            session.OperationLimits.MaxNodesPerMethodCall = 2;
+            session.OperationLimits.MaxMonitoredItemsPerCall = 3;
+            long beforeRead = session.LastKeepAliveTimestamp;
+            await AssertReadServerStatusAsync(session, ct).ConfigureAwait(false);
+            Assert.That(session.LastKeepAliveTimestamp, Is.GreaterThan(beforeRead));
+            Assert.That(session.InnerSession.GetApplicationClient(session), Is.SameAs(application));
+            Assert.That(application.OperationLimits.MaxNodesPerRead, Is.EqualTo(1));
+            Assert.That(application.OperationLimits.MaxNodesPerMethodCall, Is.EqualTo(2));
+            Assert.That(application.OperationLimits.MaxMonitoredItemsPerCall, Is.EqualTo(3));
+            Assert.That(application.DefaultTimeoutHint, Is.EqualTo(session.DefaultTimeoutHint));
+            Assert.That(application.ReturnDiagnostics, Is.EqualTo(session.ReturnDiagnostics));
+            Assert.That(application.ActivityTraceFlags, Is.EqualTo(session.ActivityTraceFlags));
+        }
+
         [Test]
         [CancelAfter(120_000)]
         public async Task TwoManagedSessionsShareOneManagedChannelAsync(
@@ -341,6 +495,43 @@ namespace Opc.Ua.Sessions.Tests
             {
                 await CloseAndDisposeAsync(second).ConfigureAwait(false);
                 await CloseAndDisposeAsync(first).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Creates sessions with an explicit delivery policy supplied only at session construction time.
+        /// </summary>
+        private sealed class ForwardingSessionFactory : DefaultSessionFactory
+        {
+            /// <summary>
+            /// Initializes the forwarding factory with the shared channel fixture's telemetry.
+            /// </summary>
+            public ForwardingSessionFactory(ITelemetryContext telemetry)
+                : base(telemetry)
+            {
+            }
+
+            /// <summary>
+            /// Gets the number of session creation attempts, including attempts rejected by the managed client.
+            /// </summary>
+            public int Created { get; private set; }
+
+            /// <summary>
+            /// Counts the attempt and creates a session that retains application bodies for explicit resolution.
+            /// </summary>
+            public override ISession Create(
+                ITransportChannel channel,
+                ApplicationConfiguration configuration,
+                ConfiguredEndpoint endpoint,
+                Certificate? clientCertificate = null,
+                CertificateCollection? clientCertificateChain = null,
+                ArrayOf<EndpointDescription> availableEndpoints = default,
+                ArrayOf<string> discoveryProfileUris = default)
+            {
+                Created++;
+                return new Session(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit },
+                    channel, configuration, endpoint, clientCertificate, clientCertificateChain,
+                    availableEndpoints, discoveryProfileUris, SubscriptionEngineFactory);
             }
         }
     }

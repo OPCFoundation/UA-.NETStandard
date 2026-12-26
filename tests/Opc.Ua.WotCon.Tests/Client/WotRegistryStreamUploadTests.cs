@@ -4,9 +4,11 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client;
 using Opc.Ua.Tests;
 using Opc.Ua.WotCon.Client;
 
@@ -172,6 +174,171 @@ namespace Opc.Ua.WotCon.Tests.Client
             Assert.That(source.BytesRead, Is.Zero);
             Assert.That(source.IsDisposed, Is.False);
             Assert.That(resource.HasContent, Is.False);
+            Assert.That(mock.Capture.Select(r => r.MethodId), Is.EqualTo(new[] { CreateMethod(mock) }));
+        }
+
+        /// <summary>
+        /// Local cancellation after a completed claim or allocation must release the exact returned Version.
+        /// </summary>
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        [TestCase(false, false)]
+        public async Task UploadDeliveryFailureClosesWithoutConsumingOrRetryingAsync(bool pending, bool stream)
+        {
+            (WotRegistrySessionMock mock, WotRegistryResourceClient resource) =
+                await CreatePendingAsync().ConfigureAwait(false);
+            if (!pending)
+            {
+                await resource.UploadNewVersionAsync(ByteString.From([1])).ConfigureAwait(false);
+                mock.Capture.Clear();
+            }
+            using var cancellation = new CancellationTokenSource();
+            using var source = new NonSeekableUploadSource([2]);
+            NodeId issued = VersionNode(mock, pending ? "1" : "2");
+            var failure = new ComplexTypeDeliveryException(new CallResponse
+            {
+                Results = [new CallMethodResult
+                {
+                    OutputArguments = [Variant.From(issued), Variant.From(pending ? "1" : "2"), Variant.From(77u)]
+                }]
+            }, ["ResponseHeader.AdditionalHeader"], new OperationCanceledException(cancellation.Token));
+            mock.OverrideMethod(CreateMethod(mock), _ =>
+            {
+                cancellation.Cancel();
+                throw failure;
+            });
+            mock.OverrideMethod(Ua.MethodIds.FileType_Close, _ => []);
+
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                if (stream)
+                {
+                    await resource.UploadNewVersionAsync(source, ct: cancellation.Token).ConfigureAwait(false);
+                }
+                else
+                {
+                    await resource.UploadNewVersionAsync(ByteString.From([2]), ct: cancellation.Token)
+                        .ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+
+            Assert.That(error, Is.SameAs(failure));
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(source.ReadCalls, Is.Zero);
+            Assert.That(mock.Capture.Select(r => r.MethodId), Is.EqualTo(new[]
+            {
+                CreateMethod(mock), Ua.MethodIds.FileType_Close
+            }));
+            AssertFileCalls(mock, issued, 77);
+            Mock.Get(mock.Session).Verify(s => s.CallAsync(null,
+                It.Is<ArrayOf<CallMethodRequest>>(r => r[0].MethodId == Ua.MethodIds.FileType_Close &&
+                    r[0].InputArguments[0] == Variant.From(77u)),
+                CancellationToken.None), Times.Once);
+        }
+
+        /// <summary>
+        /// A completed Write whose header failed conversion owns the primary error even if Close fails.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UploadWriteDeliveryFailureKeepsOutcomeAndClosesIndependentlyAsync(bool closeFails)
+        {
+            (WotRegistrySessionMock mock, WotRegistryResourceClient resource) =
+                await CreatePendingAsync().ConfigureAwait(false);
+            using var cancellation = new CancellationTokenSource();
+            var failure = new ComplexTypeDeliveryException(new CallResponse
+            {
+                Results = [new CallMethodResult { StatusCode = StatusCodes.Good }]
+            }, ["ResponseHeader.AdditionalHeader"], new OperationCanceledException(cancellation.Token));
+            mock.OverrideMethod(Ua.MethodIds.FileType_Write, _ =>
+            {
+                cancellation.Cancel();
+                throw failure;
+            });
+            mock.OverrideMethod(Ua.MethodIds.FileType_Close, _ => closeFails
+                ? throw new ServiceResultException(StatusCodes.BadTimeout) : []);
+
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+                await resource.UploadNewVersionAsync(ByteString.From([1]), ct: cancellation.Token)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(error, Is.SameAs(failure));
+            Assert.That(failure.CleanupResult!.StatusCode,
+                Is.EqualTo(closeFails ? StatusCodes.BadTimeout : StatusCodes.Good));
+            Assert.That(mock.Capture.Select(r => r.MethodId), Is.EqualTo(new[]
+            {
+                CreateMethod(mock), Ua.MethodIds.FileType_Write, Ua.MethodIds.FileType_Close
+            }));
+            Mock.Get(mock.Session).Verify(s => s.CallAsync(null,
+                It.Is<ArrayOf<CallMethodRequest>>(r => r[0].MethodId == Ua.MethodIds.FileType_Close),
+                It.Is<CancellationToken>(token => token.CanBeCanceled && token != cancellation.Token)), Times.Once);
+        }
+
+        /// <summary>
+        /// A session replacement at end-of-stream must not receive the previous owner's Close.
+        /// </summary>
+        [Test]
+        public async Task StreamCloseRejectsReplacementSessionAsync()
+        {
+            (WotRegistrySessionMock mock, WotRegistryResourceClient resource) =
+                await CreatePendingAsync().ConfigureAwait(false);
+            using var source = new NonSeekableUploadSource([1]);
+            source.BeforeRead = index =>
+            {
+                if (index == 1)
+                {
+                    Mock.Get(mock.Session).SetupGet(s => s.SessionId).Returns(new NodeId(2u));
+                }
+            };
+
+            ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await resource.UploadNewVersionAsync(source).ConfigureAwait(false))
+                .ConfigureAwait(false);
+
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(mock.Capture.Select(r => r.MethodId), Is.EqualTo(new[]
+            {
+                CreateMethod(mock), Ua.MethodIds.FileType_Write
+            }));
+        }
+
+        /// <summary>
+        /// Only a non-Bad completion with both a usable file and an issued handle authorizes Close.
+        /// </summary>
+        [TestCase("bad")]
+        [TestCase("badService")]
+        [TestCase("nullNode")]
+        [TestCase("zeroHandle")]
+        [TestCase("wrongType")]
+        public async Task UploadDeliveryFailureDoesNotGuessHandleAsync(string reason)
+        {
+            (WotRegistrySessionMock mock, WotRegistryResourceClient resource) =
+                await CreatePendingAsync().ConfigureAwait(false);
+            var failure = new ComplexTypeDeliveryException(new CallResponse
+            {
+                ResponseHeader = new ResponseHeader
+                {
+                    ServiceResult = reason == "badService" ? StatusCodes.BadSessionClosed : StatusCodes.Good
+                },
+                Results = [new CallMethodResult
+                {
+                    StatusCode = reason == "bad" ? StatusCodes.BadNodeIdExists : StatusCodes.Good,
+                    OutputArguments =
+                    [
+                        Variant.From(reason == "nullNode" ? NodeId.Null : resource.ResourceNodeId),
+                        Variant.From("1"),
+                        reason == "wrongType" ? Variant.From("77") : Variant.From(reason == "zeroHandle" ? 0u : 77u)
+                    ]
+                }]
+            }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            mock.OverrideMethod(CreateMethod(mock), _ => throw failure);
+
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await resource.UploadNewVersionAsync(ByteString.From([1])).ConfigureAwait(false))
+                .ConfigureAwait(false);
+
+            Assert.That(error, Is.SameAs(failure));
+            Assert.That(failure.CleanupResult, Is.Null);
             Assert.That(mock.Capture.Select(r => r.MethodId), Is.EqualTo(new[] { CreateMethod(mock) }));
         }
 

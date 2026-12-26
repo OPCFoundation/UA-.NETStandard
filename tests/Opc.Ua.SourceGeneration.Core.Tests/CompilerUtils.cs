@@ -545,6 +545,9 @@ namespace Opc.Ua.SourceGeneration
                     public ITransportChannel TransportChannel => throw new NotSupportedException();
                     public IServiceMessageContext MessageContext => throw new NotSupportedException();
 
+                    protected ValueTask<IServiceResponse> SendServiceRequestAsync(
+                        IServiceRequest request, CancellationToken ct)
+                        => TransportChannel.SendRequestAsync(request, ct);
                     protected static void ValidateResponse(
                         ResponseHeader? header) {}
                     protected virtual void UpdateRequestHeader(
@@ -555,6 +558,10 @@ namespace Opc.Ua.SourceGeneration
                 }
                 public interface ISessionClient : IClientBase
                 {
+                }
+                public sealed class MethodOutputException : System.Exception
+                {
+                    public MethodOutputException(CallResponse response, System.Exception cause) : base(null, cause) { }
                 }
                 public abstract class ObjectTypeClient
                 {
@@ -570,6 +577,13 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient Session { get; }
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
+                    protected ISessionClient EnsureTypedOutputsSupported() => Session;
+                    protected ValueTask<CallResponse> CallMethodForProjectionAsync(
+                        ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+                        CancellationToken ct, ArrayOf<Variant> args) => default;
+                    protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
+                        ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+                        CancellationToken ct, params Variant[] args) => default;
                     protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         NodeId methodId,
                         CancellationToken ct,
@@ -1381,6 +1395,15 @@ namespace Opc.Ua.SourceGeneration
                 public interface ISessionClient : IClientBase
                 {
                 }
+                public sealed class CallResponse
+                {
+                    public (StatusCode StatusCode, ArrayOf<Variant> OutputArguments)[] Results
+                        => throw new System.NotSupportedException();
+                }
+                public sealed class MethodOutputException : System.Exception
+                {
+                    public MethodOutputException(CallResponse response, System.Exception cause) : base(null, cause) { }
+                }
                 public abstract class ObjectTypeClient
                 {
                     protected ObjectTypeClient(
@@ -1393,6 +1416,13 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient Session { get; }
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
+                    protected ISessionClient EnsureTypedOutputsSupported() => Session;
+                    protected System.Threading.Tasks.ValueTask<CallResponse> CallMethodForProjectionAsync(
+                        ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+                        System.Threading.CancellationToken ct, ArrayOf<Variant> args) => default;
+                    protected System.Threading.Tasks.ValueTask<ArrayOf<Variant>> CallMethodAsync(
+                        ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+                        System.Threading.CancellationToken ct, params Variant[] args) => default;
                     protected System.Threading.Tasks.ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         NodeId methodId,
                         System.Threading.CancellationToken ct,

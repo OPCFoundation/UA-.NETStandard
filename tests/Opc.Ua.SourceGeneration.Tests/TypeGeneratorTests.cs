@@ -10,6 +10,7 @@ using System.Linq;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 using NUnit.Framework;
 
@@ -788,6 +789,87 @@ namespace TestApp.Incremental
                 $"Final incremental compilation produced {errors} errors");
         }
 
+        /// <summary>
+        /// A generated visitor processes inherited fields before declared fields across namespace boundaries.
+        /// </summary>
+        [Test]
+        public void DerivedVisitorIncludesFieldsFromAnotherNamespace()
+        {
+            RunGenerator(kVisitorParent + "\n" + kVisitorChild, out Compilation compilation);
+            AssertVisitedFields(Emit(compilation), visitParent: true);
+        }
+
+        /// <summary>
+        /// The consumer sees only the producer's metadata, not its syntax or generated sources.
+        /// </summary>
+        [TestCase(false, false, TestName = "DerivedVisitorIncludesFieldsFromReferencedDataType")]
+        [TestCase(true, false, TestName = "DerivedVisitorIncludesFieldsFromReferencedModel")]
+        [TestCase(false, true, TestName = "DerivedVisitorSkipsInaccessibleLegacyTraversal")]
+        [TestCase(true, true, TestName = "DerivedVisitorHandlesReferencedModelWithoutTraversal")]
+        public void DerivedVisitorUsesReferencedBase(bool model, bool legacy)
+        {
+            var options = new CSharpParseOptions(LanguageVersion.Preview);
+            CSharpCompilation producer = OptimizationLevel.Release.CreateCompilation()
+                .AddSyntaxTrees(CSharpSyntaxTree.ParseText(CompilerUtils.OpcUa, options));
+            GeneratorDriver driver = CSharpGeneratorDriver.Create(new ModelSourceGenerator())
+                .WithUpdatedParseOptions(options);
+            if (model)
+            {
+                driver = driver.AddAdditionalTexts([EmbeddedText.Create("Parent.xml", kVisitorModel)])
+                    .WithUpdatedAnalyzerConfigOptions(new AnalyzerOptionsProvider(new Dictionary<string, string>
+                    {
+                        ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
+                        ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
+                    }));
+            }
+            else
+            {
+                producer = producer.AddSyntaxTrees(CSharpSyntaxTree.ParseText(kVisitorParent, options));
+            }
+            driver.RunGeneratorsAndUpdateCompilation(
+                producer, out Compilation parent, out ImmutableArray<Diagnostic> diagnostics);
+            Assert.That(diagnostics, Is.Empty);
+            if (legacy)
+            {
+                // Simulate a referenced assembly built without traversal, not a generator mode.
+                ClassDeclarationSyntax visitor = parent.SyntaxTrees
+                    .SelectMany(source => source.GetRoot().DescendantNodes())
+                    .OfType<ClassDeclarationSyntax>()
+                    .Single(type => type.Identifier.ValueText == "Parent" &&
+                        type.BaseList?.Types.Any(t => t.Type.ToString() == "global::Opc.Ua.IVisitableEncodeable")
+                            == true);
+                SyntaxTree tree = visitor.SyntaxTree;
+                SyntaxNode root = tree.GetRoot().RemoveNode(visitor, SyntaxRemoveOptions.KeepNoTrivia)!;
+                parent = parent.ReplaceSyntaxTree(tree, tree.WithRootAndOptions(root, options));
+                if (!model)
+                {
+                    parent = parent.AddSyntaxTrees(CSharpSyntaxTree.ParseText(kInaccessibleVisitor, options));
+                }
+            }
+            byte[] image = Emit(parent);
+
+            CSharpCompilation consumer = OptimizationLevel.Release.CreateCompilation()
+                .AddReferences(MetadataReference.CreateFromImage(image))
+                .AddSyntaxTrees(CSharpSyntaxTree.ParseText(kVisitorChild, options));
+            CSharpGeneratorDriver.Create(new ModelSourceGenerator())
+                .WithUpdatedParseOptions(options)
+                .RunGeneratorsAndUpdateCompilation(consumer, out Compilation child, out diagnostics);
+            Assert.That(diagnostics, Is.Empty);
+
+            var parentAssembly = Assembly.Load(image);
+            Assembly? ResolveParent(object? sender, ResolveEventArgs args) =>
+                new AssemblyName(args.Name).Name == parent.AssemblyName ? parentAssembly : null;
+            AppDomain.CurrentDomain.AssemblyResolve += ResolveParent;
+            try
+            {
+                AssertVisitedFields(Emit(child), visitParent: !legacy, model ? "VisitParentFields" : "Inherited");
+            }
+            finally
+            {
+                AppDomain.CurrentDomain.AssemblyResolve -= ResolveParent;
+            }
+        }
+
         [Test]
         public void DerivedClassCloneKeepsInheritedFields()
         {
@@ -1302,5 +1384,145 @@ namespace TestApp.InitDefaults
             Assert.That(generated, Does.Contain("private int __Port;"));
             Assert.That(generated, Does.Contain("private bool __Enabled;"));
         }
+
+        /// <summary>
+        /// Emits a test assembly in memory and reports compiler diagnostics if generation fails.
+        /// </summary>
+        private static byte[] Emit(Compilation compilation)
+        {
+            using var stream = new MemoryStream();
+            EmitResult result = compilation.Emit(stream);
+            result.Check(TestContext.Out, out int errors, out _);
+            Assert.That(result.Success, Is.True, $"Emit produced {errors} errors");
+            return stream.ToArray();
+        }
+
+        /// <summary>
+        /// Checks that traversal visits the accessible parent field first and always updates the child's field.
+        /// </summary>
+        private static void AssertVisitedFields(byte[] image, bool visitParent, string parentProperty = "Inherited")
+        {
+            Type type = Assembly.Load(image).GetType("ChildModel.Child", throwOnError: true)!;
+            var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
+            var visitor = new FieldNumberVisitor();
+            instance.VisitFields(visitor);
+            var inherited = (Variant)type.GetProperty(parentProperty)!.GetValue(instance)!;
+            if (visitParent)
+            {
+                Assert.That(inherited, Is.EqualTo(Variant.From(1)));
+            }
+            else
+            {
+                Assert.That(inherited.IsNull, Is.True);
+            }
+            Assert.That(type.GetProperty("VisitChildFields")!.GetValue(instance),
+                Is.EqualTo(Variant.From(visitParent ? 2 : 1)));
+            string[] expected = visitParent ? [parentProperty, "wire-name"] : ["wire-name"];
+            Assert.That(visitor.Fields, Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// Numbers Variant fields in visit order to expose missed or repeated visits across inheritance boundaries.
+        /// </summary>
+        private sealed class FieldNumberVisitor : IEncodeableVisitor
+        {
+            /// <summary>
+            /// Serialized names visited in wire order.
+            /// </summary>
+            public List<string> Fields { get; } = [];
+
+            /// <summary>
+            /// Replaces a Variant with its one-based position in the traversal.
+            /// </summary>
+            public Variant VisitVariant(string fieldName, Variant value)
+            {
+                Fields.Add(fieldName);
+                return Variant.From(Fields.Count);
+            }
+
+            /// <summary>
+            /// Rejects unexpected DataValue fields in the Variant-only inheritance model.
+            /// </summary>
+            public DataValue VisitDataValue(string fieldName, in DataValue value) => throw new NotSupportedException();
+            /// <summary>
+            /// Rejects unexpected extension objects in the Variant-only inheritance model.
+            /// </summary>
+            public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value) =>
+                throw new NotSupportedException();
+            /// <summary>
+            /// Rejects unexpected nested structures in the Variant-only inheritance model.
+            /// </summary>
+            public void VisitEncodeable(string fieldName, IEncodeable value) => throw new NotSupportedException();
+        }
+
+        /// <summary>
+        /// Source-defined parent with an init-only field and an unrelated method matching the helper signature.
+        /// </summary>
+        private const string kVisitorParent = """
+            namespace ParentModel
+            {
+                using Opc.Ua;
+
+                [DataType(Namespace = "urn:parent", DataTypeId = "i=1000")]
+                public partial class Parent
+                {
+                    public partial Variant Inherited { get; init; }
+                    protected void VisitParentFields(IEncodeableVisitor visitor) =>
+                        throw new System.NotSupportedException();
+                }
+            }
+            """;
+
+        /// <summary>
+        /// Neither candidate is callable with a visitor from another assembly.
+        /// </summary>
+        private const string kInaccessibleVisitor = """
+            namespace ParentModel
+            {
+                using Opc.Ua;
+
+                public partial class Parent
+                {
+                    private protected void VisitParentFields_(IEncodeableVisitor visitor) { }
+                    protected void VisitParentFields(string visitor) { }
+                }
+            }
+            """;
+
+        /// <summary>
+        /// The child's property has the same name as the conventional visitor helper.
+        /// </summary>
+        private const string kVisitorChild = """
+            namespace ChildModel
+            {
+                using Opc.Ua;
+
+                [DataType(Namespace = "urn:child", DataTypeId = "i=1001")]
+                public sealed partial class Child : ParentModel.Parent
+                {
+                    [DataTypeField(Name = "wire-name")]
+                    public Variant VisitChildFields { get; set; }
+                }
+            }
+            """;
+
+        /// <summary>
+        /// Model design used to generate the referenced parent instead of supplying it as C# source.
+        /// </summary>
+        private const string kVisitorModel = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <opc:ModelDesign xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"
+                xmlns:ua="http://opcfoundation.org/UA/" xmlns="urn:parent" TargetNamespace="urn:parent">
+              <opc:Namespaces>
+                <opc:Namespace Name="ParentModel" Prefix="ParentModel">urn:parent</opc:Namespace>
+                <opc:Namespace Name="OpcUa" Prefix="Opc.Ua"
+                    XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd"
+                    >http://opcfoundation.org/UA/</opc:Namespace>
+              </opc:Namespaces>
+              <opc:DataType SymbolicName="Parent" BaseType="ua:Structure">
+                <opc:Fields><opc:Field Name="VisitParentFields" DataType="ua:BaseDataType" /></opc:Fields>
+              </opc:DataType>
+            </opc:ModelDesign>
+            """;
     }
 }

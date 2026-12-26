@@ -43,13 +43,13 @@ namespace Opc.Ua.Client
                 InputArguments = arguments
             };
             ArrayOf<CallMethodRequest> requests = [request];
+            new CallOwner(client.Session, client.ValidateOwner).Validate();
             CallResponse response = await client.Session.CallAsync(null, requests, ct).ConfigureAwait(false);
             if (StatusCode.IsBad(response.ResponseHeader.ServiceResult))
             {
                 throw new ServiceResultException(response.ResponseHeader.ServiceResult);
             }
-            ClientBase.ValidateResponse(response.Results, requests);
-            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+            ObjectTypeClient.ValidateCallResponse(response, requests);
             return response.Results[0];
         }
     }

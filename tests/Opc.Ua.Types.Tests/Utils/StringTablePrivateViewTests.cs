@@ -16,6 +16,31 @@ namespace Opc.Ua.Types.Tests.Utils
     public sealed class StringTablePrivateViewTests
     {
         /// <summary>
+        /// Appends share the existing prefix, while reassignment changes the version and preserves earlier snapshots.
+        /// </summary>
+        [Test]
+        public void CapturePrefixesShareStorageUntilReassignment()
+        {
+            var table = new NamespaceTable();
+            table.Append("urn:one");
+            table.CapturePrefix(out _);
+            table.Append("urn:two");
+            ArrayOf<string> first = table.CapturePrefix(out long before);
+            table.Append("urn:three");
+            ArrayOf<string> second = table.CapturePrefix(out long appended);
+            Assert.That(second.Span.Overlaps(first.Span, out int offset), Is.True);
+            Assert.That(offset, Is.Zero);
+            Assert.That(first.Count, Is.EqualTo(3));
+            Assert.That(appended, Is.EqualTo(before));
+            table.Update([Namespaces.OpcUa, "urn:replacement"]);
+            ArrayOf<string> replaced = table.CapturePrefix(out long changed);
+            Assert.That(changed, Is.Not.EqualTo(before));
+            Assert.That(replaced[1], Is.EqualTo("urn:replacement"));
+            Assert.That(first[1], Is.EqualTo("urn:one"));
+            Assert.That(second[3], Is.EqualTo("urn:three"));
+        }
+
+        /// <summary>
         /// An unrelated alias materializes reserved indices permanently, even when publication is abandoned.
         /// </summary>
         [TestCase(false)]

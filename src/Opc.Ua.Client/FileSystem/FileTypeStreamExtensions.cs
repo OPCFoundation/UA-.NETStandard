@@ -31,8 +31,47 @@ namespace Opc.Ua.Client
                 throw new ArgumentNullException(nameof(fileId));
             }
             var file = new FileTypeClient(context.Session, fileId, context.Session.MessageContext.Telemetry);
-            uint handle = await file.OpenAsync(mode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(mode, ct).ConfigureAwait(false);
             return new SessionFileHandle(context, file, handle);
+        }
+
+        /// <summary>
+        /// Opens a handle and closes it on the issuing session if local delivery fails before it can be returned.
+        /// </summary>
+        public static ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, byte mode, CancellationToken ct = default)
+        {
+            return file.OpenOwnedAsync(mode, default, default, ct);
+        }
+
+        /// <summary>
+        /// Uses the specified Open and Close instance methods, or the generated proxy for null identifiers.
+        /// A successfully returned handle belongs to the caller.
+        /// </summary>
+        public static ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct = default)
+        {
+            return file.OpenOwnedAsync(mode, openId, closeId, allowAdditionalOutputs: false, ct);
+        }
+
+        /// <summary>
+        /// Opens an instance method that optionally returns companion-specific outputs after the handle.
+        /// </summary>
+        public static ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, byte mode, NodeId openId, NodeId closeId, bool allowAdditionalOutputs,
+            CancellationToken ct = default)
+        {
+            if (file is null)
+            {
+                throw new ArgumentNullException(nameof(file));
+            }
+            if (openId.IsNull != closeId.IsNull)
+            {
+                throw new ArgumentException("Specify both Open and Close method identifiers or neither.",
+                    nameof(closeId));
+            }
+            return SessionRequestContext.WithHandleOwnerAsync(file.Session,
+                owner => file.OpenOwnedAsync(owner, mode, openId, closeId, allowAdditionalOutputs, ct), ct);
         }
 
         /// <summary>
@@ -105,7 +144,7 @@ namespace Opc.Ua.Client
             {
                 throw new IOException("The source exceeds the configured transfer limit.");
             }
-            uint handle = await file.OpenAsync(6, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(6, ct).ConfigureAwait(false);
             return await file.WriteStreamAndCloseWithResultAsync(handle, source, maxBytes, chunkSize, ct)
                 .ConfigureAwait(false);
         }
@@ -141,9 +180,11 @@ namespace Opc.Ua.Client
             CancellationToken ct = default)
         {
             Validate(file, source, maxBytes, chunkSize, readingSource: true);
+            bool closing = false;
             try
             {
                 long total = await file.WriteStreamAsync(handle, source, maxBytes, chunkSize, ct).ConfigureAwait(false);
+                closing = true;
                 CallMethodResult result = await file.CallWithResultAsync(
                     MethodIds.FileType_Close, [Variant.From(handle)], ct).ConfigureAwait(false);
                 if (StatusCode.IsBad(result.StatusCode))
@@ -152,7 +193,7 @@ namespace Opc.Ua.Client
                 }
                 return (total, result);
             }
-            catch (Exception)
+            catch (Exception ex) when (ShouldCloseAfterFailure(closing, ex))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
@@ -207,15 +248,17 @@ namespace Opc.Ua.Client
             CancellationToken ct = default)
         {
             Validate(file, destination, maxBytes, chunkSize, readingSource: false);
-            uint handle = await file.OpenAsync(1, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(1, ct).ConfigureAwait(false);
+            bool closing = false;
             try
             {
                 long total = await file.ReadStreamAsync(handle, destination, maxBytes, chunkSize, ct)
                     .ConfigureAwait(false);
+                closing = true;
                 await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
                 return total;
             }
-            catch (Exception)
+            catch (Exception ex) when (ShouldCloseAfterFailure(closing, ex))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
@@ -223,10 +266,148 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// A received non-Bad terminal result is not a reason to issue a second Close.
+        /// </summary>
+        public static bool ShouldCloseAfterFailure(bool closing, Exception error)
+        {
+            if (error is null)
+            {
+                throw new ArgumentNullException(nameof(error));
+            }
+            return !closing || !TryGetReceivedCall(error, out _);
+        }
+
+        /// <summary>
         /// Releases a handle after a failed transfer, logging cleanup errors without masking the primary failure.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
-        public static async ValueTask CloseAfterFailureAsync(this FileTypeClient file, uint handle)
+        public static ValueTask CloseAfterFailureAsync(this FileTypeClient file, uint handle)
+        {
+            return file.CloseAfterFailureAsync(handle, default);
+        }
+
+        /// <summary>
+        /// Selects the live session for the returned stream and borrows its dispatch binding only for acquisition.
+        /// </summary>
+        /// <typeparam name="T">The initialized file or stream.</typeparam>
+        internal static ValueTask<T> WithFileHandleOwnerAsync<T>(
+            this ISession source, Func<CallOwner, ISession, ValueTask<T>> operation, CancellationToken ct)
+        {
+            ISession session = source is IActiveSessionSource active
+                ? active.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
+                : source;
+            return SessionRequestContext.WithHandleOwnerAsync(session, owner =>
+            {
+                source.ValidateActiveSession(session);
+                return operation(owner, session);
+            }, ct);
+        }
+
+        /// <summary>
+        /// Rejects handoff after a leader change without blocking cleanup on the original owner.
+        /// </summary>
+        internal static void ValidateActiveSession(this ISession source, ISession session)
+        {
+            if (source is IActiveSessionSource active && !ReferenceEquals(active.Current, session))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+        }
+
+        /// <summary>
+        /// Opens on an already captured owner so initialization can use the same binding as Open.
+        /// </summary>
+        internal static ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, CallOwner owner, byte mode, NodeId openId, NodeId closeId,
+            bool allowAdditionalOutputs, CancellationToken ct)
+        {
+            FileTypeClient proxy = file.Session is IActiveSessionSource
+                ? new FileTypeClient(owner.Client, file.ObjectId, file.Telemetry) : file;
+            return AcquireHandleAsync(owner, file.ObjectId, closeId,
+                () => OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct));
+        }
+
+        /// <summary>
+        /// Opens a trust list using the same ownership and compensation rules as a regular file.
+        /// </summary>
+        internal static ValueTask<uint> OpenWithMasksOwnedAsync(
+            this TrustListTypeClient file, uint masks, CancellationToken ct)
+        {
+            return SessionRequestContext.WithHandleOwnerAsync(file.Session, owner =>
+            {
+                var proxy = new TrustListTypeClient(owner.Client, file.ObjectId, file.Telemetry)
+                {
+                    ValidateOwner = owner.IsCurrent
+                };
+                return AcquireHandleAsync(owner, file.ObjectId, default, () => proxy.OpenWithMasksAsync(masks, ct));
+            }, ct);
+        }
+
+        /// <summary>
+        /// Keeps the generated proxy's method resolution and the full response for companion file methods
+        /// whose operation status and typed outputs must be interpreted together.
+        /// </summary>
+        internal static ValueTask<CallResponse> CallFileMethodAsync(
+            this FileTypeClient file, NodeId methodId, string browseName, ArrayOf<Variant> arguments,
+            CancellationToken ct)
+        {
+            return file.CallWithFallbackAsync(
+                new CallOwner(file.Session, file.ValidateOwner),
+                (methodId, Namespaces.OpcUa, browseName), arguments, handleOwner: false, ct);
+        }
+
+        /// <summary>
+        /// Retrieves a completed non-Bad method result for either kind of local failure.
+        /// </summary>
+        internal static bool TryGetReceivedCall(Exception error,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CallMethodResult? result)
+        {
+            // These operations issue exactly one method. A malformed surplus result does not undo the first.
+            result = error is IReceivedCallFailure { Call: { Results.Count: > 0 } call }
+                ? call.Results[0] : null;
+            return result != null && StatusCode.IsNotBad(result.StatusCode);
+        }
+
+        /// <summary>
+        /// Attempts one Close on the original generation only, without masking the delivery exception.
+        /// </summary>
+        internal static async ValueTask CloseUndeliveredHandleAsync(
+            CallOwner owner, NodeId fileId, uint handle, IReceivedCallFailure error,
+            NodeId closeId = default, CancellationToken ct = default)
+        {
+            try
+            {
+                owner.Validate();
+                ISessionClient client = (error as ComplexTypeDeliveryException)?.CleanupClient ?? owner.Client;
+                var file = new FileTypeClient(client, fileId, client.MessageContext.Telemetry);
+                StatusCode status;
+                if (closeId.IsNull)
+                {
+                    CallResponse response = await file.CallWithFallbackAsync(
+                        new CallOwner(client, owner.IsCurrent),
+                        (MethodIds.FileType_Close, Namespaces.OpcUa, BrowseNames.Close),
+                        [Variant.From(handle)], handleOwner: false, ct)
+                        .ConfigureAwait(false);
+                    status = response.Results[0].StatusCode;
+                }
+                else
+                {
+                    CallMethodResult result = await file.CallWithResultAsync(
+                        closeId, [Variant.From(handle)], ct).ConfigureAwait(false);
+                    status = result.StatusCode;
+                }
+                error.RecordCleanup(new ServiceResult(status));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                error.RecordCleanup(new ServiceResult(ex));
+            }
+        }
+
+        /// <summary>
+        /// Releases the handle through a resolved instance method when the server rejected the declaration.
+        /// </summary>
+        internal static async ValueTask CloseAfterFailureAsync(this FileTypeClient file, uint handle, NodeId closeId)
         {
             if (file is null)
             {
@@ -234,7 +415,19 @@ namespace Opc.Ua.Client
             }
             try
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                if (closeId.IsNull)
+                {
+                    await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                }
+                else
+                {
+                    CallMethodResult result = await file.CallWithResultAsync(
+                        closeId, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
+                    if (StatusCode.IsBad(result.StatusCode))
+                    {
+                        throw new ServiceResultException(result.StatusCode);
+                    }
+                }
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -247,15 +440,27 @@ namespace Opc.Ua.Client
         /// Reads a caller-owned handle without closing, rejecting oversized chunks before destination writes.
         /// </summary>
         /// <exception cref="IOException"></exception>
-        internal static async ValueTask<long> ReadStreamAsync(
+        internal static ValueTask<long> ReadStreamAsync(
             this FileTypeClient file, uint handle, Stream destination,
             long maxBytes, int chunkSize, CancellationToken ct)
         {
             Validate(file, destination, maxBytes, chunkSize, readingSource: false);
+            return ReadStreamAsync((size, token) => file.ReadAsync(handle, size, token),
+                destination, maxBytes, chunkSize, ct);
+        }
+
+        /// <summary>
+        /// Copies a validated transfer until an empty read, using the method family that opened the handle.
+        /// </summary>
+        /// <exception cref="IOException"></exception>
+        internal static async ValueTask<long> ReadStreamAsync(
+            Func<int, CancellationToken, ValueTask<ByteString>> readAsync,
+            Stream destination, long maxBytes, int chunkSize, CancellationToken ct)
+        {
             long total = 0;
             while (true)
             {
-                ByteString chunk = await file.ReadAsync(handle, chunkSize, ct).ConfigureAwait(false);
+                ByteString chunk = await readAsync(chunkSize, ct).ConfigureAwait(false);
                 if (chunk.IsEmpty)
                 {
                     return total;
@@ -298,6 +503,80 @@ namespace Opc.Ua.Client
             {
                 throw new ArgumentException(
                     "The stream does not support the requested transfer direction.", nameof(stream));
+            }
+        }
+
+        private static async ValueTask<uint> AcquireHandleAsync(
+            CallOwner owner, NodeId fileId, NodeId closeId, Func<ValueTask<uint>> open)
+        {
+            try
+            {
+                return await open().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IReceivedCallFailure failure &&
+                TryGetReceivedCall(ex, out CallMethodResult? result))
+            {
+                if (result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out uint handle))
+                {
+                    await CloseUndeliveredHandleAsync(owner, fileId, handle, failure, closeId).ConfigureAwait(false);
+                }
+                throw;
+            }
+        }
+
+        private static async ValueTask<uint> OpenOnOwnerAsync(
+            CallOwner owner, FileTypeClient file, byte mode, NodeId openId, NodeId closeId,
+            bool allowAdditionalOutputs, CancellationToken ct)
+        {
+            ArrayOf<CallMethodRequest> requests = [new CallMethodRequest
+            {
+                ObjectId = file.ObjectId,
+                MethodId = openId.IsNull ? MethodIds.FileType_Open : openId,
+                InputArguments = [Variant.From(mode)]
+            }];
+            CallResponse response = openId.IsNull
+                ? await file.CallWithFallbackAsync(
+                    owner, (MethodIds.FileType_Open, Namespaces.OpcUa, BrowseNames.Open),
+                    requests[0].InputArguments, handleOwner: true, ct)
+                    .ConfigureAwait(false)
+                : await owner.Client.CallAsync(null, requests, ct).ConfigureAwait(false);
+            if (StatusCode.IsBad(response.ResponseHeader.ServiceResult))
+            {
+                throw new ServiceResultException(response.ResponseHeader.ServiceResult);
+            }
+            CallMethodResult? result = response.Results.Count != 0 ? response.Results[0] : null;
+            uint handle = 0;
+            bool issued = result != null && StatusCode.IsNotBad(result.StatusCode) &&
+                result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out handle);
+            try
+            {
+                if (StatusCode.IsNotGood(response.ResponseHeader.ServiceResult))
+                {
+                    throw new ServiceResultException(response.ResponseHeader.ServiceResult);
+                }
+                ClientBase.ValidateResponse(response.Results, requests);
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+                if (StatusCode.IsBad(result!.StatusCode) ||
+                    (!closeId.IsNull && StatusCode.IsNotGood(result.StatusCode)))
+                {
+                    throw ServiceResultException.Create(result.StatusCode, 0, response.DiagnosticInfos,
+                        response.ResponseHeader.StringTable);
+                }
+                if (!openId.IsNull && !allowAdditionalOutputs && result.OutputArguments.Count != 1)
+                {
+                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Open must return one handle.");
+                }
+                if (!issued)
+                {
+                    throw new MethodOutputException(response,
+                        new ServiceResultException(StatusCodes.BadDecodingError, "Open returned an invalid handle."));
+                }
+                return handle;
+            }
+            catch (ServiceResultException ex) when (result != null && StatusCode.IsNotBad(result.StatusCode) &&
+                ex is not MethodOutputException)
+            {
+                throw new MethodOutputException(response, ex, ex.StatusCode);
             }
         }
 

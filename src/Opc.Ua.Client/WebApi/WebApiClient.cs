@@ -312,123 +312,9 @@ namespace Opc.Ua.Client.WebApi
             IServiceRequest request,
             CancellationToken ct)
         {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-            if (!route.RequestType.IsInstanceOfType(request))
-            {
-                throw new ArgumentException(
-                    $"Request of type '{request.GetType().FullName}' does not match the " +
-                    $"route's RequestType '{route.RequestType.FullName}'.",
-                    nameof(request));
-            }
-            ThrowIfDisposed();
-
-            // The caller may set BaseAddress after construction (or not at
-            // all), so check the address this request is actually sent to.
-            if (m_authorization != null)
-            {
-                Uri? effectiveBase = m_baseAddress ?? m_httpClient.BaseAddress;
-                if (effectiveBase == null)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadSecurityChecksFailed,
-                        "Web API credentials require an https:// base address.");
-                }
-                ThrowIfCredentialsOverPlainHttp(effectiveBase, m_options);
-            }
-
-            byte[] body = WebApiBodyCodec.EncodeBody(
-                request,
-                m_messageContext,
-                WebApiMediaType.ToEncoderOptions(m_options.Encoding));
-
-            using var content = new ByteArrayContent(body);
-            content.Headers.ContentType = m_contentTypeHeader;
-
-            using var requestMessage = new HttpRequestMessage(
-                HttpMethod.Post,
-                m_baseAddress != null
-                    ? new Uri(m_baseAddress, route.Path)
-                    : new Uri(route.Path, UriKind.Relative))
-            {
-                Content = content
-            };
-
-            if (!m_configureHttpClient)
-            {
-                // The client is shared, so the per-client defaults were not
-                // applied in the constructor. Carry them on the request.
-                if (m_authorization != null)
-                {
-                    requestMessage.Headers.Authorization = m_authorization;
-                }
-                requestMessage.Headers.Accept.Add(m_acceptHeader);
-                if (m_options.AcceptCompressedResponses)
-                {
-                    requestMessage.Headers.AcceptEncoding.Add(s_gzipEncoding);
-                }
-            }
-
-            TimeSpan requestTimeout = m_httpClient.Timeout;
-            if (m_options.RequestTimeout is TimeSpan configuredTimeout &&
-                (requestTimeout == Timeout.InfiniteTimeSpan ||
-                    (configuredTimeout != Timeout.InfiniteTimeSpan && configuredTimeout < requestTimeout)))
-            {
-                requestTimeout = configuredTimeout;
-            }
-            using CancellationTokenSource timeout = TimeProvider.System.CreateCancellationTokenSource(requestTimeout);
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-
-            // HTTP failures surface as a ServiceResultException with a
-            // StatusCode, like in the transport channels. A cancellation the
-            // caller requested stays an OperationCanceledException.
-            byte[] payload;
-            try
-            {
-                using HttpResponseMessage response = await m_httpClient
-                    .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
-                    .ConfigureAwait(false);
-
-                // Translate throttling (HTTP 429/503, e.g. a rate limiter gate) into
-                // BadServerTooBusy with the Retry-After hint, like HttpsTransportChannel.
-                if ((int)response.StatusCode == 429 ||
-                    response.StatusCode == HttpStatusCode.ServiceUnavailable)
-                {
-                    throw HttpsTransportChannel.CreateServerTooBusyException(response);
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    throw WebApiHttpErrors.FromResponse(
-                        response,
-                        route.Path,
-                        credentialsSent: m_authorization != null ||
-                            m_httpClient.DefaultRequestHeaders.Authorization != null);
-                }
-
-                // A gzip body (Part 6 §7.4.5) is inflated by the reader
-                // within the MaxMessageSize budget.
-                payload = await HttpResponseBodyReader.ReadAsync(
-                    response.Content, m_messageContext.MaxMessageSize, linkedCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
-            {
-                throw WebApiHttpErrors.FromTimeout(ex, route.Path, requestTimeout);
-            }
-            catch (HttpRequestException ex)
-            {
-                throw WebApiHttpErrors.FromRequestFailure(ex, route.Path);
-            }
-
-            IEncodeable decoded = WebApiBodyCodec
-                .DecodeBody(
-                    route.ResponseType,
-                    payload,
-                    m_messageContext,
-                    s_clientDecoderOptions);
-            return (IServiceResponse)decoded;
+            byte[] payload = await SendRouteAsync(route, request, ct).ConfigureAwait(false);
+            return (IServiceResponse)WebApiBodyCodec.DecodeBody(
+                route.ResponseType, payload, m_messageContext, s_clientDecoderOptions);
         }
 
         /// <summary>
@@ -679,6 +565,146 @@ namespace Opc.Ua.Client.WebApi
             if (m_ownsHttpClient)
             {
                 m_httpClient.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Invokes a statically paired transport route, deriving the response decoder
+        /// from the same namespace tables and quotas used by this client.
+        /// </summary>
+        /// <typeparam name="TRequest">The route's request type.</typeparam>
+        /// <typeparam name="TResponse">The route's response type.</typeparam>
+        internal async ValueTask<IServiceResponse> InvokeServiceAsync<TRequest, TResponse>(
+            TRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+            where TRequest : IServiceRequest
+            where TResponse : IServiceResponse, new()
+        {
+            if (!WebApiServiceRoutes.TryGetByRequestType(typeof(TRequest), out WebApiServiceRoute route) ||
+                route.ResponseType != typeof(TResponse))
+            {
+                throw new ServiceResultException(StatusCodes.BadServiceUnsupported);
+            }
+            byte[] payload = await SendRouteAsync(route, request, ct).ConfigureAwait(false);
+            return WebApiBodyCodec.DecodeBody<TResponse>(
+                payload,
+                responseContextFactory?.Create(m_messageContext) ?? m_messageContext,
+                s_clientDecoderOptions);
+        }
+
+        private async ValueTask<byte[]> SendRouteAsync(
+            WebApiServiceRoute route,
+            IServiceRequest request,
+            CancellationToken ct)
+        {
+            if (request == null)
+            {
+                throw new ArgumentNullException(nameof(request));
+            }
+            if (!route.RequestType.IsInstanceOfType(request))
+            {
+                throw new ArgumentException(
+                    $"Request of type '{request.GetType().FullName}' does not match the " +
+                    $"route's RequestType '{route.RequestType.FullName}'.",
+                    nameof(request));
+            }
+            ThrowIfDisposed();
+
+            // The caller may set BaseAddress after construction (or not at
+            // all), so check the address this request is actually sent to.
+            if (m_authorization != null)
+            {
+                Uri? effectiveBase = m_baseAddress ?? m_httpClient.BaseAddress;
+                if (effectiveBase == null)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadSecurityChecksFailed,
+                        "Web API credentials require an https:// base address.");
+                }
+                ThrowIfCredentialsOverPlainHttp(effectiveBase, m_options);
+            }
+
+            byte[] body = WebApiBodyCodec.EncodeBody(
+                request,
+                m_messageContext,
+                WebApiMediaType.ToEncoderOptions(m_options.Encoding));
+
+            using var content = new ByteArrayContent(body);
+            content.Headers.ContentType = m_contentTypeHeader;
+
+            using var requestMessage = new HttpRequestMessage(
+                HttpMethod.Post,
+                m_baseAddress != null
+                    ? new Uri(m_baseAddress, route.Path)
+                    : new Uri(route.Path, UriKind.Relative))
+            {
+                Content = content
+            };
+
+            if (!m_configureHttpClient)
+            {
+                // The client is shared, so the per-client defaults were not
+                // applied in the constructor. Carry them on the request.
+                if (m_authorization != null)
+                {
+                    requestMessage.Headers.Authorization = m_authorization;
+                }
+                requestMessage.Headers.Accept.Add(m_acceptHeader);
+                if (m_options.AcceptCompressedResponses)
+                {
+                    requestMessage.Headers.AcceptEncoding.Add(s_gzipEncoding);
+                }
+            }
+
+            TimeSpan requestTimeout = m_httpClient.Timeout;
+            if (m_options.RequestTimeout is TimeSpan configuredTimeout &&
+                (requestTimeout == Timeout.InfiniteTimeSpan ||
+                    (configuredTimeout != Timeout.InfiniteTimeSpan && configuredTimeout < requestTimeout)))
+            {
+                requestTimeout = configuredTimeout;
+            }
+            using CancellationTokenSource timeout = TimeProvider.System.CreateCancellationTokenSource(requestTimeout);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+
+            // HTTP failures surface as a ServiceResultException with a
+            // StatusCode, like in the transport channels. A cancellation the
+            // caller requested stays an OperationCanceledException.
+            try
+            {
+                using HttpResponseMessage response = await m_httpClient
+                    .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
+                    .ConfigureAwait(false);
+
+                // Translate throttling (HTTP 429/503, e.g. a rate limiter gate) into
+                // BadServerTooBusy with the Retry-After hint, like HttpsTransportChannel.
+                if ((int)response.StatusCode == 429 ||
+                    response.StatusCode == HttpStatusCode.ServiceUnavailable)
+                {
+                    throw HttpsTransportChannel.CreateServerTooBusyException(response);
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    throw WebApiHttpErrors.FromResponse(
+                        response,
+                        route.Path,
+                        credentialsSent: m_authorization != null ||
+                            m_httpClient.DefaultRequestHeaders.Authorization != null);
+                }
+
+                // A gzip body (Part 6 §7.4.5) is inflated by the reader
+                // within the MaxMessageSize budget.
+                return await HttpResponseBodyReader.ReadAsync(
+                    response.Content, m_messageContext.MaxMessageSize, linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                throw WebApiHttpErrors.FromTimeout(ex, route.Path, requestTimeout);
+            }
+            catch (HttpRequestException ex)
+            {
+                throw WebApiHttpErrors.FromRequestFailure(ex, route.Path);
             }
         }
 

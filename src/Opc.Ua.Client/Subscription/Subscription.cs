@@ -184,7 +184,7 @@ namespace Opc.Ua.Client.Subscriptions
             SubscriptionLoadState? loadState = null,
             TimeProvider? timeProvider = null,
             Action<IManagedSubscription>? initialize = null)
-            : base(context.SubscriptionServiceSet, completion, telemetry, timeProvider)
+            : base(context.SubscriptionServiceSet, completion, telemetry, timeProvider, context.NotificationDelivery)
         {
             m_handler = handler;
             m_context = context;
@@ -279,7 +279,7 @@ namespace Opc.Ua.Client.Subscriptions
                     InputArguments = [Variant.From(Id)]
                 }
             ];
-            CallResponse response = await m_context.MethodServiceSet.CallAsync(null, methodsToCall, ct)
+            CallResponse response = await CallControlAsync(methodsToCall, ct)
                 .ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, methodsToCall);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, methodsToCall);
@@ -441,8 +441,7 @@ namespace Opc.Ua.Client.Subscriptions
                     ]
                 }
             ];
-            CallResponse response = await m_context.MethodServiceSet
-                .CallAsync(null, methodsToCall, ct).ConfigureAwait(false);
+            CallResponse response = await CallControlAsync(methodsToCall, ct).ConfigureAwait(false);
             ArrayOf<CallMethodResult> results = response.Results;
             ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
             ClientBase.ValidateResponse(results, methodsToCall);
@@ -1504,8 +1503,8 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 // delete the subscription.
                 ArrayOf<uint> subscriptionIds = new uint[] { Id };
-                DeleteSubscriptionsResponse response = await m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(null,
-                    subscriptionIds, ct).ConfigureAwait(false);
+                DeleteSubscriptionsResponse response = await ReceiveDeleteAsync(subscriptionIds, ct)
+                    .ConfigureAwait(false);
                 // validate response.
                 ClientBase.ValidateResponse(response.Results, subscriptionIds);
                 ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, subscriptionIds);
@@ -1531,8 +1530,7 @@ namespace Opc.Ua.Client.Subscriptions
             CancellationToken ct)
         {
             ArrayOf<uint> subscriptionIds = new uint[] { subscriptionId };
-            DeleteSubscriptionsResponse response = await m_context.SubscriptionServiceSet
-                .DeleteSubscriptionsAsync(null, subscriptionIds, ct)
+            DeleteSubscriptionsResponse response = await ReceiveDeleteAsync(subscriptionIds, ct)
                 .ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, subscriptionIds);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos,
@@ -1563,12 +1561,13 @@ namespace Opc.Ua.Client.Subscriptions
                 // create the subscription.
                 AdjustCounts(options, out uint revisedMaxKeepAliveCount, out uint revisedLifetimeCount);
 
-                CreateSubscriptionResponse response = await m_context.SubscriptionServiceSet.CreateSubscriptionAsync(null,
-                    options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
-                    revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish,
-                    options.PublishingEnabled, options.Priority, ct).ConfigureAwait(false);
-
-                ct.ThrowIfCancellationRequested();
+                // Bind the allocated subscription before reporting any local delivery failure.
+                (CreateSubscriptionResponse response, ComplexTypeDeliveryException? deliveryError) =
+                    await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                        m_context.SubscriptionServiceSet.CreateSubscriptionAsync(null,
+                            options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
+                            revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish,
+                            options.PublishingEnabled, options.Priority, ct)).ConfigureAwait(false);
                 RememberRequestedSettings(
                     options.PublishingInterval,
                     revisedMaxKeepAliveCount,
@@ -1581,6 +1580,10 @@ namespace Opc.Ua.Client.Subscriptions
                     response.RevisedMaxKeepAliveCount, response.RevisedLifetimeCount,
                     options.Priority, options.MaxNotificationsPerPublish,
                     options.PublishingEnabled, response.ResponseHeader.Timestamp);
+                if (deliveryError != null)
+                {
+                    ReportServiceDeliveryFailure(deliveryError);
+                }
             }
             finally
             {
@@ -1599,6 +1602,7 @@ namespace Opc.Ua.Client.Subscriptions
             // modify the subscription.
             AdjustCounts(options, out uint revisedMaxKeepAliveCount, out uint revisedLifetimeCount);
 
+            ModifySubscriptionResponse? response = null;
             if (ShouldModifyRequestedSettings(
                     options.PublishingInterval,
                     revisedMaxKeepAliveCount,
@@ -1606,15 +1610,10 @@ namespace Opc.Ua.Client.Subscriptions
                     options.Priority,
                     options.MaxNotificationsPerPublish))
             {
-                ModifySubscriptionResponse response = await m_context.SubscriptionServiceSet.ModifySubscriptionAsync(null, Id,
-                    options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
+                response = await ReceiveAndReportAsync(() => m_context.SubscriptionServiceSet.ModifySubscriptionAsync(
+                    null, Id, options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
                     revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish, options.Priority,
-                    ct).ConfigureAwait(false);
-
-                if (options.PublishingEnabled != CurrentPublishingEnabled)
-                {
-                    await SetPublishingModeAsync(options, ct).ConfigureAwait(false);
-                }
+                    ct)).ConfigureAwait(false);
 
                 RememberRequestedSettings(
                     options.PublishingInterval,
@@ -1622,28 +1621,39 @@ namespace Opc.Ua.Client.Subscriptions
                     revisedLifetimeCount,
                     options.Priority,
                     options.MaxNotificationsPerPublish);
-                OnSubscriptionUpdateComplete(false, 0,
-                    SaturatingTimeSpan.FromMilliseconds(
-                        response.RevisedPublishingInterval, options.PublishingInterval),
-                    response.RevisedMaxKeepAliveCount, response.RevisedLifetimeCount,
-                    options.Priority, options.MaxNotificationsPerPublish,
-                    options.PublishingEnabled);
             }
-            else if (options.PublishingEnabled != CurrentPublishingEnabled)
+            try
             {
-                await SetPublishingModeAsync(options, ct).ConfigureAwait(false);
-
-                // update current state.
-                CurrentPublishingEnabled = options.PublishingEnabled;
-                OnSubscriptionStateChanged(SubscriptionState.Modified);
+                if (options.PublishingEnabled != CurrentPublishingEnabled)
+                {
+                    await SetPublishingModeAsync(options, ct).ConfigureAwait(false);
+                    CurrentPublishingEnabled = options.PublishingEnabled;
+                    if (response == null)
+                    {
+                        OnSubscriptionStateChanged(SubscriptionState.Modified);
+                    }
+                }
+            }
+            finally
+            {
+                // ModifySubscription has already completed even if the separate mode change failed.
+                if (response != null)
+                {
+                    OnSubscriptionUpdateComplete(false, 0,
+                        SaturatingTimeSpan.FromMilliseconds(
+                            response.RevisedPublishingInterval, options.PublishingInterval),
+                        response.RevisedMaxKeepAliveCount, response.RevisedLifetimeCount,
+                        options.Priority, options.MaxNotificationsPerPublish, CurrentPublishingEnabled);
+                }
             }
 
             async Task SetPublishingModeAsync(SubscriptionOptions options, CancellationToken ct)
             {
                 // modify the subscription.
                 ArrayOf<uint> subscriptionIds = new uint[] { Id };
-                SetPublishingModeResponse response = await m_context.SubscriptionServiceSet.SetPublishingModeAsync(
-                    null, options.PublishingEnabled, subscriptionIds, ct).ConfigureAwait(false);
+                SetPublishingModeResponse response = await ReceiveAndReportAsync(() =>
+                    m_context.SubscriptionServiceSet.SetPublishingModeAsync(
+                        null, options.PublishingEnabled, subscriptionIds, ct)).ConfigureAwait(false);
 
                 // validate response.
                 ClientBase.ValidateResponse(response.Results, subscriptionIds);
@@ -1660,6 +1670,12 @@ namespace Opc.Ua.Client.Subscriptions
                     this,
                     options.PublishingEnabled ? "Enabled" : "Disabled");
             }
+        }
+
+        /// <inheritdoc/>
+        void IMonitoredItemManagerContext.ReportServiceDeliveryFailure(ComplexTypeDeliveryException error)
+        {
+            ReportServiceDeliveryFailure(error);
         }
 
         /// <summary>
@@ -1761,6 +1777,36 @@ namespace Opc.Ua.Client.Subscriptions
                 SubscriptionState.Created : SubscriptionState.Modified;
             m_monitoredItems.OnSubscriptionStateChange(state, CurrentPublishingInterval);
             OnSubscriptionStateChanged(state);
+        }
+
+        private ValueTask<CallResponse> CallControlAsync(
+            ArrayOf<CallMethodRequest> requests, CancellationToken ct)
+        {
+            return ReceiveAndReportAsync(() => m_context.MethodServiceSet.CallAsync(null, requests, ct));
+        }
+
+        private ValueTask<DeleteSubscriptionsResponse> ReceiveDeleteAsync(
+            ArrayOf<uint> subscriptionIds, CancellationToken ct)
+        {
+            return ReceiveAndReportAsync(() =>
+                m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(null, subscriptionIds, ct));
+        }
+
+        private async ValueTask<T> ReceiveAndReportAsync<T>(Func<ValueTask<T>> send) where T : class, IServiceResponse
+        {
+            (T response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
+                .ReceiveAsync(send).ConfigureAwait(false);
+            if (error != null)
+            {
+                ReportServiceDeliveryFailure(error);
+            }
+            return response;
+        }
+
+        private void ReportServiceDeliveryFailure(ComplexTypeDeliveryException error)
+        {
+            Logger.SubscriptionServiceDeliveryFailed(error, Id, error.StatusCode);
+            OnSubscriptionStateChanged(SubscriptionState.Error);
         }
 
         /// <summary>

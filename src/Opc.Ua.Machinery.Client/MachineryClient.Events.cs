@@ -252,8 +252,12 @@ namespace Opc.Ua.Machinery.Client
                 cancellationToken).ConfigureAwait(false);
             foreach (QualifiedName name in names)
             {
-                if (values.TryGetValue(name, out Variant value) &&
-                    value.TryGetStructure<ResultDataType>(
+                if (!values.TryGetValue(name, out Variant value))
+                {
+                    continue;
+                }
+                ExtensionObjectResolution.RequireTypedValue(value);
+                if (value.TryGetStructure<ResultDataType>(
                         Session.MessageContext,
                         out ResultDataType? result) &&
                     !string.IsNullOrEmpty(result?.ResultMetaData?.ResultId))

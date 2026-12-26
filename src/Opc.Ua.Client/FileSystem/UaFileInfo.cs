@@ -182,66 +182,21 @@ namespace Opc.Ua.Client.FileSystem
                     nameof(mode));
             }
 
-            uint handle;
+            bool opened = false;
             try
             {
-                handle = await Proxy.OpenAsync((byte)mode, ct).ConfigureAwait(false);
+                return await Owner.Session.WithFileHandleOwnerAsync<UaFileStream>(async (owner, session) =>
+                {
+                    uint handle = await Proxy.OpenOwnedAsync(
+                        owner, (byte)mode, default, default, allowAdditionalOutputs: false, ct).ConfigureAwait(false);
+                    opened = true;
+                    return await InitializeStreamAsync(owner, session, handle, mode, ct).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
             }
-            catch (ServiceResultException ex)
+            catch (ServiceResultException ex) when (!opened)
             {
                 throw FileSystemErrors.Translate(ex, FullPath, targetIsDirectory: false);
             }
-
-            long initialPosition = 0;
-            long initialLength = (long)Size;
-
-            try
-            {
-                if ((mode & UaFileMode.Append) != 0)
-                {
-                    // Spec leaves this server-defined; query for accuracy.
-                    ulong serverPos = await Proxy.GetPositionAsync(handle, ct)
-                        .ConfigureAwait(false);
-                    initialPosition = checked((long)serverPos);
-                    if (initialPosition > initialLength)
-                    {
-                        initialLength = initialPosition;
-                    }
-                }
-                else if ((mode & UaFileMode.EraseExisting) != 0)
-                {
-                    initialLength = 0;
-                }
-            }
-            catch
-            {
-                // If GetPosition fails after a successful Open we still
-                // own the handle and must release it.
-                try
-                {
-                    await Proxy.CloseAsync(handle, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Best-effort cleanup.
-                }
-                throw;
-            }
-
-            int chunk = Owner.Options.ChunkSize;
-            if (MaxByteStringLength is uint cap && cap > 0 && cap < int.MaxValue)
-            {
-                chunk = Math.Min(chunk, (int)cap);
-            }
-
-            return new UaFileStream(
-                Proxy,
-                handle,
-                mode,
-                initialLength,
-                initialPosition,
-                chunk);
         }
 
         /// <summary>
@@ -386,6 +341,57 @@ namespace Opc.Ua.Client.FileSystem
             }
             byte[] bytes = (encoding ?? Encoding.UTF8).GetBytes(contents);
             return WriteAllBytesAsync(bytes, ct);
+        }
+
+        private async ValueTask<UaFileStream> InitializeStreamAsync(
+            CallOwner owner, ISession session, uint handle, UaFileMode mode, CancellationToken ct)
+        {
+            var file = new FileTypeClient(owner.Client, NodeId, Proxy.Telemetry)
+            {
+                ValidateOwner = owner.IsCurrent
+            };
+            try
+            {
+                long initialPosition = 0;
+                long initialLength = (long)Size;
+                if ((mode & UaFileMode.Append) != 0)
+                {
+                    ulong serverPos = await file.GetPositionAsync(handle, ct).ConfigureAwait(false);
+                    initialPosition = checked((long)serverPos);
+                    initialLength = Math.Max(initialLength, initialPosition);
+                }
+                else if ((mode & UaFileMode.EraseExisting) != 0)
+                {
+                    initialLength = 0;
+                }
+
+                int chunk = Owner.Options.ChunkSize;
+                if (MaxByteStringLength is uint cap && cap > 0 && cap < int.MaxValue)
+                {
+                    chunk = Math.Min(chunk, (int)cap);
+                }
+
+                owner.Validate();
+                Owner.Session.ValidateActiveSession(session);
+                // The borrowed client expires when initialization returns. The stream needs the live session.
+                FileTypeClient streamProxy = ReferenceEquals(session, Proxy.Session)
+                    ? Proxy : new FileTypeClient(session, NodeId, Proxy.Telemetry);
+                return new UaFileStream(streamProxy, handle, mode, initialLength, initialPosition, chunk);
+            }
+            catch (Exception ex)
+            {
+                if (ex is IReceivedCallFailure failure)
+                {
+                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(
+                        owner, NodeId, handle, failure, ct: CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                }
+                throw;
+            }
         }
     }
 }

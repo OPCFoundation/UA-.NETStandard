@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Client
@@ -44,27 +45,37 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Owns continuation points for one lazy enumeration.
+        /// Takes ownership of a point until BrowseNext succeeds. After a received response the
+        /// delivery adapter already owns any revised point, even if the server reused the token.
+        /// </summary>
+        internal static async ValueTask<(ResponseHeader, ByteString, ArrayOf<ReferenceDescription>)>
+            AdvanceBrowseAsync(this ISessionClient session, ByteString point, ILogger logger, CancellationToken ct)
+        {
+            try
+            {
+                return await session.BrowseNextAsync(null, false, point, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { AnsweredBrowsePoints: > 0 })
+            {
+                await session.ReleaseContinuationPointAsync(point, logger).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Enumerates an existing first page and owns its continuation points until enumeration stops.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private static async IAsyncEnumerable<ReferenceDescription> EnumerateCoreAsync(
-            ISessionClient session,
-            NodeId nodeId,
-            NodeId referenceTypeId,
-            BrowseDirection direction,
-            bool includeSubtypes,
-            uint nodeClassMask,
-            uint pageSize,
+        internal static async IAsyncEnumerable<ReferenceDescription> EnumerateReferencesAsync(
+            this ISessionClient session,
+            ArrayOf<ReferenceDescription> references,
+            ByteString continuation,
             [EnumeratorCancellation] CancellationToken ct)
         {
             ILogger logger = session.MessageContext.Telemetry.CreateLogger(nameof(SessionBrowseExtensions));
-            ByteString continuation = default;
             int emptyPages = 0;
             try
             {
-                (_, continuation, ArrayOf<ReferenceDescription> references) = await session.BrowseAsync(
-                    null, null, nodeId, pageSize, direction, referenceTypeId, includeSubtypes, nodeClassMask, ct)
-                    .ConfigureAwait(false);
                 while (true)
                 {
                     for (int index = 0; index < references.Count; index++)
@@ -83,13 +94,35 @@ namespace Opc.Ua.Client
                             "The server repeatedly returned empty browse pages with a continuation point.");
                     }
                     ct.ThrowIfCancellationRequested();
-                    (_, continuation, references) = await session.BrowseNextAsync(null, false, continuation, ct)
+                    ByteString current = continuation;
+                    continuation = default;
+                    (_, continuation, references) = await session.AdvanceBrowseAsync(current, logger, ct)
                         .ConfigureAwait(false);
                 }
             }
             finally
             {
                 await session.ReleaseContinuationPointAsync(continuation, logger).ConfigureAwait(false);
+            }
+        }
+
+        private static async IAsyncEnumerable<ReferenceDescription> EnumerateCoreAsync(
+            ISessionClient session,
+            NodeId nodeId,
+            NodeId referenceTypeId,
+            BrowseDirection direction,
+            bool includeSubtypes,
+            uint nodeClassMask,
+            uint pageSize,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            (_, ByteString continuation, ArrayOf<ReferenceDescription> references) = await session.BrowseAsync(
+                null, null, nodeId, pageSize, direction, referenceTypeId, includeSubtypes, nodeClassMask, ct)
+                .ConfigureAwait(false);
+            await foreach (ReferenceDescription reference in session
+                .EnumerateReferencesAsync(references, continuation, ct).ConfigureAwait(false))
+            {
+                yield return reference;
             }
         }
     }

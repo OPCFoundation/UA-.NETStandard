@@ -17,7 +17,8 @@ namespace Opc.Ua.Bindings
     /// The byte transport layer requires an IUaSCByteTransportFactory implementation.
     /// </summary>
     public class UaSCUaBinaryTransportChannel
-        : ITransportChannel, ISecureChannel, ITransportChannelBindingProvider, IServerRetryAfterHintProvider
+        : ITransportChannel, ISecureChannel, ITransportChannelBindingProvider, IServerRetryAfterHintProvider,
+            IResponsePolicyChannel
     {
         private const int kChannelCloseDefault = 1_000;
 
@@ -319,7 +320,7 @@ namespace Opc.Ua.Bindings
                 return new TransportChannelBinding(
                     this,
                     () => !Volatile.Read(ref m_disposed) && ReferenceEquals(Volatile.Read(ref m_channel), channel),
-                    (request, valid, token) => SendBoundRequestAsync(channel, request, valid, token));
+                    (request, dispatch, token) => SendBoundRequestAsync(channel, request, dispatch, token));
             }
             finally
             {
@@ -330,7 +331,7 @@ namespace Opc.Ua.Bindings
         private async ValueTask<IServiceResponse> SendBoundRequestAsync(
             UaSCUaBinaryClientChannel captured,
             IServiceRequest request,
-            Func<bool> valid,
+            TransportChannelBinding.DispatchContext dispatch,
             CancellationToken ct)
         {
             ValueTask<IServiceResponse> pending;
@@ -340,13 +341,13 @@ namespace Opc.Ua.Bindings
                 ct.ThrowIfCancellationRequested();
                 if (Volatile.Read(ref m_disposed) ||
                     !ReferenceEquals(Volatile.Read(ref m_channel), captured) ||
-                    !valid())
+                    !dispatch.IsCurrent())
                 {
                     throw TransportChannelBinding.InvalidBinding();
                 }
                 // Submission and validation share the owner's replacement gate.
                 // Completion is awaited outside it so reconnect/disposal can drain.
-                pending = captured.SendRequestAsync(request, OperationTimeout, ct);
+                pending = captured.SendRequestAsync(request, OperationTimeout, dispatch.ResponseContextFactory, ct);
             }
             finally
             {
@@ -361,14 +362,15 @@ namespace Opc.Ua.Bindings
             {
                 throw new OperationCanceledException("The bound request was cancelled.", exception, ct);
             }
-            catch (ServiceResultException exception) when (!ct.IsCancellationRequested && !valid())
+            catch (ServiceResultException exception) when (!ct.IsCancellationRequested && !dispatch.IsCurrent())
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed,
                     "The captured binding was invalidated while its request was in flight.",
                     exception);
             }
-            return TransportChannelBinding.ValidateResponse(response, valid, ct);
+            return TransportChannelBinding.ValidateResponse(
+                response, dispatch.IsCurrent, dispatch.ResponseCancellation);
         }
 
         /// <inheritdoc/>
@@ -376,16 +378,16 @@ namespace Opc.Ua.Bindings
             IServiceRequest request,
             CancellationToken ct)
         {
-            // A UA-TCP server retry-after hint arrives on an Error message that faults the
-            // channel; it is captured out-of-band by OnInnerChannelStateChanged. This send
-            // path therefore stays a lean pass-through with no per-request try/catch (and no
-            // async state machine), keeping the hot path allocation- and overhead-free.
-            UaSCUaBinaryClientChannel? channel = m_channel;
-            if (channel != null)
-            {
-                return channel.SendRequestAsync(request, OperationTimeout, ct);
-            }
-            return SendRequestInternalAsync(request, ct);
+            return SendRequestCoreAsync(request, null, ct);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
+            IServiceRequest request,
+            IResponseContextFactory responseContextFactory,
+            CancellationToken ct)
+        {
+            return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
         /// <summary>
@@ -396,6 +398,7 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private async ValueTask<IServiceResponse> SendRequestInternalAsync(
             IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             if (m_disposed)
@@ -422,6 +425,7 @@ namespace Opc.Ua.Bindings
             return await channel.SendRequestAsync(
                 request,
                 OperationTimeout,
+                responseContextFactory,
                 ct).ConfigureAwait(false);
         }
 
@@ -663,6 +667,23 @@ namespace Opc.Ua.Bindings
         {
             long ticks = Interlocked.Exchange(ref m_serverRetryAfterHintTicks, 0);
             return ticks > 0 ? TimeSpan.FromTicks(ticks) : null;
+        }
+
+        private ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            // A UA-TCP server retry-after hint arrives on an Error message that faults the
+            // channel; it is captured out-of-band by OnInnerChannelStateChanged. This send
+            // path therefore stays a lean pass-through with no per-request try/catch (and no
+            // async state machine), keeping the hot path allocation- and overhead-free.
+            UaSCUaBinaryClientChannel? channel = m_channel;
+            if (channel != null)
+            {
+                return channel.SendRequestAsync(request, OperationTimeout, responseContextFactory, ct);
+            }
+            return SendRequestInternalAsync(request, responseContextFactory, ct);
         }
 
         private void OnInnerChannelStateChanged(

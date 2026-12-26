@@ -87,6 +87,7 @@ namespace Opc.Ua.AI.Client
             string payloadUri = "",
             CancellationToken cancellationToken = default)
         {
+            ISessionClient target = m_operations.TypedOutputSession;
             try
             {
                 return await InvokeProxyAsync(
@@ -100,7 +101,7 @@ namespace Opc.Ua.AI.Client
             }
             catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadMethodInvalid)
             {
-                ArrayOf<Variant> outputs = await m_operations.CallAsync(
+                CallResponse response = await m_operations.CallForResponseAsync(
                     DeploymentNodeId,
                     BrowseNames.Invoke,
                     [
@@ -110,8 +111,8 @@ namespace Opc.Ua.AI.Client
                         Variant.FromStructure(parameters),
                         Variant.From(timeout)
                     ],
-                    cancellationToken).ConfigureAwait(false);
-                return CreateInvokeResult(outputs);
+                    target, cancellationToken).ConfigureAwait(false);
+                return ProjectOutput(response, target, CreateInvokeResult);
             }
         }
 
@@ -188,25 +189,33 @@ namespace Opc.Ua.AI.Client
         private async ValueTask<ArrayOf<CapabilityDataType>> GetCapabilitiesCoreAsync(
             CancellationToken cancellationToken)
         {
+            ISessionClient target = m_operations.TypedOutputSession;
             try
             {
                 return await m_proxy.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadMethodInvalid)
             {
-                ArrayOf<Variant> outputs = await m_operations.CallAsync(
+                CallResponse response = await m_operations.CallForResponseAsync(
                     DeploymentNodeId,
                     BrowseNames.GetCapabilities,
                     ArrayOf<Variant>.Empty,
-                    cancellationToken).ConfigureAwait(false);
-                if (outputs.Count > 0 &&
-                    outputs[0].TryGetValue(
-                        out ArrayOf<CapabilityDataType> capabilities,
-                        m_operations.Session.MessageContext))
-                {
-                    return capabilities;
-                }
-                return ArrayOf<CapabilityDataType>.Empty;
+                    target, cancellationToken).ConfigureAwait(false);
+                return ProjectOutput(response, target, static (outputs, context) =>
+                    GetStructureArray<CapabilityDataType>(outputs, 0, context));
+            }
+        }
+
+        private static T ProjectOutput<T>(CallResponse response, ISessionClient target,
+            Func<ArrayOf<Variant>, IServiceMessageContext, T> project)
+        {
+            try
+            {
+                return project(response.Results[0].OutputArguments, target.MessageContext);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                throw new MethodOutputException(response, error);
             }
         }
 
@@ -280,7 +289,7 @@ namespace Opc.Ua.AI.Client
             }
         }
 
-        private AIInvokeResult CreateInvokeResult(ArrayOf<Variant> outputs)
+        private static AIInvokeResult CreateInvokeResult(ArrayOf<Variant> outputs, IServiceMessageContext context)
         {
             return new AIInvokeResult
             {
@@ -291,45 +300,37 @@ namespace Opc.Ua.AI.Client
                     ? responseContentType
                     : null,
                 ModelUsed = TryGetNodeId(outputs, 2, out NodeId modelUsed) ? modelUsed : NodeId.Null,
-                Usage = TryGetStructure(outputs, 3, out UsageDataType usage) ? usage : null,
+                Usage = GetUsage(outputs, context),
                 FinishReason = TryGetEnum(outputs, 4, out FinishReasonEnum finishReason)
                     ? finishReason
                     : default,
-                SafetyAssessment = TryGetStructureArray(outputs, 5, out ArrayOf<SafetyAssessmentDataType> safety)
-                    ? safety
-                    : ArrayOf<SafetyAssessmentDataType>.Empty,
+                SafetyAssessment = GetStructureArray<SafetyAssessmentDataType>(outputs, 5, context),
                 RetryAfter = TryGetDouble(outputs, 6, out double retryAfter) ? retryAfter : 0,
                 TransferRequired = TryGetBoolean(outputs, 7, out bool transferRequired) && transferRequired,
                 TransferId = TryGetNodeId(outputs, 8, out NodeId transfer) ? transfer : NodeId.Null
             };
         }
 
-        private bool TryGetStructure<T>(ArrayOf<Variant> outputs, int index, out T value)
-            where T : class, IEncodeable
+        private static UsageDataType? GetUsage(ArrayOf<Variant> outputs, IServiceMessageContext context)
         {
-#pragma warning disable CS8600 // TryGetValue uses [MaybeNullWhen(false)] on encodeable overloads.
-            if (index < outputs.Count &&
-                outputs[index].TryGetValue(out T result, m_operations.Session.MessageContext))
-#pragma warning restore CS8600
+            if (outputs.Count <= 3 || outputs[3].IsNull)
             {
-                value = result;
-                return true;
+                return null;
             }
-            value = null!;
-            return false;
+            return outputs[3].TryGetStructure<UsageDataType>(context, out UsageDataType? usage) ? usage :
+                throw new ServiceResultException(StatusCodes.BadTypeMismatch, "Invoke returned invalid Usage.");
         }
 
-        private bool TryGetStructureArray<T>(ArrayOf<Variant> outputs, int index, out ArrayOf<T> value)
+        private static ArrayOf<T> GetStructureArray<T>(
+            ArrayOf<Variant> outputs, int index, IServiceMessageContext context)
             where T : class, IEncodeable
         {
-            if (index < outputs.Count &&
-                outputs[index].TryGetValue(out ArrayOf<T> result, m_operations.Session.MessageContext))
+            if (index >= outputs.Count || outputs[index].IsNull)
             {
-                value = result;
-                return true;
+                return ArrayOf<T>.Empty;
             }
-            value = ArrayOf<T>.Empty;
-            return false;
+            return outputs[index].TryGetValue(out ArrayOf<T> result, context) ? result :
+                throw new ServiceResultException(StatusCodes.BadTypeMismatch, "Invalid structure array output.");
         }
 
         private static bool TryGetString(ArrayOf<Variant> outputs, int index, out string? value)

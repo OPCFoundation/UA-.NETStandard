@@ -86,7 +86,8 @@ namespace Opc.Ua.Bindings
     /// <summary>
     /// Wraps the HttpsTransportChannel and provides an ITransportChannel implementation.
     /// </summary>
-    public class HttpsTransportChannel : ITransportChannel, ISecureChannel, IHttpsServerCertificateValidation
+    public class HttpsTransportChannel :
+        ITransportChannel, ISecureChannel, IHttpsServerCertificateValidation, IResponsePolicyChannel
     {
         /// <summary>
         /// limit the number of concurrent service requests on the server
@@ -248,114 +249,20 @@ namespace Opc.Ua.Bindings
         }
 
         /// <inheritdoc/>
-        public async ValueTask<IServiceResponse> SendRequestAsync(
+        public ValueTask<IServiceResponse> SendRequestAsync(
             IServiceRequest request,
             CancellationToken ct)
         {
-            lock (m_certificatePolicyLock)
-            {
-                m_requestStarted = true;
-            }
-            if (m_disposed)
-            {
-                // right now this can happen if Dispose is called
-                // Before channel users (e.g. keep alive requests)
-                // are cancelled and stopped.
-                // TODO: Areas like this should be fixed eventually.
-                throw BadNotConnected();
-                // throw new ObjectDisposedException(nameof(HttpsTransportChannel));
-            }
-            IServiceMessageContext context = m_quotas?.MessageContext ?? throw BadNotConnected();
-            HttpClient client = m_client ?? throw BadNotConnected();
-            using Activity? activity = CachedActivitySource.StartRequestActivity(request);
-            using CancellationTokenSource cts = m_timeProvider.CreateCancellationTokenSource(
-                TimeSpan.FromMilliseconds(OperationTimeout));
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, ct);
-            try
-            {
-                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, m_url)
-                {
-                    Content = new ByteArrayContent(EncodeRequest(request, context))
-                };
-                HttpContent content = requestMessage.Content;
-                content.Headers.ContentType = MediaType;
-                if (EndpointDescription?.SecurityPolicyUri != null &&
-                    !string.Equals(
-                        EndpointDescription.SecurityPolicyUri,
-                        SecurityPolicies.None,
-                        StringComparison.Ordinal))
-                {
-                    content.Headers.Add(
-                        Profiles.HttpsSecurityPolicyHeader,
-                        EndpointDescription.SecurityPolicyUri);
-                }
+            return SendRequestCoreAsync(request, null, ct);
+        }
 
-                using HttpResponseMessage response = await client.SendAsync(
-                    requestMessage,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    linkedCts.Token).ConfigureAwait(false);
-
-                // Translate an HTTP 429/503 (e.g. from an AddHttpsRateLimiter
-                // gate) into BadServerTooBusy, honoring the standard HTTP
-                // Retry-After header so the adaptive reconnect policy can back
-                // off without requesting OPC UA diagnostics.
-                if ((int)response.StatusCode == 429 ||
-                    response.StatusCode == HttpStatusCode.ServiceUnavailable)
-                {
-                    throw CreateServerTooBusyException(response);
-                }
-
-                response.EnsureSuccessStatusCode();
-
-                byte[] responseBytes = await HttpResponseBodyReader.ReadAsync(
-                    response.Content, context.MaxMessageSize, linkedCts.Token).ConfigureAwait(false);
-                using var responseContent = new MemoryStream(responseBytes, writable: false);
-                IServiceResponse serviceResponse = DecodeResponse(responseContent, context);
-                if (serviceResponse != null)
-                {
-                    return serviceResponse;
-                }
-                throw ServiceResultException.Create(
-                    StatusCodes.BadUnknownResponse,
-                    "Response failed to decode");
-            }
-            catch (HttpRequestException hre)
-            {
-                if (hre.InnerException is WebException webex)
-                {
-                    m_logger.HttpsChannelLog1(webex);
-                }
-                else
-                {
-                    m_logger.HttpsChannelLog2(hre);
-                }
-                throw ServiceResultException.Create(
-                    MapRequestFailure(hre),
-                    hre,
-                    "Error sending request: {0}",
-                    hre.InnerException?.Message ?? hre.Message);
-            }
-            catch (OperationCanceledException e)
-            {
-                if (cts.IsCancellationRequested || !ct.IsCancellationRequested)
-                {
-                    m_logger.HttpsChannelLog3(e, OperationTimeout);
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadRequestTimeout,
-                        "Https request timed out after {0}.",
-                        OperationTimeout);
-                }
-                throw;
-            }
-            catch (Exception ex) when (ex is not ServiceResultException)
-            {
-                m_logger.HttpsChannelLog4(ex);
-                throw ServiceResultException.Create(
-                    StatusCodes.BadUnknownResponse,
-                    ex,
-                    "Error sending request: {0}",
-                    ex.Message);
-            }
+        /// <inheritdoc/>
+        ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
+            IServiceRequest request,
+            IResponseContextFactory responseContextFactory,
+            CancellationToken ct)
+        {
+            return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
         /// <summary>
@@ -921,6 +828,118 @@ namespace Opc.Ua.Bindings
             // transport cannot fix by trying again: EnsureSuccessStatusCode
             // throws with no inner exception at all.
             return StatusCodes.BadUnknownResponse;
+        }
+
+        private async ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            lock (m_certificatePolicyLock)
+            {
+                m_requestStarted = true;
+            }
+            if (m_disposed)
+            {
+                // right now this can happen if Dispose is called
+                // Before channel users (e.g. keep alive requests)
+                // are cancelled and stopped.
+                // TODO: Areas like this should be fixed eventually.
+                throw BadNotConnected();
+                // throw new ObjectDisposedException(nameof(HttpsTransportChannel));
+            }
+            IServiceMessageContext context = m_quotas?.MessageContext ?? throw BadNotConnected();
+            HttpClient client = m_client ?? throw BadNotConnected();
+            using Activity? activity = CachedActivitySource.StartRequestActivity(request, nameof(SendRequestAsync));
+            using CancellationTokenSource cts = m_timeProvider.CreateCancellationTokenSource(
+                TimeSpan.FromMilliseconds(OperationTimeout));
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, ct);
+            try
+            {
+                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, m_url)
+                {
+                    Content = new ByteArrayContent(EncodeRequest(request, context))
+                };
+                HttpContent content = requestMessage.Content;
+                content.Headers.ContentType = MediaType;
+                if (EndpointDescription?.SecurityPolicyUri != null &&
+                    !string.Equals(
+                        EndpointDescription.SecurityPolicyUri,
+                        SecurityPolicies.None,
+                        StringComparison.Ordinal))
+                {
+                    content.Headers.Add(
+                        Profiles.HttpsSecurityPolicyHeader,
+                        EndpointDescription.SecurityPolicyUri);
+                }
+
+                using HttpResponseMessage response = await client.SendAsync(
+                    requestMessage,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    linkedCts.Token).ConfigureAwait(false);
+
+                // Translate an HTTP 429/503 (e.g. from an AddHttpsRateLimiter
+                // gate) into BadServerTooBusy, honoring the standard HTTP
+                // Retry-After header so the adaptive reconnect policy can back
+                // off without requesting OPC UA diagnostics.
+                if ((int)response.StatusCode == 429 ||
+                    response.StatusCode == HttpStatusCode.ServiceUnavailable)
+                {
+                    throw CreateServerTooBusyException(response);
+                }
+
+                response.EnsureSuccessStatusCode();
+
+                byte[] responseBytes = await HttpResponseBodyReader.ReadAsync(
+                    response.Content, context.MaxMessageSize, linkedCts.Token).ConfigureAwait(false);
+                using var responseContent = new MemoryStream(responseBytes, writable: false);
+                IServiceResponse serviceResponse = DecodeResponse(
+                    responseContent, responseContextFactory?.Create(context) ?? context);
+                if (serviceResponse != null)
+                {
+                    return serviceResponse;
+                }
+                throw ServiceResultException.Create(
+                    StatusCodes.BadUnknownResponse,
+                    "Response failed to decode");
+            }
+            catch (HttpRequestException hre)
+            {
+                if (hre.InnerException is WebException webex)
+                {
+                    m_logger.HttpsChannelLog1(webex);
+                }
+                else
+                {
+                    m_logger.HttpsChannelLog2(hre);
+                }
+                throw ServiceResultException.Create(
+                    MapRequestFailure(hre),
+                    hre,
+                    "Error sending request: {0}",
+                    hre.InnerException?.Message ?? hre.Message);
+            }
+            catch (OperationCanceledException e)
+            {
+                if (cts.IsCancellationRequested || !ct.IsCancellationRequested)
+                {
+                    m_logger.HttpsChannelLog3(e, OperationTimeout);
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadRequestTimeout,
+                        "Https request timed out after {0}.",
+                        OperationTimeout);
+                }
+                throw;
+            }
+            catch (Exception ex) when (ex is not ServiceResultException)
+            {
+                m_logger.HttpsChannelLog4(ex);
+                throw ServiceResultException.Create(
+                    StatusCodes.BadUnknownResponse,
+                    ex,
+                    "Error sending request: {0}",
+                    ex.Message);
+            }
         }
 
         /// <summary>

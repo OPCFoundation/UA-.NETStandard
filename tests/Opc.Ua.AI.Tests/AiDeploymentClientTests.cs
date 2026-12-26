@@ -191,6 +191,35 @@ namespace Opc.Ua.AI.Tests
             Assert.That(fallback, Is.Null);
         }
 
+        /// <summary>
+        /// The generated proxy reports an incompatible usage output with the original result and calls Invoke once.
+        /// </summary>
+        [Test]
+        public async Task GeneratedInvokePreservesCompletedResponseWhenUsageCannotBeProjectedAsync()
+        {
+            var harness = new AISessionHarness();
+            var proxy = new DeploymentTypeClient(harness.Session.Object, harness.DeploymentNodeId, harness.Telemetry);
+            CallMethodResult result = CallResult(StatusCodes.GoodResultsMayBeIncomplete,
+            [
+                Variant.From(ByteString.From([1, 2, 3])),
+                Variant.From("application/json"),
+                Variant.From(new NodeId(4001u, 3)),
+                Variant.FromStructure(new BuildInfo()),
+                Variant.From(0),
+                Variant.Null,
+                Variant.From(0.25),
+                Variant.From(true),
+                Variant.From(new NodeId(4002u, 3))
+            ]);
+            List<CallMethodRequest> calls = SetupCallResults(harness, result);
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(
+                async () => await proxy.InvokeAsync(ByteString.Empty, string.Empty, "application/json", [], 5.0,
+                    CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(error!.Response.Results[0], Is.SameAs(result));
+            Assert.That(error.Response.Results[0].StatusCode, Is.EqualTo(StatusCodes.GoodResultsMayBeIncomplete));
+            Assert.That(calls, Has.Count.EqualTo(1));
+        }
+
         [Test]
         public async Task InvokeAsyncWhenTypeMethodSucceedsReturnsAllOutputsAsync()
         {
@@ -236,6 +265,29 @@ namespace Opc.Ua.AI.Tests
                     Assert.That(result.TransferRequired, Is.True);
                     Assert.That(result.TransferId, Is.EqualTo(transferId));
                 });
+        }
+
+        /// <summary>
+        /// After resolving the method ID, a usage conversion error exposes the completed call without replaying it.
+        /// </summary>
+        [Test]
+        public async Task ResolvedInvokeRetainsIncompatibleUsageAndDoesNotReplayAsync()
+        {
+            var harness = new AISessionHarness();
+            NodeId method = new(4100u, 3);
+            SetupFirstResolutionMissingThenPresent(
+                harness, method, harness.DeploymentNodeId, BrowseNames.Invoke, harness.AINamespaceIndex);
+            CallMethodResult completed = CallResult(StatusCodes.Good,
+                [Variant.Null, Variant.Null, Variant.Null, Variant.FromStructure(new BuildInfo())]);
+            List<CallMethodRequest> calls = SetupCallResults(
+                harness, CallResult(StatusCodes.BadMethodInvalid), completed);
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(async () =>
+                await harness.Client.Deployment(harness.DeploymentNodeId)
+                    .InvokeAsync(ByteString.Empty, "application/json", [], 10).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(failure!.Response.Results[0], Is.SameAs(completed));
+            Assert.That(calls, Has.Count.EqualTo(2));
+            Assert.That(calls[1].MethodId, Is.EqualTo(method));
         }
 
         [Test]

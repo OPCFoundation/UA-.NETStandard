@@ -262,6 +262,31 @@ namespace Opc.Ua.Client.Tests
             Assert.That(ex.ParamName, Is.EqualTo("endpoint"));
         }
 
+        /// <summary>
+        /// Invalid lazy type limits fail validation before the factory can wait for a reverse connection.
+        /// </summary>
+        [Test]
+        public async Task InvalidPolicyFailsBeforeWaitingForReverseConnectionAsync()
+        {
+            var manager = new Mock<IClientChannelManager>(MockBehavior.Strict);
+            var factory = new ChannelManagerSessionFactory(manager.Object, m_telemetry)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions
+                {
+                    Delivery = ComplexTypeDelivery.Explicit,
+                    MaxPendingTypes = 0
+                }
+            };
+            await using var reverse = new ReverseConnectManager(m_telemetry);
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            await Assert.ThatAsync(() => factory.CreateAsync(
+                CreateConfiguration(), reverse, CreateEndpoint(), false, false, "TestSession",
+                30000u, null, default, cancelled.Token), Throws.ArgumentException.With.Message.Contains("limits"))
+                .ConfigureAwait(false);
+            manager.VerifyNoOtherCalls();
+        }
+
         [Test]
         public async Task CreateAsyncReverseConnectWithNullManagerDelegatesToPlainPath()
         {

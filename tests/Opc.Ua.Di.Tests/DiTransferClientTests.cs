@@ -121,6 +121,23 @@ namespace Opc.Ua.Di.Tests
                 async () => await client.TransferToDeviceAsync().ConfigureAwait(false));
         }
 
+        /// <summary>
+        /// Explicit delivery cannot interpret the result or error structure as the end of a transfer.
+        /// </summary>
+        [Test]
+        public async Task ExplicitStreamRejectsBeforeFetchingResultsAsync()
+        {
+            Mock<ISession> session = CreateSessionMock();
+            session.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            var client = new DiTransferClient(session.Object, kTransferServicesId, NullTelemetry());
+            await using IAsyncEnumerator<ParameterFetchEntry> entries = client.StreamAsync(1).GetAsyncEnumerator();
+            await Assert.ThatAsync(() => entries.MoveNextAsync().AsTask(), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         [Test]
         public async Task StreamAsyncYieldsEntriesUntilEndOfResults()
         {

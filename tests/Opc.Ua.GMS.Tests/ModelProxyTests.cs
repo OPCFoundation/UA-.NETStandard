@@ -173,10 +173,11 @@ namespace Opc.Ua.GMS.Tests
             var proxy = new GMSResultManagementTypeClient(
                 session.Object, new NodeId("results", 1), NUnitTelemetryContext.Create());
 
-            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+            MethodOutputException exception = (await Assert.ThrowsAsync<MethodOutputException>(
                 async () => await proxy.GetLatestResultAsync(0).ConfigureAwait(false)))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(exception.Response.Results[0].OutputArguments, Is.EqualTo(output));
         }
 
         /// <summary>

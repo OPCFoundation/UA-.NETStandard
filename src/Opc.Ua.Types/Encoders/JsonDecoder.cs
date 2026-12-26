@@ -130,6 +130,8 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public IServiceMessageContext Context { get; }
 
+        private uint NestingLevel => m_outerDepth + (uint)m_stack.Count;
+
         /// <inheritdoc/>
         public void Dispose()
         {
@@ -516,7 +518,8 @@ namespace Opc.Ua
         {
             if (TryGetExtensionObjectFromElement(
                 GetPropertyElement(fieldName),
-                out ExtensionObject value))
+                out ExtensionObject value,
+                fieldName, inVariant: false))
             {
                 return value;
             }
@@ -528,7 +531,8 @@ namespace Opc.Ua
         {
             if (TryGetExtensionObjectArrayFromElement(
                 GetPropertyElement(fieldName),
-                out ArrayOf<ExtensionObject> values))
+                out ArrayOf<ExtensionObject> values,
+                fieldName, inVariant: false))
             {
                 return values;
             }
@@ -832,6 +836,7 @@ namespace Opc.Ua
         {
             if (TryGetEncodeableAsExtensionObjectFromElement(
                 GetPropertyElement(fieldName),
+                fieldName,
                 out T value))
             {
                 return value;
@@ -845,6 +850,7 @@ namespace Opc.Ua
         {
             if (TryGetEncodeableAsExtensionObjectArrayFromElement(
                 GetPropertyElement(fieldName),
+                fieldName,
                 out ArrayOf<T> values))
             {
                 return values;
@@ -1927,7 +1933,9 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         private bool TryGetExtensionObjectFromElement(
             JsonElement element,
-            out ExtensionObject value)
+            out ExtensionObject value,
+            string? fieldName,
+            bool inVariant)
         {
             switch (element.ValueKind)
             {
@@ -1976,6 +1984,13 @@ namespace Opc.Ua
                             out byte encoding))
                         {
                             JsonElement uaBody = GetPropertyElement(JsonProperties.UaBody);
+                            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+                                this, typeId, fieldName, inVariant, typed: false,
+                                out IExtensionObjectCapturePolicy? policy))
+                            {
+                                value = ReadOpaqueBody(policy, typeId, encoding, element, uaBody);
+                                return true;
+                            }
                             switch (encoding)
                             {
                                 case 1: // binary
@@ -2020,7 +2035,7 @@ namespace Opc.Ua
                                             {
                                                 m_stack.Push(uaBody);
                                             }
-                                            encodeable.Decode(this);
+                                            ExtensionObjectCaptureBase.DecodeFields(this, ref encodeable);
                                             value = new ExtensionObject(typeId, encodeable);
                                             return true;
                                         }
@@ -2085,7 +2100,7 @@ namespace Opc.Ua
         /// </summary>
         private bool MustRethrowBodyError(Exception ex)
         {
-            return m_options.ParseStrict ||
+            return m_options.ParseStrict || Context is ServiceMessageContext { IsRetainedDecode: true } ||
                 (ex is ServiceResultException sre &&
                     sre.StatusCode == StatusCodes.BadEncodingLimitsExceeded);
         }
@@ -2109,7 +2124,9 @@ namespace Opc.Ua
         /// </summary>
         private bool TryGetExtensionObjectArrayFromElement(
             JsonElement element,
-            out ArrayOf<ExtensionObject> values)
+            out ArrayOf<ExtensionObject> values,
+            string? fieldName,
+            bool inVariant)
         {
             if (TryGetArrayElements(element, out ArrayOf<JsonElement> elements))
             {
@@ -2121,7 +2138,7 @@ namespace Opc.Ua
                 var result = new ExtensionObject[elements.Count];
                 for (int i = 0; i < elements.Count; i++)
                 {
-                    if (!TryGetExtensionObjectFromElement(elements[i], out result[i]))
+                    if (!TryGetExtensionObjectFromElement(elements[i], out result[i], fieldName, inVariant))
                     {
                         values = default;
                         return false;
@@ -2959,7 +2976,10 @@ namespace Opc.Ua
         /// </summary>
         /// <typeparam name="T"></typeparam>
         /// <exception cref="ServiceResultException"></exception>
-        private bool TryGetEncodeableAsExtensionObjectFromElement<T>(JsonElement element, out T value)
+        private bool TryGetEncodeableAsExtensionObjectFromElement<T>(
+            JsonElement element,
+            string? fieldName,
+            out T value)
             where T : IEncodeable
         {
             switch (element.ValueKind)
@@ -2993,6 +3013,8 @@ namespace Opc.Ua
                             goto default;
                         }
                         typeId = absoluteId;
+                        ExtensionObjectCaptureBase.TrySelectPolicy(
+                            this, typeId, fieldName, inVariant: false, typed: true, out _);
                         if (TryGetByteFromElement(
                             GetPropertyElement(JsonProperties.UaEncoding),
                             out byte encoding))
@@ -3023,7 +3045,7 @@ namespace Opc.Ua
                                         decoder.InheritDecodingState(
                                             m_namespaceMappings,
                                             m_serverMappings,
-                                            (uint)m_stack.Count,
+                                            NestingLevel,
                                             body.Length,
                                             m_binaryBodyRecoveries);
                                         value = decoder.ReadEncodeable<T>(null, typeId);
@@ -3050,7 +3072,7 @@ namespace Opc.Ua
                                         decoder.InheritDecodingState(
                                             m_namespaceMappings,
                                             m_serverMappings,
-                                            (uint)m_stack.Count);
+                                            NestingLevel);
                                         decoder.PushNamespace(xmlElement.NamespaceURI);
                                         value = decoder.ReadEncodeable<T>(xmlElement.LocalName, typeId);
                                         decoder.PopNamespace();
@@ -3087,7 +3109,7 @@ namespace Opc.Ua
                                                     m_stack.Push(uaBody);
                                                     try
                                                     {
-                                                        value.Decode(this);
+                                                        ExtensionObjectCaptureBase.DecodeFields(this, ref value);
                                                     }
                                                     finally
                                                     {
@@ -3099,7 +3121,7 @@ namespace Opc.Ua
                                             }
                                         }
 
-                                        value.Decode(this);
+                                        ExtensionObjectCaptureBase.DecodeFields(this, ref value);
                                         return true;
                                     }
                                     break;
@@ -3116,6 +3138,12 @@ namespace Opc.Ua
                         m_stack.Pop();
                     }
                 default:
+                    if (Context is ServiceMessageContext { ExtensionObjectCapturePolicy: not null } or
+                        ServiceMessageContext { IsRetainedDecode: true })
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadDecodingError, "Cannot decode a typed ExtensionObject field.");
+                    }
                     value = default!;
                     return false;
             }
@@ -3125,7 +3153,10 @@ namespace Opc.Ua
         /// Get structure values from element
         /// </summary>
         /// <typeparam name="T"></typeparam>
-        private bool TryGetEncodeableAsExtensionObjectArrayFromElement<T>(JsonElement element, out ArrayOf<T> values)
+        private bool TryGetEncodeableAsExtensionObjectArrayFromElement<T>(
+            JsonElement element,
+            string? fieldName,
+            out ArrayOf<T> values)
             where T : IEncodeable
         {
             if (TryGetArrayElements(element, out ArrayOf<JsonElement> elements))
@@ -3138,7 +3169,7 @@ namespace Opc.Ua
                 var result = new T[elements.Count];
                 for (int i = 0; i < elements.Count; i++)
                 {
-                    if (!TryGetEncodeableAsExtensionObjectFromElement(elements[i], out result[i]))
+                    if (!TryGetEncodeableAsExtensionObjectFromElement(elements[i], fieldName, out result[i]))
                     {
                         values = default;
                         return false;
@@ -3229,7 +3260,7 @@ namespace Opc.Ua
                     m_stack.Push(element);
                     try
                     {
-                        encodeable.Decode(this);
+                        ExtensionObjectCaptureBase.DecodeFields(this, ref encodeable);
                         return true;
                     }
                     finally
@@ -3794,7 +3825,8 @@ namespace Opc.Ua
                     return true;
                 case BuiltInType.ExtensionObject when TryGetExtensionObjectFromElement(
                     element,
-                    out ExtensionObject v):
+                    out ExtensionObject v,
+                    null, inVariant: true):
                     value = Variant.From(v);
                     return true;
                 case BuiltInType.Variant:
@@ -3957,7 +3989,8 @@ namespace Opc.Ua
                     return true;
                 case BuiltInType.ExtensionObject when TryGetExtensionObjectArrayFromElement(
                     element,
-                    out ArrayOf<ExtensionObject> v):
+                    out ArrayOf<ExtensionObject> v,
+                    null, inVariant: true):
                     value = Variant.From(v);
                     return true;
                 case BuiltInType.Variant:
@@ -4211,7 +4244,8 @@ namespace Opc.Ua
                         return true;
                     case BuiltInType.ExtensionObject when TryGetExtensionObjectArrayFromElement(
                         element,
-                        out ArrayOf<ExtensionObject> v):
+                        out ArrayOf<ExtensionObject> v,
+                        null, inVariant: true):
                         value = Variant.From(v.ToMatrix(dims));
                         return true;
                     case BuiltInType.Variant:
@@ -4531,6 +4565,41 @@ namespace Opc.Ua
             }
         }
 
+        private ExtensionObject ReadOpaqueBody(
+            IExtensionObjectCapturePolicy policy,
+            ExpandedNodeId typeId,
+            byte encoding,
+            JsonElement element,
+            JsonElement uaBody)
+        {
+            // UaTypeId is the DataType id, including for binary and XML. Mapping
+            // it to an encoding id here would require activating the type.
+            switch (encoding)
+            {
+                case 1 when TryGetByteStringFromElement(uaBody, out ByteString bytes) && !bytes.IsNull:
+                    return ExtensionObject.FromCapture(new BinaryDecoder.ExtensionObjectCapture(
+                        typeId, bytes, policy, new(this, NestingLevel, m_namespaceMappings, m_serverMappings),
+                        ShareBinaryRecoveries()));
+                case 2 when TryGetXmlElementFromElement(uaBody, out XmlElement xml) && !xml.IsEmpty:
+                    return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
+                        typeId, xml, policy, new(this, NestingLevel, m_namespaceMappings, m_serverMappings)));
+                case 0 or 3:
+                    // A compact default instance can contain only UaTypeId. A cold cache
+                    // cannot distinguish it from a bodyless envelope before discovery.
+                    return ExtensionObject.FromCapture(
+                        new ExtensionObjectCapture(typeId, element.GetRawText(), policy, this));
+                default:
+                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Invalid opaque JSON UaBody.");
+            }
+        }
+
+        private DecoderRecoveries ShareBinaryRecoveries()
+        {
+            m_binaryBodyRecoveries ??= new DecoderRecoveries();
+            m_binaryBodyRecoveries.RaiseEncodeableLimit(BinaryDecoder.GetEncodeableLimit(Context, m_inputLength));
+            return m_binaryBodyRecoveries;
+        }
+
         /// <summary>
         /// Validates the NamespaceUris and ServerUris a peer sent with a
         /// message before they become mapping tables. An empty or null entry,
@@ -4832,6 +4901,7 @@ namespace Opc.Ua
         }
 
         private readonly ILogger m_logger;
+        private uint m_outerDepth;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
 
@@ -4843,5 +4913,62 @@ namespace Opc.Ua
         private readonly JsonDocument m_document;
         private readonly JsonDecoderOptions m_options;
         private bool m_disposed;
+
+        /// <summary>
+        /// Retains an inline JSON body and the options in effect when it was read.
+        /// </summary>
+        internal sealed class ExtensionObjectCapture : ExtensionObjectCaptureBase
+        {
+            /// <summary>
+            /// Snapshots mutable JSON options and shares the budget for embedded binary values.
+            /// </summary>
+            internal ExtensionObjectCapture(
+                ExpandedNodeId typeId, string json, IExtensionObjectCapturePolicy policy, JsonDecoder? decoder = null)
+                : base(new ExtensionObject(typeId, json), Encoding.UTF8.GetByteCount(json), policy,
+                    new(decoder, decoder?.NestingLevel ?? 0, decoder?.m_namespaceMappings, decoder?.m_serverMappings))
+            {
+                m_options = decoder == null ? null : decoder.m_options with { };
+                m_recoveries = decoder?.ShareBinaryRecoveries();
+            }
+
+            /// <inheritdoc/>
+            protected override IEncodeable? DecodeBody(IServiceMessageContext context, IEncodeableType activator)
+            {
+                if (!Raw.TryGetAsJson(out string? json))
+                {
+                    return null;
+                }
+                using var decoder = new JsonDecoder(json, context, m_options)
+                {
+                    m_namespaceMappings = NamespaceMappings,
+                    m_serverMappings = ServerMappings,
+                    m_binaryBodyRecoveries = m_recoveries?.ForDecode(IsReplay),
+                    m_outerDepth = NestingLevel > 0 ? NestingLevel - 1 : 0
+                };
+                JsonElement body = decoder.Root;
+                if (!decoder.m_options.ParseStrict && decoder.GetPropertyElement(JsonProperties.UaBody) is
+                    { ValueKind: not JsonValueKind.Undefined } uaBody)
+                {
+                    body = uaBody;
+                    decoder.m_outerDepth++;
+                }
+                decoder.m_stack.Pop();
+                return body.ValueKind == JsonValueKind.Object &&
+                    decoder.TryGetEncodeableFromElement(body, Raw.TypeId, out IEncodeable value) ? value : null;
+            }
+
+            /// <summary>
+            /// Reads the standalone JSON body supplied to an unbound ExtensionObject.
+            /// </summary>
+            internal static IEncodeable? DecodeJson(ExpandedNodeId typeId, string json, IServiceMessageContext context)
+            {
+                using var decoder = new JsonDecoder(
+                    "{\"" + JsonProperties.UaBody + "\":" + json + "}", context);
+                return decoder.ReadEncodeable<IEncodeable>(JsonProperties.UaBody, typeId);
+            }
+
+            private readonly JsonDecoderOptions? m_options;
+            private readonly DecoderRecoveries? m_recoveries;
+        }
     }
 }

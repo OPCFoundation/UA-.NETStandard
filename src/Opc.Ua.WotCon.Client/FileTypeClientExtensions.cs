@@ -6,6 +6,7 @@ using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.WotCon.Client
 {
@@ -60,8 +61,7 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
-            uint handle = await file.OpenAsync(mode, ct).ConfigureAwait(false);
-            try
+            await TransferAsync(file, mode, async handle =>
             {
                 int offset = 0;
                 while (offset < content.Length)
@@ -71,11 +71,7 @@ namespace Opc.Ua.WotCon.Client
                     await file.WriteAsync(handle, chunk, ct).ConfigureAwait(false);
                     offset += take;
                 }
-            }
-            finally
-            {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
-            }
+            }, ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -125,19 +121,11 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
-            uint handle = await file.OpenAsync(mode, ct).ConfigureAwait(false);
-            try
-            {
-                await CopyStreamInChunksAsync(
-                    content,
-                    chunkSize,
-                    (chunk, token) => file.WriteAsync(handle, ByteString.From(chunk), token),
-                    ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
-            }
+            await TransferAsync(file, mode, handle => CopyStreamInChunksAsync(
+                content,
+                chunkSize,
+                (chunk, token) => file.WriteAsync(handle, ByteString.From(chunk.Span), token),
+                ct), ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -156,35 +144,9 @@ namespace Opc.Ua.WotCon.Client
             int chunkSize = DefaultChunkSize,
             CancellationToken ct = default)
         {
-            if (file is null)
-            {
-                throw new ArgumentNullException(nameof(file));
-            }
-            if (chunkSize <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
-            }
-            const byte readMode = 1;
-            uint handle = await file.OpenAsync(readMode, ct).ConfigureAwait(false);
-            try
-            {
-                using MemoryStream buffer = new();
-                while (true)
-                {
-                    ByteString chunk = await file.ReadAsync(handle, chunkSize, ct).ConfigureAwait(false);
-                    if (chunk.IsNull || chunk.Span.Length == 0)
-                    {
-                        break;
-                    }
-                    byte[] copy = chunk.Span.ToArray();
-                    buffer.Write(copy, 0, copy.Length);
-                }
-                return buffer.ToArray();
-            }
-            finally
-            {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
-            }
+            using MemoryStream buffer = new();
+            await DownloadToAsync(file, buffer, chunkSize, ct).ConfigureAwait(false);
+            return buffer.ToArray();
         }
 
         /// <summary>
@@ -229,27 +191,15 @@ namespace Opc.Ua.WotCon.Client
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
             const byte readMode = 1;
-            uint handle = await file.OpenAsync(readMode, ct).ConfigureAwait(false);
-            try
-            {
-                await CopyChunksToStreamAsync(
-                    destination,
-                    chunkSize,
-                    async (size, token) =>
-                    {
-                        ByteString chunk = await file.ReadAsync(handle, size, token).ConfigureAwait(false);
-                        if (chunk.IsNull)
-                        {
-                            return ReadOnlyMemory<byte>.Empty;
-                        }
-                        return chunk.Span.ToArray();
-                    },
-                    ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
-            }
+            await TransferAsync(file, readMode, handle => CopyChunksToStreamAsync(
+                destination,
+                chunkSize,
+                async (size, token) =>
+                {
+                    ByteString chunk = await file.ReadAsync(handle, size, token).ConfigureAwait(false);
+                    return chunk.Memory;
+                },
+                ct), ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -324,6 +274,22 @@ namespace Opc.Ua.WotCon.Client
                 await destination.WriteAsync(copy, 0, copy.Length, ct).ConfigureAwait(false);
 #endif
             }
+        }
+
+        private static async ValueTask TransferAsync(
+            FileTypeClient file, byte mode, Func<uint, ValueTask> transfer, CancellationToken ct)
+        {
+            uint handle = await file.OpenOwnedAsync(mode, ct).ConfigureAwait(false);
+            try
+            {
+                await transfer(handle).ConfigureAwait(false);
+            }
+            catch
+            {
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                throw;
+            }
+            await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
     }
 }

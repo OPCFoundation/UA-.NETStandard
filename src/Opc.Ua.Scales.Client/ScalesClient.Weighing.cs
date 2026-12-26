@@ -253,10 +253,16 @@ namespace Opc.Ua.Scales.Client
         /// <param name="scale">The scale.</param>
         /// <param name="cancellationToken">Cancels the operation.</param>
         /// <returns>The registered weight, or null when the scale does not publish it.</returns>
-        public async ValueTask<ScaleReading?> RegisterWeightAsync(NodeId scale, CancellationToken cancellationToken = default)
+        public async ValueTask<ScaleReading?> RegisterWeightAsync(
+            NodeId scale, CancellationToken cancellationToken = default)
         {
-            await CallAsync(scale, ScalesName(BrowseNames.RegisterWeight), cancellationToken).ConfigureAwait(false);
-            return await ReadRegisteredWeightAsync(scale, cancellationToken).ConfigureAwait(false);
+            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+            ScalesClient client = ReferenceEquals(target, Session) ? this :
+                new ScalesClient(target as ISession ?? throw new ServiceResultException(StatusCodes.BadNotSupported),
+                    Telemetry);
+            await client.CallAsync(scale, client.ScalesName(BrowseNames.RegisterWeight), cancellationToken)
+                .ConfigureAwait(false);
+            return await client.ReadRegisteredWeightAsync(scale, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -291,6 +297,7 @@ namespace Opc.Ua.Scales.Client
                 .ConfigureAwait(false))
             {
                 DataValue data = change.Value;
+                ExtensionObjectResolution.RequireTypedValue(data.WrappedValue);
                 if (data.WrappedValue.TryGetStructure<WeightType>(Session.MessageContext, out WeightType? value) &&
                     value != null)
                 {

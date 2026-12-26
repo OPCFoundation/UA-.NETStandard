@@ -962,47 +962,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public ExtensionObject ReadExtensionObject(string? fieldName)
         {
-            if (!BeginField(fieldName, true))
-            {
-                return ExtensionObject.Null;
-            }
-
-            PushNamespace(Namespaces.OpcUaXsd);
-
-            // read local type id.
-            NodeId typeId = ReadNodeId("TypeId");
-
-            // convert to absolute type id.
-            var absoluteId = NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris);
-
-            if (!typeId.IsNull && absoluteId.IsNull)
-            {
-                m_logger.CannotDeserializeExtensionObject(typeId);
-            }
-
-            // read body.
-            if (!BeginField("Body", true))
-            {
-                // read end of extension object. The field element is in the
-                // namespace of the enclosing structure, not in Types.xsd, so
-                // the namespace pushed for TypeId/Body is popped first.
-                PopNamespace();
-                EndField(fieldName);
-
-                return new ExtensionObject(absoluteId);
-            }
-
-            // read the body.
-            ExtensionObject result = ReadExtensionObjectBody(absoluteId);
-
-            // read end of body.
-            EndField("Body");
-            PopNamespace();
-
-            // read end of extension object.
-            EndField(fieldName);
-
-            return result;
+            return ReadExtensionObject(fieldName, inVariant: false);
         }
 
         /// <inheritdoc/>
@@ -1041,14 +1001,7 @@ namespace Opc.Ua
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
         {
-            ExtensionObject extensionObject = ReadExtensionObject(fieldName);
-#pragma warning disable CS8600 // out T may be null when false is returned
-            if (extensionObject.TryGetValue(out T value))
-            {
-                return value!;
-            }
-#pragma warning restore CS8600
-            return default!;
+            return ReadExtensionObject(fieldName, inVariant: false, typed: true).GetTypedBody<T>(Context);
         }
 
         /// <inheritdoc/>
@@ -1698,24 +1651,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public ArrayOf<ExtensionObject> ReadExtensionObjectArray(string? fieldName)
         {
-            if (BeginField(fieldName, true, out bool isNil))
-            {
-                var values = new List<ExtensionObject>();
-                PushNamespace(Namespaces.OpcUaXsd);
-
-                while (MoveToElement("ExtensionObject"))
-                {
-                    CheckArrayLength(values.Count);
-                    values.Add(ReadExtensionObject("ExtensionObject"));
-                }
-
-                PopNamespace();
-
-                EndField(fieldName);
-                return values.ToArrayOf();
-            }
-
-            return isNil ? default : [];
+            return ReadExtensionObjectArray(fieldName, inVariant: false);
         }
 
         /// <inheritdoc/>
@@ -1730,7 +1666,8 @@ namespace Opc.Ua
                 while (MoveToElement("ExtensionObject"))
                 {
                     CheckArrayLength(values.Count);
-                    values.Add(ReadEncodeableAsExtensionObject<T>("ExtensionObject"));
+                    values.Add(ReadExtensionObject("ExtensionObject", false, fieldName, typed: true)
+                        .GetTypedBody<T>(Context));
                 }
 
                 PopNamespace();
@@ -2042,7 +1979,9 @@ namespace Opc.Ua
                     if (first == null ||
                         !XmlDecoder.IsVariantBodyElement(first.LocalName, first.NamespaceURI, typeInfo))
                     {
-                        value = XmlDecoder.ReadTypedFieldValue(this, typeInfo);
+                        value = XmlDecoder.ReadTypedFieldValue(this, typeInfo, fieldName,
+                            static (reader, name) => reader.ReadExtensionObject(null, true, name),
+                            static reader => reader.ReadExtensionObjectArray(null, true));
                         EndField(fieldName);
                         return value;
                     }
@@ -2183,7 +2122,7 @@ namespace Opc.Ua
                         case "LocalizedText":
                             return ReadLocalizedText(typeName);
                         case "ExtensionObject":
-                            return ReadExtensionObject(typeName);
+                            return ReadExtensionObject(typeName, inVariant: true);
                         case "DataValue":
                             return ReadDataValue(typeName);
                         case "Matrix":
@@ -2253,7 +2192,7 @@ namespace Opc.Ua
                         case "LocalizedText":
                             return Variant.From(ReadLocalizedTextArray(typeName));
                         case "ExtensionObject":
-                            return Variant.From(ReadExtensionObjectArray(typeName));
+                            return Variant.From(ReadExtensionObjectArray(typeName, inVariant: true));
                         case "DataValue":
 #pragma warning disable CS8620 // Argument cannot be used due to differences in nullability
                             return Variant.From(ReadDataValueArray(typeName));
@@ -2276,10 +2215,93 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Reads the body extension object from the stream.
+        /// Reads the body of an ExtensionObject from the current XML element.
         /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
+        /// <param name="typeId">The type identifier.</param>
+        /// <returns>The decoded or encoded body and its identifier, or just the identifier for an empty body.</returns>
+        /// <exception cref="ServiceResultException">The body cannot be read under the current policy.</exception>
         public ExtensionObject ReadExtensionObjectBody(ExpandedNodeId typeId)
+        {
+            return ReadExtensionObjectBody(typeId, null, inVariant: false, typed: false);
+        }
+
+        private ExtensionObject ReadExtensionObject(
+            string? fieldName,
+            bool inVariant,
+            string? containingField = null,
+            bool typed = false)
+        {
+            if (!BeginField(fieldName, true))
+            {
+                return ExtensionObject.Null;
+            }
+
+            PushNamespace(Namespaces.OpcUaXsd);
+
+            // read local type id.
+            NodeId typeId = ReadNodeId("TypeId");
+
+            // convert to absolute type id.
+            var absoluteId = NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris);
+
+            if (!typeId.IsNull && absoluteId.IsNull)
+            {
+                m_logger.CannotDeserializeExtensionObject(typeId);
+            }
+
+            // read body.
+            if (!BeginField("Body", true))
+            {
+                // read end of extension object. The field element is in the
+                // namespace of the enclosing structure, not in Types.xsd, so
+                // the namespace pushed for TypeId/Body is popped first.
+                PopNamespace();
+                EndField(fieldName);
+
+                return new ExtensionObject(absoluteId);
+            }
+
+            // read the body.
+            ExtensionObject result = ReadExtensionObjectBody(
+                absoluteId, containingField ?? fieldName, inVariant, typed);
+
+            // read end of body.
+            EndField("Body");
+            PopNamespace();
+
+            // read end of extension object.
+            EndField(fieldName);
+
+            return result;
+        }
+
+        private ArrayOf<ExtensionObject> ReadExtensionObjectArray(string? fieldName, bool inVariant)
+        {
+            if (BeginField(fieldName, true, out bool isNil))
+            {
+                var values = new List<ExtensionObject>();
+                PushNamespace(Namespaces.OpcUaXsd);
+
+                while (MoveToElement("ExtensionObject"))
+                {
+                    CheckArrayLength(values.Count);
+                    values.Add(ReadExtensionObject("ExtensionObject", inVariant, fieldName));
+                }
+
+                PopNamespace();
+
+                EndField(fieldName);
+                return values.ToArrayOf();
+            }
+
+            return isNil ? default : [];
+        }
+
+        private ExtensionObject ReadExtensionObjectBody(
+            ExpandedNodeId typeId,
+            string? fieldName,
+            bool inVariant,
+            bool typed)
         {
             // Find the next unconsumed child element to determine body type.
             ElementContext context = m_contextStack.Peek();
@@ -2296,20 +2318,23 @@ namespace Opc.Ua
                 }
             }
 
+            bool binary = bodyChild is { LocalName: "ByteString", NamespaceURI: Namespaces.OpcUaXsd };
+            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+                this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy) &&
+                bodyChild != null)
+            {
+                return XmlDecoder.ExtensionObjectCapture.Create(
+                    typeId, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings),
+                    binary ? ReadBinaryBody() : default, binary ? default : ReadXmlBody(bodyChild));
+            }
             if (bodyChild == null)
             {
                 return new ExtensionObject(typeId);
             }
 
-            // check for binary encoded body.
-            if (bodyChild.LocalName == "ByteString" &&
-                bodyChild.NamespaceURI == Namespaces.OpcUaXsd)
+            if (binary)
             {
-                PushNamespace(Namespaces.OpcUaXsd);
-                ByteString bytes = ReadByteString("ByteString");
-                PopNamespace();
-
-                return new ExtensionObject(typeId, bytes);
+                return new ExtensionObject(typeId, ReadBinaryBody());
             }
 
             // lookup type.
@@ -2323,21 +2348,29 @@ namespace Opc.Ua
                 return new ExtensionObject(encodeable);
             }
 
-            // Unknown type: consume the child element and return as XML.
-            context.Consumed.Add(bodyChildIdx);
-            context.Cursor = bodyChildIdx + 1;
+            return new ExtensionObject(typeId, ReadXmlBody(bodyChild));
 
-            // an extension object body is structured XML, bounded by the document
-            // and the depth limit, not by MaxStringLength like an XmlElement value.
-            var xmlElement = XmlElement.From(ReadXmlElementContent(null, bodyChild, 0));
-            if (!xmlElement.IsValid)
+            ByteString ReadBinaryBody()
             {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadDecodingError,
-                    "Invalid xml in extension object body: {0}",
-                    xmlElement);
+                PushNamespace(Namespaces.OpcUaXsd);
+                ByteString bytes = ReadByteString("ByteString");
+                PopNamespace();
+                return bytes;
             }
-            return new ExtensionObject(typeId, xmlElement);
+
+            XmlElement ReadXmlBody(System.Xml.XmlElement child)
+            {
+                context.Consumed.Add(bodyChildIdx);
+                context.Cursor = bodyChildIdx + 1;
+                // Structured XML is bounded by document and depth limits, not MaxStringLength.
+                var xmlElement = XmlElement.From(ReadXmlElementContent(null, child, 0));
+                if (!xmlElement.IsValid)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadDecodingError, "Invalid xml in extension object body: {0}", xmlElement);
+                }
+                return xmlElement;
+            }
         }
 
         /// <summary>
@@ -2623,7 +2656,7 @@ namespace Opc.Ua
                             ToMatrix(ReadLocalizedTextArray(null), dimensions));
                     case "ExtensionObject":
                         return Variant.From(
-                            ToMatrix(ReadExtensionObjectArray(null), dimensions));
+                            ToMatrix(ReadExtensionObjectArray(null, inVariant: true), dimensions));
                     case "DataValue":
 #pragma warning disable CS8620 // Argument cannot be used due to differences in nullability
                         return Variant.From(
@@ -2652,7 +2685,7 @@ namespace Opc.Ua
                     XmlQualifiedName? xmlName = TypeInfo.GetXmlName(value, Context);
 
                     PushNamespace(xmlName!.Namespace);
-                    value.Decode(this);
+                    ExtensionObjectCaptureBase.DecodeFields(this, ref value);
                     PopNamespace();
 
                     EndField(fieldName);

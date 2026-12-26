@@ -18,7 +18,28 @@ namespace Opc.Ua
         /// observability instruments.</param>
         /// <param name="factory">The private encodeable factory to use.</param>
         public ServiceMessageContext(ITelemetryContext telemetry, IEncodeableFactory factory)
+            : this(telemetry, factory, new NamespaceTable(), new StringTable())
         {
+        }
+
+        /// <summary>
+        /// Create a copy of the provided context
+        /// </summary>
+        /// <param name="context"></param>
+        /// <param name="telemetry">The telemetry context to use to create
+        /// obvservability instruments</param>
+        public ServiceMessageContext(IServiceMessageContext context, ITelemetryContext telemetry)
+            : this(context, telemetry, shareMappings: false)
+        {
+        }
+
+        /// <summary>
+        /// Creates a per-message context over existing mappings without first allocating empty tables.
+        /// </summary>
+        internal ServiceMessageContext(ITelemetryContext telemetry, IEncodeableFactory factory,
+            NamespaceTable namespaceUris, StringTable serverUris)
+        {
+            m_mapping = new MappingSnapshot(namespaceUris, serverUris, 0);
             Telemetry = telemetry;
             Factory = factory;
             MaxStringLength = DefaultEncodingLimits.MaxStringLength;
@@ -30,15 +51,13 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Create a copy of the provided context
+        /// Copies decoder settings, optionally sharing the owner's live URI tables for internal clients.
         /// </summary>
-        /// <param name="context"></param>
-        /// <param name="telemetry">The telemetry context to use to create
-        /// obvservability instruments</param>
-        public ServiceMessageContext(IServiceMessageContext context, ITelemetryContext telemetry)
+        internal ServiceMessageContext(IServiceMessageContext context, ITelemetryContext telemetry, bool shareMappings)
+            : this(context.Telemetry ?? telemetry, context.Factory,
+                shareMappings ? context.NamespaceUris : new NamespaceTable(context.NamespaceUris),
+                shareMappings ? context.ServerUris : new StringTable(context.ServerUris))
         {
-            Telemetry = context.Telemetry ?? telemetry;
-            Factory = context.Factory;
             MaxStringLength = context.MaxStringLength;
             MaxByteStringLength = context.MaxByteStringLength;
             MaxArrayLength = context.MaxArrayLength;
@@ -47,8 +66,8 @@ namespace Opc.Ua
             MaxDecoderRecoveries = context.MaxDecoderRecoveries;
             DeferNotificationBodies = context is ServiceMessageContext { DeferNotificationBodies: true };
             RecycleNotificationBodies = context is ServiceMessageContext { RecycleNotificationBodies: true };
-            NamespaceUris = new NamespaceTable(context.NamespaceUris);
-            ServerUris = new StringTable(context.ServerUris);
+            ExtensionObjectCapturePolicy = (context as ServiceMessageContext)?.ExtensionObjectCapturePolicy;
+            JsonEncodingProfile = (context as ServiceMessageContext)?.JsonEncodingProfile;
         }
 
         /// <summary>
@@ -170,6 +189,31 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// The policy for application bodies of this message, never a session or an ambient default.
+        /// </summary>
+        internal IExtensionObjectCapturePolicy? ExtensionObjectCapturePolicy { get; set; }
+
+        /// <summary>
+        /// Gets the negotiated JSON wire shape for channels supporting multiple profiles.
+        /// </summary>
+        internal JsonEncoderOptions? JsonEncodingProfile { get; init; }
+
+        /// <summary>
+        /// Whether typed-only fields are being read as part of an explicit conversion.
+        /// </summary>
+        internal bool IsRetainedDecode { get; init; }
+
+        /// <summary>
+        /// Records nested opaque fields on the private context of one retained-body decode.
+        /// </summary>
+        internal int CapturedNestedBodies { get; set; }
+
+        /// <summary>
+        /// Shares the body limit across typed inline decoding and the subsequent visitor pass.
+        /// </summary>
+        internal CapturedBodyBudget? CaptureBudget { get; init; }
+
+        /// <summary>
         /// Gets the monotonic version of the namespace/server table holders.
         /// </summary>
         internal long MappingVersion => Volatile.Read(ref m_mapping).Version;
@@ -194,6 +238,6 @@ namespace Opc.Ua
         }
 
         private readonly Lock m_mappingGate = new();
-        private MappingSnapshot m_mapping = new(new NamespaceTable(), new StringTable(), 0);
+        private MappingSnapshot m_mapping;
     }
 }

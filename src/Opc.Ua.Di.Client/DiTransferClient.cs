@@ -130,12 +130,16 @@ namespace Opc.Ua.Di.Client
             bool omitGoodResults = false,
             [EnumeratorCancellation] CancellationToken ct = default)
         {
+            ct.ThrowIfCancellationRequested();
+            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+            TransferServicesTypeClient proxy = ReferenceEquals(target, Session)
+                ? Proxy : new TransferServicesTypeClient(target, TransferServicesNodeId, Telemetry);
             int sequence = 0;
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
 
-                ExtensionObject chunkPayload = await Proxy
+                ExtensionObject chunkPayload = await proxy
                     .FetchTransferResultDataAsync(
                         transferId,
                         sequence,
@@ -182,6 +186,7 @@ namespace Opc.Ua.Di.Client
 
         private static FetchChunk DecodeChunk(ExtensionObject payload)
         {
+            ExtensionObjectResolution.RequireTypedValue(Variant.From(payload));
             // The generated FetchTransferResultData proxy returns an
             // ExtensionObject wrapping either TransferResultDataDataType
             // or TransferResultErrorDataType per OPC 10000-100 §10.4;

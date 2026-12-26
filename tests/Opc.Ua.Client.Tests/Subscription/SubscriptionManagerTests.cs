@@ -2861,6 +2861,30 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        /// <summary>
+        /// Transfer uses the received sequence numbers instead of recreating the subscription after a header error.
+        /// </summary>
+        [Test]
+        public async Task TransferHeaderFailurePreservesSuccessfulTransferAndSequenceNumbersAsync()
+        {
+            var subscription = new FakeManagedSubscription { Id = 7, Created = true };
+            m_session.CreateSubscriptionFactory = (_, _, _) => subscription;
+            m_session.OnTransferSubscriptionsAsync = (_, _, _, _) => throw new ComplexTypeDeliveryException(
+                new TransferSubscriptionsResponse
+                {
+                    Results = [new TransferResult { AvailableSequenceNumbers = [41, 42] }]
+                },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_subscriptionManager.TransferSubscriptionsOnRecreate = true;
+            m_subscriptionManager.Add(m_mockNotificationDataHandler.Object,
+                OptionsFactory.Create<SubscriptionOptions>());
+            await m_subscriptionManager.RecreateSubscriptionsAsync(new NodeId(1), CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.That(subscription.RecreateAsyncCalls, Is.Zero);
+            Assert.That(subscription.TryCompleteTransferCalls.Single().AvailableSequenceNumbers,
+                Is.EqualTo(new uint[] { 41, 42 }));
+        }
+
         [Test]
         public async Task RecreateSubscriptionsAsyncRecreatesSubscriptionsAsync()
         {

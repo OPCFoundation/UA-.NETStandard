@@ -4543,6 +4543,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Func<CallMethodRequest, CallMethodResult> handler)
         {
             var session = new Mock<ISession>(MockBehavior.Strict);
+            session.SetupGet(s => s.SessionId).Returns(new NodeId("pull-dca-session", 1));
+            session.SetupGet(s => s.TransportChannel).Returns(Mock.Of<ITransportChannel>());
             session.SetupGet(s => s.MessageContext).Returns(context);
             session.SetupGet(s => s.NamespaceUris).Returns(context.NamespaceUris);
             session.Setup(s => s.CallAsync(

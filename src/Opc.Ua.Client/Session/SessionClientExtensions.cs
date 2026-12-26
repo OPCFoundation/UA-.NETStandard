@@ -171,6 +171,10 @@ namespace Opc.Ua.Client
                     [continuationPoint],
                     releaseContinuationPoint,
                     ct).ConfigureAwait(false);
+            if (releaseContinuationPoint && revisedContinuationPoints.Count == 0)
+            {
+                return (responseHeader, default, default);
+            }
             Debug.Assert(errors.Count <= 1);
             if (errors.Count > 0 && StatusCode.IsBad(errors[0].StatusCode))
             {
@@ -495,6 +499,11 @@ namespace Opc.Ua.Client
             DataValue dataValue = await session.ReadValueAsync(nodeId, ct).ConfigureAwait(false);
             object? value;
 
+            if (typeof(T) != typeof(ExtensionObject) && typeof(T) != typeof(ArrayOf<ExtensionObject>) &&
+                typeof(T) != typeof(MatrixOf<ExtensionObject>) && typeof(T) != typeof(ExtensionObject[]))
+            {
+                ExtensionObjectResolution.RequireTypedValue(dataValue.WrappedValue);
+            }
             if (dataValue.WrappedValue.TryGetValue(out ExtensionObject extension) &&
                 extension.TryGetValue(out IEncodeable? encodeable))
             {
@@ -672,6 +681,10 @@ namespace Opc.Ua.Client
             ArrayOf<BrowseResult> results = response.Results;
             ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
 
+            if (releaseContinuationPoint && results.Count == 0 && diagnosticInfos.Count == 0)
+            {
+                return (response.ResponseHeader, [], [], []);
+            }
             ClientBase.ValidateResponse(results, continuationPoints);
             ClientBase.ValidateDiagnosticInfos(diagnosticInfos, continuationPoints);
 

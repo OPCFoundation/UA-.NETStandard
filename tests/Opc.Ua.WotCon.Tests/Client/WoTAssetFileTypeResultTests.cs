@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client;
 using Opc.Ua.Tests;
 using Opc.Ua.WotCon.Client;
 
@@ -33,6 +34,8 @@ namespace Opc.Ua.WotCon.Tests.Client
             context.NamespaceUris.GetIndexOrAppend(Namespaces.WotCon);
             m_commitId = ExpandedNodeId.ToNodeId(MethodIds.WoTAssetFileType_CloseAndUpdate, context.NamespaceUris);
             m_session = new Mock<ISessionClient>(MockBehavior.Strict);
+            m_session.SetupGet(s => s.SessionId).Returns(new NodeId(1));
+            m_session.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
             m_session.SetupGet(s => s.MessageContext).Returns(context);
             m_session.Setup(s => s.CallAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
@@ -58,6 +61,35 @@ namespace Opc.Ua.WotCon.Tests.Client
                     });
                 });
             m_file = new WoTAssetFileTypeClient(m_session.Object, new NodeId("td-file", 1), telemetry);
+        }
+
+        /// <summary>
+        /// Header conversion failure closes an undelivered Open handle but does not close a handle consumed by commit.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task LocalHeaderFailureReleasesOnlyAnUnreturnedOpenAsync(bool opening)
+        {
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult
+                {
+                    OutputArguments = opening ? [Variant.From(kHandle)] : []
+                }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_beforeCall = (request, _) =>
+            {
+                if (request.MethodId == (opening ? Ua.MethodIds.FileType_Open : m_commitId))
+                {
+                    throw failure;
+                }
+            };
+            using var source = new MemoryStream();
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await m_file.UploadAndUpdateWithResultAsync(source, 5).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(m_calls.Select(c => c.Request.MethodId),
+                Is.EqualTo(new[] { Ua.MethodIds.FileType_Open, opening ? Ua.MethodIds.FileType_Close : m_commitId }));
         }
 
         [TestCaseSource(nameof(s_goodStatuses))]

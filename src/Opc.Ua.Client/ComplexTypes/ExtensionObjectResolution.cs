@@ -1,0 +1,72 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Opc.Ua.Client
+{
+    /// <summary>
+    /// Resolves retained application values using the generation in which they were received.
+    /// </summary>
+    public static class ExtensionObjectResolution
+    {
+        /// <summary>
+        /// Prevents typed read helpers from treating captured values as missing data.
+        /// </summary>
+        public static void RequireTypedValue(Variant value)
+        {
+            value.RequireTypedValue();
+        }
+
+        /// <summary>
+        /// Returns a typed copy, leaving the original envelope unchanged. Already decoded and
+        /// bodyless values pass through. No service operation is repeated to retrieve the value.
+        /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// The body has no origin, its session has retired or its type or data cannot be decoded.
+        /// </exception>
+        public static ValueTask<ExtensionObject> ResolveAsync(
+            this ExtensionObject body,
+            CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (body.Encoding is ExtensionObjectEncoding.None or ExtensionObjectEncoding.EncodeableObject)
+            {
+                return new ValueTask<ExtensionObject>(body);
+            }
+            if (body.CapturePolicy is not ComplexValueOrigin origin)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "The encoded value was not received with a bound complex type policy.");
+            }
+            return origin.GetOwner().ResolveAsync(body, ct);
+        }
+
+        /// <summary>
+        /// Gets an existing value or decodes a retained body using its registered codec.
+        /// Does not start type discovery or replace the caller's encoded body.
+        /// </summary>
+        /// <typeparam name="T">The protocol structure expected by the control operation.</typeparam>
+        internal static bool TryGetOrDecodeRegisteredValue<T>(
+            this ExtensionObject body, [NotNullWhen(true)] out T? value)
+            where T : class, IEncodeable
+        {
+            if (body.CapturePolicy is not ComplexValueOrigin origin)
+            {
+                return body.TryGetValue(out value);
+            }
+            ComplexTypeCoordinator owner = origin.GetOwner();
+            IServiceMessageContext context = body.Encoding == ExtensionObjectEncoding.Json
+                ? origin.Create(owner.Source) : owner.Source;
+            if (!body.TryDecodeRetained(context, out IEncodeable? decoded) || decoded is not T typed)
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError,
+                    $"Expected a registered {typeof(T).Name} control value.");
+            }
+            value = typed;
+            return true;
+        }
+    }
+}

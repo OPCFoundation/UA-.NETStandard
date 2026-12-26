@@ -128,6 +128,11 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public IServiceMessageContext Context { get; }
 
+        /// <summary>
+        /// Destination profile for opaque body compatibility checks.
+        /// </summary>
+        internal JsonEncoderOptions Options => m_options;
+
         /// <inheritdoc/>
         public void Dispose()
         {
@@ -469,6 +474,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteExtensionObject(string? fieldName, ExtensionObject value)
         {
+            value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
             // check for null.
             if (value.IsNull)
             {
@@ -476,7 +482,7 @@ namespace Opc.Ua
                 return;
             }
             m_writer.WritePropertyName(fieldName!);
-            WriteExtensionObject(value);
+            WriteExtensionObjectCore(value);
         }
 
         /// <inheritdoc/>
@@ -1441,85 +1447,8 @@ namespace Opc.Ua
         /// </summary>
         private void WriteExtensionObject(ExtensionObject value)
         {
-            if (value.IsNull)
-            {
-                m_writer.WriteNullValue();
-                return;
-            }
-            value.TryGetValue(out IEncodeable? encodeable);
-
-            // UaTypeId is the DataType id also for an opaque Binary or XML body (5.4.2.16
-            // Table 40); its DataTypeEncoding id is mapped through the factory. For a type
-            // the factory does not know the encoding id it was received with is written:
-            // the context has no type system to map it, and a peer decoding the body back
-            // needs exactly that encoding id.
-            ExpandedNodeId typeId = encodeable?.TypeId ?? GetOpaqueBodyDataTypeId(value);
-            bool hasTypeId = CanWriteUaTypeId(typeId);
-
-            // A TypeId that cannot be written as a JSON NodeId (a server index, or no
-            // identifier) is omitted. It is only unencodable when there is no body either,
-            // because then the envelope would collapse to {} and the type identity would be
-            // lost entirely.
-            if (!hasTypeId && !typeId.IsNull &&
-                value.Encoding == ExtensionObjectEncoding.None && encodeable == null)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadEncodingError,
-                    "Cannot encode an ExtensionObject with a TypeId that cannot be represented as a JSON NodeId.");
-            }
-
-            StartObject();
-
-            // An ExtensionObject is the abstract Structure, so RawData keeps its
-            // UaTypeId (5.4.1).
-            if (hasTypeId)
-            {
-                WriteUaTypeId(typeId);
-            }
-            switch (value.Encoding)
-            {
-                case ExtensionObjectEncoding.Json:
-                    if (!value.TryGetAsJson(out string? rawJson))
-                    {
-                        break;
-                    }
-                    // Write inline without object curly braces
-                    rawJson = rawJson.Trim();
-                    if (rawJson.Length > 1 && rawJson[0] == '{' && rawJson[^1] == '}')
-                    {
-                        WriteJsonExtensionObjectBody(rawJson, hasTypeId);
-                        break;
-                    }
-                    if (rawJson.Length == 0)
-                    {
-                        // No body at all.
-                        break;
-                    }
-                    // A non object body cannot be inlined into the envelope.
-                    // Silently dropping it produced an ExtensionObject whose
-                    // body was gone without any error.
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadEncodingError,
-                        "ExtensionObject JSON body must be a JSON object.");
-                case ExtensionObjectEncoding.Binary:
-                    WriteByte(JsonProperties.UaEncoding, (byte)ExtensionObjectEncoding.Binary);
-                    WriteByteString(
-                        JsonProperties.UaBody,
-                        value.TryGetAsBinary(out ByteString b) ? b : default);
-                    break;
-                case ExtensionObjectEncoding.Xml:
-                    WriteByte(JsonProperties.UaEncoding, (byte)ExtensionObjectEncoding.Xml);
-                    WriteXmlElement(
-                        JsonProperties.UaBody,
-                        value.TryGetAsXml(out XmlElement x) ? x : default);
-                    break;
-                default:
-                    // Encode inline into the current object or do nothing here
-                    encodeable?.Encode(this);
-                    break;
-            }
-
-            EndObject();
+            value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
+            WriteExtensionObjectCore(value);
         }
 
         /// <summary>
@@ -1578,7 +1507,7 @@ namespace Opc.Ua
             m_writer.WriteString(JsonProperties.UaTypeId, typeId.Format(Context, true));
         }
 
-        private void WriteJsonExtensionObjectBody(string rawJson, bool skipUaTypeId)
+        private void WriteJsonExtensionObjectBody(string rawJson, bool skipUaTypeId, bool retained)
         {
             // The body's root object is the ExtensionObject already opened, so its
             // nested containers must fit into the levels left below the nesting limit.
@@ -1602,6 +1531,10 @@ namespace Opc.Ua
                         continue;
                     }
 
+                    if (retained && Context.MaxArrayLength > 0)
+                    {
+                        CheckRawArrayLengths(property.Value);
+                    }
                     property.WriteTo(m_writer);
                 }
             }
@@ -1618,6 +1551,30 @@ namespace Opc.Ua
                     StatusCodes.BadEncodingError,
                     ex,
                     "ExtensionObject JSON body is not valid JSON.");
+            }
+        }
+
+        private void CheckRawArrayLengths(JsonElement element)
+        {
+            // WriteTo bypasses StartArray. Array lengths are explicit even without a schema,
+            // unlike JSON strings, which can also represent ByteStrings, identifiers or numbers.
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.Array:
+                    CheckArrayLength(element.GetArrayLength());
+                    EncodingLimits.EnsureSufficientStack();
+                    foreach (JsonElement item in element.EnumerateArray())
+                    {
+                        CheckRawArrayLengths(item);
+                    }
+                    break;
+                case JsonValueKind.Object:
+                    EncodingLimits.EnsureSufficientStack();
+                    foreach (JsonProperty field in element.EnumerateObject())
+                    {
+                        CheckRawArrayLengths(field.Value);
+                    }
+                    break;
             }
         }
 
@@ -2720,6 +2677,92 @@ namespace Opc.Ua
             m_writer.WriteEndObject();
         }
 
+        private void WriteExtensionObjectCore(ExtensionObject value)
+        {
+            if (value.IsNull)
+            {
+                m_writer.WriteNullValue();
+                return;
+            }
+            value.TryGetValue(out IEncodeable? encodeable);
+
+            // UaTypeId is the DataType id also for an opaque Binary or XML body (5.4.2.16
+            // Table 40); its DataTypeEncoding id is mapped through the factory. For a type
+            // the factory does not know the encoding id it was received with is written:
+            // the context has no type system to map it, and a peer decoding the body back
+            // needs exactly that encoding id.
+            ExpandedNodeId typeId = value.CapturePolicy == null
+                ? encodeable?.TypeId ?? GetOpaqueBodyDataTypeId(value)
+                : value.TypeId;
+            bool hasTypeId = CanWriteUaTypeId(typeId);
+
+            // A TypeId that cannot be written as a JSON NodeId (a server index, or no
+            // identifier) is omitted. It is only unencodable when there is no body either,
+            // because then the envelope would collapse to {} and the type identity would be
+            // lost entirely.
+            if (!hasTypeId && !typeId.IsNull &&
+                (value.CapturePolicy != null ||
+                    (value.Encoding == ExtensionObjectEncoding.None && encodeable == null)))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingError,
+                    "Cannot encode an ExtensionObject with a TypeId that cannot be represented as a JSON NodeId.");
+            }
+
+            StartObject();
+
+            // An ExtensionObject is the abstract Structure, so RawData keeps its
+            // UaTypeId (5.4.1).
+            if (hasTypeId)
+            {
+                WriteUaTypeId(typeId);
+            }
+            switch (value.Encoding)
+            {
+                case ExtensionObjectEncoding.Json:
+                    if (!value.TryGetAsJson(out string? rawJson))
+                    {
+                        break;
+                    }
+                    // Write inline without object curly braces
+                    rawJson = rawJson.Trim();
+                    if (rawJson.Length > 1 && rawJson[0] == '{' && rawJson[^1] == '}')
+                    {
+                        WriteJsonExtensionObjectBody(rawJson, hasTypeId, value.CapturePolicy != null);
+                        break;
+                    }
+                    if (rawJson.Length == 0)
+                    {
+                        // No body at all.
+                        break;
+                    }
+                    // A non object body cannot be inlined into the envelope.
+                    // Silently dropping it produced an ExtensionObject whose
+                    // body was gone without any error.
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadEncodingError,
+                        "ExtensionObject JSON body must be a JSON object.");
+                case ExtensionObjectEncoding.Binary:
+                    WriteByte(JsonProperties.UaEncoding, (byte)ExtensionObjectEncoding.Binary);
+                    WriteByteString(
+                        JsonProperties.UaBody,
+                        value.TryGetAsBinary(out ByteString b) ? b : default);
+                    break;
+                case ExtensionObjectEncoding.Xml:
+                    WriteByte(JsonProperties.UaEncoding, (byte)ExtensionObjectEncoding.Xml);
+                    WriteXmlElement(
+                        JsonProperties.UaBody,
+                        value.TryGetAsXml(out XmlElement x) ? x : default);
+                    break;
+                default:
+                    // Encode inline into the current object or do nothing here
+                    encodeable?.Encode(this);
+                    break;
+            }
+
+            EndObject();
+        }
+
         /// <summary>
         /// Flushes buffered JSON to the underlying stream once enough bytes
         /// have accumulated. <see cref="Utf8JsonWriter"/> never flushes on its
@@ -2839,10 +2882,7 @@ namespace Opc.Ua
         /// </summary>
         private int GetMaxNestingDepth()
         {
-            int maxDepth = Context.MaxEncodingNestingLevels > 0
-                ? Context.MaxEncodingNestingLevels
-                : kDefaultJsonMaxDepth;
-            return Math.Min(maxDepth, kMaxJsonWriterDepth);
+            return Math.Min(EncodingLimits.GetJsonNestingLimit(Context.MaxEncodingNestingLevels), kMaxJsonWriterDepth);
         }
 
         /// <summary>
@@ -2855,12 +2895,6 @@ namespace Opc.Ua
         }
 
         private const int kFlushThreshold = 16 * 1024;
-
-        /// <summary>
-        /// The depth System.Text.Json applies when the reader's MaxDepth is
-        /// zero, which is what the JsonDecoder passes for an unset limit.
-        /// </summary>
-        private const int kDefaultJsonMaxDepth = 64;
 
         /// <summary>
         /// The maximum depth of a Utf8JsonWriter.

@@ -298,17 +298,170 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// <summary>
         /// Confirmation follows the returned identifier on a new session without repeating the upload or update.
         /// </summary>
-        [Test]
-        public async Task ManagedServerEndpointReceivesUpdateAndConfirmationOnSeparateSessions()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ManagedServerEndpointReceivesUpdateAndConfirmationOnSeparateSessions(bool failHeaders)
         {
-            await using var fixture = new UpdateFixture();
+            await using var fixture = new UpdateFixture { FailHeaders = failHeaders };
             await fixture.ConnectAsync().ConfigureAwait(false);
 
             ConfigurationFileUpdateResult result = await fixture.UpdateAsync().ConfigureAwait(false);
 
             Assert.That(result.Outcome, Is.EqualTo(ConfigurationFileUpdateOutcome.Confirmed));
             Assert.That(result.UpdateId, Is.EqualTo(fixture.UpdateId));
+            Assert.That(result.NewVersion, Is.EqualTo(8));
+            Assert.That(result.UpdateResults[0], Is.EqualTo(StatusCodes.Good));
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+            fixture.AssertSingleUpdateAndConfirmation();
+        }
+
+        /// <summary>
+        /// An uncertain update retains its version and item results but cannot trigger confirmation or a retry.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task UncertainUpdateNeverAppliesOrConfirmsAsync(bool failHeaders, bool requiresConfirmation)
+        {
+            await using var fixture = new UpdateFixture
+            {
+                FailHeaders = failHeaders,
+                RequiresConfirmation = requiresConfirmation,
+                UpdateStatus = StatusCodes.Uncertain
+            };
+            await fixture.ConnectAsync().ConfigureAwait(false);
+            ConfigurationFileUpdateResult result = await fixture.UpdateAsync().ConfigureAwait(false);
+            Assert.That(result.Outcome, Is.EqualTo(ConfigurationFileUpdateOutcome.OutcomeUnknown));
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
+            Assert.That(result.NewVersion, Is.EqualTo(8));
+            Assert.That(result.UpdateId, Is.EqualTo(requiresConfirmation ? fixture.UpdateId : Uuid.Empty));
+            Assert.That(result.UpdateResults[0], Is.EqualTo(StatusCodes.Good));
+            Assert.That(fixture.ConnectionCount, Is.EqualTo(1));
+            Assert.That(fixture.FirstCalls.Count(call =>
+                call.MethodId == Ua.MethodIds.ConfigurationFileType_CloseAndUpdate), Is.EqualTo(1));
+            Assert.That(fixture.SecondCalls, Is.Empty);
+        }
+
+        /// <summary>
+        /// An explicit target rejection takes precedence over an Uncertain aggregate method status.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UncertainUpdateWithRejectedTargetIsRejectedAsync(bool failHeaders)
+        {
+            await using var fixture = new UpdateFixture
+            {
+                FailHeaders = failHeaders,
+                UpdateStatus = StatusCodes.Uncertain,
+                TargetStatus = StatusCodes.BadNotSupported
+            };
+            await fixture.ConnectAsync().ConfigureAwait(false);
+
+            ConfigurationFileUpdateResult result = await fixture.UpdateAsync().ConfigureAwait(false);
+
+            Assert.That(result.Outcome, Is.EqualTo(ConfigurationFileUpdateOutcome.Rejected));
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
+            Assert.That(result.UpdateResults[0], Is.EqualTo(StatusCodes.BadNotSupported));
+            Assert.That(fixture.SecondCalls, Is.Empty);
+        }
+
+        /// <summary>
+        /// A successful update or confirmation keeps the exact status returned by the last method.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task CompletedUpdateKeepsLastMethodStatusAsync(bool failHeaders, bool requiresConfirmation)
+        {
+            await using var fixture = new UpdateFixture
+            {
+                FailHeaders = failHeaders,
+                RequiresConfirmation = requiresConfirmation,
+                UpdateStatus = StatusCodes.GoodClamped,
+                ConfirmationStatus = StatusCodes.GoodCompletesAsynchronously
+            };
+            await fixture.ConnectAsync().ConfigureAwait(false);
+
+            ConfigurationFileUpdateResult result = await fixture.UpdateAsync().ConfigureAwait(false);
+
+            Assert.That(result.Outcome, Is.EqualTo(requiresConfirmation
+                ? ConfigurationFileUpdateOutcome.Confirmed : ConfigurationFileUpdateOutcome.Applied));
+            Assert.That(result.StatusCode, Is.EqualTo(requiresConfirmation
+                ? fixture.ConfirmationStatus : fixture.UpdateStatus));
+        }
+
+        /// <summary>
+        /// An uncertain confirmation is not accepted and must not cause another mutation.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UncertainConfirmationStaysPendingAsync(bool failHeaders)
+        {
+            await using var fixture = new UpdateFixture
+            {
+                FailHeaders = failHeaders,
+                ConfirmationStatus = StatusCodes.Uncertain
+            };
+            await fixture.ConnectAsync().ConfigureAwait(false);
+
+            ConfigurationFileUpdateResult result = await fixture.UpdateAsync().ConfigureAwait(false);
+
+            Assert.That(result.Outcome, Is.EqualTo(ConfigurationFileUpdateOutcome.ConfirmationPending));
+            Assert.That(result.StatusCode, Is.EqualTo(fixture.ConfirmationStatus));
+            Assert.That(result.UpdateId, Is.EqualTo(fixture.UpdateId));
+            fixture.AssertSingleUpdateAndConfirmation();
+        }
+
+        /// <summary>
+        /// Bad output types after a completed update are local projection errors, not server rejections.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task MalformedUpdateRetainsCompletedCallAsync(bool failHeaders)
+        {
+            await using var fixture = new UpdateFixture
+            {
+                FailHeaders = failHeaders,
+                UpdateStatus = StatusCodes.GoodClamped,
+                MalformedVersion = true
+            };
+            await fixture.ConnectAsync().ConfigureAwait(false);
+
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(async () =>
+                await fixture.UpdateAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            CallMethodResult completed = error!.Response.Results[0];
+            Assert.That(completed.StatusCode, Is.EqualTo(fixture.UpdateStatus));
+            Assert.That(completed.OutputArguments[1], Is.EqualTo(Variant.From("invalid-version")));
+            Assert.That(completed.OutputArguments[2], Is.EqualTo(Variant.From(fixture.UpdateId)));
+            Assert.That(fixture.FirstCalls.Count(call =>
+                call.MethodId == Ua.MethodIds.ConfigurationFileType_CloseAndUpdate), Is.EqualTo(1));
+            Assert.That(fixture.FirstCalls.Any(call => call.MethodId == Ua.MethodIds.FileType_Close), Is.False);
+            Assert.That(fixture.SecondCalls, Is.Empty);
+        }
+
+        /// <summary>
+        /// A malformed response to confirmation must not hide the completed call or trigger another one.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task MalformedConfirmationRetainsCompletedCallAsync(bool failHeaders)
+        {
+            await using var fixture = new UpdateFixture
+            {
+                FailHeaders = failHeaders,
+                ConfirmationStatus = StatusCodes.GoodClamped,
+                SurplusConfirmationResult = true
+            };
+            await fixture.ConnectAsync().ConfigureAwait(false);
+
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(async () =>
+                await fixture.UpdateAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(error!.Response.Results, Has.Count.EqualTo(2));
+            Assert.That(error.Response.Results[0].StatusCode, Is.EqualTo(fixture.ConfirmationStatus));
             fixture.AssertSingleUpdateAndConfirmation();
         }
 
@@ -600,9 +753,29 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             public StatusCode UpdateStatus { get; set; } = StatusCodes.Good;
 
             /// <summary>
+            /// Gets the status returned for the individual update target.
+            /// </summary>
+            public StatusCode TargetStatus { get; init; } = StatusCodes.Good;
+
+            /// <summary>
+            /// Returns a malformed version in an otherwise completed update.
+            /// </summary>
+            public bool MalformedVersion { get; init; }
+
+            /// <summary>
+            /// Fails local header conversion on both terminal calls after the results have arrived.
+            /// </summary>
+            public bool FailHeaders { get; init; }
+
+            /// <summary>
             /// Gets or sets the confirmation service result.
             /// </summary>
             public StatusCode ConfirmationStatus { get; set; } = StatusCodes.Good;
+
+            /// <summary>
+            /// Adds an unexpected second method result to an otherwise completed confirmation.
+            /// </summary>
+            public bool SurplusConfirmationResult { get; init; }
 
             /// <summary>
             /// Gets or sets whether the new session cannot connect.
@@ -833,7 +1006,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     {
                         throw new ServiceResultException(UpdateStatus);
                     }
-                    outputs = [Variant.From(ArrayOf.Wrapped<StatusCode>(StatusCodes.Good)), Variant.From(8u),
+                    outputs = [Variant.From(ArrayOf.Wrapped<StatusCode>(TargetStatus)),
+                        MalformedVersion ? Variant.From("invalid-version") : Variant.From(8u),
                         Variant.From(RequiresConfirmation ? UpdateId : Uuid.Empty)];
                 }
                 else if (method.MethodId == Ua.MethodIds.ConfigurationFileType_ConfirmUpdate)
@@ -849,7 +1023,22 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 {
                     throw new InvalidOperationException("Unexpected ConfigurationFile method.");
                 }
-                return new CallResponse { Results = [new CallMethodResult { OutputArguments = outputs }] };
+                var response = new CallResponse { Results = [new CallMethodResult { OutputArguments = outputs }] };
+                if (method.MethodId == Ua.MethodIds.ConfigurationFileType_CloseAndUpdate ||
+                    method.MethodId == Ua.MethodIds.ConfigurationFileType_ConfirmUpdate)
+                {
+                    response.Results[0].StatusCode = reconnected ? ConfirmationStatus : UpdateStatus;
+                    if (reconnected && SurplusConfirmationResult)
+                    {
+                        response.Results = [response.Results[0], new CallMethodResult()];
+                    }
+                    if (FailHeaders)
+                    {
+                        throw new ComplexTypeDeliveryException(response, ["ResponseHeader.AdditionalHeader"],
+                            new ServiceResultException(StatusCodes.BadDecodingError));
+                    }
+                }
+                return response;
             }
 
             /// <summary>The exact serialized configuration supplied to the server.</summary>

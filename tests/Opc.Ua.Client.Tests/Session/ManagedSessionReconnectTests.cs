@@ -27,9 +27,14 @@ namespace Opc.Ua.Client.Tests.ManagedSession
     [NonParallelizable]
     public sealed class ManagedSessionReconnectTests
     {
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task RecoveryDeliversUnchangedReadSnapshotForSurvivingSubscriptionAsync(bool transfer)
+        /// <summary>
+        /// Recovery delivers an unchanged snapshot even if the client cannot decode the resend response.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task RecoveryDeliversUnchangedReadSnapshotForSurvivingSubscriptionAsync(
+            bool transfer, bool failDelivery)
         {
             DateTimeUtc sourceTimestamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var unchanged = new DataValue(new Variant(42), StatusCodes.Good, sourceTimestamp);
@@ -38,6 +43,7 @@ namespace Opc.Ua.Client.Tests.ManagedSession
                 RecoveryActivationStatus = transfer ? StatusCodes.BadSessionIdInvalid : StatusCodes.Good,
                 TransferStatus = StatusCodes.Good,
                 ResendStatus = StatusCodes.BadMethodInvalid,
+                FailResendDelivery = failDelivery,
                 SnapshotRead = (_, _) => new ValueTask<ArrayOf<DataValue>>([unchanged])
             };
             await harness.ConnectAsync(transfer).ConfigureAwait(false);

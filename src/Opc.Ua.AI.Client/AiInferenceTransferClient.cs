@@ -62,17 +62,8 @@ namespace Opc.Ua.AI.Client
             CancellationToken cancellationToken = default)
         {
             FileTypeClient file = await OpenRequestFileAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                await m_operations.WriteFileAsync(file, content, chunkSize, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNodeIdUnknown ||
-                ex.StatusCode == StatusCodes.BadMethodInvalid)
-            {
-                await m_operations.WriteFileAsync(file.ObjectId, content, chunkSize, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            await m_operations.WriteFileAsync(file, content, chunkSize, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         public async ValueTask WriteRequestAsync(

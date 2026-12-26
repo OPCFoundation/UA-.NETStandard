@@ -31,6 +31,60 @@ namespace Opc.Ua.Client.Subscriptions
             m_mockServices = new Mock<ISubscriptionServiceSetClientMethods>();
         }
 
+        /// <summary>
+        /// Transfer can finish before discovery. Reset cancels the old delivery and the
+        /// same sequence number remains deliverable by the replacement generation.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task MaterializedDeliveryReleasesTransferAndResetGatesAsync(CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int attempts = 0;
+            int errors = 0;
+            var policy = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                return message;
+            })
+            {
+                Failed = _ => Interlocked.Increment(ref errors)
+            };
+            var message = new NotificationMessage
+            {
+                SequenceNumber = 1,
+                NotificationData = [new(new DataChangeNotification())]
+            };
+            m_mockServices.Setup(value => value.RepublishAsync(
+                    It.IsAny<RequestHeader>(), 7, 1, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RepublishResponse
+                {
+                    ResponseHeader = new ResponseHeader(),
+                    NotificationMessage = message
+                });
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                delivery: policy) { Id = 7 };
+            await sut.RecoverTransferredMessagesAsync([1], ct).AsTask().WaitAsync(ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.ResetGenerationAsync().AsTask().WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(new NotificationMessage
+            {
+                SequenceNumber = 1,
+                NotificationData = [new(new DataChangeNotification())]
+            }, [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+
+            Assert.That(sut.ReceivedSequenceNumbers, Is.EqualTo(new uint[] { 1 }));
+            Assert.That(m_completion.QueuedAckGenerations, Is.EqualTo(new long[] { 1 }));
+            Assert.That(Volatile.Read(ref errors), Is.Zero);
+            Assert.That(Volatile.Read(ref attempts), Is.EqualTo(2));
+        }
+
         [Test]
         public async Task DisposeAsyncShouldCompleteMessageWriterAndCancelTokenAsync()
         {
@@ -1874,6 +1928,1028 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        /// <summary>
+        /// Transfer merges queued originals with advertised sequences in order and republishes only retired originals.
+        /// </summary>
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(false, true, true)]
+        [CancelAfter(10_000)]
+        public async Task TransferRecoveryMergesOriginalWaitingInIngressAsync(
+            bool duplicate, bool retired, bool evicted, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NotificationMessage original = BuildDataChangeMessage(2);
+            int failures = 0;
+            var policy = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                if (retired && ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            })
+            {
+                Failed = _ => Interlocked.Increment(ref failures)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                delivery: policy) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+                uint[] available = retired && !evicted ? [2, 3] : duplicate ? [3, 3] : [3];
+                await sut.RecoverTransferredMessagesAsync(available, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            if (evicted)
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(4), [4], []).ConfigureAwait(false);
+                await m_completion.WaitForQueuedAckAsync(4).WaitAsync(ct).ConfigureAwait(false);
+                Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 3, 4 }));
+            }
+            else
+            {
+                Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            }
+            Assert.That(Volatile.Read(ref failures), Is.EqualTo(evicted ? 1 : 0));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 2,
+                It.IsAny<CancellationToken>()), retired && !evicted ? Times.Once() : Times.Never());
+        }
+
+        /// <summary>
+        /// A recovery marker that overtakes an original must not leave it waiting for a second activation.
+        /// A transfer has an authoritative empty list; reactivation has no such list.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task RecoveryWithoutAdvertisementsSettlesQueuedOriginalAsync(
+            bool reactivated, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NotificationMessage original = BuildDataChangeMessage(2);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+                if (reactivated)
+                {
+                    sut.RecoverAfterReactivation();
+                }
+                else
+                {
+                    await sut.RecoverTransferredMessagesAsync([], ct).ConfigureAwait(false);
+                }
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [3], []).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(reactivated ? new uint[] { 1, 2, 3 } : [1, 3]));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(new uint[] { 1, 2, 3 }));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 2,
+                It.IsAny<CancellationToken>()), reactivated ? Times.Once() : Times.Never());
+        }
+
+        /// <summary>
+        /// An unavailable predecessor cannot decide the outcome of an interrupted buffered original.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task UnavailablePredecessorDoesNotExpireBufferedOriginalAsync(CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(3);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            });
+            SetupRepublishFailingFirst(2, 1, unavailable: true);
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(original, [2, 3], []).ConfigureAwait(false);
+            await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            sut.RecoverAfterReactivation();
+            release.SetResult(true);
+            await m_completion.WaitForQueuedAckAsync(2).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 3 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 3, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A second transfer may overtake an original that arrived while an advertised-only retry was in flight.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task TransferKeepsQueuedOriginalAfterTransientRepublishAsync(
+            bool advertiseNext, CancellationToken ct)
+        {
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            SetupRepublish();
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    entered.TrySetResult(true);
+                    return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
+                });
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync(advertiseNext ? [3] : [], ct).ConfigureAwait(false);
+            result.SetException(new ServiceResultException(StatusCodes.BadTimeout));
+            await WaitForKeepAliveBarrierAsync(sut, advertiseNext ? 4u : 3u).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(advertiseNext ? new uint[] { 1, 2, 3 } : [1, 2]));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A terminal Republish failure cannot discard an original admitted while the request was in flight.
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(3)]
+        [CancelAfter(10_000)]
+        public async Task TransferRechecksOriginalOnLastRepublishFailureAsync(int attempts, CancellationToken ct)
+        {
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int count = 0;
+            SetupRepublish();
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    if (++count < attempts)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    entered.TrySetResult(true);
+                    return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
+                });
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            for (int i = 1; i < attempts; i++)
+            {
+                await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 4 }, [], [])
+                    .ConfigureAwait(false);
+            }
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            result.SetException(new ServiceResultException(
+                attempts == 1 ? StatusCodes.BadMessageNotAvailable : StatusCodes.BadTimeout));
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+            Assert.That(count, Is.EqualTo(attempts));
+        }
+
+        /// <summary>
+        /// Recovery must include a predecessor admitted while the server was preparing the next copy.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task TransferDeliversOriginalAdmittedDuringSuccessorRepublishAsync(
+            bool unavailable, CancellationToken ct)
+        {
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, 3, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    entered.TrySetResult(true);
+                    return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
+                });
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([3], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            if (unavailable)
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [3], []).ConfigureAwait(false);
+                result.SetException(new ServiceResultException(StatusCodes.BadMessageNotAvailable));
+            }
+            else
+            {
+                result.SetResult(new RepublishResponse { NotificationMessage = BuildDataChangeMessage(3) });
+            }
+
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+        }
+
+        /// <summary>
+        /// An original arriving during conversion of the republished successor is still delivered first.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task TransferRechecksIngressAfterSuccessorConversionAsync(CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 3)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                return message;
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([3], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            release.SetResult(true);
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+        }
+
+        /// <summary>
+        /// A Publish advertisement without a transfer marker cannot restart the retry budget on each keep-alive.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task RetiredSequenceWithoutMarkerHasBoundedRetriesAsync(bool unavailable, CancellationToken ct)
+        {
+            var failed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NotificationMessage original = BuildDataChangeMessage(2);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => failed.TrySetResult(true)
+            };
+            SetupRepublishFailingFirst(2, 10, unavailable);
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+            await failed.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [2, 3], []).ConfigureAwait(false);
+            for (int i = 0; i < 4; i++)
+            {
+                sut.KeepAliveNotificationReceived.Reset();
+                await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 4 }, [2, 3], [])
+                    .ConfigureAwait(false);
+                await sut.KeepAliveNotificationReceived.WaitAsync(ct).ConfigureAwait(false);
+            }
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 3 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()),
+                Times.Exactly(unavailable ? 1 : 3));
+        }
+
+        /// <summary>
+        /// A second predecessor may arrive while the worker is converting the first one.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task TransferRechecksPredecessorsAfterEachConversionAsync(CancellationToken ct)
+        {
+            var republishing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var converting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2)
+                {
+                    converting.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                return message;
+            });
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, 4, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    republishing.TrySetResult(true);
+                    return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
+                });
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([4], ct).ConfigureAwait(false);
+            await republishing.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            result.SetResult(new RepublishResponse { NotificationMessage = BuildDataChangeMessage(4) });
+            await converting.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [3], []).ConfigureAwait(false);
+            release.SetResult(true);
+            await m_completion.WaitForQueuedAckAsync(4).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3, 4 }));
+            Assert.That(m_completion.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+        }
+
+        /// <summary>
+        /// A successor admitted during conversion of its predecessor does not need a second wire copy.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task TransferRechecksIngressBeforeRequestingSuccessorAsync(CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                return message;
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [3], []).ConfigureAwait(false);
+            release.SetResult(true);
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 3, It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// Giving up on a sequence prevents replay, not acknowledgement of its first late receipt.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task ExhaustedTransferTracksLateAcknowledgementOnceAsync(bool readvertised, CancellationToken ct)
+        {
+            var queue = new FakeMessageAckQueue { RequireTracking = true };
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, queue, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            SetupRepublishFailingFirst(2, 3);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await queue.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            await queue.WaitForQueuedAckAsync(2).WaitAsync(ct).ConfigureAwait(false);
+            if (readvertised)
+            {
+                await sut.RecoverTransferredMessagesAsync([2], ct).ConfigureAwait(false);
+            }
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [], []).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 3 }));
+            Assert.That(queue.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(new uint[] { 1, 3, 2 }));
+            Assert.That(queue.TrackedSequenceNumbers, Is.EqualTo(new uint[] { 1, 3, 2 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()), Times.Exactly(3));
+        }
+
+        /// <summary>
+        /// A readiness marker must preserve the unprocessed part of a transfer even on a quiet subscription.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [CancelAfter(10_000)]
+        public async Task ReadinessDuringRepublishPreservesAdvertisedTailAsync(
+            bool retireFirst, bool signalBeforeReady, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var failed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2 && entered.TrySetResult(true))
+                {
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    if (retireFirst)
+                    {
+                        throw new ServiceResultException(new NotificationConversionError(
+                            new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                    }
+                }
+                return message;
+            })
+            {
+                Failed = _ => failed.TrySetResult(true)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            if (retireFirst)
+            {
+                release.SetResult(true);
+                await failed.Task.WaitAsync(ct).ConfigureAwait(false);
+                await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+                Assert.That(sut.DataSequenceNumbers, Is.Empty);
+            }
+            delivery.NotificationRecoveryInProgress = signalBeforeReady;
+            sut.RecoverAfterReactivation();
+            release.TrySetResult(true);
+            if (signalBeforeReady)
+            {
+                await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+                Assert.That(sut.DataSequenceNumbers, Is.Empty);
+                delivery.NotificationRecoveryInProgress = false;
+                await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            }
+            await m_completion.WaitForQueuedAckAsync(2).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(new uint[] { 2, 3 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()),
+                Times.Exactly(retireFirst ? 2 : 1));
+        }
+
+        /// <summary>
+        /// Responses already queued during managed backoff cannot spend the replacement session's retry budget.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task ManagedBackoffDefersRepublishUntilReadyAsync(CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(2);
+            var failed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => failed.TrySetResult(true)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            delivery.NotificationRecoveryInProgress = true;
+            await sut.OnPublishReceivedAsync(original, [2], []).ConfigureAwait(false);
+            await failed.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            for (uint sequence = 3; sequence <= 6; sequence++)
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(sequence), [2, sequence], [])
+                    .ConfigureAwait(false);
+            }
+            await WaitForKeepAliveBarrierAsync(sut, 7).ConfigureAwait(false);
+            VerifyNoRepublish();
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1 }));
+            delivery.NotificationRecoveryInProgress = false;
+            sut.RecoverAfterReactivation();
+            await m_completion.WaitForQueuedAckAsync(6).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3, 4, 5, 6 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A transient Republish failure cannot let an advertised successor overtake a retired original.
+        /// </summary>
+        [TestCase(false, 1, false)]
+        [TestCase(true, 1, false)]
+        [TestCase(true, 3, false)]
+        [TestCase(true, 3, true)]
+        [CancelAfter(10_000)]
+        public async Task TransferRetriesRetiredSequenceBeforeSuccessorsAsync(
+            bool buffered, int failures, bool signalDuringLastFailure, CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(2);
+            var reported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => reported.TrySetResult(true)
+            };
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            SetupRepublishFailingFirst(2, failures,
+                onLastFailure: signalDuringLastFailure ? sut.RecoverAfterReactivation : null);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            if (buffered)
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
+                await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            }
+            await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+            await reported.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(4), [2, 3, 4], []).ConfigureAwait(false);
+            if (failures == 3)
+            {
+                await WaitForKeepAliveBarrierAsync(sut, 5).ConfigureAwait(false);
+            }
+            uint[] delivered = failures == 3 ? [1, 3, 4] : [1, 2, 3, 4];
+            await m_completion.WaitForQueuedAckAsync(delivered.Length).WaitAsync(ct).ConfigureAwait(false);
+            sut.KeepAliveNotificationReceived.Reset();
+            await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 5 }, [2, 3, 4], [])
+                .ConfigureAwait(false);
+            await sut.KeepAliveNotificationReceived.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(delivered));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(delivered));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 2,
+                It.IsAny<CancellationToken>()), Times.Exactly(failures == 3 ? 3 : 2));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 3,
+                It.IsAny<CancellationToken>()), buffered ? Times.Never() : Times.Once());
+        }
+
+        /// <summary>
+        /// A Publish decoded before reactivation can reach ingress after the activation marker has run.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task LateRetiredPublishDoesNotWaitForAnotherActivationAsync(bool evicted, CancellationToken ct)
+        {
+            NotificationMessage late = BuildDataChangeMessage(2);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, late))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true)
+                    {
+                        CanRepublishNow = true
+                    });
+                }
+                return new ValueTask<NotificationMessage>(message);
+            });
+            SetupRepublishFailingFirst(2, evicted ? 1 : 0, unavailable: true);
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            sut.RecoverAfterReactivation();
+            await WaitForKeepAliveBarrierAsync(sut, 2).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(late, [], []).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [3], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(evicted ? new uint[] { 1, 3 } : [1, 2, 3]));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 2,
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// An advertised predecessor must finish before a successor gets its own full Republish retry budget.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task TransferRetriesEachAdvertisedSequenceInOrderAsync(bool buffered, CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(3);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            });
+            var attempts = new List<uint>();
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Returns((RequestHeader _, uint _, uint sequence, CancellationToken _) =>
+                {
+                    attempts.Add(sequence);
+                    if (attempts.Count(n => n == sequence) <= (sequence == 2 ? 2 : 1))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    return new ValueTask<RepublishResponse>(new RepublishResponse
+                    {
+                        NotificationMessage = BuildDataChangeMessage(sequence)
+                    });
+                });
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            if (buffered)
+            {
+                await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+                await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            }
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            for (uint sequence = 4; sequence <= 6; sequence++)
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(sequence), [sequence], [])
+                    .ConfigureAwait(false);
+            }
+            await m_completion.WaitForQueuedAckAsync(6).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(attempts, Is.EqualTo(new uint[] { 2, 2, 2, 3, 3 }));
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3, 4, 5, 6 }));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+        }
+
+        /// <summary>
+        /// Retrying a retired sequence at the start of a keep-alive also advances that keep-alive's gap cursor.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task KeepAliveRetryOfRetiredRepublishAdvancesCursorOnceAsync(CancellationToken ct)
+        {
+            int attempts = 0;
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (message.SequenceNumber == 2 && Interlocked.Increment(ref attempts) == 1)
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadSessionIdInvalid), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            for (int i = 0; i < 2; i++)
+            {
+                sut.KeepAliveNotificationReceived.Reset();
+                await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 3 }, [2], [])
+                    .ConfigureAwait(false);
+                await sut.KeepAliveNotificationReceived.WaitAsync(ct).ConfigureAwait(false);
+            }
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2 }));
+            Assert.That(sut.LastDataSequenceNumberProcessed, Is.EqualTo(2));
+            Assert.That(m_completion.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(new uint[] { 1, 2 }));
+            Assert.That(Volatile.Read(ref attempts), Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// Only a confirmed generation retirement defers acknowledgement for transfer and republish.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task OnlyAuthenticatedRetirementDefersAcknowledgementUntilTransferAsync(
+            bool retired, CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(1);
+            var failed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var policy = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    var cause = new ServiceResultException(retired
+                        ? StatusCodes.BadInvalidState : StatusCodes.BadSessionIdInvalid);
+                    throw new ServiceResultException(new NotificationConversionError(cause, [], retired));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => failed.TrySetResult(true)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                delivery: policy) { Id = 50 };
+            await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+            await failed.Task.WaitAsync(ct).ConfigureAwait(false);
+            if (retired)
+            {
+                await sut.RecoverTransferredMessagesAsync([1], ct).ConfigureAwait(false);
+            }
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(retired ? new uint[] { 1 } : Array.Empty<uint>()));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 1,
+                It.IsAny<CancellationToken>()), retired ? Times.Once() : Times.Never());
+        }
+
+        /// <summary>
+        /// A duplicate cannot acknowledge a retired original until recovery republishes the missing sequence once.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [CancelAfter(10_000)]
+        public async Task RetiredOriginalCannotBeAcknowledgedByDuplicateBeforeRecoveryAsync(
+            bool reactivated, bool advertised, CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(1);
+            var reported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var policy = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => reported.TrySetResult(true)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                delivery: policy) { Id = 50 };
+            await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+            await reported.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), advertised ? [1] : [], [])
+                .ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 2 }, [], [])
+                .ConfigureAwait(false);
+            await sut.KeepAliveNotificationReceived.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(m_completion.QueuedAcks, Has.Count.EqualTo(advertised ? 1 : 0));
+            if (reactivated && !advertised)
+            {
+                sut.RecoverAfterReactivation();
+            }
+            else if (!advertised)
+            {
+                await sut.RecoverTransferredMessagesAsync([1], ct).ConfigureAwait(false);
+            }
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1 }));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 1,
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A retired sequence holds back its buffered successor even before the transfer result arrives.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task RetiredDeliveryHoldsBackSuccessorUntilTransferIsPostedAsync(CancellationToken ct)
+        {
+            var reported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NotificationMessage interrupted = BuildDataChangeMessage(2);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, interrupted))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => reported.TrySetResult(true)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
+            await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(interrupted, [], []).ConfigureAwait(false);
+            await reported.Task.WaitAsync(ct).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1 }));
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(new uint[] { 1, 2, 3 }));
+        }
+
+        /// <summary>
+        /// Transfer must not replay a predecessor already delivered during first-message gap recovery.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task FirstGapRecoveryRetainsProgressAcrossInterruptedRepublishAsync(CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int attempts = 0;
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2 && Interlocked.Increment(ref attempts) == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            });
+            SetupRepublish();
+            var clock = new FakeTimeProvider();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                clock, delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [1, 2, 3], []).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            try
+            {
+                await AdvanceUntilAsync(clock, () => entered.Task.IsCompleted, TimeSpan.FromMilliseconds(100))
+                    .ConfigureAwait(false);
+                await sut.RecoverTransferredMessagesAsync([1, 2, 3], ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await WaitForDataSeqNumberAsync(sut, 3).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 1,
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// Reactivation and transfer recover an interrupted sequence before delivering or acknowledging newer data.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        [CancelAfter(10_000)]
+        public async Task RecoveryCompletesInterruptedDeliveryBeforeDrainingNewerDataAsync(
+            bool reactivated, bool viaKeepAlive, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int attempts = 0;
+            var policy = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2 && Interlocked.Increment(ref attempts) == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), policy) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
+            await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            if (viaKeepAlive)
+            {
+                await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 4 }, [2, 3], [])
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [], []).ConfigureAwait(false);
+            }
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (reactivated)
+                {
+                    sut.RecoverAfterReactivation();
+                }
+                else
+                {
+                    await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(Volatile.Read(ref attempts), Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// Transfer republishes an original that failed while draining the queue ahead of the transfer marker.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task TransferRepublishesRetiredOriginalDrainedBeforeMarkerAsync(
+            bool discoveryRetired, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NotificationMessage original = BuildDataChangeMessage(3);
+            var policy = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(
+                        discoveryRetired ? StatusCodes.BadSessionIdInvalid : StatusCodes.BadInvalidState);
+                }
+                return message;
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), policy) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+            await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [], []).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await sut.RecoverTransferredMessagesAsync([3], ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 3,
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Test]
         public async Task TransferRecoveryDeliversBufferedOriginalBeforeLaterAdvertisedMessageAsync()
         {
@@ -3501,7 +4577,8 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
-        private void SetupRepublishFailingFirst(uint failingSequenceNumber, int failures)
+        private void SetupRepublishFailingFirst(
+            uint failingSequenceNumber, int failures, bool unavailable = false, Action? onLastFailure = null)
         {
             int remaining = failures;
             m_mockServices
@@ -3515,7 +4592,12 @@ namespace Opc.Ua.Client.Subscriptions
                     if (sequenceNumber == failingSequenceNumber &&
                         Interlocked.Decrement(ref remaining) >= 0)
                     {
-                        throw new ServiceResultException(StatusCodes.BadSecureChannelClosed);
+                        if (remaining == 0)
+                        {
+                            onLastFailure?.Invoke();
+                        }
+                        throw new ServiceResultException(unavailable
+                            ? StatusCodes.BadMessageNotAvailable : StatusCodes.BadSecureChannelClosed);
                     }
                     return new ValueTask<RepublishResponse>(new RepublishResponse
                     {
@@ -3972,8 +5054,9 @@ namespace Opc.Ua.Client.Subscriptions
             public TestMessageProcessor(ISubscriptionServiceSetClientMethods session,
                 IMessageAckQueue completion,
                 ITelemetryContext telemetry,
-                TimeProvider? timeProvider = null)
-                : base(session, completion, telemetry, timeProvider)
+                TimeProvider? timeProvider = null,
+                INotificationDelivery? delivery = null)
+                : base(session, completion, telemetry, timeProvider, delivery)
             {
             }
 
