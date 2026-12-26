@@ -141,7 +141,8 @@ namespace Opc.Ua.Client
         /// Validates the entire request before batching. Only the copy is modified.
         /// </summary>
         /// <typeparam name="T">The request type.</typeparam>
-        internal async ValueTask<T> PrepareAsync<T>(T request, CancellationToken ct) where T : class, IEncodeable
+        internal async ValueTask<T> PrepareAsync<T>(
+            T request, CancellationToken ct, SessionClientBatched? batching = null) where T : class, IEncodeable
         {
             ThrowIfRetired();
             if (request is ReadRequest { RequestHeader.AdditionalHeader.IsNull: true })
@@ -158,12 +159,10 @@ namespace Opc.Ua.Client
                 {
                     // Visitor paths flatten arrays and do not describe the JSON containers around
                     // an inlined body. Let the wire encoder check the actual shape before batching.
-                    // The operation array can exceed the per-batch limit on the logical request.
-                    var context = new ServiceMessageContext(Source, Source.Telemetry, shareMappings: true)
+                    using var encoder = new JsonEncoder(Stream.Null, Source, JsonProfile)
                     {
-                        MaxArrayLength = 0
+                        OperationBatchSize = batching == null ? 0 : GetOperationBatchSize(copy, batching)
                     };
-                    using var encoder = new JsonEncoder(Stream.Null, context, JsonProfile);
                     copy.Encode(encoder);
                 }
                 return copy;
@@ -242,6 +241,47 @@ namespace Opc.Ua.Client
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "Cannot materialize this envelope.");
             }
             return typed;
+        }
+
+        private static uint GetOperationBatchSize(IEncodeable request, SessionClientBatched client)
+        {
+            // Only the generated service path goes through SessionClientBatched. Its top-level
+            // lists are operation lists; the request header and individual operations are not split.
+            OperationLimits limits = client.OperationLimits;
+            return request switch
+            {
+                BrowseNextRequest when client.ServerCapabilities.MaxBrowseContinuationPoints is > 0 and var points =>
+                    limits.MaxNodesPerBrowse == 0 ? points : Math.Min(points, limits.MaxNodesPerBrowse),
+                BrowseRequest or BrowseNextRequest => limits.MaxNodesPerBrowse,
+                TranslateBrowsePathsToNodeIdsRequest => limits.MaxNodesPerTranslateBrowsePathsToNodeIds,
+                RegisterNodesRequest or UnregisterNodesRequest => limits.MaxNodesPerRegisterNodes,
+                ReadRequest => limits.MaxNodesPerRead,
+                WriteRequest => limits.MaxNodesPerWrite,
+                HistoryReadRequest read when read.HistoryReadDetails.TypeId == DataTypeIds.ReadEventDetails ||
+                    read.HistoryReadDetails.TryGetValue(out ReadEventDetails? _) => limits.MaxNodesPerHistoryReadEvents,
+                HistoryReadRequest => limits.MaxNodesPerHistoryReadData,
+                HistoryUpdateRequest update when update.HistoryUpdateDetails.Count > 0 &&
+                    IsEventUpdate(update.HistoryUpdateDetails[0]) => limits.MaxNodesPerHistoryUpdateEvents,
+                HistoryUpdateRequest => limits.MaxNodesPerHistoryUpdateData,
+                CallRequest => limits.MaxNodesPerMethodCall,
+                CreateMonitoredItemsRequest or ModifyMonitoredItemsRequest or SetMonitoringModeRequest or
+                    DeleteMonitoredItemsRequest => limits.MaxMonitoredItemsPerCall,
+                SetTriggeringRequest links when limits.MaxMonitoredItemsPerCall > 0 &&
+                    links.LinksToAdd.Count + links.LinksToRemove.Count > limits.MaxMonitoredItemsPerCall =>
+                    (uint)SessionClientBatched.TriggeringBatches(
+                        links.LinksToAdd.Count, links.LinksToRemove.Count, limits.MaxMonitoredItemsPerCall)
+                        .Max(batch => Math.Max(batch.AddEnd - batch.AddStart, batch.RemoveEnd - batch.RemoveStart)),
+                AddNodesRequest or AddReferencesRequest or DeleteNodesRequest or DeleteReferencesRequest =>
+                    limits.MaxNodesPerNodeManagement,
+                _ => 0
+            };
+
+            static bool IsEventUpdate(ExtensionObject first)
+            {
+                return first.TypeId == DataTypeIds.UpdateEventDetails ||
+                    first.TypeId == DataTypeIds.DeleteEventDetails ||
+                    first.TryGetValue(out UpdateEventDetails? _) || first.TryGetValue(out DeleteEventDetails? _);
+            }
         }
 
         private void Prefetch(ArrayOf<MonitoredItemCreateRequest> requests)

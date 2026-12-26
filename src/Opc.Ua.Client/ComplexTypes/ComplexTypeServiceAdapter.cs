@@ -56,7 +56,7 @@ namespace Opc.Ua.Client
             where TResponse : class, IServiceResponse
         {
             ComplexTypeCoordinator coordinator = m_session.GetComplexTypes();
-            TRequest prepared = await coordinator.PrepareAsync(request, ct).ConfigureAwait(false);
+            TRequest prepared = await coordinator.PrepareAsync(request, ct, m_session).ConfigureAwait(false);
             TResponse response = await send(m_session.GetBatchClient(coordinator), prepared, useDefaults, ct)
                 .ConfigureAwait(false);
             return await CompleteDeliveryAsync(coordinator, prepared, response, ct).ConfigureAwait(false);

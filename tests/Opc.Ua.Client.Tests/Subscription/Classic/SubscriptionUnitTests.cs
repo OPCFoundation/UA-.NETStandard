@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions;
@@ -454,6 +455,86 @@ namespace Opc.Ua.Client.Tests
                 Is.EqualTo(retryFirst ? Array.Empty<uint>() : [first]));
             await completed.Task.WaitAsync(ct).ConfigureAwait(false);
             Assert.That(received, Is.EqualTo(new uint[] { first, second }));
+        }
+
+        /// <summary>
+        /// A late Publish or Republish fills the gap before sequence 1. Only nonsequential,
+        /// unmaterialized delivery may dispatch 1 before the gap is filled.
+        /// </summary>
+        [TestCase(true, false, false)]
+        [TestCase(true, false, true)]
+        [TestCase(false, true, false)]
+        [TestCase(false, false, false)]
+        [CancelAfter(10_000)]
+        public async Task ClassicRolloverFillsGapBeforeSequenceOneAsync(
+            bool materialized, bool sequential, bool republish, CancellationToken ct)
+        {
+            const uint kStart = uint.MaxValue - 1;
+            var clock = new FakeTimeProvider();
+            var received = new ConcurrentQueue<uint>();
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var keepAlive = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var subscription = new Subscription(NUnitTelemetryContext.Create(), null, clock)
+            {
+                SequentialPublishing = sequential,
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
+                {
+                    uint sequence = message.Acknowledgement.SequenceNumber;
+                    received.Enqueue(sequence);
+                    if (sequence == kStart)
+                    {
+                        started.TrySetResult(true);
+                    }
+                    else if (sequence == 2)
+                    {
+                        completed.TrySetResult(true);
+                    }
+                })
+            };
+            subscription.PublishStatusChanged += (_, args) =>
+            {
+                if ((args.Status & PublishStateChangedMask.KeepAlive) != 0)
+                {
+                    keepAlive.TrySetResult(true);
+                }
+            };
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message))
+            {
+                RequiresMaterializedNotifications = materialized
+            };
+            subscription.Session = BuildSessionMock((_, sequence) =>
+            {
+                subscription.SaveRepublishedMessageInCache(BuildDataMessage(sequence), null, delivery);
+                return true;
+            });
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            subscription.SaveMessageInCache([kStart], BuildDataMessage(kStart), null, delivery);
+            await started.Task.WaitAsync(ct).ConfigureAwait(false);
+
+            subscription.SaveMessageInCache([uint.MaxValue, 1], BuildDataMessage(1), null, delivery);
+            subscription.SaveMessageInCache([uint.MaxValue, 1], new NotificationMessage { SequenceNumber = 2 });
+            await keepAlive.Task.WaitAsync(ct).ConfigureAwait(false);
+            bool ordered = materialized || sequential;
+            Assert.That(received, Is.EqualTo(ordered ? new uint[] { kStart } : [kStart, 1]));
+
+            if (republish)
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(Subscription.RepublishMessageTimeout));
+            }
+            else
+            {
+                subscription.SaveMessageInCache([uint.MaxValue, 1], BuildDataMessage(uint.MaxValue), null, delivery);
+            }
+            subscription.SaveMessageInCache([uint.MaxValue, 1, 2], BuildDataMessage(2), null, delivery);
+            await completed.Task.WaitAsync(ct).ConfigureAwait(false);
+
+            Assert.That(received, Is.EqualTo(ordered
+                ? new uint[] { kStart, uint.MaxValue, 1, 2 }
+                : [kStart, 1, uint.MaxValue, 2]));
+            Mock.Get(subscription.Session).Verify(s =>
+                s.RepublishAsync(subscription.Id, uint.MaxValue, It.IsAny<CancellationToken>()),
+                republish ? Times.Once() : Times.Never());
         }
 
         /// <summary>

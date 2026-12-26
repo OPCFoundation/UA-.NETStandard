@@ -3623,12 +3623,12 @@ namespace Opc.Ua.Client
                         }
 #if DEBUG
                         // a message that is deferred because of a missing sequence number
-                        else if (ii.Value.Message != null && !ii.Value.Processed)
+                        else if (ii.Value.Message != null && !ii.Value.Processed && m_logger.IsEnabled(LogLevel.Debug))
                         {
                             m_logger.SubscriptionSubscriptionIdDelayedMessageSequenceNumber(
                                 Id,
                                 ii.Value.SequenceNumber,
-                                m_lastSequenceNumberProcessed + 1,
+                                NextSequenceNumber(m_lastSequenceNumberProcessed),
                                 Session?.SessionId);
                         }
 #endif
@@ -3942,12 +3942,10 @@ namespace Opc.Ua.Client
         /// </summary>
         private bool ValidSequentialPublishMessage(IncomingMessage message)
         {
-            // If sequential publishing is enabled, only release messages in perfect sequence.
-            return message.SequenceNumber <= m_lastSequenceNumberProcessed + 1 ||
-                // reconnect / transfer subscription case
-                m_resyncLastSequenceNumberProcessed ||
-                // release the first message after wrapping around.
-                (message.SequenceNumber == 1 && m_lastSequenceNumberProcessed == uint.MaxValue);
+            // A late gap fill may be behind the cursor, but a new message must be its successor.
+            return m_resyncLastSequenceNumberProcessed ||
+                message.SequenceNumber == NextSequenceNumber(m_lastSequenceNumberProcessed) ||
+                !IsNewerSequenceNumber(message.SequenceNumber, m_lastSequenceNumberProcessed);
         }
 
         /// <summary>
@@ -4831,59 +4829,46 @@ namespace Opc.Ua.Client
             long monotonicTimestamp,
             uint sequenceNumber)
         {
-            IncomingMessage? entry = null;
             m_incomingMessages ??= new LinkedList<IncomingMessage>();
             LinkedListNode<IncomingMessage>? node = m_incomingMessages.Last;
 
             Debug.Assert(m_cache.IsHeldByCurrentThread);
             while (node != null)
             {
-                entry = node.Value;
-                LinkedListNode<IncomingMessage>? previous = node.Previous;
-
-                if (entry.SequenceNumber == sequenceNumber)
+                if (node.Value.SequenceNumber == sequenceNumber)
                 {
-                    entry.Timestamp = utcNow;
-                    entry.MonotonicTimestamp = monotonicTimestamp;
+                    node.Value.Timestamp = utcNow;
+                    node.Value.MonotonicTimestamp = monotonicTimestamp;
+                    return node.Value;
+                }
+
+                // A pre-rollover placeholder can precede a numerically smaller message.
+                if (IsNewerSequenceNumber(sequenceNumber, node.Value.SequenceNumber))
+                {
                     break;
                 }
 
-                if (m_resyncLastSequenceNumberProcessed
-                    ? IsNewerSequenceNumber(sequenceNumber, entry.SequenceNumber)
-                    : entry.SequenceNumber < sequenceNumber)
-                {
-                    entry = new IncomingMessage
-                    {
-                        SequenceNumber = sequenceNumber,
-                        Timestamp = utcNow,
-                        MonotonicTimestamp = monotonicTimestamp
-                    };
-                    m_incomingMessages.AddAfter(node, entry);
-                    break;
-                }
-
-                node = previous;
-                entry = null;
+                node = node.Previous;
             }
 
-            if (entry == null)
+            var entry = new IncomingMessage
             {
-                entry = new IncomingMessage
-                {
-                    SequenceNumber = sequenceNumber,
-                    Timestamp = utcNow,
-                    MonotonicTimestamp = monotonicTimestamp
-                };
-                // Transfer walks the tail backwards. Without a predecessor this slot must
-                // precede the entire queue, since materialized delivery checks gaps in list order.
-                if (m_resyncLastSequenceNumberProcessed)
-                {
-                    m_incomingMessages.AddFirst(entry);
-                }
-                else
-                {
-                    m_incomingMessages.AddLast(entry);
-                }
+                SequenceNumber = sequenceNumber,
+                Timestamp = utcNow,
+                MonotonicTimestamp = monotonicTimestamp
+            };
+            if (node != null)
+            {
+                m_incomingMessages.AddAfter(node, entry);
+            }
+            else if (sequenceNumber == 0)
+            {
+                // Zero is outside the sequence space. Do not put it ahead of pending notifications.
+                m_incomingMessages.AddLast(entry);
+            }
+            else
+            {
+                m_incomingMessages.AddFirst(entry);
             }
 
             return entry;

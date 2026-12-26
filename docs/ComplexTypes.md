@@ -515,7 +515,9 @@ capture fails resolution with `BadNotSupported` rather than returning a partiall
 If a generated method has a typed structure output, new
 proxies reject it before sending in Explicit mode. Use `CallAsync` with `Variant` arguments and resolve only the
 outputs you need. Older generated proxies do not have this preflight check. Typed helpers such as
-`ListUsersAsync` reject a captured structure with `BadNotSupported` instead of reporting an empty list.
+`ListUsersAsync` and `DiTransferClient.StreamAsync` reject captured results with `BadNotSupported` instead
+of reporting an empty list. Resolve a captured `StatusResult` before asking the classic monitored item
+for an event field's diagnostic information.
 If a generated proxy cannot convert a completed method's outputs to its declared CLR types,
 `MethodOutputException.Response` retains the `CallResponse`, including the status and output arguments.
 Inspect those results instead of retrying a method that may already have changed server state.
@@ -535,7 +537,9 @@ Raw forwarding requires matching body encoding, profile and namespace/server map
 relay cannot copy Compact JSON into a Verbose Web API request without resolution. Even when the outer ID
 matches, an embedded `NodeId` can mean something different after an index change. Resolve and map the value before
 changing representation. A binary byte string embedded in JSON is not field-wise JSON. JSON and XML writers still
-validate syntax; forwarding does not promise identical whitespace or zero copies.
+validate syntax; forwarding does not promise identical whitespace or zero copies. For an opaque JSON
+relay, the client checks the destination's nesting limit before dispatch. This costs an extra pass over
+the request, but avoids sending an earlier batch before discovering an oversized nested body.
 
 Materialized writes also reject captured values from a session whose namespace or server indexes have a different
 meaning at the destination. Resolve the value at the source and explicitly map the identifiers before submitting
@@ -616,8 +620,8 @@ times against the reference server. Compare with your model and network before s
 
 Use the [complex type benchmarks](../perf/README.md#complex-type-discovery-and-reads) to compare a fresh
 session and its first read (`complex-load`) with repeated reads on a warm session (`complex-read`).
-Measure Explicit both with and without `--resolve 1`. The latter measures receiving the encoded value, not
-inspecting its fields. For already registered structures use `--scenario read --node-type structure --nodes 10`.
+Measure Explicit both with and without `--resolve 1`. Without it the client receives the encoded value but
+does not inspect its fields. For already registered structures use `--scenario read --node-type structure --nodes 10`.
 Retaining many small bodies can cost more than decoding known structures. Measure the savings from avoiding
 discovery of unused types separately from the cost of each read.
 
@@ -630,30 +634,31 @@ reuse a session. CPU is process time; bytes are managed allocations, not retaine
 
 | Delivery | Fresh CPU (ms) | Fresh elapsed (ms) | Fresh bytes | Warm CPU (us) | Warm elapsed (us) | Warm bytes |
 |---|---:|---:|---:|---:|---:|---:|
-| Full on master | 15.64 | 14.67 | 3,977,273 | 65.38 | 62.61 | 1,904 |
-| Full with this change | 14.94 | 14.78 | 3,977,801 | 61.88 | 62.83 | 1,912 |
-| Materialized | 6.90 | 5.14 | 692,728 | 65.35 | 66.61 | 4,673 |
-| Explicit, receive without resolving | 5.76 | 4.28 | 281,905 | 63.82 | 64.33 | 2,200 |
-| Explicit, resolve every read | 7.19 | 5.15 | 687,335 | 70.88 | 69.12 | 4,616 |
+| Full on master | 15.16 | 15.07 | 3,978,618 | 63.75 | 63.19 | 1,904 |
+| Full with this change | 15.95 | 15.54 | 3,981,078 | 63.44 | 64.27 | 1,912 |
+| Materialized | 7.28 | 5.31 | 692,825 | 70.48 | 68.92 | 4,672 |
+| Explicit, receive without resolving | 5.83 | 4.70 | 281,885 | 64.54 | 66.47 | 2,200 |
+| Explicit, resolve every read | 7.28 | 5.21 | 692,644 | 66.45 | 69.21 | 4,616 |
 
 Materialized allocated 83% less on the first cycle, but about 2.5 times as much per warm read as
 full loading. For this one value the allocation advantage disappears after roughly 1,190 more typed
 reads. Receiving the encoded payload without resolving it cut first-cycle allocations by 93% relative
-to full loading. The median warm working set was 86-90 MiB across modes, so the allocation
+to full loading. The median warm working set was 86-91 MiB across modes, so the allocation
 reduction did not translate into a comparable reduction in resident memory.
 
-Across 50 measurement windows, 4,676,695 operations completed without errors. Compared with master,
-warm reads took 6.4% longer with Materialized and 10.4% longer with Explicit when resolving every read.
-Receiving only the encoded value took 2.8% longer and allocated 16% more. Full loading added 8 bytes
-per warm read (+0.42%). Its median warm elapsed time rose 0.36%, but the five paired changes ranged
-from -6% to +6%. Timing varies between rounds; use your own workload and expected session lifetime
-to decide which mode to deploy.
+Across 50 measurement windows, 4,578,422 operations completed without errors. Compared with master,
+warm reads took 9.1% longer with Materialized and 9.5% longer with Explicit when resolving every read.
+Receiving only the encoded value took 5.2% longer and allocated 16% more. Full loading added 8 bytes
+per warm read (+0.42%). Its median elapsed time rose 3.2% for the first cycle and 1.7% for warm reads.
+Full loading used 5.2% more median CPU on the first cycle, with paired changes from -13.7% to +12.2%.
+Paired warm-read changes ranged from -2.2% to +8.7%, while median warm CPU fell 0.5%. Timing varies
+between rounds; use your own workload and expected session lifetime to decide which mode to deploy.
 
 For a client that mostly reads **already registered types**, prefer full or manual loading. With
 `--scenario read --node-type structure --nodes 10 --sessions 1`, ten `BuildInfo` values in one request
 allocated 2,119 bytes with full loading on both builds, 5,709 with Explicit and 15,465 with Materialized.
-Median client CPU per request was 67.46 microseconds on master, 69.54 on this branch with full loading,
-71.97 with Explicit and 79.94 with Materialized.
+Median client CPU per request was 70.73 microseconds on master, 70.69 on this branch with full loading,
+79.19 with Explicit and 81.55 with Materialized.
 Materialized retains the encoded bodies and decodes them after receipt to preserve the whole response
 if a codec fails. It shares one lookup for matching bodies but still creates separate application values.
 

@@ -548,6 +548,87 @@ namespace Opc.Ua.Client.Tests.WebApi
         }
 
         /// <summary>
+        /// Splitting the operation list does not exempt a nested array from the destination quotas.
+        /// Binary and XML bodies still need the JSON container around each array element.
+        /// </summary>
+        [TestCase(ExtensionObjectEncoding.Json, """ "Payload":42 """, 6)]
+        [TestCase(ExtensionObjectEncoding.Binary, """ "UaEncoding":1,"UaBody":"KgAAAA==" """, 5)]
+        [TestCase(ExtensionObjectEncoding.Xml, """ "UaEncoding":2,"UaBody":"<Payload/>" """, 5)]
+        public async Task ExplicitRelayChecksNestedArrayBeforeFirstBatchAsync(
+            ExtensionObjectEncoding encoding, string fields, int limit)
+        {
+            int writes = 0;
+            using var handler = new StubHandler((request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath.EndsWith("/call", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(JsonResponse($$$"""
+                        {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999",{{{fields}}}}},"Results":[{}]}
+                        """));
+                }
+                writes++;
+                return Task.FromResult(JsonResponse("""{"ResponseHeader":{},"Results":[{}]}"""));
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            var context = (ServiceMessageContext)channel.MessageContext;
+            context.MaxArrayLength = 1;
+            context.MaxEncodingNestingLevels = limit;
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            session.OperationLimits.MaxNodesPerWrite = 1;
+            CallResponse response = await session.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
+                .ConfigureAwait(false);
+            ExtensionObject raw = response.ResponseHeader.AdditionalHeader;
+            Assert.That(raw.Encoding, Is.EqualTo(encoding));
+            ArrayOf<ExtensionObject> values = encoding == ExtensionObjectEncoding.Json ? [raw, raw] : [raw];
+            await Assert.ThatAsync(async () => await session.WriteAsync(null,
+            [
+                new WriteValue { Value = new DataValue(raw) },
+                new WriteValue { Value = new DataValue(Variant.From(values)) }
+            ], CancellationToken.None).ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode))
+                .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(writes, Is.Zero);
+        }
+
+        /// <summary>
+        /// SetTriggering shares its batch size across two lists. The first batch has one of each;
+        /// the remaining removals must fit the wire array quota before either batch is sent.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ExplicitRelayChecksEachTriggeringListBeforeFirstBatchAsync(bool oversized)
+        {
+            int sent = 0;
+            using var handler = new StubHandler((_, _) => Task.FromResult(++sent == 1
+                ? JsonResponse("""{"ResponseHeader":{},"AddResults":[{}],"RemoveResults":[{}]}""")
+                : JsonResponse("""{"ResponseHeader":{},"RemoveResults":[{}]}""")));
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            ((ServiceMessageContext)channel.MessageContext).MaxArrayLength = 1;
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            session.OperationLimits.MaxMonitoredItemsPerCall = 2;
+            var header = new RequestHeader
+            {
+                AdditionalHeader = new ExtensionObject(new ExpandedNodeId(999999u), """{"Payload":42}""")
+            };
+            if (oversized)
+            {
+                await Assert.ThatAsync(async () => await session.SetTriggeringAsync(
+                    header, 1, 2, [3], [4, 5, 6], CancellationToken.None).ConfigureAwait(false),
+                    Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(sent, Is.Zero);
+            }
+            else
+            {
+                SetTriggeringResponse response = await session.SetTriggeringAsync(
+                    header, 1, 2, [3], [4, 5], CancellationToken.None).ConfigureAwait(false);
+                Assert.That(sent, Is.EqualTo(2));
+                Assert.That(response.AddResults.Count, Is.EqualTo(1));
+                Assert.That(response.RemoveResults.Count, Is.EqualTo(2));
+            }
+        }
+
+        /// <summary>
         /// A typed application body with no opaque JSON is encoded only by the transport.
         /// </summary>
         [Test]

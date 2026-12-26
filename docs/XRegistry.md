@@ -793,13 +793,25 @@ elements and still deconstruct when that reads better:
 The typed proxies are also available directly for domain clients to build on:
 ```csharp
 GroupTypeClient group = client.GetGroup(groupNodeId);
-(NodeId nodeId, string versionId, uint fileHandle) =
+(NodeId nodeId, string versionId, uint fileHandle, bool created) =
     await group.GetOrCreateResourceAsync("urn:my:resource", string.Empty, true, ct)
         .ConfigureAwait(false);
 
 ResourceTypeClient resource = client.GetResource(nodeId);
-await resource.WriteDocumentAsync(fileHandle, documentBytes, ct: ct).ConfigureAwait(false);
+if (created)
+{
+    await resource.WriteDocumentAsync(fileHandle, documentBytes, ct: ct).ConfigureAwait(false);
+}
+else
+{
+    await resource.CloseAsync(fileHandle, CancellationToken.None).ConfigureAwait(false);
+}
 ```
+
+Prefer the registration helpers above when the client can change sessions. They keep the allocation,
+write and close on the issuing session. If [local delivery](ComplexTypes.md#failure-buffering-and-limits)
+fails after the server opened the version, inspect the original response and `CleanupResult` before
+deciding whether to retry. A failed conversion does not mean that the version was not created.
 
 ### Extending for a domain registry
 

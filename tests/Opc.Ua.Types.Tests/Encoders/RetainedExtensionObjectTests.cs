@@ -169,7 +169,10 @@ namespace Opc.Ua.Types.Tests.Encoders
         /// </summary>
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Xml)]
-        public void JsonWrappedOpaqueBodyKeepsDataTypeId(EncodingType format)
+        [TestCase(EncodingType.Binary, 0, 8)]
+        [TestCase(EncodingType.Xml, 8, 0)]
+        [TestCase(EncodingType.Binary, 0, 0)]
+        public void JsonWrappedOpaqueBodyKeepsDataTypeId(EncodingType format, int captureLimit = 8, int replayLimit = 8)
         {
             ServiceMessageContext context = CreateContext();
             Argument argument = CreateArgument();
@@ -179,15 +182,56 @@ namespace Opc.Ua.Types.Tests.Encoders
                 : new ExtensionObject(argument.XmlEncodingId, EncodeableObject.EncodeXml(argument, context));
             byte[] wire = Encode(EncodingType.Json, context, e => e.WriteExtensionObject("F", raw));
             context.ExtensionObjectCapturePolicy = new Policy();
+            context.MaxEncodingNestingLevels = captureLimit;
             ExtensionObject body = Read(EncodingType.Json, context, wire);
             Assert.That(body.TypeId, Is.EqualTo(argument.TypeId));
             Assert.That(body.Encoding, Is.EqualTo(raw.Encoding));
             Assert.That(body.RetainedEnvelopeEncoding, Is.EqualTo(EncodingType.Json));
+            context.MaxEncodingNestingLevels = replayLimit;
             Assert.That(body.TryDecodeRetained(context, out IEncodeable? resolved), Is.True);
             Assert.That(argument.IsEqual(resolved), Is.True);
             Assert.That(Encode(EncodingType.Json, context, e => e.WriteExtensionObject("F", body)), Is.EqualTo(wire));
             Assert.Throws<ServiceResultException>(
                 () => Encode(EncodingType.Binary, context, e => e.WriteExtensionObject("F", body)));
+        }
+
+        /// <summary>
+        /// An unset capture limit must not relax a tighter JSON replay limit.
+        /// </summary>
+        [Test]
+        public void JsonCaptureWithDefaultDepthHonorsSmallerReplayLimit()
+        {
+            ServiceMessageContext context = CreateContext();
+            context.ExtensionObjectCapturePolicy = new Policy();
+            context.MaxEncodingNestingLevels = 0;
+            using var decoder = new JsonDecoder(
+                """{"F":{"UaTypeId":"i=296","Description":{"Text":"nested"}}}""", context);
+            ExtensionObject retained = decoder.ReadExtensionObject("F");
+            context.MaxEncodingNestingLevels = 1;
+            Assert.That(() => retained.TryDecodeRetained(context, out _),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        /// <summary>
+        /// Zero remains a strict nesting limit for a native binary or XML envelope.
+        /// </summary>
+        [TestCase(EncodingType.Binary)]
+        [TestCase(EncodingType.Xml)]
+        public void NativeCaptureKeepsZeroReplayLimit(EncodingType encoding)
+        {
+            ServiceMessageContext context = CreateContext();
+            context.ExtensionObjectCapturePolicy = new Policy();
+            byte[] wire = Encode(encoding, context, e => e.WriteVariant("F", Variant.FromStructure(CreateArgument())));
+            using IDecoder decoder = Open(encoding, context, wire, false);
+            ExtensionObject retained = decoder.ReadVariant("F").GetExtensionObject();
+            Assert.That(retained.RetainedEnvelopeEncoding, Is.EqualTo(encoding));
+            context.MaxEncodingNestingLevels = 0;
+            Assert.That(() => retained.TryDecodeRetained(context, out _),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
         }
 
         /// <summary>

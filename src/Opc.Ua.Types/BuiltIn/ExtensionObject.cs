@@ -891,7 +891,7 @@ namespace Opc.Ua
                 m_maxArrayLength = context.MaxArrayLength;
                 m_maxByteStringLength = context.MaxByteStringLength;
                 m_maxMessageSize = context.MaxMessageSize;
-                m_maxNesting = context.MaxEncodingNestingLevels;
+                m_maxNesting = GetNestingLimit(context);
                 m_maxRecoveries = context.MaxDecoderRecoveries;
                 CheckSize(context);
             }
@@ -1035,6 +1035,14 @@ namespace Opc.Ua
             ValidateNestedCaptures(context, before, value);
         }
 
+        private int GetNestingLimit(IServiceMessageContext context)
+        {
+            // A binary or XML UaBody continues the enclosing JSON message's nesting budget.
+            return EnvelopeEncoding == EncodingType.Json
+                ? EncodingLimits.GetJsonNestingLimit(context.MaxEncodingNestingLevels)
+                : context.MaxEncodingNestingLevels;
+        }
+
         private IEncodeable? DecodeCore(IServiceMessageContext context, CapturedBodyBudget? budget)
         {
             var bounded = new ServiceMessageContext(
@@ -1044,7 +1052,7 @@ namespace Opc.Ua
                 MaxArrayLength = SmallerLimit(m_maxArrayLength, context.MaxArrayLength),
                 MaxByteStringLength = SmallerLimit(m_maxByteStringLength, context.MaxByteStringLength),
                 MaxMessageSize = SmallerLimit(m_maxMessageSize, context.MaxMessageSize),
-                MaxEncodingNestingLevels = Math.Min(m_maxNesting, context.MaxEncodingNestingLevels),
+                MaxEncodingNestingLevels = Math.Min(m_maxNesting, GetNestingLimit(context)),
                 MaxDecoderRecoveries = Math.Min(m_maxRecoveries, context.MaxDecoderRecoveries),
                 ExtensionObjectCapturePolicy = Policy,
                 CaptureBudget = budget,
