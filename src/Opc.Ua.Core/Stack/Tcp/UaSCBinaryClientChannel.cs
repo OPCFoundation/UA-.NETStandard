@@ -1860,17 +1860,6 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Looks up the operation and its response decoder together before the operation can be reused.
-        /// </summary>
-        private bool TryFindPendingOperation(uint requestId, out PendingOperation pending)
-        {
-            lock (m_requestsLock)
-            {
-                return m_requests.TryGetValue(requestId, out pending);
-            }
-        }
-
-        /// <summary>
         /// Removes an operation from the pending operations.
         /// </summary>
         /// <returns><see langword="true"/> for the one caller that removed it.</returns>
@@ -2280,6 +2269,17 @@ namespace Opc.Ua.Bindings
                     "Server did not return a valid Service Response.");
             }
             return response;
+        }
+
+        /// <summary>
+        /// Looks up the operation and its response decoder together before the operation can be reused.
+        /// </summary>
+        private bool TryFindPendingOperation(uint requestId, out PendingOperation pending)
+        {
+            lock (m_requestsLock)
+            {
+                return m_requests.TryGetValue(requestId, out pending);
+            }
         }
 
         /// <summary>

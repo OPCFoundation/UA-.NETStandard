@@ -2548,6 +2548,8 @@ namespace Opc.Ua.Client.Subscriptions
                         }, ct).ConfigureAwait(false);
                         continue;
                     }
+                    // A buffered original may retire without making a Republish attempt of its own.
+                    m_lastRepublishFailure = RepublishFailure.None;
                     OriginalRecovery recovery = m_reactivated ||
                         (advertisedIndex < advertised.Length && advertised[advertisedIndex] == sequenceNumber)
                         ? OriginalRecovery.Republish
@@ -2589,7 +2591,7 @@ namespace Opc.Ua.Client.Subscriptions
                     {
                         if (m_lastRepublishFailure == RepublishFailure.None)
                         {
-                            PreserveTail(waitForActivation: true);
+                            PreserveTail(advertisedIndex == 0 ? attempt : 0, waitForActivation: true);
                             break;
                         }
                         // Charge the completed attempt before considering a readiness-only signal.
@@ -2600,8 +2602,7 @@ namespace Opc.Ua.Client.Subscriptions
                         {
                             // Retry on the next Publish (including a keep-alive), never in the receive loop.
                             // Retain only the server's unprocessed tail; originals go back to their own queues.
-                            m_retryTransfer = new TransferRecovery(
-                                advertised.AsSpan(advertisedIndex).ToArray(), generation, failures);
+                            PreserveTail(failures, waitForActivation: false);
                             break;
                         }
                         // Unavailable or out of retries: the failure has already been reported.
@@ -2623,18 +2624,17 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     if (next.Available == null)
                     {
-                        PreserveTail(waitForActivation: false);
+                        PreserveTail(advertisedIndex == 0 ? attempt : 0, waitForActivation: false);
                     }
                     return true;
                 }
 
-                void PreserveTail(bool waitForActivation)
+                void PreserveTail(int attempts, bool waitForActivation)
                 {
                     if (advertisedIndex < advertised.Length)
                     {
                         m_retryTransfer = new TransferRecovery(
-                            advertised.AsSpan(advertisedIndex).ToArray(), generation,
-                            advertisedIndex == 0 ? attempt : 0)
+                            advertised.AsSpan(advertisedIndex).ToArray(), generation, attempts)
                         {
                             WaitForActivation = waitForActivation
                         };

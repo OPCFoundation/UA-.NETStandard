@@ -2990,36 +2990,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Releases a newly opened session if configuration fails before or after publication.
-        /// </summary>
-        private async Task DiscardIncompleteSessionAsync(Session session, SessionHandoff? handoff = null)
-        {
-            if (handoff != null)
-            {
-                // Preserve a taken-over server session and its new nonce for the next attempt.
-                Interlocked.CompareExchange(ref m_pendingHandoff, RefreshHandoff(handoff, session), null);
-                session.AbandonServerSession();
-            }
-            await StopIdentityRefreshLoopAsync().ConfigureAwait(false);
-
-            if (ReferenceEquals(m_session, session))
-            {
-                m_session = null;
-            }
-
-            UnwireSessionEvents(session);
-
-            try
-            {
-                await session.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                m_logger.ManagedSessionSessionCloseFailed(ex);
-            }
-        }
-
-        /// <summary>
         /// Recreates the session in place, against a copy of
         /// <paramref name="endpoint"/> when set, which must keep the security
         /// mode and policy of the endpoint the session works on. With
@@ -4002,6 +3972,36 @@ namespace Opc.Ua.Client
                 m_session?.AbandonServerSession();
             }
             await DisposeAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Releases a newly opened session if configuration fails before or after publication.
+        /// </summary>
+        private async Task DiscardIncompleteSessionAsync(Session session, SessionHandoff? handoff = null)
+        {
+            if (handoff != null)
+            {
+                // Preserve a taken-over server session and its new nonce for the next attempt.
+                Interlocked.CompareExchange(ref m_pendingHandoff, RefreshHandoff(handoff, session), null);
+                session.AbandonServerSession();
+            }
+            await StopIdentityRefreshLoopAsync().ConfigureAwait(false);
+
+            if (ReferenceEquals(m_session, session))
+            {
+                m_session = null;
+            }
+
+            UnwireSessionEvents(session);
+
+            try
+            {
+                await session.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                m_logger.ManagedSessionSessionCloseFailed(ex);
+            }
         }
 
         private void OnComplexTypeDeliveryFailed(object? sender, ComplexTypeDeliveryFailedEventArgs e)

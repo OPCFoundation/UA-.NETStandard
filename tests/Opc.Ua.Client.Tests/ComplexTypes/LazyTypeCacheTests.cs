@@ -161,6 +161,26 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
+        /// A primitive alias remains part of a cached child's cost after the wire field becomes Int32.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task NormalizedFieldAliasCountsForColdAndWarmChildAsync(bool warm)
+        {
+            await using var model = new Model(s_options with { MaxTypesPerLoad = 2 }) { UseFieldAlias = true };
+            if (warm)
+            {
+                await model.LoadAsync(3).ConfigureAwait(false);
+            }
+            await Assert.ThatAsync(() => model.LoadAsync(1).AsTask(), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode))
+                .EqualTo(StatusCodes.BadEncodingLimitsExceeded)).ConfigureAwait(false);
+            IServiceMessageContext after = await model.SnapshotAsync().ConfigureAwait(false);
+            Assert.That(after.Factory.ContainsType(model.Id(1)), Is.False);
+            Assert.That(after.Factory.ContainsType(model.Id(3)), Is.EqualTo(warm));
+        }
+
+        /// <summary>
         /// The limit covers custom ancestors and cached field registrations, even with a warm ancestor codec.
         /// </summary>
         [TestCase(2, false, false, false)]
@@ -466,6 +486,10 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             /// </summary>
             public uint DerivedType { get; init; }
             /// <summary>
+            /// Makes the shared child's field an alias of Int32 rather than Int32 itself.
+            /// </summary>
+            public bool UseFieldAlias { get; init; }
+            /// <summary>
             /// Gets the most recent request context borrowed for discovery.
             /// </summary>
             public SessionRequestContext? Borrowed { get; private set; }
@@ -580,7 +604,8 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                         new ReferenceDescription
                         {
                             ReferenceTypeId = ReferenceTypeIds.HasSubtype,
-                            NodeId = DerivedType == number ? Id(7) : DataTypeIds.Structure,
+                            NodeId = UseFieldAlias && number == 8 ? DataTypeIds.Int32 :
+                                DerivedType == number ? Id(7) : DataTypeIds.Structure,
                             NodeClass = NodeClass.DataType,
                             IsForward = false
                         },
@@ -628,6 +653,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                     Attributes.BrowseName => new DataValue(new QualifiedName(name, item.NodeId.NamespaceIndex)),
                     Attributes.DisplayName => new DataValue(new LocalizedText(name)),
                     Attributes.IsAbstract => new DataValue(false),
+                    Attributes.DataTypeDefinition when UseFieldAlias && number == 8 => DataValue.Null,
                     Attributes.DataTypeDefinition => new DataValue(new ExtensionObject(new StructureDefinition
                     {
                         BaseDataType = DerivedType == number ? Id(7) : DataTypeIds.Structure,
@@ -637,7 +663,8 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                             new StructureField
                             {
                                 Name = "Inline",
-                                DataType = number is 1 or 2 ? Id(3) : DataTypeIds.Int32,
+                                DataType = number is 1 or 2 ? Id(3) :
+                                    UseFieldAlias && number == 3 ? Id(8) : DataTypeIds.Int32,
                                 ValueRank = ValueRanks.Scalar
                             }
                         ]

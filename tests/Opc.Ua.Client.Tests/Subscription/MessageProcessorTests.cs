@@ -2048,6 +2048,43 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// An unavailable predecessor cannot decide the outcome of an interrupted buffered original.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task UnavailablePredecessorDoesNotExpireBufferedOriginalAsync(CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(3);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            });
+            SetupRepublishFailingFirst(2, 1, unavailable: true);
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(original, [2, 3], []).ConfigureAwait(false);
+            await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            sut.RecoverAfterReactivation();
+            release.SetResult(true);
+            await m_completion.WaitForQueuedAckAsync(2).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 3 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 3, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
         /// A readiness marker must preserve the unprocessed part of a transfer even on a quiet subscription.
         /// </summary>
         [TestCase(false)]

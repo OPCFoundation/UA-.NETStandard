@@ -82,7 +82,8 @@ namespace Opc.Ua.Client
                 }
                 var registration = new Registration(id, type, binary, xml,
                     Dependencies(system, id, type, session.NamespaceUris),
-                    discovery.GetAncestors(ComplexTypeSystem.GetLocalTypeId(id, session.NamespaceUris)));
+                    discovery.GetClassificationDependencies(
+                        ComplexTypeSystem.GetLocalTypeId(id, session.NamespaceUris)));
                 foreach (ExpandedNodeId alias in registration.Ids())
                 {
                     if (initial.Factory.ContainsType(alias) || !aliases.TryAdd(alias, registration) ||
@@ -129,9 +130,9 @@ namespace Opc.Ua.Client
             foreach (Registration registration in requested.Values)
             {
                 discovery.Charge(ComplexTypeSystem.GetLocalTypeId(registration.Id, session.NamespaceUris));
-                foreach (NodeId ancestor in registration.Ancestors)
+                foreach (NodeId dependency in registration.ClassificationDependencies)
                 {
-                    discovery.Charge(ancestor);
+                    discovery.Charge(dependency);
                 }
             }
             return (image, requested.Count);
@@ -297,7 +298,7 @@ namespace Opc.Ua.Client
             ExpandedNodeId Binary,
             ExpandedNodeId Xml,
             ArrayOf<ExpandedNodeId> Dependencies,
-            ArrayOf<NodeId> Ancestors)
+            ArrayOf<NodeId> ClassificationDependencies)
         {
             public bool Matches(Key key)
             {

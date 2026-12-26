@@ -572,7 +572,7 @@ namespace Opc.Ua
                             {
                                 Include(
                                     GetLocalTypeId(field.DataType, namespaces),
-                                    inline: !allowSubtypes || !field.IsOptional);
+                                    inline: !allowSubtypes || !field.IsOptional, parent: id);
                             }
                         }
                     }
@@ -613,10 +613,17 @@ namespace Opc.Ua
                     GetSystemType(node.NodeId) == null;
             }
 
-            void Include(NodeId id, bool inline)
+            void Include(NodeId id, bool inline, NodeId parent = default)
             {
-                if (GetKnownFieldType(id) != null ||
-                    (required.TryGetValue(id, out bool isRequired) && (isRequired || !inline)))
+                if (GetKnownFieldType(id) != null)
+                {
+                    return;
+                }
+                if (!parent.IsNull)
+                {
+                    discovery.RecordField(parent, id);
+                }
+                if (required.TryGetValue(id, out bool isRequired) && (isRequired || !inline))
                 {
                     return;
                 }
@@ -2175,27 +2182,57 @@ namespace Opc.Ua
             internal void ChargeAncestor(NodeId type, NodeId ancestor)
             {
                 Charge(ancestor);
-                m_ancestors ??= [];
-                if (!m_ancestors.TryGetValue(type, out HashSet<NodeId>? path))
-                {
-                    path = [];
-                    m_ancestors.Add(type, path);
-                }
-                path.Add(ancestor);
+                AddEdge(m_ancestors ??= [], type, ancestor);
             }
 
             /// <summary>
-            /// Returns only the ancestors used to classify this type, not unrelated roots in the same batch.
+            /// Keeps the declared field identifier before normalization to a built-in wire type.
             /// </summary>
-            internal ArrayOf<NodeId> GetAncestors(NodeId type)
+            internal void RecordField(NodeId type, NodeId fieldType)
             {
-                return m_ancestors != null && m_ancestors.TryGetValue(type, out HashSet<NodeId>? path)
-                    ? [.. path] : [];
+                AddEdge(m_fields ??= [], type, fieldType);
+            }
+
+            /// <summary>
+            /// Returns the classification costs of this type and its fields, including unregistered aliases.
+            /// </summary>
+            internal ArrayOf<NodeId> GetClassificationDependencies(NodeId type)
+            {
+                HashSet<NodeId>? path = null;
+                m_ancestors?.TryGetValue(type, out path);
+                if (m_fields == null || !m_fields.TryGetValue(type, out HashSet<NodeId>? fields))
+                {
+                    return path == null ? [] : [.. path];
+                }
+                var dependencies = new HashSet<NodeId>(fields);
+                if (path != null)
+                {
+                    dependencies.UnionWith(path);
+                }
+                foreach (NodeId field in fields)
+                {
+                    if (m_ancestors != null && m_ancestors.TryGetValue(field, out HashSet<NodeId>? ancestors))
+                    {
+                        dependencies.UnionWith(ancestors);
+                    }
+                }
+                return [.. dependencies];
+            }
+
+            private static void AddEdge(Dictionary<NodeId, HashSet<NodeId>> edges, NodeId type, NodeId dependency)
+            {
+                if (!edges.TryGetValue(type, out HashSet<NodeId>? targets))
+                {
+                    targets = [];
+                    edges.Add(type, targets);
+                }
+                targets.Add(dependency);
             }
 
             private readonly int m_limit;
             private readonly HashSet<NodeId> m_discovered = [];
             private Dictionary<NodeId, HashSet<NodeId>>? m_ancestors;
+            private Dictionary<NodeId, HashSet<NodeId>>? m_fields;
         }
 
         /// <summary>
