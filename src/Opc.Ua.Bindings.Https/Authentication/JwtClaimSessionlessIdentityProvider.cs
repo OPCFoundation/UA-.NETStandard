@@ -4,11 +4,14 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
+using System.Xml;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
+using Opc.Ua.Identity;
 
 namespace Opc.Ua.Bindings.WebApi
 {
@@ -25,7 +28,8 @@ namespace Opc.Ua.Bindings.WebApi
     {
         /// <summary>
         /// Name of the claim that supplies the subject identifier.
-        /// Defaults to <c>"sub"</c> (RFC 7519 §4.1.2).
+        /// Defaults to <c>"sub"</c> (RFC 7519 §4.1.2). For a validated WSS
+        /// bearer offer the default also accepts the mapped <see cref="ClaimTypes.NameIdentifier"/>.
         /// </summary>
         public string SubjectClaim { get; set; } = "sub";
 
@@ -41,7 +45,8 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Name of the claim that carries the role memberships.
         /// Defaults to <c>"roles"</c>. Recognises both repeated claim
-        /// instances and a single comma-separated value.
+        /// instances and a single comma-separated value. Validated WSS
+        /// offers use each claim as one exact role identifier for authorization.
         /// </summary>
         public string RolesClaim { get; set; } = "roles";
 
@@ -74,13 +79,9 @@ namespace Opc.Ua.Bindings.WebApi
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The provider intentionally does NOT re-validate the JWT (the
-    /// upstream bearer middleware already did) and does NOT hook into
-    /// the <c>RoleBasedUserManagement</c> infrastructure (that's a
-    /// separate, larger design). Its only responsibility is to surface
-    /// the JWT's standard claims (<c>sub</c> / <c>scope</c> /
-    /// <c>roles</c>) on the OPC UA identity model so server-side
-    /// authorization can read them.
+    /// The upstream bearer middleware validates the JWT. For validated WSS
+    /// offers the projected identity implements <see cref="IIdentityClaims"/>
+    /// so the server's session-less role mapper can evaluate role and group criteria.
     /// </para>
     /// <para>
     /// The original raw bearer token is recovered from the inbound
@@ -136,27 +137,41 @@ namespace Opc.Ua.Bindings.WebApi
         {
             ArgumentNullException.ThrowIfNull(context);
 
+            ValidatedWssBearerToken? bearer = context.Features.Get<ValidatedWssBearerToken>();
             ClaimsPrincipal principal = context.User;
-            if (principal?.Identity is not { IsAuthenticated: true })
+            ClaimsPrincipal source = bearer == null
+                ? principal
+                : new ClaimsPrincipal(principal.Identities.Where(static identity => identity.IsAuthenticated));
+            if (source.Identity is not { IsAuthenticated: true } authenticated)
             {
                 return m_options.ReturnAnonymousForUnauthenticated ? new UserIdentity() : null;
             }
-
-            string subject = principal.FindFirst(m_options.SubjectClaim)?.Value
-                ?? principal.Identity.Name
+            string? authority = bearer == null ? null : GetVerifiedAuthority(source);
+            if (bearer != null && authority == null)
+            {
+                // IIdentityClaims has a single issuer. Never attribute a different identity's
+                // role to that issuer when evaluating an issuer-qualified mapping.
+                return null;
+            }
+            string subject = source.FindFirst(m_options.SubjectClaim)?.Value
+                ?? (bearer != null &&
+                    string.Equals(m_options.SubjectClaim, "sub", StringComparison.Ordinal)
+                    ? source.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                    : null)
+                ?? authenticated.Name
                 ?? string.Empty;
+            if (bearer != null && string.IsNullOrWhiteSpace(subject))
+            {
+                // A sessionless identity must be attributable before the server maps its roles.
+                return null;
+            }
 
             // Recover the raw JWT from the Authorization: Bearer header.
             // The bearer middleware doesn't store the token on the principal
             // by default, so we re-read it from the request.
             byte[] tokenBytes = ExtractRawBearerTokenBytes(context.Request);
 
-            IUserIdentity identity;
-            if (tokenBytes.Length > 0)
-            {
-                identity = new UserIdentity(tokenBytes, Profiles.JwtUserToken);
-            }
-            else
+            if (tokenBytes.Length == 0)
             {
                 // No raw token recoverable — covers principals synthesised
                 // by tests / custom middleware. We never forge a UserName
@@ -170,14 +185,18 @@ namespace Opc.Ua.Bindings.WebApi
                 return m_options.ReturnAnonymousForUnauthenticated ? new UserIdentity() : null;
             }
 
-            IReadOnlyList<string> scopes = ExtractScopes(principal, m_options.ScopeClaim);
-            IReadOnlyList<string> roles = ExtractRoles(principal, m_options.RolesClaim);
-
+            IReadOnlyList<string> scopes = ExtractScopes(source, m_options.ScopeClaim).AsReadOnly();
+            IReadOnlyList<string> roles = ExtractRoles(source, m_options.RolesClaim, splitValues: bearer == null)
+                .AsReadOnly();
+            var issued = new UserIdentity(tokenBytes, Profiles.JwtUserToken);
+            IUserIdentity identity = authority == null
+                ? issued
+                : new WssJwtIdentity(issued, source, authority, subject, roles, bearer?.ExpiresAt);
             ProjectionContext.Attach(identity, subject, scopes, roles);
 
             if (m_options.TransformIdentity is { } transform)
             {
-                identity = transform(context, principal, identity)
+                identity = transform(context, source, identity)
                     ?? throw new InvalidOperationException(
                         "JwtClaimSessionlessIdentityProviderOptions.TransformIdentity returned null.");
             }
@@ -218,6 +237,41 @@ namespace Opc.Ua.Bindings.WebApi
         public static IReadOnlyList<string> GetRoles(IUserIdentity? identity)
         {
             return ProjectionContext.GetRoles(identity);
+        }
+
+        private string? GetVerifiedAuthority(ClaimsPrincipal principal)
+        {
+            string? authority = null;
+            foreach (ClaimsIdentity identity in principal.Identities)
+            {
+                foreach (Claim claim in identity.Claims)
+                {
+                    bool issuerClaim = string.Equals(claim.Type, "iss", StringComparison.OrdinalIgnoreCase);
+                    if (issuerClaim && !string.Equals(claim.Value, claim.Issuer, StringComparison.Ordinal))
+                    {
+                        return null;
+                    }
+                    if (issuerClaim ||
+                        string.Equals(claim.Type, m_options.SubjectClaim, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, ClaimTypes.NameIdentifier, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, identity.NameClaimType, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, m_options.ScopeClaim, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, m_options.RolesClaim, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, ClaimTypes.Role, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, "groups", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // A locally added grant is not an assertion by the token issuer.
+                        authority ??= claim.Issuer;
+                        if (!string.Equals(claim.Issuer, authority, StringComparison.Ordinal))
+                        {
+                            return null;
+                        }
+                    }
+                }
+            }
+            return string.IsNullOrWhiteSpace(authority) || authority == ClaimsIdentity.DefaultIssuer
+                ? null
+                : authority;
         }
 
         private static byte[] ExtractRawBearerTokenBytes(HttpRequest request)
@@ -267,7 +321,7 @@ namespace Opc.Ua.Bindings.WebApi
             return values;
         }
 
-        private static List<string> ExtractRoles(ClaimsPrincipal principal, string claimName)
+        private static List<string> ExtractRoles(ClaimsPrincipal principal, string claimName, bool splitValues)
         {
             var values = new List<string>();
             foreach (Claim claim in principal.FindAll(claimName))
@@ -276,7 +330,7 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     continue;
                 }
-                if (claim.Value.IndexOfAny(s_roleSeparators) >= 0)
+                if (splitValues && claim.Value.IndexOfAny(s_roleSeparators) >= 0)
                 {
                     values.AddRange(claim.Value.Split(
                         s_roleSeparators,
@@ -302,6 +356,59 @@ namespace Opc.Ua.Bindings.WebApi
             return values;
         }
 
+        private sealed class WssJwtIdentity : IUserIdentity, IIdentityClaims, IIdentityExpiration
+        {
+            public WssJwtIdentity(
+                UserIdentity issued,
+                ClaimsPrincipal principal,
+                string authority,
+                string subject,
+                IReadOnlyList<string> roles,
+                DateTimeOffset? expiresAt)
+            {
+                m_issued = issued;
+                Subject = subject;
+                Issuer = authority;
+                Roles = roles;
+                Groups = Array.AsReadOnly(principal.FindAll("groups")
+                    .Select(static claim => claim.Value)
+                    .Where(static value => !string.IsNullOrEmpty(value))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray());
+                ExpiresAt = expiresAt?.UtcDateTime;
+                var claims = new Dictionary<string, object?>(StringComparer.Ordinal);
+                // The raw claim dictionary cannot represent a different issuer per value.
+                foreach (IGrouping<string, Claim> group in principal.Claims
+                    .Where(claim => string.Equals(claim.Issuer, authority, StringComparison.Ordinal))
+                    .GroupBy(static claim => claim.Type, StringComparer.Ordinal))
+                {
+                    string[] values = group.Select(static claim => claim.Value).ToArray();
+                    claims.Add(group.Key, values.Length == 1 ? values[0] : Array.AsReadOnly(values));
+                }
+                claims["iss"] = authority;
+                claims["sub"] = subject;
+                claims["roles"] = Roles;
+                claims["groups"] = Groups;
+                Claims = new ReadOnlyDictionary<string, object?>(claims);
+            }
+
+            public string DisplayName => string.IsNullOrEmpty(Subject) ? m_issued.DisplayName : Subject;
+            public string PolicyId => m_issued.PolicyId;
+            public UserTokenType TokenType => m_issued.TokenType;
+            public XmlQualifiedName IssuedTokenType => m_issued.IssuedTokenType;
+            public bool SupportsSignatures => m_issued.SupportsSignatures;
+            public IUserIdentityTokenHandler TokenHandler => m_issued.TokenHandler;
+            public ArrayOf<NodeId> GrantedRoleIds => [];
+            public IReadOnlyDictionary<string, object?> Claims { get; }
+            public IReadOnlyList<string> Groups { get; }
+            public IReadOnlyList<string> Roles { get; }
+            public string? Issuer { get; }
+            public string Subject { get; }
+            public DateTime? ExpiresAt { get; }
+
+            private readonly UserIdentity m_issued;
+        }
+
         /// <summary>
         /// Conditionally-weak storage mapping IUserIdentity instances to
         /// their projected (subject, scopes, roles) tuples. Surfaced via
@@ -324,24 +431,23 @@ namespace Opc.Ua.Bindings.WebApi
 
             public static string GetSubject(IUserIdentity? identity)
             {
-                return identity != null && s_table.TryGetValue(identity, out Projection? p)
-                    ? p.Subject
-                    : string.Empty;
+                return Find(identity)?.Subject ?? string.Empty;
             }
 
             public static IReadOnlyList<string> GetScopes(IUserIdentity? identity)
             {
-                return identity != null && s_table.TryGetValue(identity, out Projection? p)
-                    ? p.Scopes
-                    : [];
+                return Find(identity)?.Scopes ?? [];
             }
 
             public static IReadOnlyList<string> GetRoles(IUserIdentity? identity)
             {
-                return identity != null && s_table.TryGetValue(identity, out Projection? p)
-                    ? p.Roles
-                    : [];
+                return Find(identity)?.Roles ?? [];
             }
+
+            private static Projection? Find(IUserIdentity? identity) =>
+                identity != null && s_table.TryGetValue(ClientUserIdRules.Unwrap(identity), out Projection? projection)
+                    ? projection
+                    : null;
 
             private sealed record Projection(
                 string Subject,
