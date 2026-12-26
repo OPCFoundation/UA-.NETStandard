@@ -1566,12 +1566,20 @@ namespace Opc.Ua.Client.Subscriptions
         /// never admitted, so a late original must be tracked before it is
         /// acknowledged.
         /// </summary>
-        private void RecordSkippedSequenceNumbers(uint firstMissing, uint firstPending)
+        private void RecordSkippedSequenceNumbers(uint firstMissing, uint firstPending, bool terminal = false)
         {
+            if (terminal)
+            {
+                m_terminalSkips ??= new bool[kMaxSkippedSequenceNumbers];
+            }
             uint sequenceNumber = firstMissing;
             for (int i = 0; i < kMaxSkippedSequenceNumbers && sequenceNumber != firstPending; i++)
             {
                 m_skippedSequenceNumbers[m_skippedSequenceNumberIndex] = sequenceNumber;
+                if (m_terminalSkips != null)
+                {
+                    m_terminalSkips[m_skippedSequenceNumberIndex] = terminal;
+                }
                 m_skippedSequenceNumberIndex =
                     (m_skippedSequenceNumberIndex + 1) % kMaxSkippedSequenceNumbers;
                 sequenceNumber = GetNextSequenceNumber(sequenceNumber);
@@ -1596,9 +1604,9 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
-        /// Check whether the gap timeout previously skipped a sequence number.
+        /// Only gap skips remain eligible for retransmission. Exhausted retries can still be acknowledged.
         /// </summary>
-        private bool IsSkippedSequenceNumber(uint sequenceNumber)
+        private bool CanReplaySkippedSequenceNumber(uint sequenceNumber)
         {
             if (sequenceNumber == 0)
             {
@@ -1608,7 +1616,7 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 if (m_skippedSequenceNumbers[i] == sequenceNumber)
                 {
-                    return true;
+                    return m_terminalSkips?[i] != true;
                 }
             }
             return false;
@@ -1956,7 +1964,8 @@ namespace Opc.Ua.Client.Subscriptions
         private async ValueTask<bool> TryRepublishAsync(
             uint missing,
             uint curSeqNum,
-            CancellationToken ct)
+            CancellationToken ct,
+            Func<uint, ValueTask>? beforeDispatch = null)
         {
             m_lastRepublishFailure = RepublishFailure.None;
             if (m_recoveryRepublishCount >= kMaxRepublishPerRecovery ||
@@ -1978,7 +1987,7 @@ namespace Opc.Ua.Client.Subscriptions
             }
             m_recoveryRepublishCount++;
             Interlocked.Increment(ref m_republishCount);
-            return await RepublishAvailableAsync(missing, curSeqNum, ct)
+            return await RepublishAvailableAsync(missing, curSeqNum, beforeDispatch, ct)
                 .ConfigureAwait(false);
         }
 
@@ -1992,6 +2001,7 @@ namespace Opc.Ua.Client.Subscriptions
         private async ValueTask<bool> RepublishAvailableAsync(
             uint missing,
             uint curSeqNum,
+            Func<uint, ValueTask>? beforeDispatch,
             CancellationToken ct)
         {
             try
@@ -2008,6 +2018,18 @@ namespace Opc.Ua.Client.Subscriptions
 
                 if (ServiceResult.IsGood(republish.ResponseHeader.ServiceResult))
                 {
+                    if (beforeDispatch != null)
+                    {
+                        try
+                        {
+                            await beforeDispatch(missing).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            ReleaseDeferredBodies(republish.NotificationMessage);
+                            throw;
+                        }
+                    }
                     m_recoveryRepublishFailures = 0;
                     m_notDispatched.Remove(missing);
                     RemovePendingMessage(missing, null);
@@ -2533,7 +2555,7 @@ namespace Opc.Ua.Client.Subscriptions
                             LastDataSequenceNumberProcessed) &&
                         !m_notDispatched.Contains(sequenceNumber) &&
                         m_retiredSequence != sequenceNumber &&
-                        !IsSkippedSequenceNumber(sequenceNumber))
+                        !CanReplaySkippedSequenceNumber(sequenceNumber))
                     {
                         // The subscription survived the transfer with its
                         // dedup gate intact (reconnect onto the same
@@ -2545,6 +2567,10 @@ namespace Opc.Ua.Client.Subscriptions
                         // can drop it from its retransmission queue.
                         // Messages whose republish failed earlier were
                         // never dispatched and are recovered below.
+                        if (TryConsumeSkippedSequenceNumber(sequenceNumber))
+                        {
+                            AckQueue.TrackAcknowledgement(this, MessageGeneration, sequenceNumber);
+                        }
                         await AckQueue.QueueAsync(this, MessageGeneration, new SubscriptionAcknowledgement
                         {
                             SequenceNumber = sequenceNumber,
@@ -2576,9 +2602,12 @@ namespace Opc.Ua.Client.Subscriptions
                         // Only settle an omitted retry after looking for an admitted original. A new
                         // transfer marker can overtake the Publish that arrived during Republish.
                         m_notDispatched.Remove(sequenceNumber);
+                        RecordSkippedSequenceNumbers(
+                            sequenceNumber, GetNextSequenceNumber(sequenceNumber), terminal: true);
                         m_retiredSequence = 0;
                     }
-                    else if (!await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
+                    else if (!await TryRepublishAsync(sequenceNumber, sequenceNumber, ct,
+                        m_delivery == null ? null : DispatchPredecessorsAsync).ConfigureAwait(false))
                     {
                         if (m_delivery != null && m_lastRepublishFailure != RepublishFailure.None &&
                             (m_lastRepublishFailure != RepublishFailure.Transient ||
@@ -2620,6 +2649,8 @@ namespace Opc.Ua.Client.Subscriptions
                         }
                         // Unavailable or out of retries: the failure has already been reported.
                         // Do not replay it behind a newer callback on a later advertisement.
+                        RecordSkippedSequenceNumbers(
+                            sequenceNumber, GetNextSequenceNumber(sequenceNumber), terminal: true);
                         m_retiredSequence = 0;
                     }
                     AdvanceRecoveredSequence(sequenceNumber);
@@ -2627,6 +2658,33 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
+
+                async ValueTask DispatchPredecessorsAsync(uint successor)
+                {
+                    uint previous = LastDataSequenceNumberProcessed;
+                    if (m_messages.Count == 0 || GetNextSequenceNumber(previous) == successor ||
+                        !IsNewerSequenceNumber(successor, previous))
+                    {
+                        return;
+                    }
+
+                    // A Publish worker can admit a predecessor while Republish is awaiting its response.
+                    // Keep the same reservations and return any undispatched entries in the outer finally.
+                    originals ??= [];
+                    m_messages.RemoveWhere(item => !item.IsTransfer && item.Generation == generation &&
+                        item.Message.NotificationData.Count != 0 &&
+                        IsNewerSequenceNumber(item.Message.SequenceNumber, previous) &&
+                        IsNewerSequenceNumber(successor, item.Message.SequenceNumber) &&
+                        originals.TryAdd(item.Message.SequenceNumber, item));
+                    uint[] earlier = [.. originals.Keys.Where(number => IsNewerSequenceNumber(successor, number))];
+                    foreach (uint number in SortAscendingWrapAware(earlier))
+                    {
+                        if (originals.Remove(number, out IncomingMessage queued))
+                        {
+                            await DispatchQueuedAsync(queued, OriginalRecovery.Unavailable).ConfigureAwait(false);
+                        }
+                    }
+                }
 
                 bool TryTakeLateOriginal(uint sequence, out IncomingMessage original)
                 {
@@ -2979,6 +3037,8 @@ namespace Opc.Ua.Client.Subscriptions
         /// dispatch gate held.
         /// </summary>
         private readonly uint[] m_skippedSequenceNumbers = new uint[kMaxSkippedSequenceNumbers];
+        /// <summary>Parallel ring allocated only after a transfer gives up on a sequence.</summary>
+        private bool[]? m_terminalSkips;
         private int m_skippedSequenceNumberIndex;
         private const int kMaxSkippedSequenceNumbers = 1024;
     }

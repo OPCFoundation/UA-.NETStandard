@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -552,10 +553,11 @@ namespace Opc.Ua.Client.Tests.WebApi
         /// Binary and XML bodies still need the JSON container around each array element.
         /// </summary>
         [TestCase(ExtensionObjectEncoding.Json, """ "Payload":42 """, 6)]
+        [TestCase(ExtensionObjectEncoding.Json, """ "Groups":[{"Samples":[1,2]}] """, 9, true)]
         [TestCase(ExtensionObjectEncoding.Binary, """ "UaEncoding":1,"UaBody":"KgAAAA==" """, 5)]
         [TestCase(ExtensionObjectEncoding.Xml, """ "UaEncoding":2,"UaBody":"<Payload/>" """, 5)]
         public async Task ExplicitRelayChecksNestedArrayBeforeFirstBatchAsync(
-            ExtensionObjectEncoding encoding, string fields, int limit)
+            ExtensionObjectEncoding encoding, string fields, int limit, bool scalar = false)
         {
             int writes = 0;
             using var handler = new StubHandler((request, _) =>
@@ -582,8 +584,8 @@ namespace Opc.Ua.Client.Tests.WebApi
             ArrayOf<ExtensionObject> values = encoding == ExtensionObjectEncoding.Json ? [raw, raw] : [raw];
             await Assert.ThatAsync(async () => await session.WriteAsync(null,
             [
-                new WriteValue { Value = new DataValue(raw) },
-                new WriteValue { Value = new DataValue(Variant.From(values)) }
+                new WriteValue { Value = new DataValue(1) },
+                new WriteValue { Value = scalar ? new DataValue(raw) : new DataValue(Variant.From(values)) }
             ], CancellationToken.None).ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
                 .With.Property(nameof(ServiceResultException.StatusCode))
                 .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
@@ -641,6 +643,84 @@ namespace Opc.Ua.Client.Tests.WebApi
                     .With.Property(nameof(ServiceResultException.StatusCode))
                     .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
                 Assert.That(lengths, Is.Empty);
+            }
+        }
+
+        /// <summary>
+        /// An active trace contributes to each wire header exactly once, even when the operation
+        /// list is split, and can make the second message too large to send.
+        /// </summary>
+        [TestCase(600, false)]
+        [TestCase(1024, true)]
+        [TestCase(1024, true, true)]
+        public async Task ExplicitRelayIncludesTraceInEachBatchQuotaAsync(
+            int limit, bool fits, bool customParameter = false)
+        {
+            ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var writes = new List<WriteRequest>();
+            using var handler = new StubHandler(async (request, ct) =>
+            {
+                writes.Add(await DecodeRequestAsync<WriteRequest>(request, wire, ct).ConfigureAwait(false));
+                return JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""");
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            var context = (ServiceMessageContext)channel.MessageContext;
+            context.MaxMessageSize = limit;
+            context.MaxArrayLength = customParameter ? 2 : 1;
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            session.OperationLimits.MaxNodesPerWrite = 1;
+            session.ActivityTraceFlags = ClientTraceFlags.Traces;
+            var header = new RequestHeader();
+            if (customParameter)
+            {
+                header.AdditionalHeader = new ExtensionObject(new AdditionalParametersType
+                {
+                    Parameters = [new KeyValuePair { Key = QualifiedName.From("Custom"), Value = Variant.From(42) }]
+                });
+            }
+            var raw = new ExtensionObject(new ExpandedNodeId(999999u), $$"""{"Payload":"{{new string('x', 300)}}"}""");
+            ArrayOf<WriteValue> values =
+            [
+                new WriteValue { Value = new DataValue(1) },
+                new WriteValue { Value = new DataValue(raw) }
+            ];
+            using Activity activity = new Activity("Relay").SetIdFormat(ActivityIdFormat.W3C).Start();
+            if (fits)
+            {
+                await session.WriteAsync(header, values, CancellationToken.None).ConfigureAwait(false);
+                Assert.That(writes, Has.Count.EqualTo(2));
+                foreach (WriteRequest write in writes)
+                {
+                    Assert.That(write.RequestHeader.AdditionalHeader.TryGetValue(out AdditionalParametersType? extra),
+                        Is.True);
+                    Assert.That(extra!.Parameters.Count, Is.EqualTo(context.MaxArrayLength));
+                    Assert.That(extra.Parameters.Find(p => p.Key == "SpanContext").Value
+                        .TryGetStructure<SpanContextDataType>(out SpanContextDataType? span), Is.True);
+                    Assert.That(span!.SpanId, Is.Not.Zero);
+                    if (customParameter)
+                    {
+                        Assert.That(extra.Parameters[0].Key, Is.EqualTo(QualifiedName.From("Custom")));
+                    }
+                }
+            }
+            else
+            {
+                await Assert.ThatAsync(async () => await session.WriteAsync(header, values, CancellationToken.None)
+                    .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(writes, Is.Empty);
+                Assert.That(activity.Events, Is.Empty);
+            }
+            Assert.That(header.RequestHandle, Is.Zero);
+            if (customParameter)
+            {
+                Assert.That(header.AdditionalHeader.TryGetValue(out AdditionalParametersType? original), Is.True);
+                Assert.That(original!.Parameters.Count, Is.EqualTo(1));
+            }
+            else
+            {
+                Assert.That(header.AdditionalHeader.IsNull, Is.True);
             }
         }
 

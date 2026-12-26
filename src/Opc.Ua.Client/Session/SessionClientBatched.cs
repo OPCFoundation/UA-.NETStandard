@@ -1428,14 +1428,6 @@ namespace Opc.Ua
             request.RequestHeader = header;
             try
             {
-                // Include the normal header defaults without reserving a handle or starting a
-                // service call. Generated handles and timestamps can grow between batches.
-                if (header.RequestHandle == 0)
-                {
-                    header.RequestHandle = uint.MaxValue;
-                }
-                base.UpdateRequestHeader(request, useDefaults: false);
-                header.Timestamp = new DateTimeUtc(1); // Reserve all seven fractional digits in JSON.
                 OperationLimits limits = OperationLimits;
                 switch (request)
                 {
@@ -1502,6 +1494,7 @@ namespace Opc.Ua
                             batch => r.ReferencesToDelete = batch);
                         break;
                     default:
+                        PrepareHeader(split: false);
                         validate(request);
                         break;
                 }
@@ -1511,14 +1504,32 @@ namespace Opc.Ua
                 request.RequestHeader = original;
             }
 
+            void PrepareHeader(bool split)
+            {
+                // Include the normal header defaults without reserving a handle or starting a
+                // service call. A split request can start a child activity after this preflight.
+                if (split || header.RequestHandle == 0)
+                {
+                    header.RequestHandle = uint.MaxValue;
+                }
+                base.UpdateRequestHeader(request, useDefaults: false);
+                header.Timestamp = new DateTimeUtc(1); // Reserve all seven fractional digits in JSON.
+                if ((ActivityTraceFlags & ClientTraceFlags.Traces) != 0 &&
+                    (Activity.Current != null || (split && CachedActivitySource.HasListeners())))
+                {
+                    ApplyTraceHeader(header, null);
+                }
+            }
+
             void Check<T>(ArrayOf<T> all, uint limit, Action<ArrayOf<T>> select)
             {
-                if (limit == 0 || limit >= all.Count)
+                bool split = limit > 0 && limit < all.Count;
+                PrepareHeader(split);
+                if (!split)
                 {
                     validate(request);
                     return;
                 }
-                header.RequestHandle = uint.MaxValue;
                 try
                 {
                     foreach (ArrayOf<T> batch in all.Batch((int)limit))
@@ -1536,7 +1547,7 @@ namespace Opc.Ua
 
             void CheckTriggering(SetTriggeringRequest links, uint limit)
             {
-                header.RequestHandle = uint.MaxValue;
+                PrepareHeader(split: true);
                 ArrayOf<uint> adds = links.LinksToAdd;
                 ArrayOf<uint> removes = links.LinksToRemove;
                 try

@@ -1531,6 +1531,10 @@ namespace Opc.Ua
                         continue;
                     }
 
+                    if (Context.MaxArrayLength > 0)
+                    {
+                        CheckRawArrayLengths(property.Value);
+                    }
                     property.WriteTo(m_writer);
                 }
             }
@@ -1547,6 +1551,30 @@ namespace Opc.Ua
                     StatusCodes.BadEncodingError,
                     ex,
                     "ExtensionObject JSON body is not valid JSON.");
+            }
+        }
+
+        private void CheckRawArrayLengths(JsonElement element)
+        {
+            // WriteTo bypasses StartArray. Array lengths are explicit even without a schema,
+            // unlike JSON strings, which can also represent ByteStrings, identifiers or numbers.
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.Array:
+                    CheckArrayLength(element.GetArrayLength());
+                    EncodingLimits.EnsureSufficientStack();
+                    foreach (JsonElement item in element.EnumerateArray())
+                    {
+                        CheckRawArrayLengths(item);
+                    }
+                    break;
+                case JsonValueKind.Object:
+                    EncodingLimits.EnsureSufficientStack();
+                    foreach (JsonProperty field in element.EnumerateObject())
+                    {
+                        CheckRawArrayLengths(field.Value);
+                    }
+                    break;
             }
         }
 

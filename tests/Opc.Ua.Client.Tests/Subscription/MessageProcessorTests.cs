@@ -2164,6 +2164,68 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// Recovery must include a predecessor admitted while the server was preparing the next copy.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task TransferDeliversOriginalAdmittedDuringSuccessorRepublishAsync(CancellationToken ct)
+        {
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, 3, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    entered.TrySetResult(true);
+                    return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
+                });
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([3], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            result.SetResult(new RepublishResponse { NotificationMessage = BuildDataChangeMessage(3) });
+
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+        }
+
+        /// <summary>
+        /// Giving up on a sequence prevents replay, not acknowledgement of its first late receipt.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task ExhaustedTransferTracksLateAcknowledgementOnceAsync(bool readvertised, CancellationToken ct)
+        {
+            var queue = new FakeMessageAckQueue { RequireTracking = true };
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, queue, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            SetupRepublishFailingFirst(2, 3);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await queue.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            await queue.WaitForQueuedAckAsync(2).WaitAsync(ct).ConfigureAwait(false);
+            if (readvertised)
+            {
+                await sut.RecoverTransferredMessagesAsync([2], ct).ConfigureAwait(false);
+            }
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [], []).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 3 }));
+            Assert.That(queue.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(new uint[] { 1, 3, 2 }));
+            Assert.That(queue.TrackedSequenceNumbers, Is.EqualTo(new uint[] { 1, 3, 2 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()), Times.Exactly(3));
+        }
+
+        /// <summary>
         /// A readiness marker must preserve the unprocessed part of a transfer even on a quiet subscription.
         /// </summary>
         [TestCase(false, false)]

@@ -424,41 +424,7 @@ namespace Opc.Ua
                         request.RequestHeader.AuditEntryId)
                 ]));
 
-                // https://reference.opcfoundation.org/Core/Part26/v105/docs/5.5.4
-                Span<byte> spanId = stackalloc byte[8];
-                Span<byte> traceId = stackalloc byte[16];
-                context.SpanId.CopyTo(spanId);
-                context.TraceId.CopyTo(traceId);
-                var spanContextParameter = new KeyValuePair
-                {
-                    Key = QualifiedName.From("SpanContext"),
-                    Value = Variant.FromStructure(new SpanContextDataType
-                    {
-#if NET8_0_OR_GREATER
-                        SpanId = BitConverter.ToUInt64(spanId),
-                        TraceId = new Guid(traceId)
-#else
-                        SpanId = BitConverter.ToUInt64(spanId.ToArray(), 0),
-                        TraceId = new Guid(traceId.ToArray())
-#endif
-                    })
-                };
-                if (request.RequestHeader.AdditionalHeader.IsNull)
-                {
-                    var additionalHeader = new AdditionalParametersType
-                    {
-                        Parameters = [spanContextParameter]
-                    };
-                    request.RequestHeader.AdditionalHeader
-                        = new ExtensionObject(additionalHeader);
-                }
-                else if (request.RequestHeader.AdditionalHeader.TryGetValue(
-                    out AdditionalParametersType? existingParameters))
-                {
-                    // Merge the trace data into the existing parameters.
-                    existingParameters!.Parameters =
-                        existingParameters.Parameters.AddItem(spanContextParameter);
-                }
+                ApplyTraceHeader(request.RequestHeader, context);
             }
         }
 
@@ -811,6 +777,68 @@ namespace Opc.Ua
                 ReleaseChannel();
                 DisposeClientResources();
             }
+        }
+
+        /// <summary>
+        /// Adds the Part 26 span context without recording an activity event. A null activity
+        /// reserves the maximum encoded identifier widths on a private preflight header.
+        /// </summary>
+        internal static void ApplyTraceHeader(RequestHeader header, Activity? context)
+        {
+            ArrayOf<KeyValuePair> parameters = default;
+            if (!header.AdditionalHeader.IsNull)
+            {
+                if (!header.AdditionalHeader.TryGetValue(out AdditionalParametersType? existing))
+                {
+                    return;
+                }
+                parameters = existing.Parameters;
+            }
+
+            // https://reference.opcfoundation.org/Core/Part26/v105/docs/5.5.4
+            Span<byte> spanId = stackalloc byte[8];
+            Span<byte> traceId = stackalloc byte[16];
+            if (context == null)
+            {
+                spanId.Fill(byte.MaxValue);
+                traceId.Fill(byte.MaxValue);
+            }
+            else
+            {
+                context.SpanId.CopyTo(spanId);
+                context.TraceId.CopyTo(traceId);
+            }
+            var parameter = new KeyValuePair
+            {
+                Key = QualifiedName.From("SpanContext"),
+                Value = Variant.FromStructure(new SpanContextDataType
+                {
+#if NET8_0_OR_GREATER
+                    SpanId = BitConverter.ToUInt64(spanId),
+                    TraceId = new Guid(traceId)
+#else
+                    SpanId = BitConverter.ToUInt64(spanId.ToArray(), 0),
+                    TraceId = new Guid(traceId.ToArray())
+#endif
+                })
+            };
+            // Batches reuse a header. Refresh its span without growing or mutating the original parameters.
+            int index = 0;
+            while (index < parameters.Count)
+            {
+                KeyValuePair item = parameters[index];
+                if (item != null && item.Key == parameter.Key)
+                {
+                    break;
+                }
+                index++;
+            }
+            header.AdditionalHeader = new ExtensionObject(new AdditionalParametersType
+            {
+                Parameters = index == parameters.Count
+                    ? parameters.AddItem(parameter)
+                    : parameters.ReplaceItem(parameter, index)
+            });
         }
 
         /// <summary>
