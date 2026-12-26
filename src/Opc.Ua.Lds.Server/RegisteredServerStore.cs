@@ -195,6 +195,16 @@ namespace Opc.Ua.Lds.Server
         }
 
         /// <summary>
+        /// Stops the background pruning timer. The store stays usable and the
+        /// timer can be started again.
+        /// </summary>
+        internal void StopPruneTimer()
+        {
+            m_pruneTimer?.Dispose();
+            m_pruneTimer = null;
+        }
+
+        /// <summary>
         /// Adds, updates, or removes a registration based on
         /// <paramref name="server"/>'s state. Returns the live registration
         /// (post-merge) or <c>null</c> if it was removed.

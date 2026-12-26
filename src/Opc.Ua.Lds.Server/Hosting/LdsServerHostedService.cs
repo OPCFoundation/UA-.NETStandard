@@ -228,6 +228,12 @@ namespace Opc.Ua.Lds.Server.Hosting
         /// </summary>
         private void DisposeServer()
         {
+            // The container owns the store, so only the timer started here is stopped.
+            // A custom store has no way to stop it before the container disposes the store.
+            if (m_server != null && m_store is RegisteredServerStore store)
+            {
+                store.StopPruneTimer();
+            }
             m_server?.Dispose();
             m_server = null;
         }

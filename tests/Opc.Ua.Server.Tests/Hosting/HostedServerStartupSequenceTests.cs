@@ -12,9 +12,11 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Configuration;
+using Opc.Ua.Lds.Server;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Server.TestFramework;
@@ -168,6 +170,45 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(
                 factory.Application!.Sequence,
                 Is.EqualTo("certificates start stop dispose"));
+        }
+
+        [Test]
+        public async Task FailedLdsStartupStopsPruningTheRegistrationsAsync()
+        {
+            var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            using var store = new RegisteredServerStore(logger: null, time);
+            var registration = new RegisteredServer
+            {
+                ServerUri = "urn:localhost:registered",
+                IsOnline = true
+            };
+            int whileRunning = -1;
+            var factory = new TestApplicationFactory
+            {
+                OnStart = async ct =>
+                {
+                    await store.RegisterAsync(registration, null, ct).ConfigureAwait(false);
+                    time.Advance(store.RegistrationLifetime + TimeSpan.FromMinutes(1));
+                    whileRunning = store.Snapshot().Count;
+                    await store.RegisterAsync(registration, null, ct).ConfigureAwait(false);
+                    throw new NotSupportedException("start failed");
+                }
+            };
+            await using ServiceProvider provider = CreateProvider(
+                HostKind.Lds,
+                factory,
+                configure: services => services.Replace(
+                    ServiceDescriptor.Singleton<IRegisteredServerStore>(store)));
+            BackgroundService service = GetService(provider);
+
+            Exception? failure = await StartAndGetFailureAsync(service).ConfigureAwait(false);
+            time.Advance(store.RegistrationLifetime + TimeSpan.FromMinutes(1));
+            int afterFailure = store.Snapshot().Count;
+            await StopAsync(service).ConfigureAwait(false);
+
+            Assert.That(failure, Is.TypeOf<NotSupportedException>());
+            Assert.That(whileRunning, Is.Zero, "the timer runs until the startup fails");
+            Assert.That(afterFailure, Is.EqualTo(1));
         }
 
         [Test]
