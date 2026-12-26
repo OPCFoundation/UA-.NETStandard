@@ -103,14 +103,16 @@ ported as above. See the
 | `CreateMonitoredItemsAsync(context, subscriptionId, publishingInterval, timestamps, ArrayOf<MonitoredItemCreateRequest>, IList<ServiceResult>, IList<MonitoringFilterResult>, IList<IMonitoredItem>, createDurable, idFactory, ct)` | `CreateMonitoredItemsAsync(context, subscriptionId, publishingInterval, timestamps, ReadOnlyMemory<MonitoredItemCreateOperation> operations, createDurable, idFactory, ct)` |
 | `ModifyMonitoredItemsAsync(context, timestamps, IList<IMonitoredItem>, ArrayOf<MonitoredItemModifyRequest>, IList<ServiceResult>, IList<MonitoringFilterResult>, ct)` | `ModifyMonitoredItemsAsync(context, timestamps, ReadOnlyMemory<MonitoredItemModifyOperation> operations, ct)` |
 | `DeleteMonitoredItemsAsync`, `SetMonitoringModeAsync`, `TransferMonitoredItemsAsync` with `IList<IMonitoredItem>`, `IList<bool> processedItems`, `IList<ServiceResult>` | The same methods with `ReadOnlyMemory<MonitoredItemOperation> operations` |
+| `BrowseAsync(context, ContinuationPoint, IList<ReferenceDescription>, ct)`, returns the `ContinuationPoint` or `null` | `BrowseAsync(context, ReadOnlyMemory<BrowseOperation> operations, ct)` |
+| `TranslateBrowsePathAsync(context, sourceHandle, RelativePathElement, IList<ExpandedNodeId> targetIds, IList<NodeId> unresolvedTargetIds, ct)` | `TranslateBrowsePathsAsync(context, ReadOnlyMemory<TranslateOperation> operations, ct)` |
 
 Each operation struct exposes `Index` (the position in the request),
 `Request` (or `MonitoredItem`), `Handle` and `Node` (what routing resolved,
 where applicable; see [Handles are typed](#handles-are-typed)), for Call the
 resolved `Method`, the current outcome, and `SetResult` / `SetError` /
-`SetFilterResult`. Browse, TranslateBrowsePaths, ConditionRefresh, event
-subscriptions, `RestoreMonitoredItemsAsync` and node management keep their
-signatures apart from the handle types (see [Handles are typed](#handles-are-typed)).
+`SetFilterResult`. ConditionRefresh, event subscriptions,
+`RestoreMonitoredItemsAsync` and node management keep their signatures apart from
+the handle types (see [Handles are typed](#handles-are-typed)).
 See the [implementer contract](../../NodeManagers.md#implementer-contract).
 
 ## Removed claim protocol
@@ -137,7 +139,7 @@ Node manager handles were `object` in 2.0; in 2.1 they are `NodeHandle`.
 | --- | --- |
 | `ValueTask<object?> GetManagerHandleAsync(NodeId, ct)` | `ValueTask<NodeHandle?> GetManagerHandleAsync(NodeId, ct)` |
 | `IMasterNodeManager.GetManagerHandleAsync` returns `(object? handle, IAsyncNodeManager? nodeManager)` | returns `(NodeHandle? handle, IAsyncNodeManager? nodeManager)` |
-| `object` handle parameter of `TranslateBrowsePathAsync`, `GetNodeMetadataAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync` | `NodeHandle` |
+| `object` handle parameter of `GetNodeMetadataAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync` | `NodeHandle` |
 | `NodeMetadata(object handle, NodeId nodeId)`, `NodeMetadata.Handle` | `NodeMetadata(NodeHandle? handle, NodeId nodeId)`; `Handle` is `null` when the metadata describes an in-memory node resolved without a handle |
 | `ContinuationPoint.NodeToBrowse` | `NodeHandle` |
 | `IMonitoredItem.ManagerHandle`, the `managerHandle` of the `MonitoredItem` constructors and of `SamplingGroupManager.RestoreMonitoredItem` | `NodeHandle` |
@@ -708,7 +710,15 @@ keep their `IServerInternal` constructors and an obsolete `Server` property.
   without a ModellingRule; calling an instance declaration on the type fails
   with `Bad_MethodInvalid` (Table 59) instead of running the declaration's
   handler.
-- Managers that own operations of the same request run concurrently.
+- Managers that own operations of the same request run concurrently. This now
+  includes Browse and TranslateBrowsePaths: a manager can be browsed for one
+  node while another manager is browsed for a different node of the request.
+- The continuation point a manager returned from `BrowseAsync` could be a
+  different object than the one it was given. The position now stays in
+  `operation.ContinuationPoint` (`Index`, `Data`).
+- A Browse operation a manager leaves alone fails with `Bad_NodeIdUnknown`.
+  In 2.0 a manager that returned `null` without adding references answered
+  with an empty result; call `operation.Complete()` for that.
 - A variable has exactly one value source. Code that set a read slot and
   relied on a second, async slot taking precedence must pick one source.
 - The InstrumentRange check also applies to writes of nodes that a manager
