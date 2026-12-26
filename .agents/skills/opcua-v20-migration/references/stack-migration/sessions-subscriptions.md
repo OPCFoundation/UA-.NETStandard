@@ -525,6 +525,22 @@ if (ServiceResult.IsBad(result.Status) || result.HasSelectClauseErrors)
 The built-in `CustomNodeManager2`, `AsyncCustomNodeManager` and the historian event update
 validator already do this, so HistoryRead and HistoryUpdate of events still reject such filters.
 
+### Event monitored items: `Bad_MonitoredItemFilterInvalid` and index ranges on scalar fields
+
+**Behaviour change.** CreateMonitoredItems and ModifyMonitoredItems now answer an invalid
+`EventFilter` with `Bad_MonitoredItemFilterInvalid`, the code that Part 4 §5.13.2.4 and §5.13.3.4
+list for these services, instead of `Bad_EventFilterInvalid`. This covers a filter without a valid
+select clause, with an invalid where clause or with too many select clauses, and a modification
+that replaces the event filter with none or with another filter type. A client that checks for
+`Bad_EventFilterInvalid` has to check for both codes while it talks to older servers. `EventFilter.Validate`,
+HistoryRead and HistoryUpdate keep `Bad_EventFilterInvalid`.
+
+The server also rejects a select clause with an `IndexRange` when the declared event field is never
+an array (Part 4 §7.22.3), for example `Severity` with `0`. The clause is reported as
+`Bad_TypeMismatch` in `EventFilterResult.SelectClauseResults`. Such a clause was accepted before and
+always returned a null field. `String` and `ByteString` fields count as arrays. A field that can hold
+an array, an unknown event type and an unknown browse path are still accepted.
+
 ### PubSub
 
 PubSub has source-breaking package and API changes. See the
