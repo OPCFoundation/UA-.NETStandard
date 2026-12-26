@@ -92,6 +92,19 @@ namespace Opc.Ua.SourceGeneration
         }
 
         /// <summary>
+        /// Disambiguates the traversal helper, leaving authored property and wire names intact.
+        /// </summary>
+        internal static string GetEncodeableValueVisitorName(string className, Func<string, bool> isTaken)
+        {
+            string name = $"Visit{className}Fields";
+            while (isTaken(name))
+            {
+                name += "_";
+            }
+            return name;
+        }
+
+        /// <summary>
         /// Emits the same typed visit for model-design and source-annotated fields.
         /// The element callback does not capture the visitor or the container.
         /// </summary>
@@ -2239,13 +2252,18 @@ namespace Opc.Ua.SourceGeneration
                     break;
                 }
             }
-            Parameter[] fields = [.. hierarchy.SelectMany(GetFields).Where(f => EncodeableValueKind(f) != null)];
-            if (fields.Length == 0)
+            Parameter[] fields = [.. hierarchy.SelectMany(GetFields)];
+            Parameter[] values = [.. fields.Where(f => EncodeableValueKind(f) != null)];
+            if (values.Length == 0)
             {
                 return false;
             }
             context.Template.AddReplacement(
-                Tokens.EncodeableValueFields, fields, fieldContext => WriteEncodeableValueField(fieldContext, type));
+                Tokens.EncodeableValueVisitor,
+                GetEncodeableValueVisitorName(
+                    type.SymbolicName.Name, name => fields.Any(f => f.GetPropertyName() == name)));
+            context.Template.AddReplacement(
+                Tokens.EncodeableValueFields, values, fieldContext => WriteEncodeableValueField(fieldContext, type));
             return context.Template.Render();
         }
 

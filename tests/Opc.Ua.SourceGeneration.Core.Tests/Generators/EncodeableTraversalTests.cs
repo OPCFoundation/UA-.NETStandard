@@ -82,9 +82,9 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(updated.Fields, Is.EqualTo(reader.Fields));
             Assert.That(updated.Values, Is.EqualTo(s_updatedValues));
             Assert.That(Get<uint>("EncodingMask"), Is.EqualTo(1u));
-            Assert.That(Get<ExtensionObject>("Header").TypeId, Is.EqualTo(new ExpandedNodeId(77)));
+            Assert.That(Get<ExtensionObject>("VisitParentFields").TypeId, Is.EqualTo(new ExpandedNodeId(77)));
             Assert.That(Get<int>("Unrelated"), Is.EqualTo(15));
-            Assert.That(Get<Variant>("Absent").GetInt32(), Is.EqualTo(5));
+            Assert.That(Get<Variant>("VisitPacketFields").GetInt32(), Is.EqualTo(5));
             Assert.That(Get<MatrixOf<Variant>>("Empty").Dimensions, Is.EqualTo(s_emptyDimensions));
             Assert.That(Get<MatrixOf<DataValue>>("Missing").IsNull, Is.True);
             MatrixOf<ExtensionObject> bodies = Get<MatrixOf<ExtensionObject>>("Bodies");
@@ -244,7 +244,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         /// </summary>
         private static readonly string[] s_packetFields =
         [
-            "Header", "Selection", "Active", "One", "Data", "Many", "Data", "Grid", "Data", "Bodies", "Bodies"
+            "VisitParentFields", "Selection", "Active", "One", "Data", "Many", "Data",
+            "Grid", "Data", "Bodies", "Bodies"
         ];
         /// <summary>
         /// Integer values expected on the first traversal of the sample packet.
@@ -268,7 +269,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         private static readonly string[] s_sourceFields = ["wire-name", "samples"];
 
         /// <summary>
-        /// Model with optional fields, a union and nested value types in scalar, array and matrix form.
+        /// Model with visitor-like field names, optional fields, a union and nested value types.
         /// </summary>
         private const string kModel =
             """
@@ -282,7 +283,9 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     >http://opcfoundation.org/UA/</opc:Namespace>
               </opc:Namespaces>
               <opc:DataType SymbolicName="Parent" BaseType="ua:Structure">
-                <opc:Fields><opc:Field Name="Header" DataType="ua:Structure" IsOptional="true" /></opc:Fields>
+                <opc:Fields>
+                  <opc:Field Name="VisitParentFields" DataType="ua:Structure" IsOptional="true" />
+                </opc:Fields>
               </opc:DataType>
               <opc:DataType SymbolicName="Choice" BaseType="ua:Union" IsUnion="true">
                 <opc:Fields>
@@ -295,7 +298,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
               </opc:DataType>
               <opc:DataType SymbolicName="Packet" BaseType="Parent">
                 <opc:Fields>
-                  <opc:Field Name="Absent" DataType="ua:BaseDataType" IsOptional="true" />
+                  <opc:Field Name="VisitPacketFields" DataType="ua:BaseDataType" IsOptional="true" />
                   <opc:Field Name="Selection" DataType="Choice" />
                   <opc:Field Name="One" DataType="Sample" />
                   <opc:Field Name="Many" DataType="Sample" ValueRank="Array" />
@@ -323,7 +326,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     public static Packet Create() => new Packet
                     {
                         EncodingMask = 1u,
-                        Absent = Variant.From(5),
+                        VisitPacketFields = Variant.From(5),
                         Selection = new Choice
                         {
                             SwitchField = ChoiceFields.Active,

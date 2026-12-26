@@ -1654,13 +1654,14 @@ namespace Opc.Ua.SourceGeneration
                     {
                         throw new global::System.ArgumentNullException(nameof(visitor));
                     }
-                    Visit{{Tokens.ClassName}}Fields(visitor);
+                    {{Tokens.EncodeableValueVisitor}}(visitor);
                 }
 
                 /// <summary>
                 /// Visits the inherited and declared fields of this type.
                 /// </summary>
-                {{Tokens.AccessorSymbol}} void Visit{{Tokens.ClassName}}Fields(
+                [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                {{Tokens.AccessorSymbol}} void {{Tokens.EncodeableValueVisitor}}(
                     global::Opc.Ua.IEncodeableVisitor visitor)
                 {
                     {{Tokens.BaseClassName}}

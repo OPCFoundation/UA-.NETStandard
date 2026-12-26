@@ -57,9 +57,14 @@ namespace Opc.Ua.SourceGeneration
         public string? BaseTypeReference { get; set; }
 
         /// <summary>
-        /// The base type already exposes a callable encodeable value traversal helper.
+        /// Name allocated for the traversal helper against all members of the annotated type.
         /// </summary>
-        public bool HasAccessibleBaseVisitor { get; set; }
+        public string? EncodeableValueVisitorName { get; set; }
+
+        /// <summary>
+        /// Name of the generated traversal helper accessible on a referenced base type, if any.
+        /// </summary>
+        public string? BaseEncodeableValueVisitorName { get; set; }
 
         /// <summary>
         /// The accessibility modifier of the generated partial declaration,

@@ -15,6 +15,7 @@ namespace Opc.Ua.SourceGeneration
         public static string BinaryEncodingId => nameof(BinaryEncodingId);
         public static string EncodeableValueContainers => nameof(EncodeableValueContainers);
         public static string EncodeableValueFields => nameof(EncodeableValueFields);
+        public static string EncodeableValueVisitor => nameof(EncodeableValueVisitor);
         public static string BrowseName => nameof(BrowseName);
         public static string BrowseNameLiteral => nameof(BrowseNameLiteral);
         public static string BrowseNameNamespacePrefix => nameof(BrowseNameNamespacePrefix);

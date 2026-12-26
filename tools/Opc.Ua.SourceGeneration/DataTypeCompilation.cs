@@ -637,7 +637,11 @@ namespace Opc.Ua.SourceGeneration
                 Fields = EquatableArray<TypeFieldModel>.From(CollectFields(symbol, ct)),
                 BaseClassName = symbol.BaseType?.Name == "Object"
                     ? null : symbol.BaseType?.Name,
-                HasAccessibleBaseVisitor = baseTypeIsEncodeable && HasAccessibleBaseVisitor(compilation, symbol),
+                EncodeableValueVisitorName = DataTypeGenerator.GetEncodeableValueVisitorName(
+                    symbol.Name, name => !symbol.GetMembers(name).IsEmpty),
+                BaseEncodeableValueVisitorName = baseTypeIsEncodeable
+                    ? ResolveBaseEncodeableValueVisitor(compilation, symbol)
+                    : null,
                 BaseDefinitionActivator = baseTypeIsEncodeable
                     ? ResolveBaseDefinitionActivator(symbol.BaseType)
                     : null,
@@ -1003,13 +1007,15 @@ namespace Opc.Ua.SourceGeneration
             return $"new global::Opc.Ua.NodeId({identifier}u)";
         }
 
-        private static bool HasAccessibleBaseVisitor(Compilation compilation, INamedTypeSymbol derived)
+        private static string ResolveBaseEncodeableValueVisitor(Compilation compilation, INamedTypeSymbol derived)
         {
-            // Older generators emitted private protected helpers or only the explicit
-            // interface implementation. Calling the latter on this would re-enter the derived visitor.
+            // A user method can have the conventional name and signature. Only call the
+            // generated helper; interface dispatch would re-enter the derived visitor.
             INamedTypeSymbol parent = derived.BaseType;
-            return parent.GetMembers($"Visit{parent.Name}Fields").Any(member =>
-                member is IMethodSymbol
+            string prefix = $"Visit{parent.Name}Fields";
+            return parent.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(method =>
+                method.Name.StartsWith(prefix, StringComparison.Ordinal) &&
+                method is
                 {
                     MethodKind: MethodKind.Ordinary,
                     IsStatic: false,
@@ -1017,10 +1023,14 @@ namespace Opc.Ua.SourceGeneration
                     Arity: 0,
                     ReturnsVoid: true,
                     Parameters: [{ RefKind: RefKind.None } parameter]
-                } method &&
+                } &&
                 SymbolEqualityComparer.Default.Equals(
                     parameter.Type, compilation.GetTypeByMetadataName("Opc.Ua.IEncodeableVisitor")) &&
-                compilation.IsSymbolAccessibleWithin(method, derived));
+                compilation.IsSymbolAccessibleWithin(method, derived) &&
+                method.GetAttributes().Any(a =>
+                    a.AttributeClass?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute" &&
+                    a.ConstructorArguments is [{ Value: string tool }, _] &&
+                    tool == typeof(DataTypeGenerator).Assembly.GetName().Name))?.Name;
         }
 
         /// <summary>

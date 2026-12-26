@@ -862,7 +862,7 @@ namespace TestApp.Incremental
             AppDomain.CurrentDomain.AssemblyResolve += ResolveParent;
             try
             {
-                AssertVisitedFields(Emit(child), visitParent: !legacy);
+                AssertVisitedFields(Emit(child), visitParent: !legacy, model ? "VisitParentFields" : "Inherited");
             }
             finally
             {
@@ -1400,13 +1400,13 @@ namespace TestApp.InitDefaults
         /// <summary>
         /// Checks that traversal visits the accessible parent field first and always updates the child's field.
         /// </summary>
-        private static void AssertVisitedFields(byte[] image, bool visitParent)
+        private static void AssertVisitedFields(byte[] image, bool visitParent, string parentProperty = "Inherited")
         {
             Type type = Assembly.Load(image).GetType("ChildModel.Child", throwOnError: true)!;
             var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
             var visitor = new FieldNumberVisitor();
             instance.VisitFields(visitor);
-            var inherited = (Variant)type.GetProperty("Inherited")!.GetValue(instance)!;
+            var inherited = (Variant)type.GetProperty(parentProperty)!.GetValue(instance)!;
             if (visitParent)
             {
                 Assert.That(inherited, Is.EqualTo(Variant.From(1)));
@@ -1415,8 +1415,10 @@ namespace TestApp.InitDefaults
             {
                 Assert.That(inherited.IsNull, Is.True);
             }
-            Assert.That(type.GetProperty("Declared")!.GetValue(instance),
+            Assert.That(type.GetProperty("VisitChildFields")!.GetValue(instance),
                 Is.EqualTo(Variant.From(visitParent ? 2 : 1)));
+            string[] expected = visitParent ? [parentProperty, "wire-name"] : ["wire-name"];
+            Assert.That(visitor.Fields, Is.EqualTo(expected));
         }
 
         /// <summary>
@@ -1425,9 +1427,19 @@ namespace TestApp.InitDefaults
         private sealed class FieldNumberVisitor : IEncodeableVisitor
         {
             /// <summary>
+            /// Serialized names visited in wire order.
+            /// </summary>
+            public List<string> Fields { get; } = [];
+
+            /// <summary>
             /// Replaces a Variant with its one-based position in the traversal.
             /// </summary>
-            public Variant VisitVariant(string fieldName, Variant value) => Variant.From(++m_count);
+            public Variant VisitVariant(string fieldName, Variant value)
+            {
+                Fields.Add(fieldName);
+                return Variant.From(Fields.Count);
+            }
+
             /// <summary>
             /// Rejects unexpected DataValue fields in the Variant-only inheritance model.
             /// </summary>
@@ -1441,15 +1453,10 @@ namespace TestApp.InitDefaults
             /// Rejects unexpected nested structures in the Variant-only inheritance model.
             /// </summary>
             public void VisitEncodeable(string fieldName, IEncodeable value) => throw new NotSupportedException();
-
-            /// <summary>
-            /// Number of Variant fields visited so far.
-            /// </summary>
-            private int m_count;
         }
 
         /// <summary>
-        /// Source-defined parent with an init-only field.
+        /// Source-defined parent with an init-only field and an unrelated method matching the helper signature.
         /// </summary>
         private const string kVisitorParent = """
             namespace ParentModel
@@ -1460,6 +1467,8 @@ namespace TestApp.InitDefaults
                 public partial class Parent
                 {
                     public partial Variant Inherited { get; init; }
+                    protected void VisitParentFields(IEncodeableVisitor visitor) =>
+                        throw new System.NotSupportedException();
                 }
             }
             """;
@@ -1474,14 +1483,14 @@ namespace TestApp.InitDefaults
 
                 public partial class Parent
                 {
-                    private protected void VisitParentFields(IEncodeableVisitor visitor) { }
+                    private protected void VisitParentFields_(IEncodeableVisitor visitor) { }
                     protected void VisitParentFields(string visitor) { }
                 }
             }
             """;
 
         /// <summary>
-        /// Source-defined child in a separate namespace that adds a writable Variant field.
+        /// The child's property has the same name as the conventional visitor helper.
         /// </summary>
         private const string kVisitorChild = """
             namespace ChildModel
@@ -1491,7 +1500,8 @@ namespace TestApp.InitDefaults
                 [DataType(Namespace = "urn:child", DataTypeId = "i=1001")]
                 public sealed partial class Child : ParentModel.Parent
                 {
-                    public Variant Declared { get; set; }
+                    [DataTypeField(Name = "wire-name")]
+                    public Variant VisitChildFields { get; set; }
                 }
             }
             """;
@@ -1510,7 +1520,7 @@ namespace TestApp.InitDefaults
                     >http://opcfoundation.org/UA/</opc:Namespace>
               </opc:Namespaces>
               <opc:DataType SymbolicName="Parent" BaseType="ua:Structure">
-                <opc:Fields><opc:Field Name="Inherited" DataType="ua:BaseDataType" /></opc:Fields>
+                <opc:Fields><opc:Field Name="VisitParentFields" DataType="ua:BaseDataType" /></opc:Fields>
               </opc:DataType>
             </opc:ModelDesign>
             """;

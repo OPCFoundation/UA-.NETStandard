@@ -197,14 +197,21 @@ namespace Opc.Ua.SourceGeneration
             {
                 if (!type.IsEnum)
                 {
-                    index[type.TypeReference ?? $"global::{type.Namespace}.{type.ClassName}"] = type.ClassName!;
-                    if (type.HasAccessibleBaseVisitor && type.BaseTypeReference != null && type.BaseClassName != null)
+                    index[VisitorTypeReference(type)] = type.EncodeableValueVisitorName ??
+                        DataTypeGenerator.GetEncodeableValueVisitorName(
+                            type.ClassName!, name => type.Fields.Any(field => field.PropertyName == name));
+                    if (type.BaseEncodeableValueVisitorName != null && type.BaseTypeReference != null)
                     {
-                        index[type.BaseTypeReference] = type.BaseClassName;
+                        index[type.BaseTypeReference] = type.BaseEncodeableValueVisitorName;
                     }
                 }
             }
             return index;
+        }
+
+        private static string VisitorTypeReference(TypeSourceModel model)
+        {
+            return model.TypeReference ?? $"global::{model.Namespace}.{model.ClassName}";
         }
 
         private static TemplateString? LoadTemplate_ListOfPartialClasses(ILoadContext context)
@@ -1144,8 +1151,10 @@ namespace Opc.Ua.SourceGeneration
                     Tokens.BaseClassName,
                     model.IsDerived && baseReference != null &&
                         visitorTypes.TryGetValue(baseReference, out string? name)
-                        ? $"base.Visit{name}Fields(visitor);"
+                        ? $"base.{name}(visitor);"
                         : null);
+                context.Template.AddReplacement(
+                    Tokens.EncodeableValueVisitor, visitorTypes[VisitorTypeReference(model)]);
                 context.Template.AddReplacement(Tokens.NodeClass, model.IsRecord ? "record class" : "class");
                 context.Template.AddReplacement(Tokens.ClassName, model.ClassName);
                 context.Template.AddReplacement(

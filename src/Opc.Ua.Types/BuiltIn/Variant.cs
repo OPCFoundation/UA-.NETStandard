@@ -957,6 +957,32 @@ namespace Opc.Ua
         internal object? Raw => AsBoxedObject(BoxingBehavior.None);
 
         /// <summary>
+        /// Rejects a retained body before a typed projection can mistake it for a missing value.
+        /// </summary>
+        internal void RequireTypedValue()
+        {
+            if ((TryGetValue(out ExtensionObject scalar) && scalar.CapturePolicy != null) ||
+                (TryGetValue(out ArrayOf<ExtensionObject> items) && ContainsCaptured(items.Span)) ||
+                (TryGetValue(out MatrixOf<ExtensionObject> matrix) && ContainsCaptured(matrix.Span)))
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "Read the ExtensionObject and call ResolveAsync to request a typed value in Explicit mode.");
+            }
+
+            static bool ContainsCaptured(ReadOnlySpan<ExtensionObject> bodies)
+            {
+                foreach (ExtensionObject body in bodies)
+                {
+                    if (body.CapturePolicy != null)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Whether the value is written as an inline matrix (OPC 10000-6
         /// 5.2.5) when it is the raw value of a multi-dimensional structure
         /// field. This is the case for a matrix type info and for a null

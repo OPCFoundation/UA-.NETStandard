@@ -103,6 +103,31 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
+        /// The generated event readers distinguish retained fields from absent optional fields.
+        /// </summary>
+        [Test]
+        public async Task ExplicitEventRecordFieldsRequireResolutionAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            ExtensionObject raw = Capture(owner, new BuildInfo { ProductName = "event" });
+            Variant[] fields = [Variant.From(raw), Variant.From(new[] { raw })];
+            Assert.That(() => EventRecordFieldReaders.GetEncodeable<BuildInfo>(fields, 0),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            Assert.That(() => EventRecordFieldReaders.GetEncodeableArray<BuildInfo>(fields, 1),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+
+            ExtensionObject typed = await raw.ResolveAsync().ConfigureAwait(false);
+            fields = [Variant.From(typed), Variant.From(new[] { typed })];
+            Assert.That(EventRecordFieldReaders.GetEncodeable<BuildInfo>(fields, 0)!.ProductName, Is.EqualTo("event"));
+            Assert.That(EventRecordFieldReaders.GetEncodeableArray<BuildInfo>(fields, 1)![0].ProductName,
+                Is.EqualTo("event"));
+        }
+
+        /// <summary>
         /// Typed projection rejects an unresolved matrix element while a raw matrix read preserves shape and bytes.
         /// </summary>
         [Test]

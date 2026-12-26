@@ -2509,17 +2509,9 @@ namespace Opc.Ua.Client.Subscriptions
                         newest = m_retiredSequence;
                     }
                 }
-                if (m_delivery != null && m_messages.Count != 0)
+                CollectOriginals(newest);
+                if (originals != null)
                 {
-                    // The priority marker can overtake originals queued while a codec was loading.
-                    // Keep their admission reservations until dispatch or return them to the queue.
-                    originals = [];
-                    m_messages.RemoveWhere(item => !item.IsTransfer && item.Generation == generation &&
-                        item.Message.NotificationData.Count != 0 &&
-                        IsNewerSequenceNumber(item.Message.SequenceNumber, previousDataSequenceNumber) &&
-                        !IsNewerSequenceNumber(item.Message.SequenceNumber, newest) &&
-                        !m_pendingMessages.ContainsKey(item.Message.SequenceNumber) &&
-                        originals.TryAdd(item.Message.SequenceNumber, item));
                     sequenceNumbers.UnionWith(originals.Keys);
                 }
                 foreach (uint sequenceNumber in m_pendingMessages.Keys)
@@ -2578,6 +2570,12 @@ namespace Opc.Ua.Client.Subscriptions
                         }, ct).ConfigureAwait(false);
                         continue;
                     }
+                    // Ingress continues while a preceding callback or metadata lookup is pending.
+                    await CollectThroughAsync(sequenceNumber).ConfigureAwait(false);
+                    if (RecoveryInterrupted())
+                    {
+                        break;
+                    }
                     // A buffered original may retire without making a Republish attempt of its own.
                     m_lastRepublishFailure = RepublishFailure.None;
                     OriginalRecovery recovery = m_reactivated ||
@@ -2609,10 +2607,14 @@ namespace Opc.Ua.Client.Subscriptions
                     else if (!await TryRepublishAsync(sequenceNumber, sequenceNumber, ct,
                         m_delivery == null ? null : DispatchPredecessorsAsync).ConfigureAwait(false))
                     {
-                        if (m_delivery != null && m_lastRepublishFailure != RepublishFailure.None &&
+                        bool terminal = m_delivery != null && m_lastRepublishFailure != RepublishFailure.None &&
                             (m_lastRepublishFailure != RepublishFailure.Transient ||
-                                failures >= kMaxConsecutiveRepublishFailures) &&
-                            TryTakeLateOriginal(sequenceNumber, out IncomingMessage late))
+                                failures >= kMaxConsecutiveRepublishFailures);
+                        if (terminal)
+                        {
+                            await CollectThroughAsync(sequenceNumber).ConfigureAwait(false);
+                        }
+                        if (terminal && originals != null && originals.Remove(sequenceNumber, out IncomingMessage late))
                         {
                             // A Publish admitted during Republish is still usable even when the server
                             // no longer has a copy. Do not spend another attempt on the same sequence.
@@ -2659,24 +2661,43 @@ namespace Opc.Ua.Client.Subscriptions
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
 
-                async ValueTask DispatchPredecessorsAsync(uint successor)
+                void CollectOriginals(uint through)
                 {
                     uint previous = LastDataSequenceNumberProcessed;
-                    if (m_messages.Count == 0 || GetNextSequenceNumber(previous) == successor ||
-                        !IsNewerSequenceNumber(successor, previous))
+                    if (m_delivery == null || m_messages.Count == 0 || !IsNewerSequenceNumber(through, previous))
                     {
                         return;
                     }
-
-                    // A Publish worker can admit a predecessor while Republish is awaiting its response.
-                    // Keep the same reservations and return any undispatched entries in the outer finally.
+                    // Keep reservations until dispatch. The outer finally returns undispatched entries.
                     originals ??= [];
                     m_messages.RemoveWhere(item => !item.IsTransfer && item.Generation == generation &&
                         item.Message.NotificationData.Count != 0 &&
                         IsNewerSequenceNumber(item.Message.SequenceNumber, previous) &&
-                        IsNewerSequenceNumber(successor, item.Message.SequenceNumber) &&
+                        !IsNewerSequenceNumber(item.Message.SequenceNumber, through) &&
+                        !m_pendingMessages.ContainsKey(item.Message.SequenceNumber) &&
                         originals.TryAdd(item.Message.SequenceNumber, item));
-                    uint[] earlier = [.. originals.Keys.Where(number => IsNewerSequenceNumber(successor, number))];
+                }
+
+                ValueTask DispatchPredecessorsAsync(uint successor)
+                {
+                    // Republish supplied the successor. Do not extract a duplicate of that copy.
+                    return CollectThroughAsync(successor, includeSuccessor: false);
+                }
+
+                async ValueTask CollectThroughAsync(uint successor, bool includeSuccessor = true)
+                {
+                    uint previous = LastDataSequenceNumberProcessed;
+                    if (m_delivery == null || m_messages.Count == 0 || !IsNewerSequenceNumber(successor, previous))
+                    {
+                        return;
+                    }
+                    CollectOriginals(includeSuccessor ? successor : successor == 1 ? uint.MaxValue : successor - 1);
+                    if (originals == null || originals.Count == 0 || GetNextSequenceNumber(previous) == successor)
+                    {
+                        return;
+                    }
+                    uint[] earlier = [.. originals.Keys.Where(number =>
+                        IsNewerSequenceNumber(number, previous) && IsNewerSequenceNumber(successor, number))];
                     foreach (uint number in SortAscendingWrapAware(earlier))
                     {
                         if (originals.Remove(number, out IncomingMessage queued))
@@ -2684,26 +2705,6 @@ namespace Opc.Ua.Client.Subscriptions
                             await DispatchQueuedAsync(queued, OriginalRecovery.Unavailable).ConfigureAwait(false);
                         }
                     }
-                }
-
-                bool TryTakeLateOriginal(uint sequence, out IncomingMessage original)
-                {
-                    IncomingMessage found = default;
-                    if (m_messages.Count != 0 && IsNewerSequenceNumber(sequence, LastDataSequenceNumberProcessed))
-                    {
-                        m_messages.RemoveWhere(item =>
-                        {
-                            if (found.Message != null || item.IsTransfer || item.Generation != generation ||
-                                item.Message.SequenceNumber != sequence || item.Message.NotificationData.Count == 0)
-                            {
-                                return false;
-                            }
-                            found = item;
-                            return true;
-                        });
-                    }
-                    original = found;
-                    return found.Message != null;
                 }
 
                 async ValueTask DispatchQueuedAsync(IncomingMessage queued, OriginalRecovery recovery)
