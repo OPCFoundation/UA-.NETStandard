@@ -261,14 +261,15 @@ namespace Opc.Ua.Client.Tests
         /// A transfer reserves the server copy while the old decoder is in flight. Only the new session
         /// may recover it, and its replacement must reach the callback before the next original.
         /// </summary>
-        [TestCase(false, false, false)]
-        [TestCase(true, false, false)]
-        [TestCase(false, true, false)]
-        [TestCase(true, true, false)]
-        [TestCase(true, false, true)]
+        [TestCase(false, false, false, false)]
+        [TestCase(true, false, false, false)]
+        [TestCase(false, true, false, false)]
+        [TestCase(true, true, false, false)]
+        [TestCase(true, false, true, false)]
+        [TestCase(true, false, true, true)]
         [CancelAfter(10_000)]
         public async Task ClassicTransferKeepsInFlightDeliverySlotAsync(
-            bool retire, bool gap, bool transferAgain, CancellationToken ct)
+            bool retire, bool gap, bool transferAgain, bool timeoutDuringTransfer, CancellationToken ct)
         {
             uint successor = gap ? 3u : 2u;
             ArrayOf<uint> available = gap ? [1, 2, 3] : [1, 2];
@@ -359,13 +360,19 @@ namespace Opc.Ua.Client.Tests
             if (transferAgain)
             {
                 await republishing.Task.WaitAsync(ct).ConfigureAwait(false);
+                subscription.OnTransferStarting();
                 try
                 {
+                    if (timeoutDuringTransfer)
+                    {
+                        timeout.SetException(new ServiceResultException(StatusCodes.BadTimeout));
+                    }
                     Assert.That(await subscription.TransferAsync(last, subscription.Id, available, ct)
                         .ConfigureAwait(false), Is.True);
                 }
                 finally
                 {
+                    subscription.OnTransferFinished();
                     timeout.TrySetException(new ServiceResultException(StatusCodes.BadTimeout));
                 }
             }

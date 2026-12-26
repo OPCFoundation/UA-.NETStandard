@@ -2143,12 +2143,13 @@ namespace Opc.Ua.Client.Subscriptions
         /// <summary>
         /// A transient Republish failure cannot let an advertised successor overtake a retired original.
         /// </summary>
-        [TestCase(false, 1)]
-        [TestCase(true, 1)]
-        [TestCase(true, 3)]
+        [TestCase(false, 1, false)]
+        [TestCase(true, 1, false)]
+        [TestCase(true, 3, false)]
+        [TestCase(true, 3, true)]
         [CancelAfter(10_000)]
         public async Task TransferRetriesRetiredSequenceBeforeSuccessorsAsync(
-            bool buffered, int failures, CancellationToken ct)
+            bool buffered, int failures, bool signalDuringLastFailure, CancellationToken ct)
         {
             NotificationMessage original = BuildDataChangeMessage(2);
             var reported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2164,9 +2165,10 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 Failed = _ => reported.TrySetResult(true)
             };
-            SetupRepublishFailingFirst(2, failures);
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
                 new FakeTimeProvider(), delivery) { Id = 50 };
+            SetupRepublishFailingFirst(2, failures,
+                onLastFailure: signalDuringLastFailure ? sut.RecoverAfterReactivation : null);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             if (buffered)
@@ -4228,7 +4230,8 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
-        private void SetupRepublishFailingFirst(uint failingSequenceNumber, int failures, bool unavailable = false)
+        private void SetupRepublishFailingFirst(
+            uint failingSequenceNumber, int failures, bool unavailable = false, Action? onLastFailure = null)
         {
             int remaining = failures;
             m_mockServices
@@ -4242,6 +4245,10 @@ namespace Opc.Ua.Client.Subscriptions
                     if (sequenceNumber == failingSequenceNumber &&
                         Interlocked.Decrement(ref remaining) >= 0)
                     {
+                        if (remaining == 0)
+                        {
+                            onLastFailure?.Invoke();
+                        }
                         throw new ServiceResultException(unavailable
                             ? StatusCodes.BadMessageNotAvailable : StatusCodes.BadSecureChannelClosed);
                     }

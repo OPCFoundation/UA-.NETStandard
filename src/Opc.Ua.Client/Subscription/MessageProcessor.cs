@@ -18,6 +18,36 @@ namespace Opc.Ua.Client.Subscriptions
     /// </summary>
     internal abstract class MessageProcessor : IMessageProcessor, IAsyncDisposable
     {
+        /// <summary>
+        /// Create subscription
+        /// </summary>
+        /// <param name="services"></param>
+        /// <param name="completion"></param>
+        /// <param name="telemetry"></param>
+        /// <param name="timeProvider">Optional <see cref="TimeProvider"/>
+        /// for elapsed-time and timestamp calculations. Defaults to
+        /// <see cref="TimeProvider.System"/> when <c>null</c>.</param>
+        /// <param name="delivery">The session's optional notification delivery policy.</param>
+        protected MessageProcessor(
+            ISubscriptionServiceSetClientMethods services,
+            IMessageAckQueue completion,
+            ITelemetryContext telemetry,
+            TimeProvider? timeProvider = null,
+            INotificationDelivery? delivery = null)
+        {
+            TimeProvider = timeProvider ?? TimeProvider.System;
+            Observability = telemetry;
+            AvailableInRetransmissionQueue = [];
+            Logger = Observability.LoggerFactory.CreateLogger<Subscription>();
+            m_services = services;
+            m_delivery = delivery is { RequiresMaterializedNotifications: true } ? delivery : null;
+            AckQueue = completion;
+            m_messages = new SingleReaderPriorityQueue<IncomingMessage>(
+                IncomingMessage.Compare);
+            m_messageCapacity = new SemaphoreSlim(kIncomingMessageCapacity);
+            m_messageWorkerTask = ProcessReceivedMessagesAsync(m_cts.Token);
+        }
+
         /// <inheritdoc/>
         public uint Id
         {
@@ -35,14 +65,6 @@ namespace Opc.Ua.Client.Subscriptions
 
         /// <inheritdoc/>
         public long MessageGeneration => Volatile.Read(ref m_generation);
-
-        /// <inheritdoc/>
-        public AcknowledgementScope GetAcknowledgementScope(long generation)
-        {
-            return generation == MessageGeneration
-                ? AcknowledgementScope.GetOrCreate(ref m_acknowledgementScope, this, generation, Id)
-                : new AcknowledgementScope(this, generation, Id);
-        }
 
         /// <summary>
         /// Number of notification messages detected as missing during
@@ -73,33 +95,111 @@ namespace Opc.Ua.Client.Subscriptions
         protected bool PoolNotifications => AckQueue.PoolNotifications && m_delivery == null;
 
         /// <summary>
-        /// Create subscription
+        /// Whether the processor has opted into complete-message delivery.
         /// </summary>
-        /// <param name="services"></param>
-        /// <param name="completion"></param>
-        /// <param name="telemetry"></param>
-        /// <param name="timeProvider">Optional <see cref="TimeProvider"/>
-        /// for elapsed-time and timestamp calculations. Defaults to
-        /// <see cref="TimeProvider.System"/> when <c>null</c>.</param>
-        /// <param name="delivery">The session's optional notification delivery policy.</param>
-        protected MessageProcessor(
-            ISubscriptionServiceSetClientMethods services,
-            IMessageAckQueue completion,
-            ITelemetryContext telemetry,
-            TimeProvider? timeProvider = null,
-            INotificationDelivery? delivery = null)
+        protected virtual bool HandlesNotificationMessages => false;
+
+        /// <summary>
+        /// Whether the owner has begun shutting down. A derived class that cancels its
+        /// callbacks before it disposes the processor reports that here, so no further
+        /// message reaches the application in between.
+        /// </summary>
+        protected virtual bool IsShuttingDown => false;
+
+        protected TimeProvider TimeProvider { get; }
+
+        /// <summary>
+        /// Exposes the ack queue / completion sink supplied to the
+        /// processor so derived classes can interact with it without
+        /// reaching for a private field — used today by the recovery
+        /// path to drop stale acknowledgements before recreating a
+        /// subscription that the server has invalidated under us.
+        /// </summary>
+        protected IMessageAckQueue AckQueue { get; }
+
+        /// <summary>
+        /// Whether the current asynchronous flow is dispatching one of this
+        /// processor's notification callbacks.
+        /// </summary>
+        protected bool IsDispatchingNotification
         {
-            TimeProvider = timeProvider ?? TimeProvider.System;
-            Observability = telemetry;
-            AvailableInRetransmissionQueue = [];
-            Logger = Observability.LoggerFactory.CreateLogger<Subscription>();
-            m_services = services;
-            m_delivery = delivery is { RequiresMaterializedNotifications: true } ? delivery : null;
-            AckQueue = completion;
-            m_messages = new SingleReaderPriorityQueue<IncomingMessage>(
-                IncomingMessage.Compare);
-            m_messageCapacity = new SemaphoreSlim(kIncomingMessageCapacity);
-            m_messageWorkerTask = ProcessReceivedMessagesAsync(m_cts.Token);
+            get
+            {
+                DispatchScope? scope = s_dispatchScope.Value;
+                return scope != null &&
+                    ReferenceEquals(scope.Processor, this) &&
+                    Volatile.Read(ref scope.Active) != 0;
+            }
+        }
+
+        /// <summary>
+        /// Number of received messages that were not admitted because the ingress
+        /// queue was full and the publish worker could not wait for room. They were
+        /// not acknowledged, so the server keeps them for Republish.
+        /// </summary>
+        internal long NotAdmittedMessageCount => Interlocked.Read(ref m_notAdmittedCount);
+
+        /// <summary>
+        /// The sequence numbers the server last listed as available. Reading returns
+        /// a copy. The numbers are kept in a reused array, so a long-lived subscription
+        /// does not reference a new array per response: each such write is a dirty card
+        /// every following gen0 collection has to walk.
+        /// </summary>
+        internal IReadOnlyList<uint> AvailableInRetransmissionQueue
+        {
+            get
+            {
+                lock (m_availableLock)
+                {
+                    return m_available.AsSpan(0, m_availableCount).ToArray();
+                }
+            }
+            set
+            {
+                int count = value?.Count ?? 0;
+                lock (m_availableLock)
+                {
+                    if (m_available.Length < count)
+                    {
+                        m_available = new uint[Math.Max(count * 2, 16)];
+                    }
+                    for (int i = 0; i < count; i++)
+                    {
+                        m_available[i] = value![i];
+                    }
+                    m_availableCount = count;
+                }
+            }
+        }
+
+        private bool RecoveryPending =>
+            m_retiredSequence != 0 || m_retryTransfer != null || Volatile.Read(ref m_transfer) != null;
+
+        /// <summary>
+        /// The gap buffer reached its limit in messages or in retained bytes, so the
+        /// gap is skipped instead of waiting for its recovery timeout.
+        /// </summary>
+        private bool IsPendingBufferFull =>
+            m_pendingMessages.Count >= kMaxPendingMessages || m_pendingBytes >= kMaxPendingBytes;
+
+        /// <summary>
+        /// Buffered data is waiting behind a gap whose reorder grace has not
+        /// ended in a recovery attempt yet.
+        /// </summary>
+        private bool IsReorderGraceRunning => m_pendingMessages.Count != 0 && !m_gapRecoveryAttempted;
+
+        /// <summary>
+        /// A gap is open while data is buffered behind it or a keep-alive
+        /// proved messages missing that the server can still republish.
+        /// </summary>
+        private bool HasUnresolvedGap => m_pendingMessages.Count != 0 || m_keepAliveGapEnd != 0;
+
+        /// <inheritdoc/>
+        public AcknowledgementScope GetAcknowledgementScope(long generation)
+        {
+            return generation == MessageGeneration
+                ? AcknowledgementScope.GetOrCreate(ref m_acknowledgementScope, this, generation, Id)
+                : new AcknowledgementScope(this, generation, Id);
         }
 
         /// <inheritdoc/>
@@ -201,13 +301,6 @@ namespace Opc.Ua.Client.Subscriptions
             }
             return true;
         }
-
-        /// <summary>
-        /// Number of received messages that were not admitted because the ingress
-        /// queue was full and the publish worker could not wait for room. They were
-        /// not acknowledged, so the server keeps them for Republish.
-        /// </summary>
-        internal long NotAdmittedMessageCount => Interlocked.Read(ref m_notAdmittedCount);
 
         /// <summary>
         /// A message is left on the server: it is neither queued nor acknowledged.
@@ -449,18 +542,6 @@ namespace Opc.Ua.Client.Subscriptions
             EventNotificationList notification,
             PublishState publishStateMask,
             IReadOnlyList<string> stringTable);
-
-        /// <summary>
-        /// Whether the processor has opted into complete-message delivery.
-        /// </summary>
-        protected virtual bool HandlesNotificationMessages => false;
-
-        /// <summary>
-        /// Whether the owner has begun shutting down. A derived class that cancels its
-        /// callbacks before it disposes the processor reports that here, so no further
-        /// message reaches the application in between.
-        /// </summary>
-        protected virtual bool IsShuttingDown => false;
 
         /// <summary>
         /// Delivers a complete message when <see cref="HandlesNotificationMessages"/> is true.
@@ -1005,13 +1086,6 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
-        /// The gap buffer reached its limit in messages or in retained bytes, so the
-        /// gap is skipped instead of waiting for its recovery timeout.
-        /// </summary>
-        private bool IsPendingBufferFull =>
-            m_pendingMessages.Count >= kMaxPendingMessages || m_pendingBytes >= kMaxPendingBytes;
-
-        /// <summary>
         /// Drops a buffered copy of a message, unless it is the one about to be delivered.
         /// </summary>
         private void RemovePendingMessage(uint sequenceNumber, NotificationMessage? delivered)
@@ -1335,12 +1409,6 @@ namespace Opc.Ua.Client.Subscriptions
             return oldest;
         }
 
-        /// <summary>
-        /// Buffered data is waiting behind a gap whose reorder grace has not
-        /// ended in a recovery attempt yet.
-        /// </summary>
-        private bool IsReorderGraceRunning => m_pendingMessages.Count != 0 && !m_gapRecoveryAttempted;
-
 
         private bool IsReorderGraceExpired()
         {
@@ -1358,12 +1426,6 @@ namespace Opc.Ua.Client.Subscriptions
             return HasUnresolvedGap &&
                 TimeProvider.GetElapsedTime(m_gapStartedTimestamp) >= kGapRecoveryTimeout;
         }
-
-        /// <summary>
-        /// A gap is open while data is buffered behind it or a keep-alive
-        /// proved messages missing that the server can still republish.
-        /// </summary>
-        private bool HasUnresolvedGap => m_pendingMessages.Count != 0 || m_keepAliveGapEnd != 0;
 
         /// <summary>
         /// Close a keep-alive gap the data gate has reached and keep the gap
@@ -2525,11 +2587,12 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     if (m_retiredSequence == sequenceNumber)
                     {
-                        if (RecoveryInterrupted(retired: m_lastRepublishFailure == RepublishFailure.None))
+                        if (m_lastRepublishFailure == RepublishFailure.None)
                         {
-                            // The republished capture itself retired. Wait for the next activation.
+                            PreserveTail(waitForActivation: true);
                             break;
                         }
+                        // Charge the completed attempt before considering a readiness-only signal.
                         m_notDispatched.Remove(sequenceNumber);
                         int failures = advertisedIndex == 0 ? attempt + 1 : 1;
                         if (m_lastRepublishFailure == RepublishFailure.Transient &&
@@ -2551,25 +2614,31 @@ namespace Opc.Ua.Client.Subscriptions
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
 
-                bool RecoveryInterrupted(bool retired = false)
+                bool RecoveryInterrupted()
                 {
                     TransferRecovery? next = Volatile.Read(ref m_transfer);
-                    if (next == null && !retired)
+                    if (next == null)
                     {
                         return false;
                     }
-                    // A readiness signal has no authoritative list of its own. Preserve the remaining
-                    // server entries, but never replay already delivered predecessors on the next pass.
-                    if (next?.Available == null && advertisedIndex < advertised.Length)
+                    if (next.Available == null)
+                    {
+                        PreserveTail(waitForActivation: false);
+                    }
+                    return true;
+                }
+
+                void PreserveTail(bool waitForActivation)
+                {
+                    if (advertisedIndex < advertised.Length)
                     {
                         m_retryTransfer = new TransferRecovery(
                             advertised.AsSpan(advertisedIndex).ToArray(), generation,
                             advertisedIndex == 0 ? attempt : 0)
                         {
-                            WaitForActivation = retired
+                            WaitForActivation = waitForActivation
                         };
                     }
-                    return true;
                 }
             }
             catch (DeliveryRetiredException)
@@ -2743,68 +2812,7 @@ namespace Opc.Ua.Client.Subscriptions
         internal long m_missingCount;
         internal long m_republishCount;
 
-        /// <summary>
-        /// The sequence numbers the server last listed as available. Reading returns
-        /// a copy. The numbers are kept in a reused array, so a long-lived subscription
-        /// does not reference a new array per response: each such write is a dirty card
-        /// every following gen0 collection has to walk.
-        /// </summary>
-        internal IReadOnlyList<uint> AvailableInRetransmissionQueue
-        {
-            get
-            {
-                lock (m_availableLock)
-                {
-                    return m_available.AsSpan(0, m_availableCount).ToArray();
-                }
-            }
-            set
-            {
-                int count = value?.Count ?? 0;
-                lock (m_availableLock)
-                {
-                    if (m_available.Length < count)
-                    {
-                        m_available = new uint[Math.Max(count * 2, 16)];
-                    }
-                    for (int i = 0; i < count; i++)
-                    {
-                        m_available[i] = value![i];
-                    }
-                    m_availableCount = count;
-                }
-            }
-        }
-
         internal readonly ILogger Logger;
-        protected TimeProvider TimeProvider { get; }
-
-        /// <summary>
-        /// Exposes the ack queue / completion sink supplied to the
-        /// processor so derived classes can interact with it without
-        /// reaching for a private field — used today by the recovery
-        /// path to drop stale acknowledgements before recreating a
-        /// subscription that the server has invalidated under us.
-        /// </summary>
-        protected IMessageAckQueue AckQueue { get; }
-
-        /// <summary>
-        /// Whether the current asynchronous flow is dispatching one of this
-        /// processor's notification callbacks.
-        /// </summary>
-        protected bool IsDispatchingNotification
-        {
-            get
-            {
-                DispatchScope? scope = s_dispatchScope.Value;
-                return scope != null &&
-                    ReferenceEquals(scope.Processor, this) &&
-                    Volatile.Read(ref scope.Active) != 0;
-            }
-        }
-
-        private bool RecoveryPending =>
-            m_retiredSequence != 0 || m_retryTransfer != null || Volatile.Read(ref m_transfer) != null;
 
         /// <summary>
         /// The most bytes the messages waiting in the ingress queue may retain.

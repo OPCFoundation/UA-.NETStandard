@@ -52,7 +52,7 @@ namespace Opc.Ua.Client
             }
 
             using var system = new ComplexTypeSystem(resolver, m_options.TypeBuilderFactory(), m_source.Telemetry);
-            var discovery = new HashSet<NodeId>();
+            var discovery = new ComplexTypeSystem.DiscoveryBudget(m_options.MaxTypesPerLoad);
             await system.LoadOnDemandAsync(owners, m_options.MaxTypesPerLoad,
                 allowDictionaryFallback: !speculative, ct, discovery).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -81,7 +81,8 @@ namespace Opc.Ua.Client
                     xml = value.XmlEncodingId;
                 }
                 var registration = new Registration(id, type, binary, xml,
-                    Dependencies(system, id, type, session.NamespaceUris));
+                    Dependencies(system, id, type, session.NamespaceUris),
+                    discovery.GetAncestors(ComplexTypeSystem.GetLocalTypeId(id, session.NamespaceUris)));
                 foreach (ExpandedNodeId alias in registration.Ids())
                 {
                     if (initial.Factory.ContainsType(alias) || !aliases.TryAdd(alias, registration) ||
@@ -125,13 +126,12 @@ namespace Opc.Ua.Client
             }
             // A warm field can hide a subtree that was not visited by the schema loader.
             // Union it with cold classification-only ancestors, which have no registration.
-            foreach (ExpandedNodeId id in requested.Keys)
+            foreach (Registration registration in requested.Values)
             {
-                if (discovery.Add(ComplexTypeSystem.GetLocalTypeId(id, session.NamespaceUris)) &&
-                    discovery.Count > m_options.MaxTypesPerLoad)
+                discovery.Charge(ComplexTypeSystem.GetLocalTypeId(registration.Id, session.NamespaceUris));
+                foreach (NodeId ancestor in registration.Ancestors)
                 {
-                    throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
-                        "Too many types in the requested dependency closure.");
+                    discovery.Charge(ancestor);
                 }
             }
             return (image, requested.Count);
@@ -296,7 +296,8 @@ namespace Opc.Ua.Client
             IType Type,
             ExpandedNodeId Binary,
             ExpandedNodeId Xml,
-            ArrayOf<ExpandedNodeId> Dependencies)
+            ArrayOf<ExpandedNodeId> Dependencies,
+            ArrayOf<NodeId> Ancestors)
         {
             public bool Matches(Key key)
             {

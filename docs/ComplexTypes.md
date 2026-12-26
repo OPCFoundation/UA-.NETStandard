@@ -628,11 +628,11 @@ reuse a session. CPU is process time; bytes are managed allocations, not retaine
 
 | Delivery | Fresh CPU (ms) | Fresh elapsed (ms) | Fresh bytes | Warm CPU (us) | Warm elapsed (us) | Warm bytes |
 |---|---:|---:|---:|---:|---:|---:|
-| Full on master | 15.35 | 14.92 | 3,973,442 | 65.35 | 62.73 | 1,904 |
-| Full with this change | 15.07 | 14.34 | 3,977,358 | 60.53 | 61.23 | 1,912 |
-| Materialized | 7.34 | 5.46 | 692,829 | 72.53 | 70.27 | 4,672 |
-| Explicit, receive without resolving | 5.44 | 4.18 | 281,844 | 67.60 | 63.57 | 2,200 |
-| Explicit, resolve every read | 7.29 | 5.60 | 692,335 | 71.33 | 69.81 | 4,616 |
+| Full on master | 15.64 | 14.67 | 3,977,273 | 65.38 | 62.61 | 1,904 |
+| Full with this change | 14.94 | 14.78 | 3,977,801 | 61.88 | 62.83 | 1,912 |
+| Materialized | 6.90 | 5.14 | 692,728 | 65.35 | 66.61 | 4,673 |
+| Explicit, receive without resolving | 5.76 | 4.28 | 281,905 | 63.82 | 64.33 | 2,200 |
+| Explicit, resolve every read | 7.19 | 5.15 | 687,335 | 70.88 | 69.12 | 4,616 |
 
 Materialized allocated 83% less on the first cycle, but about 2.5 times as much per warm read as
 full loading. For this one value the allocation advantage disappears after roughly 1,190 more typed
@@ -640,18 +640,18 @@ reads. Receiving the encoded payload without resolving it cut first-cycle alloca
 to full loading. The median warm working set was 86-90 MiB across modes, so the allocation
 reduction did not translate into a comparable reduction in resident memory.
 
-Across 50 measurement windows, 4,657,375 operations completed without errors. Compared with master,
-warm reads took 12% longer with Materialized and 11% longer with Explicit when resolving every read.
-Receiving only the encoded value took 1.3% longer and allocated 16% more. Full loading added 8 bytes
-per warm read (+0.42%). Its median warm elapsed time fell 2.4%, but the five paired changes ranged
-from -9% to +4%. Timing varies between rounds; use your own workload and expected session lifetime
+Across 50 measurement windows, 4,676,695 operations completed without errors. Compared with master,
+warm reads took 6.4% longer with Materialized and 10.4% longer with Explicit when resolving every read.
+Receiving only the encoded value took 2.8% longer and allocated 16% more. Full loading added 8 bytes
+per warm read (+0.42%). Its median warm elapsed time rose 0.36%, but the five paired changes ranged
+from -6% to +6%. Timing varies between rounds; use your own workload and expected session lifetime
 to decide which mode to deploy.
 
 For a client that mostly reads **already registered types**, prefer full or manual loading. With
 `--scenario read --node-type structure --nodes 10 --sessions 1`, ten `BuildInfo` values in one request
-allocated 2,119 bytes with full loading on both builds, 5,709 with Explicit and 15,464 with Materialized.
-Median client CPU per request was 67.93 microseconds on master, 67.51 on this branch with full loading,
-70.18 with Explicit and 81.18 with Materialized.
+allocated 2,119 bytes with full loading on both builds, 5,709 with Explicit and 15,465 with Materialized.
+Median client CPU per request was 67.46 microseconds on master, 69.54 on this branch with full loading,
+71.97 with Explicit and 79.94 with Materialized.
 Materialized retains the encoded bodies and decodes them after receipt to preserve the whole response
 if a codec fails. It shares one lookup for matching bodies but still creates separate application values.
 

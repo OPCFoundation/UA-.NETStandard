@@ -2155,11 +2155,9 @@ namespace Opc.Ua
                     if (m_reader.NodeType != XmlNodeType.Element ||
                         !IsVariantBodyElement(m_reader.LocalName, m_reader.NamespaceURI, typeInfo))
                     {
-                        value = typeInfo.BuiltInType != BuiltInType.ExtensionObject
-                            ? ReadTypedFieldValue(this, typeInfo)
-                            : typeInfo.IsScalar
-                                ? Variant.From(ReadExtensionObject(null, true, fieldName))
-                                : Variant.From(ReadExtensionObjectArray(null, true));
+                        value = ReadTypedFieldValue(this, typeInfo, fieldName,
+                            static (reader, name) => reader.ReadExtensionObject(null, true, name),
+                            static reader => reader.ReadExtensionObjectArray(null, true));
                         EndField(fieldName);
                         return value;
                     }
@@ -2361,7 +2359,11 @@ namespace Opc.Ua
         /// Reads the content of a typed field (the field element is already
         /// entered) with the typed reader of its type.
         /// </summary>
-        internal static Variant ReadTypedFieldValue(IDecoder decoder, TypeInfo typeInfo)
+        /// <typeparam name="TReader">The streaming or document-based XML reader.</typeparam>
+        internal static Variant ReadTypedFieldValue<TReader>(
+            TReader decoder, TypeInfo typeInfo, string fieldName,
+            Func<TReader, string, ExtensionObject> readObject,
+            Func<TReader, ArrayOf<ExtensionObject>> readObjects) where TReader : IDecoder
         {
             if (typeInfo.ValueRank == ValueRanks.Scalar)
             {
@@ -2389,6 +2391,7 @@ namespace Opc.Ua
                     BuiltInType.QualifiedName => decoder.ReadQualifiedName(null),
                     BuiltInType.LocalizedText => decoder.ReadLocalizedText(null),
                     BuiltInType.DataValue => decoder.ReadDataValue(null),
+                    BuiltInType.ExtensionObject => Variant.From(readObject(decoder, fieldName)),
                     BuiltInType.Enumeration => decoder.ReadEnumerated(null),
                     _ => Variant.Null
                 };
@@ -2422,6 +2425,7 @@ namespace Opc.Ua
                 BuiltInType.DataValue => Variant.From(decoder.ReadDataValueArray(null)),
 #pragma warning restore CS8620
                 BuiltInType.Variant => Variant.From(decoder.ReadVariantArray(null)),
+                BuiltInType.ExtensionObject => Variant.From(readObjects(decoder)),
                 BuiltInType.Enumeration => Variant.From(decoder.ReadEnumeratedArray(null)),
                 _ => Variant.Null
             };

@@ -1979,11 +1979,9 @@ namespace Opc.Ua
                     if (first == null ||
                         !XmlDecoder.IsVariantBodyElement(first.LocalName, first.NamespaceURI, typeInfo))
                     {
-                        value = typeInfo.BuiltInType != BuiltInType.ExtensionObject
-                            ? XmlDecoder.ReadTypedFieldValue(this, typeInfo)
-                            : typeInfo.IsScalar
-                                ? Variant.From(ReadExtensionObject(null, true, fieldName))
-                                : Variant.From(ReadExtensionObjectArray(null, true));
+                        value = XmlDecoder.ReadTypedFieldValue(this, typeInfo, fieldName,
+                            static (reader, name) => reader.ReadExtensionObject(null, true, name),
+                            static reader => reader.ReadExtensionObjectArray(null, true));
                         EndField(fieldName);
                         return value;
                     }

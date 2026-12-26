@@ -163,13 +163,19 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         /// <summary>
         /// The limit covers custom ancestors and cached field registrations, even with a warm ancestor codec.
         /// </summary>
-        [TestCase(2, false, false)]
-        [TestCase(2, true, false)]
-        [TestCase(3, false, true)]
-        [TestCase(3, true, true)]
-        public async Task WarmFieldAndAncestorShareOneBudgetAsync(int limit, bool warmAncestor, bool fits)
+        [TestCase(2, false, false, false)]
+        [TestCase(2, true, false, false)]
+        [TestCase(3, false, false, true)]
+        [TestCase(3, true, false, true)]
+        [TestCase(2, false, true, false)]
+        [TestCase(3, false, true, true)]
+        public async Task WarmFieldAndAncestorShareOneBudgetAsync(
+            int limit, bool warmAncestor, bool derivedField, bool fits)
         {
-            await using var model = new Model(s_options with { MaxTypesPerLoad = limit }) { DerivedRoot = true };
+            await using var model = new Model(s_options with { MaxTypesPerLoad = limit })
+            {
+                DerivedType = derivedField ? 3u : 1u
+            };
             await model.LoadAsync(3).ConfigureAwait(false);
             if (warmAncestor)
             {
@@ -456,9 +462,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             /// </summary>
             public ushort? DependencyNamespace { get; set; }
             /// <summary>
-            /// Gives the first root a custom structure ancestor in addition to the inline dependency.
+            /// Selects the root or field that has a custom structure ancestor.
             /// </summary>
-            public bool DerivedRoot { get; init; }
+            public uint DerivedType { get; init; }
             /// <summary>
             /// Gets the most recent request context borrowed for discovery.
             /// </summary>
@@ -574,7 +580,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                         new ReferenceDescription
                         {
                             ReferenceTypeId = ReferenceTypeIds.HasSubtype,
-                            NodeId = DerivedRoot && number == 1 ? Id(7) : DataTypeIds.Structure,
+                            NodeId = DerivedType == number ? Id(7) : DataTypeIds.Structure,
                             NodeClass = NodeClass.DataType,
                             IsForward = false
                         },
@@ -624,7 +630,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                     Attributes.IsAbstract => new DataValue(false),
                     Attributes.DataTypeDefinition => new DataValue(new ExtensionObject(new StructureDefinition
                     {
-                        BaseDataType = DerivedRoot && number == 1 ? Id(7) : DataTypeIds.Structure,
+                        BaseDataType = DerivedType == number ? Id(7) : DataTypeIds.Structure,
                         DefaultEncodingId = Id(number + 100),
                         Fields =
                         [

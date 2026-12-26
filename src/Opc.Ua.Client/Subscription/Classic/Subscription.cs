@@ -317,8 +317,12 @@ namespace Opc.Ua.Client
         /// </summary>
         internal void OnTransferStarting()
         {
-            Interlocked.Increment(ref m_transferGeneration);
-            Interlocked.Increment(ref m_transfersInProgress);
+            // Serialize the start of handoff with releasing a materialized delivery slot.
+            lock (m_cache)
+            {
+                Interlocked.Increment(ref m_transferGeneration);
+                Interlocked.Increment(ref m_transfersInProgress);
+            }
         }
 
         /// <summary>
@@ -4434,11 +4438,11 @@ namespace Opc.Ua.Client
                     await RepublishForDeliveryAsync(session, subscriptionId, entry, started, ct).ConfigureAwait(false);
                 lock (m_cache)
                 {
-                    if (generation == m_republishGeneration)
+                    if (generation == m_republishGeneration && Volatile.Read(ref m_transfersInProgress) == 0)
                     {
                         return (replacement, delivery, FinishMaterialization(entry));
                     }
-                    if (entry.RepublishOwner == null ||
+                    if ((entry.RepublishOwner == null && Volatile.Read(ref m_transfersInProgress) == 0) ||
                         m_timeProvider.GetElapsedTime(started).TotalMilliseconds >= kRepublishMessageExpiredTimeout)
                     {
                         return (null, entry.Delivery!, FinishMaterialization(entry));

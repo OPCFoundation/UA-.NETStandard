@@ -493,13 +493,13 @@ namespace Opc.Ua
             int maxTypesPerLoad,
             bool allowDictionaryFallback,
             CancellationToken ct,
-            HashSet<NodeId>? discovery = null)
+            DiscoveryBudget? discovery = null)
         {
             ct.ThrowIfCancellationRequested();
             NamespaceTable namespaces = m_complexTypeResolver.NamespaceUris;
             var pending = new HashSet<NodeId>();
             var required = new Dictionary<NodeId, bool>();
-            var discovered = discovery ?? new HashSet<NodeId>();
+            discovery ??= new DiscoveryBudget(maxTypesPerLoad);
             foreach (ExpandedNodeId id in dataTypeIds)
             {
                 Include(GetLocalTypeId(id, namespaces), inline: true);
@@ -552,7 +552,7 @@ namespace Opc.Ua
                     // A subtype-capable field needs only its wire classification. If another field
                     // later requires that same type inline, include its definition at that frontier.
                     pending.Remove(id);
-                    NodeId baseType = await FindBaseTypeAsync(id, ct, ChargeDiscovery).ConfigureAwait(false);
+                    NodeId baseType = await FindBaseTypeAsync(id, ct, discovery).ConfigureAwait(false);
                     if (baseType == DataTypeIds.Enumeration)
                     {
                         required[id] = true;
@@ -621,17 +621,8 @@ namespace Opc.Ua
                     return;
                 }
                 required[id] = inline;
-                ChargeDiscovery(id);
+                discovery.Charge(id);
                 pending.Add(id);
-            }
-
-            void ChargeDiscovery(NodeId id)
-            {
-                if (discovered.Add(id) && discovered.Count > maxTypesPerLoad)
-                {
-                    throw new ServiceResultException(
-                        StatusCodes.BadEncodingLimitsExceeded, "Too many DataTypes in the dependency closure.");
-                }
             }
         }
 
@@ -1264,7 +1255,7 @@ namespace Opc.Ua
         }
 
         private async Task<NodeId> FindBaseTypeAsync(
-            NodeId id, CancellationToken ct, Action<NodeId>? chargeDiscovery = null)
+            NodeId id, CancellationToken ct, DiscoveryBudget? discovery = null)
         {
             NodeId superType = id;
             int iterations = 0;
@@ -1290,10 +1281,10 @@ namespace Opc.Ua
                 {
                     return superType;
                 }
-                if (chargeDiscovery != null && (superType.NamespaceIndex != 0 || GetKnownFieldType(superType) == null))
+                if (discovery != null && (superType.NamespaceIndex != 0 || GetKnownFieldType(superType) == null))
                 {
                     // A registered custom codec does not supply the server's HasSubtype edge.
-                    chargeDiscovery(superType);
+                    discovery.ChargeAncestor(id, superType);
                 }
             }
         }
@@ -2151,6 +2142,60 @@ namespace Opc.Ua
             /// Whether the IDs are still valid after asynchronous field resolution.
             /// </summary>
             public bool IsCurrent => Scope == null || Scope.Generation == Generation;
+        }
+
+        /// <summary>
+        /// Counts each type once, retaining the classification path separately from codec dependencies.
+        /// </summary>
+        internal sealed class DiscoveryBudget
+        {
+            /// <summary>
+            /// Creates the budget for one exact load.
+            /// </summary>
+            internal DiscoveryBudget(int limit)
+            {
+                m_limit = limit;
+            }
+
+            /// <summary>
+            /// Charges a root, field dependency or ancestor before allowing more discovery.
+            /// </summary>
+            internal void Charge(NodeId id)
+            {
+                if (m_discovered.Add(id) && m_discovered.Count > m_limit)
+                {
+                    throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                        "Too many DataTypes in the dependency closure.");
+                }
+            }
+
+            /// <summary>
+            /// Records custom ancestors so loading a parent of a cached field cannot bypass the limit.
+            /// </summary>
+            internal void ChargeAncestor(NodeId type, NodeId ancestor)
+            {
+                Charge(ancestor);
+                m_ancestors ??= [];
+                if (!m_ancestors.TryGetValue(type, out HashSet<NodeId>? path))
+                {
+                    path = [];
+                    m_ancestors.Add(type, path);
+                }
+                path.Add(ancestor);
+            }
+
+            /// <summary>
+            /// Returns only the ancestors used to classify this type, not unrelated roots in the same batch.
+            /// </summary>
+            internal ArrayOf<NodeId> GetAncestors(NodeId type)
+            {
+                return m_ancestors != null && m_ancestors.TryGetValue(type, out HashSet<NodeId>? path)
+                    ? [.. path] : [];
+            }
+
+            private readonly int m_limit;
+            private readonly HashSet<NodeId> m_discovered = [];
+            private Dictionary<NodeId, HashSet<NodeId>>? m_ancestors;
         }
 
         /// <summary>
