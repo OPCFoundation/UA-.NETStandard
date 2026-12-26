@@ -231,6 +231,16 @@ namespace RedundantServer
         }
 
         /// <inheritdoc/>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            if (m_historian != null)
+            {
+                definition.UseHistorian(m_historian);
+            }
+        }
+
+        /// <inheritdoc/>
         protected override ValueTask ConfigureAsync(
             INodeManagerBuilder builder,
             CancellationToken cancellationToken)
@@ -366,12 +376,6 @@ namespace RedundantServer
                 m_simulationCts.Dispose();
             }
             base.Dispose(disposing);
-        }
-
-        /// <inheritdoc/>
-        protected override IHistorianProvider? GetHistorianProvider(NodeState node)
-        {
-            return m_historian ?? base.GetHistorianProvider(node);
         }
 
         /// <summary>

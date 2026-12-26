@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Server;
-using Opc.Ua.Server.Historian;
 using Quickstarts.Servers;
 
 namespace TestData
@@ -252,7 +251,7 @@ namespace TestData
 
         /// <summary>
         /// Loads the TestData model and upgrades its passive instances to the model's
-        /// active node classes.
+        /// active node classes, and connects the test system.
         /// </summary>
         /// <param name="definition">The definition builder.</param>
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
@@ -271,6 +270,14 @@ namespace TestData
             Upgrade(definition, VariableTypes.ScalarStructureVariableType, static parent => new ScalarStructureVariableState(parent));
             Upgrade(definition, VariableTypes.VectorVariableType, static parent => new VectorVariableState(parent));
             definition.Configure(InitializeTestDataAsync);
+
+            // the archive stays private to this manager, so it does not compete with other
+            // node managers (e.g. ReferenceNodeManager) that register a default provider with
+            // the server in the same process.
+            definition.UseHistorian(m_system.Historian);
+
+            // the test system only generates values somebody monitors.
+            definition.Observe(new TestDataMonitoringObserver(m_system));
         }
 
         private static void Upgrade<TState>(
@@ -284,166 +291,6 @@ namespace TestData
                 static (_, _) => { },
                 create,
                 includeSubtypes: false);
-        }
-
-        /// <summary>
-        /// Routes HistoryRead / HistoryUpdate dispatch to the in-memory
-        /// historian owned by <see cref="TestDataSystem"/>. Without this
-        /// override the dispatcher's resolution falls through to the
-        /// server-wide registry — and TestData deliberately keeps its
-        /// archive private so it does not compete with other node
-        /// managers (e.g. ReferenceNodeManager) that may also register
-        /// a default provider in the same process.
-        /// </summary>
-        protected override IHistorianProvider? GetHistorianProvider(NodeState node)
-        {
-            return m_system.Historian;
-        }
-
-        /// <summary>
-        /// Returns true if the system must be scanning to provide updates for the monitored item.
-        /// </summary>
-        private static bool SystemScanRequired(
-            MonitoredNode2 monitoredNode,
-            ISampledDataChangeMonitoredItem monitoredItem)
-        {
-            // ingore other types of monitored items.
-            if (monitoredItem == null)
-            {
-                return false;
-            }
-
-            // only care about variables and properties.
-            if (monitoredNode.Node is not BaseVariableState source)
-            {
-                return false;
-            }
-
-            // check for variables that need to be scanned.
-            if (monitoredItem.AttributeId == Attributes.Value)
-            {
-                if (source.Parent is TestDataObjectState test && test.SimulationActive!.Value)
-                {
-                    return true;
-                }
-
-                var sourcesource = source.Parent as BaseVariableState;
-                if (sourcesource?.Parent is TestDataObjectState testtest &&
-                    testtest.SimulationActive!.Value)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Called after creating a MonitoredItem.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="handle">The handle for the node.</param>
-        /// <param name="monitoredItem">The monitored item.</param>
-        protected override void OnMonitoredItemCreated(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem)
-        {
-            if (SystemScanRequired(handle.MonitoredNode, monitoredItem) &&
-                monitoredItem.MonitoringMode != MonitoringMode.Disabled &&
-                handle.Node is BaseVariableState variable)
-            {
-                m_system.StartMonitoringValue(
-                    monitoredItem.Id,
-                    monitoredItem.SamplingInterval,
-                    variable);
-            }
-        }
-
-        /// <summary>
-        /// Called after modifying a MonitoredItem.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="handle">The handle for the node.</param>
-        /// <param name="monitoredItem">The monitored item.</param>
-        protected override ValueTask OnMonitoredItemModifiedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
-        {
-            if (SystemScanRequired(handle.MonitoredNode, monitoredItem) &&
-                monitoredItem.MonitoringMode != MonitoringMode.Disabled)
-            {
-                var source = handle.Node as BaseVariableState;
-                m_system.StopMonitoringValue(monitoredItem.Id);
-                m_system.StartMonitoringValue(
-                    monitoredItem.Id,
-                    monitoredItem.SamplingInterval,
-                    source!);
-            }
-
-            return default;
-        }
-
-        /// <summary>
-        /// Called after deleting a MonitoredItem.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="handle">The handle for the node.</param>
-        /// <param name="monitoredItem">The monitored item.</param>
-        protected override ValueTask OnMonitoredItemDeletedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
-        {
-            // check for variables that need to be scanned.
-            if (SystemScanRequired(handle.MonitoredNode, monitoredItem))
-            {
-                m_system.StopMonitoringValue(monitoredItem.Id);
-            }
-
-            return default;
-        }
-
-        /// <summary>
-        /// Called after changing the MonitoringMode for a MonitoredItem.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="handle">The handle for the node.</param>
-        /// <param name="monitoredItem">The monitored item.</param>
-        /// <param name="previousMode">The previous monitoring mode.</param>
-        /// <param name="monitoringMode">The current monitoring mode.</param>
-        protected override ValueTask OnMonitoringModeChangedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            MonitoringMode previousMode,
-            MonitoringMode monitoringMode,
-            CancellationToken cancellationToken = default)
-        {
-            if (SystemScanRequired(handle.MonitoredNode, monitoredItem))
-            {
-                var source = handle.Node as BaseVariableState;
-
-                if (previousMode != MonitoringMode.Disabled &&
-                    monitoredItem.MonitoringMode == MonitoringMode.Disabled)
-                {
-                    m_system.StopMonitoringValue(monitoredItem.Id);
-                }
-
-                if (previousMode == MonitoringMode.Disabled &&
-                    monitoredItem.MonitoringMode != MonitoringMode.Disabled)
-                {
-                    m_system.StartMonitoringValue(
-                        monitoredItem.Id,
-                        monitoredItem.SamplingInterval,
-                        source!);
-                }
-            }
-
-            return default;
         }
 
         private TS? FindTypeState<TS>(uint nodeId)

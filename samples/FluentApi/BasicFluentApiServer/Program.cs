@@ -53,6 +53,6 @@ builder.Services
         o.EnableX509 = false;
         o.EnableJwt = false;
     })
-    .AddNodeManager<BasicFluentNodeManagerFactory>();
+    .AddNodeManager(BasicFluentNodes.NamespaceUri, BasicFluentNodes.Build);
 
 await builder.Build().RunAsync().ConfigureAwait(false);

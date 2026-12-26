@@ -1,8 +1,13 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Fluent API samples
 
 | Folder | Contents |
 | --- | --- |
-| [BasicFluentApiServer](BasicFluentApiServer/) | A Generic Host server that registers a node manager through the fluent configuration API. Its node manager and factory are in `BasicFluentNodeManager.cs` and `BasicFluentNodeManagerFactory.cs`. |
+| [BasicFluentApiServer](BasicFluentApiServer/) | A Generic Host server whose nodes are authored with the fluent builder, without a node manager class: `Program.cs` passes `BasicFluentNodes.Build` to `AddNodeManager(namespaceUri, build)`. |
 
 See [Dependency injection](../../docs/DependencyInjection.md) and
 [Node managers](../../docs/NodeManagers.md) for the hosting and address-space APIs.
