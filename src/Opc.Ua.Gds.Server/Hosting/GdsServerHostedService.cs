@@ -654,11 +654,12 @@ namespace Opc.Ua.Gds.Server.Hosting
         }
 
         /// <summary>
-        /// Disposes the server once, after a failed startup or with this service.
+        /// Disposes the server, after a failed startup or with this service.
         /// </summary>
         private void DisposeServer()
         {
-            Interlocked.Exchange(ref m_server, null)?.Dispose();
+            m_server?.Dispose();
+            m_server = null;
         }
 
         /// <summary>
