@@ -69,21 +69,12 @@ namespace Alarms
             return state;
         }
 
-        public void ClearBranches()
+        public virtual void ClearBranches()
         {
             if (m_alarm is ConditionState alarm)
             {
                 alarm.ClearBranches();
                 m_alarmController.SetBranchCount(0);
-            }
-        }
-
-        public void GetBranchesForConditionRefresh(List<IFilterTarget> events)
-        {
-            if (m_alarm is ConditionState alarm)
-            {
-                Dictionary<string, ConditionState> branches = alarm.GetBranches();
-                events.AddRange(branches.Values);
             }
         }
 

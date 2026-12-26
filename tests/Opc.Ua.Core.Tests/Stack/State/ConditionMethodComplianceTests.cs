@@ -294,6 +294,77 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// The EventIds of the state that a branch keeps identify the branch (Part 9 §5.7.3), and those of
+        /// an earlier state do not.
+        /// </summary>
+        [Test]
+        public void EventIdsOfTheEndedStateAcknowledgeTheBranch()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            ByteString earlier = Report(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString first = Report(alarm);
+            Assert.That(
+                ServiceResult.IsGood(alarm.CallAddComment(m_context, first, LocalizedText.From("state"))), Is.True);
+            ByteString commented = alarm.EventId!.Value;
+
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            alarm.SetAcknowledgedState(m_context, false);
+            Report(alarm);
+
+            Assert.That(alarm.GetReportedCondition(earlier), Is.SameAs(alarm));
+            Assert.That(alarm.GetReportedCondition(first), Is.SameAs(branch));
+            Assert.That(alarm.GetReportedCondition(commented), Is.SameAs(branch));
+            Assert.That(alarm.GetReportedCondition(branch.EventId!.Value), Is.SameAs(branch));
+            Assert.That(alarm.GetReportedCondition(alarm.EventId.Value), Is.SameAs(alarm));
+            Assert.That(alarm.GetReportedCondition(Uuid.NewUuid().ToByteString()), Is.Null);
+
+            ServiceResult ack = alarm.CallAcknowledge(m_context, first);
+            Assert.That(ServiceResult.IsGood(ack), Is.True, ack.ToString());
+            Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.True);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+            Assert.That(alarm.GetReportedCondition(first), Is.Null, "The branch is removed.");
+            Assert.That(
+                alarm.CallAcknowledge(m_context, commented).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+        }
+
+        /// <summary>
+        /// An EventId that is still the current one of the condition acknowledges the condition, also after
+        /// a branch was created.
+        /// </summary>
+        [Test]
+        public void CurrentEventIdAcknowledgesTheConditionAfterCreateBranch()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString current = Report(alarm);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+
+            ServiceResult ack = alarm.CallAcknowledge(m_context, current);
+            Assert.That(ServiceResult.IsGood(ack), Is.True, ack.ToString());
+            Assert.That(alarm.AckedState!.Id!.Value, Is.True);
+            Assert.That(
+                alarm.CallAcknowledge(m_context, current).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.False);
+        }
+
+        private ByteString Report(TestAlarm alarm)
+        {
+            alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            var snapshot = new InstanceStateSnapshot();
+            snapshot.Initialize(m_context, alarm);
+            alarm.ReportEvent(m_context, snapshot);
+            return alarm.EventId.Value;
+        }
+
+        /// <summary>
         /// A4-4: a comment on a branch re-keys the branch table by the new EventId, so the
         /// branch is held (and refreshed) once and Acknowledge + Confirm remove it for good.
         /// </summary>

@@ -145,15 +145,7 @@ namespace Alarms
 
         private AcknowledgeableConditionState? GetAlarmOrBranch(ByteString eventId)
         {
-            AcknowledgeableConditionState? alarmOrBranch = null;
-
-            AcknowledgeableConditionState alarm = GetAlarm();
-            ConditionState? alarmOrBranchConditionState = alarm.GetEventByEventId(eventId);
-            if (alarmOrBranchConditionState != null)
-            {
-                alarmOrBranch = (AcknowledgeableConditionState)alarmOrBranchConditionState;
-            }
-            return alarmOrBranch;
+            return (AcknowledgeableConditionState?)GetConditionOrBranch(eventId);
         }
 
         private ServiceResult OnAcknowledge(

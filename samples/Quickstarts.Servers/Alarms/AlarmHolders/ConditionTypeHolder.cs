@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
@@ -88,11 +89,13 @@ namespace Alarms
                 // This could be a transition between alarm states,
                 // or a transition to inactive
                 // So a branch can only be created when the severity changes.
-                // Only a state that still has to be acknowledged is kept (Part 9 4.4).
+                // Only a state that still has to be acknowledged or confirmed is kept (Part 9 4.4).
                 if (currentSeverity > AlarmDefines.INACTIVE_SEVERITY &&
                     newSeverity != currentSeverity &&
                     alarm.EnabledState!.Id!.Value &&
-                    alarm is AcknowledgeableConditionState { AckedState.Id.Value: false })
+                    alarm is AcknowledgeableConditionState acknowledgeable &&
+                    (!acknowledgeable.AckedState!.Id!.Value ||
+                        (acknowledgeable.SupportsConfirm() && !acknowledgeable.ConfirmedState!.Id!.Value)))
                 {
                     NodeId branchId = GetNewBranchId();
                     ConditionState branch = alarm.CreateBranch(SystemContext, branchId)!;
@@ -111,6 +114,40 @@ namespace Alarms
                     m_alarmController.SetBranchCount(alarm.GetBranchCount());
                 }
             }
+        }
+
+        /// <summary>
+        /// Removes the branches. Each is reported a last time, with Retain false, and the condition is
+        /// reported if only a branch retained it (Part 9 5.5.2).
+        /// </summary>
+        public override void ClearBranches()
+        {
+            ConditionState alarm = GetAlarm();
+            Dictionary<string, ConditionState> branches = alarm.GetBranches();
+            base.ClearBranches();
+
+            foreach (ConditionState branch in branches.Values)
+            {
+                branch.Retain!.Value = false;
+                ReportEvent(branch);
+            }
+
+            if (branches.Count > 0 && alarm.Retain!.Value && !GetRetainState())
+            {
+                alarm.Retain.Value = false;
+                ReportEvent();
+            }
+        }
+
+        /// <summary>
+        /// Gets the condition or the branch that an EventId of a method call identifies: the current event of
+        /// the condition, or any event of an existing branch.
+        /// </summary>
+        protected ConditionState? GetConditionOrBranch(ByteString eventId)
+        {
+            ConditionState alarm = GetAlarm();
+            ConditionState? reported = alarm.GetReportedCondition(eventId);
+            return ReferenceEquals(reported, alarm) && alarm.EventId!.Value != eventId ? null : reported;
         }
 
         public override void SetValue(string message = "")
@@ -299,7 +336,7 @@ namespace Alarms
         {
             ConditionState alarm = GetAlarm();
 
-            ConditionState? alarmOrBranch = alarm.GetEventByEventId(eventId);
+            ConditionState? alarmOrBranch = GetConditionOrBranch(eventId);
             if (alarmOrBranch == null)
             {
                 string errorMessage = "Unknown event id " + eventId.ToHexString();

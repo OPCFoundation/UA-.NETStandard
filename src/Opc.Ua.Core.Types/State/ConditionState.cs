@@ -329,6 +329,7 @@ namespace Opc.Ua
                 {
                     (m_branches ??= []).Add(postEventId, branchedAlarm);
                 }
+                TransferReportedEventIds(branchedAlarm);
 
                 state = branchedAlarm;
             }
@@ -483,6 +484,21 @@ namespace Opc.Ua
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Gets the condition, or its existing branch, that reported an event.
+        /// </summary>
+        /// <param name="eventId">
+        /// The EventId of the event, which a later event may have superseded. After <see cref="CreateBranch"/>
+        /// the EventIds of the state that ended identify the branch.
+        /// </param>
+        /// <returns>
+        /// The condition or the branch; null if the EventId is unknown or its branch was removed.
+        /// </returns>
+        public ConditionState? GetReportedCondition(ByteString eventId)
+        {
+            return ResolveEventId(eventId) is { IsLive: true } reported ? reported.Owner : null;
         }
 
         /// <summary>
@@ -1054,7 +1070,8 @@ namespace Opc.Ua
             return (EventId is { } eventId ? eventId.Value : default, new ReportedConditionEvent(
                 this, false, false, m_acknowledgeCount, m_confirmCount,
                 acknowledgeable?.AckedState?.Id?.Value == true,
-                acknowledgeable?.ConfirmedState?.Id?.Value == true));
+                acknowledgeable?.ConfirmedState?.Id?.Value == true,
+                m_unacknowledgeCount));
         }
 
         /// <summary>
@@ -1077,7 +1094,7 @@ namespace Opc.Ua
             {
                 // remember the state as it is before the method changes it, so the
                 // EventId still refers to it once a later state change supersedes it.
-                root.RecordEventId(current, eventId);
+                root.RecordEventId(current, eventId, replaceOwner: true);
                 return new ReportedConditionEvent(current, true, true, 0, 0);
             }
 
@@ -1130,12 +1147,57 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Remembers the owner of an EventId, together with the number of times the owner
-        /// was acknowledged and confirmed when the EventId was reported. Keeps the first record.
+        /// Lets the EventIds of the state that ends identify the branch that keeps this state. The EventIds
+        /// of earlier states, which ended when the condition became unacknowledged again, stay as they are.
         /// </summary>
-        private void RecordEventId(ConditionState owner, ByteString eventId)
+        private void TransferReportedEventIds(ConditionState branch)
+        {
+            var (currentEventId, current) = CaptureReportedEvent();
+            RecordEventId(currentEventId, current);
+            var (_, branched) = branch.CaptureReportedEvent();
+
+            lock (m_reportedEventIdsLock)
+            {
+                if (m_reportedEventIds == null)
+                {
+                    return;
+                }
+
+                List<KeyValuePair<ByteString, ReportedConditionEvent>> entries = [.. m_reportedEventIds];
+                foreach (KeyValuePair<ByteString, ReportedConditionEvent> entry in entries)
+                {
+                    if (ReferenceEquals(entry.Value.Owner, this) &&
+                        (entry.Key == currentEventId ||
+                            (this is AcknowledgeableConditionState &&
+                                entry.Value.UnacknowledgeCount == m_unacknowledgeCount)))
+                    {
+                        m_reportedEventIds[entry.Key] = branched;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Remembers the owner of an EventId, together with the number of times the owner
+        /// was acknowledged and confirmed when the EventId was reported. Keeps the first record,
+        /// unless <paramref name="replaceOwner"/> is set and another condition owns it.
+        /// </summary>
+        private void RecordEventId(ConditionState owner, ByteString eventId, bool replaceOwner = false)
         {
             var (_, reported) = owner.CaptureReportedEvent();
+            if (replaceOwner)
+            {
+                lock (m_reportedEventIdsLock)
+                {
+                    if (m_reportedEventIds != null &&
+                        m_reportedEventIds.TryGetValue(eventId, out ReportedConditionEvent? existing) &&
+                        !ReferenceEquals(existing.Owner, owner))
+                    {
+                        m_reportedEventIds[eventId] = reported;
+                        return;
+                    }
+                }
+            }
             RecordEventId(eventId, reported);
         }
 
@@ -1251,6 +1313,9 @@ namespace Opc.Ua
         /// <param name="ConfirmCount">The confirmations of the owner when the EventId was reported.</param>
         /// <param name="WasAcknowledged">Whether the captured state was already acknowledged.</param>
         /// <param name="WasConfirmed">Whether the captured state was already confirmed.</param>
+        /// <param name="UnacknowledgeCount">
+        /// How often the owner had become unacknowledged when the EventId was reported.
+        /// </param>
         internal sealed record class ReportedConditionEvent(
             ConditionState Owner,
             bool IsCurrent,
@@ -1258,7 +1323,8 @@ namespace Opc.Ua
             uint AcknowledgeCount,
             uint ConfirmCount,
             bool WasAcknowledged = false,
-            bool WasConfirmed = false)
+            bool WasConfirmed = false,
+            uint UnacknowledgeCount = 0)
         {
             /// <summary>
             /// True if the captured state was acknowledged or the owner was acknowledged after capture.
@@ -1287,6 +1353,11 @@ namespace Opc.Ua
         /// The number of times this condition was acknowledged.
         /// </summary>
         private protected uint m_acknowledgeCount;
+
+        /// <summary>
+        /// The number of times this condition became unacknowledged.
+        /// </summary>
+        private protected uint m_unacknowledgeCount;
 
         /// <summary>
         /// The number of times this condition was confirmed.

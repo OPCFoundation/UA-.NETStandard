@@ -1147,15 +1147,16 @@ namespace Alarms
                     continue;
                 }
 
-                // call the method.
+                // call the method. The methods of the conditions complete synchronously, so the lock
+                // keeps their changes apart from those of the simulation and of writes to the sources.
                 var result = new CallMethodResult();
+                ValueTask<ServiceResult> call;
+                lock (m_alarmsLock)
+                {
+                    call = CallAsync(systemContext, methodToCall, method, result, cancellationToken);
+                }
 
-                operation.SetResult(result, await CallAsync(
-                    systemContext,
-                    methodToCall,
-                    method,
-                    result,
-                    cancellationToken).ConfigureAwait(false));
+                operation.SetResult(result, await call.ConfigureAwait(false));
             }
         }
 
@@ -1208,13 +1209,14 @@ namespace Alarms
                     nodesToRefresh[jj].ConditionRefresh(systemContext, events, true);
                 }
 
-                // This is where I can add branch events
-                GetBranchesForConditionRefresh(events);
-
-                // queue the events.
+                // queue each event once: a condition can be both a child and an event source of a node.
+                var queued = new HashSet<IFilterTarget>();
                 for (int jj = 0; jj < events.Count; jj++)
                 {
-                    monitoredItem.QueueEvent(events[jj]);
+                    if (queued.Add(events[jj]))
+                    {
+                        monitoredItem.QueueEvent(events[jj]);
+                    }
                 }
             }
 
@@ -1255,15 +1257,6 @@ namespace Alarms
             }
 
             return nodeHandle;
-        }
-
-        public void GetBranchesForConditionRefresh(List<IFilterTarget> events)
-        {
-            // Don't look at Certificates, they won't have branches
-            foreach (AlarmHolder alarmHolder in m_alarms.Values)
-            {
-                alarmHolder.GetBranchesForConditionRefresh(events);
-            }
         }
 
         private static bool IsAckConfirm(NodeId methodId)

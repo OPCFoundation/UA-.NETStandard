@@ -35,6 +35,7 @@ namespace Opc.Ua.History.Tests
 
         private const string AnalogSource = "Alarms.AnalogSource";
         private const int Normal = 50;
+        private const int High = 80;
         private const int HighHigh = 95;
 
         private static readonly TimeSpan s_eventTimeout = TimeSpan.FromSeconds(60);
@@ -65,19 +66,24 @@ namespace Opc.Ua.History.Tests
             foreach (string type in new[] { ConfirmAlarm, AcknowledgeOnlyCondition })
             {
                 NodeId condition = RequireCttAlarm(type);
-                foreach (ConditionEvent e in await RefreshAsync(probe, condition).ConfigureAwait(false))
+                // The condition comes first: a method call on a branch changes the EventId of the condition too.
+                foreach (ConditionEvent e in (await RefreshAsync(probe, condition).ConfigureAwait(false))
+                    .Where(e => !e.Acked)
+                    .OrderBy(e => !e.BranchId.IsNull))
                 {
-                    if (!e.Acked)
-                    {
-                        await AcknowledgeAsync(Session, condition, e.EventId, s_resetComment).ConfigureAwait(false);
-                    }
+                    Assert.That(
+                        await AcknowledgeAsync(Session, condition, e.EventId, s_resetComment).ConfigureAwait(false),
+                        Is.EqualTo((StatusCode)StatusCodes.Good),
+                        $"Acknowledge {type} {e}");
                 }
-                foreach (ConditionEvent e in await RefreshAsync(probe, condition).ConfigureAwait(false))
+                foreach (ConditionEvent e in (await RefreshAsync(probe, condition).ConfigureAwait(false))
+                    .Where(e => e.Confirmed == false)
+                    .OrderBy(e => !e.BranchId.IsNull))
                 {
-                    if (e.Confirmed == false)
-                    {
-                        await ConfirmAsync(Session, condition, e.EventId, s_resetComment).ConfigureAwait(false);
-                    }
+                    Assert.That(
+                        await ConfirmAsync(Session, condition, e.EventId, s_resetComment).ConfigureAwait(false),
+                        Is.EqualTo((StatusCode)StatusCodes.Good),
+                        $"Confirm {type} {e}");
                 }
             }
         }
@@ -375,6 +381,187 @@ namespace Opc.Ua.History.Tests
             Assert.That(await RefreshAsync(probe, condition).ConfigureAwait(false), Is.Empty);
         }
 
+        /// <summary>
+        /// The EventId of the state that ended identifies the branch that keeps this state (Part 9 §5.7.3).
+        /// </summary>
+        [TestCase(ConfirmAlarm)]
+        [TestCase(AcknowledgeOnlyCondition)]
+        public async Task EventIdOfTheEndedStateAcknowledgesTheBranchAsync(string type)
+        {
+            NodeId condition = RequireCttAlarm(type);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            BranchedState state = await CreateBranchesAsync(probe, condition, 1).ConfigureAwait(false);
+            ConditionEvent ended = EventsOf(probe, condition, 0)
+                .First(e => e.BranchId.IsNull && e.Severity == state.Trunk.Severity);
+            Assert.That(ended.EventId, Is.Not.EqualTo(state.Trunk.EventId));
+
+            await AcknowledgeBranchAsync(
+                probe, condition, state.Branches[0] with { EventId = ended.EventId }, LocalizedText.Null)
+                .ConfigureAwait(false);
+            Assert.That(await ReadStateBoolAsync(condition, BrowseNames.AckedState).ConfigureAwait(false), Is.False);
+        }
+
+        /// <summary>
+        /// An EventId of a branch still identifies the branch after a comment caused a new event.
+        /// </summary>
+        [TestCase(ConfirmAlarm)]
+        [TestCase(AcknowledgeOnlyCondition)]
+        public async Task SupersededEventIdAcknowledgesTheBranchAsync(string type)
+        {
+            NodeId condition = RequireCttAlarm(type);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            BranchedState state = await CreateBranchesAsync(probe, condition, 1).ConfigureAwait(false);
+            await CommentBranchAsync(probe, condition, state.Branches[0]).ConfigureAwait(false);
+
+            await AcknowledgeBranchAsync(probe, condition, state.Branches[0], LocalizedText.Null)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A state that is acknowledged but not confirmed becomes a branch, which can still be confirmed.
+        /// </summary>
+        [Test]
+        public async Task StateThatNeedsAConfirmationBecomesABranchAsync()
+        {
+            NodeId condition = RequireCttAlarm(ConfirmAlarm);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            int mark = probe.Events(0).Count;
+            await WriteSourceAsync(HighHigh).ConfigureAwait(false);
+            ConditionEvent active = await WaitForEventAsync(probe, condition, mark, e => e.HighHigh == true)
+                .ConfigureAwait(false);
+            mark = probe.Events(0).Count;
+            Assert.That(
+                await AcknowledgeAsync(Session, condition, active.EventId, LocalizedText.Null).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.Good));
+            ConditionEvent acked = await WaitForEventAsync(probe, condition, mark, e => e.Acked)
+                .ConfigureAwait(false);
+            Assert.That(acked.Confirmed, Is.False);
+
+            mark = probe.Events(0).Count;
+            await WriteSourceAsync(High).ConfigureAwait(false);
+            ConditionEvent branch = await WaitForEventAsync(probe, condition, mark, e => !e.BranchId.IsNull)
+                .ConfigureAwait(false);
+            Assert.That(branch with { EventId = acked.EventId, BranchId = acked.BranchId }, Is.EqualTo(acked));
+
+            mark = probe.Events(0).Count;
+            Assert.That(
+                await ConfirmAsync(Session, condition, acked.EventId, LocalizedText.Null).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.Good));
+            ConditionEvent confirmed = await WaitForEventAsync(
+                probe, condition, mark, e => e.BranchId == branch.BranchId).ConfigureAwait(false);
+            Assert.That(confirmed.Confirmed, Is.True);
+            Assert.That(confirmed.Retain, Is.False, "The branch is removed.");
+            ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
+            Assert.That(refreshed.Select(e => e.BranchId.IsNull), Is.EqualTo(s_trunkOnly));
+            Assert.That(refreshed[0].Acked, Is.False, "The current state is a new one.");
+        }
+
+        /// <summary>
+        /// ConditionRefresh does not report the branches of a disabled condition, which are not retained
+        /// (Part 9 §5.5.2).
+        /// </summary>
+        [Test]
+        public async Task RefreshOmitsTheBranchesOfADisabledConditionAsync()
+        {
+            NodeId condition = RequireCttAlarm(AcknowledgeOnlyCondition);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            BranchedState state = await CreateBranchesAsync(probe, condition, 1).ConfigureAwait(false);
+            CallMethodResult disabled = await CallMethodOnAlarmAsync(condition, MethodIds.ConditionType_Disable)
+                .ConfigureAwait(false);
+            try
+            {
+                Assert.That(disabled.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
+                Assert.That(await RefreshAsync(probe, condition).ConfigureAwait(false), Is.Empty);
+            }
+            finally
+            {
+                await CallMethodOnAlarmAsync(condition, MethodIds.ConditionType_Enable).ConfigureAwait(false);
+            }
+            ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
+            Assert.That(
+                refreshed.Single(e => !e.BranchId.IsNull).BranchId, Is.EqualTo(state.Branches[0].BranchId));
+        }
+
+        /// <summary>
+        /// The End method of the sample removes the branches: each is reported a last time with Retain false,
+        /// and so is the condition that only a branch retained (Part 9 §5.5.2).
+        /// </summary>
+        [Test]
+        public async Task EndReportsTheRemovalOfTheBranchesAsync()
+        {
+            NodeId condition = RequireCttAlarm(AcknowledgeOnlyCondition);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            BranchedState state = await CreateBranchesAsync(probe, condition, 1).ConfigureAwait(false);
+            await AcknowledgeAsync(Session, condition, state.Trunk.EventId, LocalizedText.Null).ConfigureAwait(false);
+            int mark = probe.Events(0).Count;
+            await WriteSourceAsync(Normal).ConfigureAwait(false);
+            ConditionEvent normal = await WaitForEventAsync(
+                probe, condition, mark, e => e.BranchId.IsNull && e.Severity != state.Trunk.Severity)
+                .ConfigureAwait(false);
+            Assert.That(normal.Retain, Is.True, "The condition has a branch.");
+
+            await CallAlarmsFolderMethodAsync("Alarms.End").ConfigureAwait(false);
+            await WaitForEventAsync(
+                probe, condition, mark, e => e.BranchId == state.Branches[0].BranchId && !e.Retain)
+                .ConfigureAwait(false);
+            await WaitForEventAsync(probe, condition, mark, e => e.BranchId.IsNull && !e.Retain)
+                .ConfigureAwait(false);
+            Assert.That(await RefreshAsync(probe, condition).ConfigureAwait(false), Is.Empty);
+        }
+
+        /// <summary>
+        /// An alarm that is inactive, acknowledged, confirmed and no longer latched stays retained until its
+        /// last branch is confirmed (Part 9 §5.5.2), also when the end of a timed shelving evaluates it again.
+        /// </summary>
+        [Test]
+        public async Task ResetAlarmIsRetainedUntilItsLastBranchIsConfirmedAsync()
+        {
+            NodeId condition = RequireCttAlarm(ConfirmAlarm);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            BranchedState state = await CreateBranchesAsync(probe, condition, 1).ConfigureAwait(false);
+            int mark = probe.Events(0).Count;
+            Assert.That(
+                await AcknowledgeAsync(Session, condition, state.Trunk.EventId, LocalizedText.Null)
+                    .ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.Good));
+            ConditionEvent acked = await WaitForEventAsync(probe, condition, mark, e => e.BranchId.IsNull)
+                .ConfigureAwait(false);
+            Assert.That(
+                await ConfirmAsync(Session, condition, acked.EventId, LocalizedText.Null).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.Good));
+            await WriteSourceAsync(Normal).ConfigureAwait(false);
+
+            mark = probe.Events(0).Count;
+            NodeId reset = await FindInstanceMethodAsync(condition, BrowseNames.Reset).ConfigureAwait(false);
+            CallMethodResult result = await CallMethodOnAlarmAsync(condition, reset).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "Reset");
+            Assert.That(
+                await ReadStateBoolAsync(condition, BrowseNames.LatchedState).ConfigureAwait(false), Is.False);
+
+            result = await CallMethodOnAlarmAsync(
+                condition, MethodIds.ShelvedStateMachineType_TimedShelve, new Variant(100.0)).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "TimedShelve");
+
+            // The events of Reset, of the start of the shelving and of its end.
+            await probe.WaitForAsync(p => IsUnshelved(EventsOf(p, condition, mark)), s_eventTimeout)
+                .ConfigureAwait(false);
+            ConditionEvent[] events = EventsOf(probe, condition, mark);
+            Assert.That(IsUnshelved(events), Is.True, string.Join(Environment.NewLine, events.AsEnumerable()));
+            Assert.That(events.Select(e => e.Retain), Is.All.True, "The alarm has a branch.");
+
+            static bool IsUnshelved(ConditionEvent[] events)
+            {
+                return events.SkipWhile(e => e.Shelved != true).Any(e => e.Shelved == false);
+            }
+
+            ConditionEvent branch = await AcknowledgeBranchAsync(
+                probe, condition, state.Branches[0], LocalizedText.Null).ConfigureAwait(false);
+            Assert.That(
+                await ConfirmAsync(Session, condition, branch.EventId, LocalizedText.Null).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.Good));
+            Assert.That(await RefreshAsync(probe, condition).ConfigureAwait(false), Is.Empty);
+        }
+
         // ---------------------------------------------------------------
         // Helpers
         // ---------------------------------------------------------------
@@ -512,7 +699,12 @@ namespace Opc.Ua.History.Tests
                         AlarmsAndConditionsEventProbe.Select(
                             ObjectTypeIds.AlarmConditionType, BrowseNames.ActiveState, BrowseNames.Id),
                         AlarmsAndConditionsEventProbe.Select(
-                            ObjectTypeIds.NonExclusiveLimitAlarmType, BrowseNames.HighHighState, BrowseNames.Id)
+                            ObjectTypeIds.NonExclusiveLimitAlarmType, BrowseNames.HighHighState, BrowseNames.Id),
+                        AlarmsAndConditionsEventProbe.Select(
+                            ObjectTypeIds.AlarmConditionType,
+                            BrowseNames.ShelvingState,
+                            BrowseNames.CurrentState,
+                            BrowseNames.Id)
                     ],
                     WhereClause = new ContentFilter()
                 });
@@ -547,7 +739,10 @@ namespace Opc.Ua.History.Tests
                 acked,
                 e[8].TryGetValue(out bool confirmed) ? confirmed : null,
                 e[9].TryGetValue(out bool active) ? active : null,
-                e[10].TryGetValue(out bool highHigh) ? highHigh : null);
+                e[10].TryGetValue(out bool highHigh) ? highHigh : null,
+                e[11].TryGetValue(out NodeId shelving) && !shelving.IsNull
+                    ? shelving != ObjectIds.ShelvedStateMachineType_Unshelved
+                    : null);
         }
 
         private static async Task<ConditionEvent> WaitForEventAsync(
@@ -582,11 +777,18 @@ namespace Opc.Ua.History.Tests
                 Is.True,
                 "RefreshEndEvent");
 
-            // Events that were queued before the refresh are not part of it.
-            int start = probe.Events(0)
-                .Select((e, i) => (Event: e, Index: i))
-                .Last(x => IsOfType(x.Event, ObjectTypeIds.RefreshStartEventType)).Index;
-            return EventsOf(probe, condition, start);
+            // Other events can arrive before and after those of the refresh (Part 9 §4.5).
+            ConditionEvent[] refreshed =
+            [
+                .. probe.Events(0)
+                    .Skip(mark)
+                    .SkipWhile(e => !IsOfType(e, ObjectTypeIds.RefreshStartEventType))
+                    .TakeWhile(e => !IsOfType(e, ObjectTypeIds.RefreshEndEventType))
+                    .Where(e => e[0].TryGetValue(out NodeId id) && id == condition)
+                    .Select(ToConditionEvent)
+            ];
+            Assert.That(refreshed.Select(e => e.EventId), Is.Unique, "The refresh reports each event once.");
+            return refreshed;
         }
 
         private Task<StatusCode> AcknowledgeAsync(
@@ -655,7 +857,8 @@ namespace Opc.Ua.History.Tests
             bool Acked,
             bool? Confirmed,
             bool? Active,
-            bool? HighHigh);
+            bool? HighHigh,
+            bool? Shelved);
 
         /// <summary>
         /// The last event of the current state, and the initial events of the branches.

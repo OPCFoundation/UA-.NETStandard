@@ -82,6 +82,7 @@ namespace Opc.Ua
             else
             {
                 UpdateStateAfterUnacknowledge(context);
+                m_unacknowledgeCount++;
             }
 
             AckedState!.Timestamp = DateTimeUtc.Now;
@@ -119,6 +120,7 @@ namespace Opc.Ua
             else
             {
                 UpdateStateAfterUnacknowledge(context);
+                m_unacknowledgeCount++;
             }
 
             AckedState!.Timestamp = DateTimeUtc.Now; // ConditionState.Initialize creates AckedState
