@@ -219,15 +219,11 @@ namespace Opc.Ua
         /// <remarks>
         /// <see cref="ConditionRefresh"/> is virtual. The walk calls an override, whose call of the
         /// base implementation refreshes the descendants of that node before it returns, so only
-        /// nested overrides use the stack. Those nested refreshes share the set of visited nodes.
+        /// nested overrides use the stack. Those nested refreshes share the set of visited nodes,
+        /// also when an override passes a list of its own to the base implementation.
         /// </remarks>
         private sealed class ConditionRefreshWalk
         {
-            private ConditionRefreshWalk(List<IFilterTarget> events)
-            {
-                m_events = events;
-            }
-
             /// <summary>
             /// Refreshes the descendants of a node and the targets of its notifiers.
             /// </summary>
@@ -237,22 +233,20 @@ namespace Opc.Ua
                 List<IFilterTarget> events)
             {
                 ConditionRefreshWalk? outer = t_current;
-                if (outer != null &&
-                    ReferenceEquals(outer.m_override, node) &&
-                    ReferenceEquals(outer.m_events, events))
+                if (outer != null && ReferenceEquals(outer.m_override, node))
                 {
                     // the base call of the override the outer walk is calling.
                     outer.m_override = null;
-                    outer.VisitDescendants(context, node);
+                    outer.VisitDescendants(context, node, events);
                     return;
                 }
 
-                var refresh = new ConditionRefreshWalk(events);
+                var refresh = new ConditionRefreshWalk();
                 refresh.m_visited.Add(node);
                 t_current = refresh;
                 try
                 {
-                    refresh.VisitDescendants(context, node);
+                    refresh.VisitDescendants(context, node, events);
                 }
                 finally
                 {
@@ -260,7 +254,7 @@ namespace Opc.Ua
                 }
             }
 
-            private void VisitDescendants(ISystemContext context, NodeState root)
+            private void VisitDescendants(ISystemContext context, NodeState root, List<IFilterTarget> events)
             {
                 SubtreeWalk walk = SubtreeWalk.Rent();
                 try
@@ -281,10 +275,10 @@ namespace Opc.Ua
                             }
                             if (IsOverridden((Action<ISystemContext, List<IFilterTarget>, bool>)node.ConditionRefresh))
                             {
-                                CallOverride(context, node);
+                                CallOverride(context, node, events);
                                 continue;
                             }
-                            node.OnConditionRefresh?.Invoke(context, node, m_events);
+                            node.OnConditionRefresh?.Invoke(context, node, events);
                             if (walk.PushChildren(context, node, revisit: true))
                             {
                                 continue;
@@ -299,12 +293,12 @@ namespace Opc.Ua
                 }
             }
 
-            private void CallOverride(ISystemContext context, NodeState node)
+            private void CallOverride(ISystemContext context, NodeState node, List<IFilterTarget> events)
             {
                 m_override = node;
                 try
                 {
-                    node.ConditionRefresh(context, m_events, true);
+                    node.ConditionRefresh(context, events, true);
                 }
                 finally
                 {
@@ -315,7 +309,6 @@ namespace Opc.Ua
             [ThreadStatic]
             private static ConditionRefreshWalk? t_current;
 
-            private readonly List<IFilterTarget> m_events;
             private readonly HashSet<NodeState> m_visited = new(new NodeIdentityComparer());
 
             /// <summary>The node whose override is being called, until it calls the base.</summary>

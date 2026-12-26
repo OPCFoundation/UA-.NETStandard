@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -325,6 +326,64 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
+        public void EventMonitoringReadsNotifiersAfterTheChildrenWereVisited()
+        {
+            var root = new BaseObjectState(null) { SymbolicName = "Root" };
+            var removed = new BaseObjectState(null) { SymbolicName = "Removed" };
+            var added = new BaseObjectState(null) { SymbolicName = "Added" };
+            var middle = new BaseObjectState(root) { SymbolicName = "Middle" };
+            var child = new ChildrenCallbackObjectState(middle) { SymbolicName = "Child" };
+            root.AddChild(middle);
+            middle.AddChild(child);
+            root.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, removed);
+            middle.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, removed);
+            child.OnGetChildren = () =>
+            {
+                child.OnGetChildren = null;
+                foreach (BaseObjectState parent in new[] { root, middle })
+                {
+                    parent.RemoveNotifier(m_context, removed, false);
+                    parent.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, added);
+                }
+            };
+
+            root.SetAreEventsMonitored(m_context, true, true);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(removed.AreEventsMonitored, Is.False);
+                Assert.That(added.AreEventsMonitored, Is.True);
+            }
+        }
+
+        [Test]
+        public void ConditionRefreshOverrideWithItsOwnEventListSharesTheVisitedNodes()
+        {
+            var root = new BaseObjectState(null) { SymbolicName = "Root" };
+            var custom = new OwnListRefreshObjectState(root) { SymbolicName = "Custom" };
+            var shared = new BaseObjectState(root) { SymbolicName = "Shared" };
+            root.AddChild(custom);
+            root.AddChild(shared);
+            custom.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, shared);
+            IFilterTarget sharedEvent = Mock.Of<IFilterTarget>();
+            IFilterTarget rootTargetEvent = Mock.Of<IFilterTarget>();
+            var target = new BaseObjectState(null) { SymbolicName = "Target" };
+            root.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, target);
+            shared.OnConditionRefresh = (_, _, events) => events.Add(sharedEvent);
+            target.OnConditionRefresh = (_, _, events) => events.Add(rootTargetEvent);
+            var received = new List<IFilterTarget>();
+
+            root.ConditionRefresh(m_context, received, true);
+
+            using (Assert.EnterMultipleScope())
+            {
+                // the base call fills the list of the override, the outer walk keeps its own.
+                Assert.That(custom.OwnEvents, Is.EqualTo(new[] { sharedEvent }));
+                Assert.That(received, Is.EqualTo(new[] { sharedEvent, rootTargetEvent }));
+            }
+        }
+
+        [Test]
         public void ConditionRefreshOverrideSeesTheEventsOfItsDescendantsAfterTheBaseCall()
         {
             var root = new BaseObjectState(null) { SymbolicName = "Root" };
@@ -454,6 +513,31 @@ namespace Opc.Ua.Types.Tests.State
                 GetChildren(context, children);
                 LeafDeletedBeforeReturn = children.All(
                     child => child is CustomDeleteObjectState { DeleteCalls: 1 });
+            }
+        }
+
+        private sealed class ChildrenCallbackObjectState(NodeState? parent) : BaseObjectState(parent)
+        {
+            public Action? OnGetChildren { get; set; }
+
+            public override void GetChildren(ISystemContext context, IList<BaseInstanceState> children)
+            {
+                OnGetChildren?.Invoke();
+                base.GetChildren(context, children);
+            }
+        }
+
+        private sealed class OwnListRefreshObjectState(NodeState? parent) : BaseObjectState(parent)
+        {
+            public List<IFilterTarget> OwnEvents { get; } = [];
+
+            public override void ConditionRefresh(
+                ISystemContext context,
+                List<IFilterTarget> events,
+                bool includeChildren)
+            {
+                base.ConditionRefresh(context, OwnEvents, includeChildren);
+                events.AddRange(OwnEvents);
             }
         }
 

@@ -2825,10 +2825,9 @@ namespace Opc.Ua
             bool areEventsMonitored,
             bool includeChildren)
         {
-            ChangeEventMonitorCount(areEventsMonitored);
-
             if (!includeChildren)
             {
+                ChangeEventMonitorCount(areEventsMonitored);
                 return;
             }
 
@@ -2836,18 +2835,24 @@ namespace Opc.Ua
             SubtreeWalk walk = SubtreeWalk.Rent();
             try
             {
-                walk.MarkVisited(this);
-                walk.PushNotifierTargets(this);
-                walk.PushChildren(context, this, revisit: false);
-                while (walk.TryPop(out NodeState node, out _))
+                walk.Push(this);
+                while (walk.TryPop(out NodeState node, out bool childrenVisited))
                 {
-                    if (!walk.MarkVisited(node))
+                    if (!childrenVisited)
                     {
-                        continue;
+                        if (!walk.MarkVisited(node))
+                        {
+                            continue;
+                        }
+                        node.ChangeEventMonitorCount(areEventsMonitored);
+                        if (walk.PushChildren(context, node, revisit: true))
+                        {
+                            continue;
+                        }
                     }
-                    node.ChangeEventMonitorCount(areEventsMonitored);
+                    // the notifiers are read after the children were visited: an override of
+                    // GetChildren may change them.
                     walk.PushNotifierTargets(node);
-                    walk.PushChildren(context, node, revisit: false);
                 }
             }
             finally
