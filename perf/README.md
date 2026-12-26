@@ -155,7 +155,7 @@ The client issues one request at a time for one value on one managed session.
 $harness = '.\perf\ServerLoadHarness\bin\Release\net10.0\ServerLoadHarness.exe'
 foreach ($scenario in 'complex-load', 'complex-read') {
     $options = 'run', '--scenario', $scenario, '--simulation', '0', '--gc-events', '0'
-    $options += '--warmup', '5', '--duration', '15'
+    $options += '--warmup', '5', '--duration', '12'
     & $harness @options --complex-types eager
     & $harness @options --complex-types materialized
     & $harness @options --complex-types explicit
@@ -168,28 +168,17 @@ start without either registration. Reads must return a decoded structure with a 
 except `explicit` without resolution and `off`, which check only the 24-byte raw body. Those
 two cases measure receipt, not the cost of obtaining a usable structure.
 
-To reproduce the [comparison against master](../docs/ComplexTypes.md#example-one-server-defined-vector),
-use a separate source export of `4dce71463`. Its stock harness lacks both scenarios and the test-data
-server option. Copy only `Program.cs` and `ComplexReadWorkload.cs` from this harness into that export's
-`perf/ServerLoadHarness` directory. Keep every library and reference server source at the baseline revision.
-Remove the cancellation catch for `ComplexTypeDeliveryException` from the baseline harness. Replace the
-two `WithLazyComplexTypes` switch arms and the `ResolveAsync` statement there with
-`throw new NotSupportedException()`; the baseline runs **only** `eager`. Build both harnesses in Release
-for `net10.0` with separate artifacts directories. For every run, including the branch client, pass
-`--server-harness` with the absolute path of the **baseline** executable.
-
-Use `--warmup 5 --duration 12 --simulation 0 --gc-events 0 --client-cores 4 --client-affinity 0xF0
---server-affinity 0xF` on a host with those CPU sets available. Run master eager, branch eager,
-Materialized, Explicit and Explicit with `--resolve 1`, reversing the order each round. Take the median
-of five rounds per case. For the registered-type control, use `--scenario read --node-type structure
---nodes 10 --sessions 1` without the explicit-resolution case. Run serially without concurrent builds.
+To compare [delivery modes for one Vector](../docs/ComplexTypes.md#example-one-server-defined-vector),
+run the four cases serially without concurrent builds. Reverse the order each round and take the
+median of five rounds per case. On a host with suitable CPU sets, add `--client-cores 4
+--client-affinity 0xF0 --server-affinity 0xF` to isolate client and server work. For the registered-type
+control, use `--scenario read --node-type structure --nodes 10 --sessions 1` without `--resolve 1`.
 
 Compare `client-per-op:` (`allocB`, `cpuUs`) and `client:` (`elapsedUs`, wall time divided by
 completed operations). Allocation is process-wide managed allocation, not retained memory.
-CPU excludes the child, but loopback and server time affect elapsed time. A cycle crossing
-a measurement boundary can contribute partial work; use long windows and alternate builds
-over several rounds. Pass the same `--server-harness` executable for all clients to hold the
-server build fixed.
+CPU excludes the child, but loopback and server time affect elapsed time. Use long measurement
+windows because a cycle crossing a measurement boundary can contribute partial work. Pass the
+same `--server-harness` executable for all clients to hold the server build fixed.
 
 ## NodeManager lifecycle under load (`lifecycle-reload`)
 
