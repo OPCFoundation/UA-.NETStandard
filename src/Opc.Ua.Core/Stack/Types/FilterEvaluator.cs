@@ -610,8 +610,8 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Implicitly converts one of two scalars of different types to the type of
-        /// the other one (OPC 10000-4 7.7.3 Tables 121 and 122). Numbers are left
+        /// Implicitly converts one of two scalars, or of two arrays, of different types to the
+        /// type of the other one (OPC 10000-4 7.7.3 Tables 121 and 122). Numbers are left
         /// as they are because Variant compares them without loss of precision, and
         /// so are types without an implicit conversion, which never compare equal.
         /// </summary>
@@ -620,7 +620,7 @@ namespace Opc.Ua
         {
             BuiltInType lhsType = lhs.TypeInfo.BuiltInType;
             BuiltInType rhsType = rhs.TypeInfo.BuiltInType;
-            if (lhsType == rhsType || !lhs.TypeInfo.IsScalar || !rhs.TypeInfo.IsScalar)
+            if (lhsType == rhsType || lhs.TypeInfo.IsScalar != rhs.TypeInfo.IsScalar)
             {
                 return true;
             }
@@ -758,11 +758,19 @@ namespace Opc.Ua
             }
 
             // FALSE if the implicit conversion fails (§7.7.3).
-            if (!TryConvertToCommonType(ref lhs, ref rhs))
+            if (!CanBeEqual(lhs, rhs) || !TryConvertToCommonType(ref lhs, ref rhs))
             {
                 return false;
             }
 
+            return AreEqual(lhs, rhs);
+        }
+
+        /// <summary>
+        /// Whether two operands are equal after their implicit conversion.
+        /// </summary>
+        private static bool AreEqual(Variant lhs, Variant rhs)
+        {
             if (lhs.TryGetValue(out string lhsString) && rhs.TryGetValue(out string rhsString))
             {
                 return string.Equals(
@@ -771,7 +779,52 @@ namespace Opc.Ua
                     ContentFilter.EqualsOperatorDefaultStringComparison);
             }
 
-            return lhs.ValueEquals(rhs);
+            BuiltInType lhsType = lhs.TypeInfo.BuiltInType;
+            BuiltInType rhsType = rhs.TypeInfo.BuiltInType;
+            if (lhsType == rhsType ||
+                lhs.TypeInfo.IsScalar ||
+                rhs.TypeInfo.IsScalar ||
+                !IsNumeric(lhsType) ||
+                !IsNumeric(rhsType))
+            {
+                return lhs.ValueEquals(rhs);
+            }
+
+            // arrays of different number types are compared like scalars, without loss of
+            // precision.
+            ReadOnlySpan<Variant> lhsElements = lhs.Expand().Span;
+            ReadOnlySpan<Variant> rhsElements = rhs.Expand().Span;
+            for (int ii = 0; ii < lhsElements.Length; ii++)
+            {
+                if (!lhsElements[ii].ValueEquals(rhsElements[ii]))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Arrays of a different shape are never equal. This is checked before their
+        /// elements are converted: it is cheap, the conversion is not.
+        /// </summary>
+        private static bool CanBeEqual(Variant lhs, Variant rhs)
+        {
+            if (lhs.TypeInfo.IsScalar || rhs.TypeInfo.IsScalar)
+            {
+                return true;
+            }
+            if (lhs.Raw is not IElementContainer lhsContainer ||
+                rhs.Raw is not IElementContainer rhsContainer ||
+                lhsContainer.Count != rhsContainer.Count)
+            {
+                return false;
+            }
+            var lhsMatrix = lhsContainer as IMatrixOf;
+            var rhsMatrix = rhsContainer as IMatrixOf;
+            return lhsMatrix == null || rhsMatrix == null
+                ? lhsMatrix == rhsMatrix
+                : lhsMatrix.Dimensions.AsSpan().SequenceEqual(rhsMatrix.Dimensions);
         }
 
         /// <summary>
@@ -961,9 +1014,14 @@ namespace Opc.Ua
                     continue;
                 }
 
+                if (!CanBeEqual(value, rhs))
+                {
+                    continue;
+                }
+
                 Variant lhs = value;
                 BuiltInType rhsType = rhs.TypeInfo.BuiltInType;
-                if (value.TypeInfo.IsScalar && rhs.TypeInfo.IsScalar &&
+                if (value.TypeInfo.IsScalar == rhs.TypeInfo.IsScalar &&
                     IsImplicitConversion(value.TypeInfo.BuiltInType, rhsType))
                 {
                     // convert the value once per type, not once per operand of the list.
@@ -987,21 +1045,7 @@ namespace Opc.Ua
                     continue;
                 }
 
-                if (lhs.TryGetValue(out string lhsString) && rhs.TryGetValue(out string rhsString))
-                {
-                    // a non-matching string operand only rules out this operand,
-                    // not the rest of the list.
-                    if (string.Equals(
-                        lhsString,
-                        rhsString,
-                        ContentFilter.EqualsOperatorDefaultStringComparison))
-                    {
-                        return true;
-                    }
-                    continue;
-                }
-
-                if (lhs.ValueEquals(rhs))
+                if (AreEqual(lhs, rhs))
                 {
                     return true;
                 }
@@ -1158,10 +1202,23 @@ namespace Opc.Ua
             };
         }
 
+        /// <summary>
+        /// Converts a value by the rules of OPC 10000-4 7.7.3, or returns a null value
+        /// if the conversion fails.
+        /// </summary>
         private Variant ConvertValue(Variant value, BuiltInType targetType)
         {
-            if (value.TypeInfo.IsScalar &&
-                value.TypeInfo.BuiltInType == BuiltInType.String &&
+            if (value.TypeInfo.BuiltInType == targetType)
+            {
+                return value;
+            }
+
+            if (!value.TypeInfo.IsScalar && targetType != BuiltInType.Variant)
+            {
+                return ConvertElements(value, targetType);
+            }
+
+            if (value.TypeInfo.BuiltInType == BuiltInType.String &&
                 TryParse(value.GetString(), targetType, out Variant parsed))
             {
                 return parsed;
@@ -1172,7 +1229,7 @@ namespace Opc.Ua
                 return (value.TypeInfo.BuiltInType, targetType) switch
                 {
                     // the NamespaceIndex is dropped (OPC 10000-4 7.7.3).
-                    (BuiltInType.QualifiedName, BuiltInType.String) when value.TypeInfo.IsScalar =>
+                    (BuiltInType.QualifiedName, BuiltInType.String) =>
                         Variant.From(value.GetQualifiedName().Name!),
                     _ => value.ConvertTo(targetType)
                 };
@@ -1188,6 +1245,68 @@ namespace Opc.Ua
                 Logger.ConversionFailed(ex, targetType);
                 return default;
             }
+        }
+
+        /// <summary>
+        /// Converts each element of an array or matrix. The conversion fails if it fails
+        /// for any element (OPC 10000-4 7.7.3).
+        /// </summary>
+        private Variant ConvertElements(Variant value, BuiltInType targetType)
+        {
+            ArrayOf<Variant> elements = value.Expand();
+            if (elements.IsEmpty)
+            {
+                return default;
+            }
+
+            var converted = new Variant[elements.Count];
+            for (int ii = 0; ii < converted.Length; ii++)
+            {
+                Variant element = elements[ii];
+                // the elements of a Variant array have their own types.
+                converted[ii] = IsTable121Conversion(element.TypeInfo.BuiltInType, targetType)
+                    ? ConvertValue(element, targetType)
+                    : default;
+                if (converted[ii].TypeInfo.IsUnknown)
+                {
+                    return default;
+                }
+            }
+
+            Variant array = Variant.Collapse(converted, BuiltInType.Variant);
+            return value.Raw is IMatrixOf matrix ? ToMatrix(array, matrix.Dimensions) : array;
+        }
+
+        /// <summary>
+        /// Gives an array the shape of a matrix.
+        /// </summary>
+        private static Variant ToMatrix(Variant array, int[] dimensions)
+        {
+            return array.TypeInfo.BuiltInType switch
+            {
+                BuiltInType.Boolean => Variant.From(array.GetBooleanArray().ToMatrix(dimensions)),
+                BuiltInType.SByte => Variant.From(array.GetSByteArray().ToMatrix(dimensions)),
+                BuiltInType.Byte => Variant.From(array.GetByteArray().ToMatrix(dimensions)),
+                BuiltInType.Int16 => Variant.From(array.GetInt16Array().ToMatrix(dimensions)),
+                BuiltInType.UInt16 => Variant.From(array.GetUInt16Array().ToMatrix(dimensions)),
+                BuiltInType.Int32 => Variant.From(array.GetInt32Array().ToMatrix(dimensions)),
+                BuiltInType.UInt32 => Variant.From(array.GetUInt32Array().ToMatrix(dimensions)),
+                BuiltInType.Int64 => Variant.From(array.GetInt64Array().ToMatrix(dimensions)),
+                BuiltInType.UInt64 => Variant.From(array.GetUInt64Array().ToMatrix(dimensions)),
+                BuiltInType.Float => Variant.From(array.GetFloatArray().ToMatrix(dimensions)),
+                BuiltInType.Double => Variant.From(array.GetDoubleArray().ToMatrix(dimensions)),
+                BuiltInType.String => Variant.From(array.GetStringArray().ToMatrix(dimensions)),
+                BuiltInType.DateTime => Variant.From(array.GetDateTimeArray().ToMatrix(dimensions)),
+                BuiltInType.Guid => Variant.From(array.GetGuidArray().ToMatrix(dimensions)),
+                BuiltInType.ByteString => Variant.From(array.GetByteStringArray().ToMatrix(dimensions)),
+                BuiltInType.NodeId => Variant.From(array.GetNodeIdArray().ToMatrix(dimensions)),
+                BuiltInType.ExpandedNodeId => Variant.From(array.GetExpandedNodeIdArray().ToMatrix(dimensions)),
+                BuiltInType.StatusCode => Variant.From(array.GetStatusCodeArray().ToMatrix(dimensions)),
+                BuiltInType.QualifiedName => Variant.From(array.GetQualifiedNameArray().ToMatrix(dimensions)),
+                BuiltInType.LocalizedText => Variant.From(array.GetLocalizedTextArray().ToMatrix(dimensions)),
+                BuiltInType.XmlElement => Variant.From(array.GetXmlElementArray().ToMatrix(dimensions)),
+                _ => Variant.From(array.Expand().ToMatrix(dimensions))
+            };
         }
 
         /// <summary>

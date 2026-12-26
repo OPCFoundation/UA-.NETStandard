@@ -807,6 +807,11 @@ namespace Opc.Ua
         /// case for a null value.
         /// </summary>
         bool IsEmpty { get; }
+
+        /// <summary>
+        /// The number of elements, 0 for a null value.
+        /// </summary>
+        int Count { get; }
     }
 
     /// <summary>

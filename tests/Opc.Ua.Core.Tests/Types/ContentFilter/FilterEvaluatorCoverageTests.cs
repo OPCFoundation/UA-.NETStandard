@@ -879,6 +879,135 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         }
 
         /// <summary>
+        /// OPC 10000-4 7.7.3: an array is converted element by element for Equals and InList,
+        /// and a conversion error of one element fails the whole conversion.
+        /// </summary>
+        [Test]
+        public void EqualsAndInListConvertArraysByElement()
+        {
+            Variant strings = Variant.From(Of("12", " 13 "));
+            Variant integers = Variant.From(Of(12, 13));
+            Variant integerMatrix = Variant.From(Of(1, 2, 3, 4).ToMatrix(2, 2));
+            (Variant Lhs, Variant Rhs, bool Expected)[] cases =
+            [
+                (strings, integers, true),
+                (strings, Variant.From(Of(12, 14)), false),
+                (strings, Variant.From(Of(12)), false),
+                (strings, Variant.From(12), false),
+                (Variant.From(Of("12", "x")), integers, false),
+                (Variant.From(Of("12", null!)), Variant.From(Of(12, 0)), false),
+                (Variant.From(Of("TRUE", "0")), Variant.From(Of(true, false)), true),
+                (Variant.From(Of(true, false)), Variant.From(Of(1.0, 0.0)), true),
+                (integers, Variant.From(Of(12.0, 13.0)), true),
+                (integers, Variant.From(Of(12.0, 13.5)), false),
+                (integers, Variant.From(Of(12.0)), false),
+                (Variant.From(Of<sbyte>(-1)), Variant.From(Of(ulong.MaxValue)), false),
+                (Variant.From(Of(new QualifiedName("Name", 2))), Variant.From(Of("Name")), true),
+                (Variant.From(Of(new NodeId(85))), Variant.From(Of("i=85")), true),
+                (Variant.From(Of("1", "2", "3", "4").ToMatrix(2, 2)), integerMatrix, true),
+                (Variant.From(Of("1", "2", "3", "4").ToMatrix(4, 1)), integerMatrix, false),
+                (Variant.From(Of("1", "2", "3", "4")), integerMatrix, false),
+                (Variant.From(Of(1.0, 2.0, 3.0, 4.0).ToMatrix(2, 2)), integerMatrix, true),
+                (Variant.From(Of(1.0, 2.0, 3.0, 4.0).ToMatrix(4, 1)), integerMatrix, false),
+                (Variant.From(Of(1.0, 2.0, 3.0, 4.0)), integerMatrix, false)
+            ];
+            foreach ((Variant lhs, Variant rhs, bool expected) in cases)
+            {
+                string message = $"{lhs} ({lhs.TypeInfo}) = {rhs} ({rhs.TypeInfo})";
+                Assert.That(Evaluate(FilterOperator.Equals, lhs, rhs), Is.EqualTo(expected), message);
+                Assert.That(Evaluate(FilterOperator.Equals, rhs, lhs), Is.EqualTo(expected), message);
+                // the second operand of the type uses the value converted for the first one.
+                Variant other = Variant.From(Of(99, 98));
+                Assert.That(Evaluate(FilterOperator.InList, lhs, other, rhs), Is.EqualTo(expected), message);
+                Assert.That(Evaluate(FilterOperator.InList, rhs, other, lhs), Is.EqualTo(expected), message);
+            }
+
+            bool Evaluate(FilterOperator op, params Variant[] operands)
+            {
+                return Filter(Element(op, [.. operands.Select(o => (FilterOperand)new LiteralOperand(o))]))
+                    .Evaluate(m_context, m_target);
+            }
+        }
+
+        /// <summary>
+        /// OPC 10000-4 7.7.3: Cast converts each element by the rules for scalars and keeps
+        /// the shape; the result is NULL if one element cannot be converted.
+        /// </summary>
+        [Test]
+        public void CastConvertsArraysByElement()
+        {
+            (Variant Value, NodeId Type, Variant Expected)[] cases =
+            [
+                (Variant.From(Of("TRUE", "0")), DataTypeIds.Boolean, Variant.From(Of(true, false))),
+                (Variant.From(Of("TRUE")), DataTypeIds.Boolean, Variant.From(Of(true))),
+                (Variant.From(Of("TRUE", "x")), DataTypeIds.Boolean, Variant.Null),
+                (Variant.From(Of(new QualifiedName("Name", 2))), DataTypeIds.String,
+                    Variant.From(Of("Name"))),
+                (Variant.From(Of("INF", "1.5")), DataTypeIds.Double,
+                    Variant.From(Of(double.PositiveInfinity, 1.5))),
+                (Variant.From(Of(1, -1)), DataTypeIds.UInt32, Variant.Null),
+                (Variant.From(Of(Variant.From("1"), Variant.From(true))), DataTypeIds.Int32,
+                    Variant.From(Of(1, 1))),
+                (Variant.From(Of(Variant.From("1"), new Variant(new StatusCode(1u)))), DataTypeIds.String,
+                    Variant.Null)
+            ];
+            foreach ((Variant value, NodeId type, Variant expected) in cases)
+            {
+                AssertCast(value, type, expected);
+            }
+
+            Variant text = Variant.From(Of("1", "0", "1", "0").ToMatrix(2, 2));
+            AssertMatrix(DataTypeIds.Boolean, Variant.From(Of(true, false, true, false).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.SByte, Variant.From(Of<sbyte>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Byte, Variant.From(Of<byte>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Int16, Variant.From(Of<short>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.UInt16, Variant.From(Of<ushort>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Int32, Variant.From(Of(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.UInt32, Variant.From(Of<uint>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Int64, Variant.From(Of<long>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.UInt64, Variant.From(Of<ulong>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Float, Variant.From(Of<float>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Double, Variant.From(Of<double>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.QualifiedName, Variant.From(
+                Of(
+                    new QualifiedName("1"),
+                    new QualifiedName("0"),
+                    new QualifiedName("1"),
+                    new QualifiedName("0")).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.LocalizedText, Variant.From(
+                Of(
+                    new LocalizedText(string.Empty, "1"),
+                    new LocalizedText(string.Empty, "0"),
+                    new LocalizedText(string.Empty, "1"),
+                    new LocalizedText(string.Empty, "0")).ToMatrix(2, 2)));
+
+            void AssertMatrix(NodeId type, Variant expected)
+            {
+                AssertCast(text, type, expected);
+            }
+
+            void AssertCast(Variant value, NodeId type, Variant expected)
+            {
+                ContentFilterElement cast = Element(
+                    FilterOperator.Cast,
+                    new LiteralOperand(value),
+                    new LiteralOperand(Variant.From(type)));
+                ContentFilterElement check = expected.IsNull
+                    ? Element(FilterOperator.IsNull, new ElementOperand(1))
+                    : Element(FilterOperator.Equals, new ElementOperand(1), new LiteralOperand(expected));
+                Assert.That(
+                    Filter(check, cast).Evaluate(m_context, m_target),
+                    Is.True,
+                    $"{value} ({value.TypeInfo}) cast to {type}");
+            }
+        }
+
+        private static ArrayOf<T> Of<T>(params T[] values)
+        {
+            return values.ToArrayOf();
+        }
+
+        /// <summary>
         /// The value of an InList is converted separately for each type in the list.
         /// </summary>
         [TestCase("12", true)]

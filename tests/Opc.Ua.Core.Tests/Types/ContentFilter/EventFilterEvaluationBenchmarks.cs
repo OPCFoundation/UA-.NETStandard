@@ -92,6 +92,22 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
             m_inListNotANumber = Filter(Element(FilterOperator.InList, notANumber));
             m_inListLongString = Filter(Element(FilterOperator.InList, numbers));
 
+            // a long array is compared with many short ones of other types.
+            var arrays = new FilterOperand[1001];
+            var texts = new string[10_000];
+            for (int ii = 0; ii < texts.Length; ii++)
+            {
+                texts[ii] = "1";
+            }
+            arrays[0] = new LiteralOperand(Variant.From(texts));
+            for (int ii = 1; ii < arrays.Length; ii++)
+            {
+                arrays[ii] = new LiteralOperand(ii % 2 == 0
+                    ? Variant.From(new[] { ii })
+                    : Variant.From(new double[] { ii }));
+            }
+            m_inListLongArray = Filter(Element(FilterOperator.InList, arrays));
+
             m_int = new Variant(42);
             m_int2 = new Variant(42);
             m_string = new Variant("Temperature high on Boiler 7");
@@ -151,6 +167,13 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         public bool InListOfNumbersForLongString()
         {
             return m_inListLongString.Evaluate(m_context, m_target);
+        }
+
+        [Benchmark]
+        [Test(ExpectedResult = false)]
+        public bool InListOfNumberArraysForLongStringArray()
+        {
+            return m_inListLongArray.Evaluate(m_context, m_target);
         }
 
         [Benchmark]
@@ -284,6 +307,7 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         private Ua.ContentFilter m_equalsNodeIdString = null!;
         private Ua.ContentFilter m_inListNotANumber = null!;
         private Ua.ContentFilter m_inListLongString = null!;
+        private Ua.ContentFilter m_inListLongArray = null!;
         private Variant m_int;
         private Variant m_int2;
         private Variant m_string;
