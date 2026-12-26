@@ -295,6 +295,91 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         [Test]
+        public async Task IgnoredOptionsAreNamedInOneWarningAsync([Values] bool fromStream)
+        {
+            const string applicationName = "CfgXmlIgnoredOptions";
+            const string ignoredUrl = "opc.tcp://localhost:1/Ignored";
+            string testRoot = CreateTestRoot();
+            int port = GetAvailablePort();
+            string configurationFile = WriteConfigurationFile(testRoot, applicationName, port);
+            var loggerProvider = new CapturingLoggerProvider();
+
+            await using HostedServerFixture fixture = await HostedServerFixture.StartAsync(
+                services =>
+                {
+                    services.AddLogging(builder => builder.EnableOpcUaRedaction().AddProvider(loggerProvider));
+                    services.AddOpcUa()
+                        .AddServer(options =>
+                        {
+                            if (fromStream)
+                            {
+                                options.ConfigurationStream = File.OpenRead(configurationFile);
+                            }
+                            else
+                            {
+                                options.ConfigurationFile = configurationFile;
+                            }
+                            options.EndpointUrls.Add(ignoredUrl);
+                            options.UserTokenPolicies.Add(
+                                new OpcUaUserTokenPolicy { TokenType = UserTokenType.UserName });
+                        })
+                        .ConfigureOperationLimits(limits => limits.MaxNodesPerRead = 5)
+                        .AddReverseConnect(reverse => reverse.ConnectIntervalMs = 1000);
+                }).ConfigureAwait(false);
+
+            Assert.That(
+                await WaitForAsync(
+                    () => loggerProvider.Messages.Any(message =>
+                        message.Contains("server listening", StringComparison.Ordinal)),
+                    TimeSpan.FromSeconds(60)).ConfigureAwait(false),
+                Is.True);
+
+            string[] warnings = [.. loggerProvider.Messages.Where(message =>
+                message.Contains(IgnoredOptionsText, StringComparison.Ordinal))];
+            Assert.That(warnings, Has.Length.EqualTo(1));
+            Assert.That(
+                warnings[0],
+                Does.Contain(": EndpointUrls, UserTokenPolicies, ReverseConnect, OperationLimits."));
+
+            // The document decides what the server listens on and advertises, so
+            // the ignored options must not show up in the other messages either.
+            Assert.That(
+                loggerProvider.Messages,
+                Has.None.Contains(ignoredUrl)
+                    .And.None.Contains("without a matching identity authenticator"));
+        }
+
+        [Test]
+        public async Task ConfigurationFileWithoutIgnoredOptionsLogsNoWarningAsync()
+        {
+            string configurationFile = WriteConfigurationFile(
+                CreateTestRoot(),
+                "CfgXmlNoIgnored",
+                GetAvailablePort());
+            var loggerProvider = new CapturingLoggerProvider();
+
+            await using HostedServerFixture fixture = await HostedServerFixture.StartAsync(
+                services =>
+                {
+                    services.AddLogging(builder => builder.EnableOpcUaRedaction().AddProvider(loggerProvider));
+                    services.AddOpcUa().AddServer(options =>
+                    {
+                        options.ConfigurationFile = configurationFile;
+                        options.AnonymousAccess = AnonymousAccess.Unrestricted;
+                        options.ConfigureRateLimits = _ => { };
+                    });
+                }).ConfigureAwait(false);
+
+            Assert.That(
+                await WaitForAsync(
+                    () => loggerProvider.Messages.Any(message =>
+                        message.Contains("server listening", StringComparison.Ordinal)),
+                    TimeSpan.FromSeconds(60)).ConfigureAwait(false),
+                Is.True);
+            Assert.That(loggerProvider.Messages, Has.None.Contains(IgnoredOptionsText));
+        }
+
+        [Test]
         public async Task MissingConfigurationFileFailsStartupAsync()
         {
             string missingFile = Path.Combine(CreateTestRoot(), "DoesNotExist.Config.xml");
@@ -551,6 +636,8 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(options.ConfigurationFile, Is.EqualTo("Legacy/Server.Config.xml"));
             Assert.That(options.ApplicationName, Is.EqualTo("BoundConfigFileServer"));
         }
+
+        private const string IgnoredOptionsText = "OpcUaServerOptions are ignored";
 
         private const string AnonymousTokenPolicyXml = """
                   <ua:UserTokenPolicy>
