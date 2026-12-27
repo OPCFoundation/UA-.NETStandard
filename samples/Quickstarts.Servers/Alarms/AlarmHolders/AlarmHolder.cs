@@ -45,45 +45,12 @@ namespace Alarms
             InitializeInternal(m_alarm);
         }
 
-        public bool HasBranches()
-        {
-            bool hasBranches = false;
-
-            if (m_alarm is ConditionState alarm)
-            {
-                hasBranches = alarm.GetBranchCount() > 0;
-            }
-
-            return hasBranches;
-        }
-
-        public BaseEventState? GetBranch(ByteString eventId)
-        {
-            BaseEventState? state = null;
-
-            if (m_alarm is ConditionState alarm)
-            {
-                state = alarm.GetBranch(eventId);
-            }
-
-            return state;
-        }
-
         public void ClearBranches()
         {
             if (m_alarm is ConditionState alarm)
             {
                 alarm.ClearBranches();
                 m_alarmController.SetBranchCount(0);
-            }
-        }
-
-        public void GetBranchesForConditionRefresh(List<IFilterTarget> events)
-        {
-            if (m_alarm is ConditionState alarm)
-            {
-                Dictionary<string, ConditionState> branches = alarm.GetBranches();
-                events.AddRange(branches.Values);
             }
         }
 

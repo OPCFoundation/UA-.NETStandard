@@ -7,8 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.Server;
-// Opc.Ua has a NodeReference of its own.
-using NodeReference = Opc.Ua.Server.NodeReference;
 
 namespace NodeProviderServer
 {
@@ -93,27 +91,27 @@ namespace NodeProviderServer
         }
 
         /// <inheritdoc/>
-        public ValueTask<IReadOnlyList<NodeReference>> GetReferencesAsync(
+        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
             if (!TryFind(handle, out Node node, out _))
             {
-                return new ValueTask<IReadOnlyList<NodeReference>>([]);
+                return new ValueTask<IReadOnlyList<ProviderReference>>([]);
             }
 
-            var references = new List<NodeReference>();
+            var references = new List<ProviderReference>();
             NodeId typeDefinition = GetTypeDefinition(node.Kind);
             if (!typeDefinition.IsNull)
             {
-                references.Add(new NodeReference(ReferenceTypeIds.HasTypeDefinition, false, typeDefinition));
+                references.Add(new ProviderReference(ReferenceTypeIds.HasTypeDefinition, false, typeDefinition));
             }
 
             switch (node.Kind)
             {
                 case NodeKind.Warehouse:
-                    references.Add(new NodeReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
+                    references.Add(new ProviderReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
                     foreach (string number in m_store.GetNumbers())
                     {
                         AddChild(ReferenceTypeIds.Organizes, new Node(NodeKind.Article, number));
@@ -138,16 +136,16 @@ namespace NodeProviderServer
                     AddParent(ReferenceTypeIds.HasComponent, node with { Kind = NodeKind.Article });
                     break;
             }
-            return new ValueTask<IReadOnlyList<NodeReference>>(references);
+            return new ValueTask<IReadOnlyList<ProviderReference>>(references);
 
             void AddChild(NodeId referenceTypeId, Node child)
             {
-                references.Add(new NodeReference(referenceTypeId, false, ToNodeId(child)));
+                references.Add(new ProviderReference(referenceTypeId, false, ToNodeId(child)));
             }
 
             void AddParent(NodeId referenceTypeId, Node parent)
             {
-                references.Add(new NodeReference(referenceTypeId, true, ToNodeId(parent)));
+                references.Add(new ProviderReference(referenceTypeId, true, ToNodeId(parent)));
             }
         }
 
@@ -230,7 +228,7 @@ namespace NodeProviderServer
             {
                 return StatusCodes.BadNodeIdUnknown;
             }
-            // the host checked the permissions, the access level is up to the provider.
+            // the host checked the permissions and the access level.
             if (operation.Request.AttributeId != Attributes.Value || node.Kind != NodeKind.Stock)
             {
                 return StatusCodes.BadNotWritable;
