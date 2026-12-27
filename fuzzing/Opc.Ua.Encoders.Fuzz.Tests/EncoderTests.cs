@@ -174,9 +174,11 @@ namespace Opc.Ua.Fuzzing
         [TestCase(typeof(ReadRequest))]
         [TestCase(typeof(PublishResponse))]
         [TestCase(typeof(ThreeDVector))]
+#if !OPCUA_FUZZING_COVERAGE
         [TestCase(typeof(ConditionState))]
         [TestCase(typeof(FiniteStateMachineState))]
         [TestCase(typeof(SessionClient))]
+#endif
         public void GeneratedPartialTypesAreNotExcludedFromCoverage(Type type)
         {
             Assert.That(

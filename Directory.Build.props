@@ -7,9 +7,11 @@
     An attribute on one part of a partial type applies to the whole type. Without this symbol the
     generated part marks the type with ExcludeFromCodeCoverage, which also removes the hand-written
     part from every coverage report. In this repository tests/coverlet.runsettings.xml excludes the
-    generated files (*.g.cs) by name instead.
+    generated files (*.g.cs) by name instead. Fuzz coverage has no such file filter, because it
+    measures the generated data types, so it keeps the attribute on the other generated types:
+    instrumenting all of them takes about ten minutes for each test project.
   -->
-  <PropertyGroup>
+  <PropertyGroup Condition="'$(FuzzCoverage)' != 'true'">
     <DefineConstants>$(DefineConstants);OPCUA_COVER_PARTIAL_TYPES</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(FuzzCoverage)' == 'true'">
