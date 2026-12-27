@@ -466,7 +466,7 @@ them. Which one to use depends on one question: are your nodes in memory?
 | Nodes | Use | You write |
 | :--- | :--- | :--- |
 | In memory (`NodeState` objects: variables, NodeSets, companion models) | a fluent node manager | a delegate, a `[NodeManager]` class or a `FluentNodeManagerBase` subclass |
-| In another system (aggregating or proxy servers, databases, gateways) | `INodeProvider`, hosted with `NodeProviders.CreateFactory(...)` | resolve, metadata, references and routed `ReadOperation` slices; opt-in write, call, monitoring and reference capabilities |
+| In another system (aggregating or proxy servers, databases, gateways) | `INodeProvider`, hosted with `NodeProviders.CreateFactory(...)` | resolve, metadata, references and the values of routed `ReadOperation` slices; opt-in write, call, monitoring and reference capabilities |
 
 The forms of a fluent node manager differ only in where the code lives. They all
 have the same `AddressSpaceDefinition` and the same fluent builder:
@@ -519,6 +519,31 @@ implementation, which calls the observers.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
+`definition.UseHistorian(node => ...)` is asked for every history request, for a
+historian that exists only once the server has started or that differs between
+nodes.
+
+### Which override becomes what
+
+A manager that overrides a member of `AsyncCustomNodeManager` only for one of these
+reasons needs no subclass:
+
+| Override | Instead |
+| :--- | :--- |
+| `DefineAddressSpace` | the definition delegate: `AddNodes`, `AddNodeSetResource`, `Configure`, `OnActivated` |
+| setting `NodeIdFactory` | set it on `activation.NodeManager` in a `Configure` step; derive it from the current factory to keep the NodeId policy of the server |
+| `AllowNodeManagement` | `AllowNodeManagement()` |
+| `ReadAsync`, `WriteAsync` | `BindValue`, `UseMiddleware`, `OnRead` / `OnWrite` of the fluent builder |
+| `CallAsync` | `BindMethod`, `OnCall` of the fluent builder |
+| `GetHistorianProvider` | `UseHistorian` |
+| `ValidateMonitoringFilterAsync` | `ValidateMonitoringFilter(validator)`, called when an item with a filter is created, modified or taken over |
+| `CreateMonitoredItemAsync`, `CreateMonitoredItemsAsync` | `OnCreateMonitoredItem` of the fluent builder, on a node or on the family of nodes `ResolveNodes` serves |
+| `OnMonitoredItem...`, `OnMonitoringModeChangedAsync`, `SessionClosingAsync` | `Observe(observer)` |
+| `ConditionRefreshAsync` | nothing for conditions in the address space: a refresh reports each retained condition with its retained branches. `NodeState.OnConditionRefresh` or `OnConditionRefresh` of the fluent builder on the notifier adds events from another source |
+| `DisposeAsyncCore` | `OnDispose(release)` |
+
+Acknowledge and Confirm of a condition branch need no `CallAsync` override either:
+the methods of the condition find the branch by the EventId.
 
 ### Raw provider contract
 
@@ -545,27 +570,42 @@ of the manager. It takes precedence over the historian registry of the server.
   It leaves out targets the user may not browse, so set `RolePermissions` and
   `AccessRestrictions` in the metadata of nodes that are not visible to everybody.
 - A Browse of a raw provider's node with a View answers `Bad_ViewIdUnknown`.
-- `ReadAsync` (and `WriteAsync`, `CallAsync` of the capabilities) receive the
-  routed operation slices of the request; set a result or an error on every
-  operation. Permissions are checked before the provider is called, and a call
-  whose method is unknown or no method answers `Bad_MethodInvalid`.
+- `ReadAsync` answers the Value attribute. The host reads the attributes the
+  metadata holds from the metadata when the provider leaves the operation alone,
+  and answers `Bad_AttributeIdInvalid` for the rest. Set a result yourself for
+  attributes the metadata has no member for, such as Description.
+- `WriteAsync` and `CallAsync` of the capabilities receive the routed operation
+  slices of the request; set a result or an error on every operation. Permissions
+  are checked before the provider is called, and a call whose method is unknown or
+  no method answers `Bad_MethodInvalid`.
 - A client may call the method of an object by the declaration on its type, also
   when another node manager owns the type. `CallOperation.Method` is then the
   component of the object with the name of the declaration, and its permissions
   count. The provider validates that the method belongs to the object.
-- `IMonitoringNodeProvider` reports the values, so it also reports
-  `Bad_NotReadable` for a Variable that is not readable. Its monitored items
-  cannot move to another provider: items of a durable subscription answer
-  `Bad_NotSupported`, and a runtime reload or removal of the provider fails with
-  a `NotSupportedException` while clients monitor its nodes.
+- The host owns the data change monitored items. It samples the nodes with
+  `ReadAsync` at the sampling rates and queue limits of the server configuration,
+  in one call for all items with the same rate, and applies deadbands (a deadband in
+  percent uses the `EURange` property of the node). It restores the items of durable
+  subscriptions, and the items continue when the provider is reloaded at runtime.
+  Aggregate filters answer `Bad_MonitoredItemFilterUnsupported`.
+- Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
+  or that has to see every item, such as a server that forwards subscriptions. The
+  provider then creates the items and reports the values, including
+  `Bad_NotReadable` for a Variable that is not readable. These items cannot move to
+  another provider: items of a durable subscription answer `Bad_NotSupported`, and a
+  runtime reload or removal of the provider fails with a `NotSupportedException`
+  while clients monitor its nodes.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
   existed. The host treats a reference that is already gone as removed; throw when
   it exists and cannot be removed.
+- A provider can be reloaded at runtime with another raw provider. The host adds the
+  references other node managers declared on the nodes to the replacement, and removes
+  the other side of a reference whose node the replacement does not have.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
-  `ICallableNodeProvider` calls fail before they reach the provider; without
-  `IMonitoringNodeProvider` data change monitored items answer
-  `Bad_NotSupported`; history answers `Bad_HistoryOperationUnsupported`; the
-  node management services answer `Bad_UserAccessDenied`.
+  `ICallableNodeProvider` calls fail before they reach the provider. Event
+  monitored items answer `Bad_NotSupported`; history answers
+  `Bad_HistoryOperationUnsupported`; the node management services answer
+  `Bad_UserAccessDenied`.
 
 ## Provider context
 
@@ -1360,6 +1400,10 @@ protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definit
 | `BindValue(variableId, source, optional)`, `BindMethod(methodId, handler, optional)`, `UseMiddleware(nodeId, middleware, optional)` | node hooks that set `ValueSource`, `OnCall` or attribute middleware |
 | `Configure(step)` | a step that runs against the indexed address space |
 | `OnActivated(step)` | a step that runs after the seal |
+| `OnDispose(release)` | a step that releases a resource when the manager is disposed; the last one registered runs first |
+| `AllowNodeManagement()` | the permission for clients to add and delete nodes and references |
+| `ValidateMonitoringFilter(validator)` | a check that can refuse the filter of a data change item |
+| `Observe(observer)`, `UseHistorian(...)` | an [observer or a historian](#observers-and-the-historian) |
 | `ConfigureFluent(builder => ...)` (extension in `Opc.Ua.Server.Fluent`) | a configure step that receives the activation's fluent `INodeManagerBuilder`; the manager must derive from `FluentNodeManagerBase` |
 
 Steps are `AddressSpaceActivationStep` delegates,
@@ -2947,9 +2991,10 @@ Practical guidance:
 * Do not mutate your own Nodes: the replacement already owns the address space.
 * Reload is transactional: if you throw, Clients never see a partially applied model.
 
-`RuntimeNodeSetNodeManager` is the only built-in implementation (see
-`src/Opc.Ua.Server/RuntimeNodeSet/RuntimeNodeSetNodeManager.cs`), so runtime NodeSets reload out of
-the box. An `AsyncCustomNodeManager` can be added and removed live and
+`RuntimeNodeSetNodeManager` (see
+`src/Opc.Ua.Server/RuntimeNodeSet/RuntimeNodeSetNodeManager.cs`) and the host of a raw
+`INodeProvider` implement the interface, so runtime NodeSets and raw providers reload out of
+the box. An `AsyncCustomNodeManager` or a fluent node manager can be added and removed live and
 becomes reloadable once it implements the interface.
 
 ### Related documentation

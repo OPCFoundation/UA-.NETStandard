@@ -131,30 +131,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         [Test]
-        public async Task MonitoringServicesWithoutAMonitoringProviderAreNotHandledAsync()
-        {
-            IAsyncNodeManager host = NodeProviders.Host(m_context.Object, CreateProvider().Object);
-            MonitoredItemCreateOperation[] create = CreateItem(out ServiceResult[] createErrors);
-            MonitoredItemModifyOperation[] modify = ModifyItem(out ServiceResult[] modifyErrors);
-            MonitoredItemOperation[] items = Items(out ServiceResult[] itemErrors);
-
-            await host.CreateMonitoredItemsAsync(
-                m_operationContext, 1, 100, TimestampsToReturn.Both, create, false, new MonitoredItemIdFactory())
-                .ConfigureAwait(false);
-            await host.ModifyMonitoredItemsAsync(m_operationContext, TimestampsToReturn.Both, modify)
-                .ConfigureAwait(false);
-            await host.SetMonitoringModeAsync(m_operationContext, MonitoringMode.Disabled, items).ConfigureAwait(false);
-            await host.TransferMonitoredItemsAsync(
-                m_operationContext, false, items, new MonitoredItemTransferOptions()).ConfigureAwait(false);
-            await host.DeleteMonitoredItemsAsync(m_operationContext, items).ConfigureAwait(false);
-
-            Assert.That(createErrors[0].StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
-            // the host has no monitored items, so it leaves the operations to the default answer.
-            Assert.That(modifyErrors[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
-            Assert.That(itemErrors[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
-        }
-
-        [Test]
         public async Task ServicesNoProviderCanAnswerAreRefusedAsync()
         {
             IAsyncNodeManager host = NodeProviders.Host(m_context.Object, CreateProvider().Object);

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -12,13 +13,18 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Hosts a raw <see cref="INodeProvider"/> as a node manager: answers the
     /// operations of capabilities the provider does not have, enforces the access the
-    /// metadata of a node allows, and derives Browse and TranslateBrowsePath from
-    /// <see cref="INodeProvider.GetReferencesAsync"/>.
+    /// metadata of a node allows, reads the attributes the metadata holds, and derives Browse and
+    /// TranslateBrowsePath from <see cref="INodeProvider.GetReferencesAsync"/>.
     /// </summary>
-    internal sealed class NodeProviderNodeManager :
+    /// <remarks>
+    /// This host passes the monitored items on to an <see cref="IMonitoringNodeProvider"/>;
+    /// <see cref="SampledNodeProviderNodeManager"/> samples the nodes of every other provider.
+    /// </remarks>
+    internal class NodeProviderNodeManager :
         IAsyncNodeManager,
         IAsyncDisposable,
-        INodeManagerOverrideBrowseCapability
+        INodeManagerOverrideBrowseCapability,
+        INodeManagerReloadParticipant
     {
         public NodeProviderNodeManager(INodeProviderContext context, INodeProvider provider)
         {
@@ -31,6 +37,11 @@ namespace Opc.Ua.Server
         /// The hosted provider.
         /// </summary>
         public INodeProvider Provider => m_provider;
+
+        /// <summary>
+        /// The server that hosts the provider.
+        /// </summary>
+        protected IServerInternal Server => m_context.GetServer();
 
         /// <inheritdoc/>
         public IEnumerable<string> NamespaceUris => m_provider.NamespaceUris;
@@ -58,13 +69,13 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
+        public virtual ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
             return m_provider.StopAsync(cancellationToken);
         }
 
         /// <inheritdoc/>
-        public async ValueTask DisposeAsync()
+        public virtual async ValueTask DisposeAsync()
         {
             switch (m_provider)
             {
@@ -104,11 +115,9 @@ namespace Opc.Ua.Server
             {
                 return null;
             }
-            IServerInternal server = m_context.GetServer();
             NamespaceDefaultPermissions defaults = await NamespaceDefaultPermissionReader.ReadAsync(
-                server,
-                context?.Execution.GetSystemContext(context, server.DefaultSystemContext) ??
-                    server.DefaultSystemContext,
+                Server,
+                GetSystemContext(context),
                 metadata.NodeId.NamespaceIndex,
                 cancellationToken).ConfigureAwait(false);
             if (!StatusCode.IsGood(defaults.Status))
@@ -133,7 +142,8 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// The dispatcher checks the permissions of the user, but not the AccessLevel: the Value of
-        /// a variable that is not readable does not reach the provider.
+        /// a variable that is not readable does not reach the provider. An attribute the provider
+        /// leaves unanswered is read from the metadata of the node.
         /// </remarks>
         public async ValueTask ReadAsync(
             OperationContext context,
@@ -142,14 +152,20 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             List<ReadOperation>? allowed = null;
+            bool readsMetadata = false;
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 ReadOperation operation = operations.Span[ii];
-                ServiceResult access = operation.Request.AttributeId == Attributes.Value
-                    ? await ValidateAccessAsync(
-                        context, operation.Handle, Attributes.Value, AccessLevels.CurrentRead, cancellationToken)
-                        .ConfigureAwait(false)
-                    : ServiceResult.Good;
+                if (operation.Request.AttributeId != Attributes.Value)
+                {
+                    operation.SetError(s_unanswered);
+                    readsMetadata = true;
+                    allowed?.Add(operation);
+                    continue;
+                }
+                ServiceResult access = await ValidateAccessAsync(
+                    context, operation.Handle, Attributes.Value, AccessLevels.CurrentRead, cancellationToken)
+                    .ConfigureAwait(false);
                 if (ServiceResult.IsBad(access))
                 {
                     operation.SetError(access);
@@ -165,6 +181,30 @@ namespace Opc.Ua.Server
                 await m_provider
                     .ReadAsync(context, maxAge, allowed?.ToArray() ?? operations, cancellationToken)
                     .ConfigureAwait(false);
+            }
+            for (int ii = 0; readsMetadata && ii < operations.Length; ii++)
+            {
+                ReadOperation operation = operations.Span[ii];
+                if (!ReferenceEquals(operation.Error, s_unanswered))
+                {
+                    continue;
+                }
+                (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
+                    context, operation.Handle, cancellationToken).ConfigureAwait(false);
+                if (metadata == null)
+                {
+                    operation.SetError(error);
+                }
+                else if (TryGetAttribute(metadata, operation.Request.AttributeId, out Variant value))
+                {
+                    operation.SetResult(await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                        this,
+                        context,
+                        metadata.NodeId,
+                        operation.Request.AttributeId,
+                        new DataValue(value, StatusCodes.Good, DateTimeUtc.MinValue, DateTimeUtc.Now),
+                        cancellationToken).ConfigureAwait(false));
+                }
             }
         }
 
@@ -268,8 +308,17 @@ namespace Opc.Ua.Server
             }
             if (target.NodeClass == NodeClass.Object && (!ReferenceEquals(owner, this) || !modellingRule.IsNull))
             {
-                method = await FindInstanceMethodAsync(context, objectHandle!, method, cancellationToken)
-                    .ConfigureAwait(false) ?? method;
+                (NodeHandle? own, NodeMetadata? metadata) = await FindChildAsync(
+                    context,
+                    objectHandle!,
+                    ReferenceTypeIds.HasComponent,
+                    method.BrowseName,
+                    NodeClass.Method,
+                    cancellationToken).ConfigureAwait(false);
+                if (own != null && metadata != null && own.NodeId != method.NodeId)
+                {
+                    method = CreateMethod(own.NodeId, metadata);
+                }
             }
             return method;
         }
@@ -491,7 +540,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask CreateMonitoredItemsAsync(
+        public virtual ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
             uint subscriptionId,
             double publishingInterval,
@@ -522,7 +571,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask ModifyMonitoredItemsAsync(
+        public virtual ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
             TimestampsToReturn timestampsToReturn,
             ReadOnlyMemory<MonitoredItemModifyOperation> operations,
@@ -534,7 +583,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask DeleteMonitoredItemsAsync(
+        public virtual ValueTask DeleteMonitoredItemsAsync(
             OperationContext context,
             ReadOnlyMemory<MonitoredItemOperation> operations,
             CancellationToken cancellationToken = default)
@@ -545,7 +594,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask SetMonitoringModeAsync(
+        public virtual ValueTask SetMonitoringModeAsync(
             OperationContext context,
             MonitoringMode monitoringMode,
             ReadOnlyMemory<MonitoredItemOperation> operations,
@@ -557,7 +606,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask TransferMonitoredItemsAsync(
+        public virtual ValueTask TransferMonitoredItemsAsync(
             OperationContext context,
             bool sendInitialValues,
             ReadOnlyMemory<MonitoredItemOperation> operations,
@@ -571,7 +620,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask RestoreMonitoredItemsAsync(
+        public virtual ValueTask RestoreMonitoredItemsAsync(
             IList<IStoredMonitoredItem> itemsToRestore,
             IList<IMonitoredItem> monitoredItems,
             IUserIdentity savedOwnerIdentity,
@@ -657,9 +706,27 @@ namespace Opc.Ua.Server
             ExternalReferences references,
             CancellationToken cancellationToken = default)
         {
-            if (m_provider is IExternalReferenceTarget target)
+            if (m_provider is not IExternalReferenceTarget target)
             {
-                await target.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            await target.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
+
+            // at startup every node manager receives the references of all of them.
+            var namespaceIndexes = new HashSet<int>();
+            foreach (string namespaceUri in m_provider.NamespaceUris)
+            {
+                namespaceIndexes.Add(Server.NamespaceUris.GetIndex(namespaceUri));
+            }
+            lock (m_addedReferencesLock)
+            {
+                foreach (ExternalReference reference in references.Declared)
+                {
+                    if (namespaceIndexes.Contains(reference.SourceId.NamespaceIndex))
+                    {
+                        m_addedReferences.Add(reference);
+                    }
+                }
             }
         }
 
@@ -680,7 +747,60 @@ namespace Opc.Ua.Server
             await target
                 .RemoveReferenceAsync(sourceHandle.NodeId, referenceTypeId, isInverse, targetId, cancellationToken)
                 .ConfigureAwait(false);
+            lock (m_addedReferencesLock)
+            {
+                m_addedReferences.Remove(
+                    new ExternalReference(sourceHandle.NodeId, referenceTypeId, isInverse, targetId));
+            }
             return ServiceResult.Good;
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The replacement declares its own references when it starts. The references other node
+        /// managers added to the nodes of the provider are handed over here; those on nodes the
+        /// replacement does not have are reported, so the other side is removed too.
+        /// </remarks>
+        /// <exception cref="NotSupportedException">The replacement is no raw provider.</exception>
+        public async ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
+            IAsyncNodeManager replacement,
+            CancellationToken ct = default)
+        {
+            if (replacement is not NodeProviderNodeManager next)
+            {
+                throw new NotSupportedException("A raw provider can only be reloaded with another raw provider.");
+            }
+            ExternalReference[] added;
+            lock (m_addedReferencesLock)
+            {
+                added = [.. m_addedReferences];
+            }
+
+            var kept = new ExternalReferences();
+            var dropped = new List<LocalReference>();
+            foreach (IGrouping<NodeId, ExternalReference> source in added.GroupBy(reference => reference.SourceId))
+            {
+                bool exists = await next.GetManagerHandleAsync(source.Key, ct).ConfigureAwait(false) != null;
+                if (!exists && await GetManagerHandleAsync(source.Key, ct).ConfigureAwait(false) == null)
+                {
+                    // another node manager with the same namespace owns the node.
+                    continue;
+                }
+                foreach (ExternalReference reference in source)
+                {
+                    if (exists)
+                    {
+                        kept.Add(source.Key, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
+                    }
+                    else if (!reference.TargetId.IsAbsolute)
+                    {
+                        dropped.Add(new LocalReference(
+                            (NodeId)reference.TargetId, reference.ReferenceTypeId, !reference.IsInverse, source.Key));
+                    }
+                }
+            }
+            await next.AddReferencesAsync(kept, ct).ConfigureAwait(false);
+            return dropped.ToArrayOf();
         }
 
         /// <inheritdoc/>
@@ -763,22 +883,17 @@ namespace Opc.Ua.Server
             byte access,
             CancellationToken cancellationToken)
         {
-            NodeMetadata? metadata;
-            try
-            {
-                metadata = handle == null
-                    ? null
-                    : await m_provider.GetMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ServiceResultException exception)
-            {
-                return new ServiceResult(exception);
-            }
+            (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
+                context, handle, cancellationToken).ConfigureAwait(false);
             if (metadata == null)
             {
-                return StatusCodes.BadNodeIdUnknown;
+                return error;
             }
 
+            if (metadata.NodeClass != NodeClass.Unspecified && !Attributes.IsValid(metadata.NodeClass, attributeId))
+            {
+                return StatusCodes.BadAttributeIdInvalid;
+            }
             bool isRead = access == AccessLevels.CurrentRead;
             bool allowed;
             if (attributeId != Attributes.Value)
@@ -791,7 +906,7 @@ namespace Opc.Ua.Server
             }
             else
             {
-                // the Value of a VariableType; the provider rejects it for other node classes.
+                // the Value of a VariableType.
                 allowed = isRead || (metadata.WriteMask & AttributeWriteMask.ValueForVariableType) != 0;
             }
             if (allowed)
@@ -802,39 +917,141 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The method of an object that a method declaration of its type stands for, or null when
-        /// the object has none or refers to the declaration itself.
+        /// The system context of an operation, or of the server without one.
         /// </summary>
-        private async ValueTask<MethodState?> FindInstanceMethodAsync(
-            OperationContext context,
-            NodeHandle objectHandle,
-            MethodState declaration,
+        protected ServerSystemContext GetSystemContext(OperationContext? context)
+        {
+            ServerSystemContext template = Server.DefaultSystemContext;
+            return context == null ? template : context.Execution.GetSystemContext(context, template);
+        }
+
+        /// <summary>
+        /// The metadata the provider has for a node, or the error of an operation on the node.
+        /// </summary>
+        protected async ValueTask<(ServiceResult Error, NodeMetadata? Metadata)> GetProviderMetadataAsync(
+            OperationContext? context,
+            NodeHandle? handle,
+            CancellationToken cancellationToken)
+        {
+            if (handle == null)
+            {
+                return (StatusCodes.BadNodeIdUnknown, null);
+            }
+            try
+            {
+                NodeMetadata? metadata = await m_provider
+                    .GetMetadataAsync(context, handle, cancellationToken)
+                    .ConfigureAwait(false);
+                return (metadata == null ? StatusCodes.BadNodeIdUnknown : ServiceResult.Good, metadata);
+            }
+            catch (ServiceResultException exception)
+            {
+                return (new ServiceResult(exception), null);
+            }
+        }
+
+        /// <summary>
+        /// The value of an attribute that the metadata of a node holds.
+        /// </summary>
+        /// <returns>Whether the node has the attribute and its metadata sets it.</returns>
+        private static bool TryGetAttribute(NodeMetadata metadata, uint attributeId, out Variant value)
+        {
+            value = default;
+            if (!Attributes.IsValid(metadata.NodeClass, attributeId))
+            {
+                return false;
+            }
+            switch (attributeId)
+            {
+                case Attributes.NodeId:
+                    value = metadata.NodeId;
+                    return true;
+                case Attributes.NodeClass:
+                    value = Variant.From(metadata.NodeClass);
+                    return true;
+                case Attributes.BrowseName:
+                    value = metadata.BrowseName;
+                    return true;
+                case Attributes.DisplayName:
+                    value = metadata.DisplayName;
+                    return true;
+                case Attributes.WriteMask:
+                case Attributes.UserWriteMask:
+                    value = (uint)metadata.WriteMask;
+                    return true;
+                case Attributes.EventNotifier:
+                    value = metadata.EventNotifier;
+                    return true;
+                case Attributes.DataType:
+                    value = metadata.DataType;
+                    return true;
+                case Attributes.ValueRank:
+                    value = metadata.ValueRank;
+                    return true;
+                case Attributes.ArrayDimensions:
+                    value = metadata.ArrayDimensions;
+                    return true;
+                case Attributes.AccessLevel:
+                case Attributes.UserAccessLevel:
+                    value = metadata.AccessLevel;
+                    return true;
+                case Attributes.AccessLevelEx:
+                    value = (uint)metadata.AccessLevel;
+                    return true;
+                case Attributes.Historizing:
+                    // the host answers no history service for a raw provider.
+                    value = false;
+                    return true;
+                case Attributes.Executable:
+                case Attributes.UserExecutable:
+                    value = metadata.Executable;
+                    return true;
+                case Attributes.RolePermissions when !metadata.RolePermissions.IsNull:
+                    value = Variant.FromStructure(metadata.RolePermissions);
+                    return true;
+                case Attributes.UserRolePermissions when !metadata.UserRolePermissions.IsNull:
+                    value = Variant.FromStructure(metadata.UserRolePermissions);
+                    return true;
+                case Attributes.AccessRestrictions when metadata.AccessRestrictions != AccessRestrictionType.None:
+                    value = (ushort)metadata.AccessRestrictions;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// The child of a node with a BrowseName, or nothing when the provider has no such child.
+        /// </summary>
+        protected async ValueTask<(NodeHandle? Handle, NodeMetadata? Metadata)> FindChildAsync(
+            OperationContext? context,
+            NodeHandle parent,
+            NodeId referenceTypeId,
+            QualifiedName browseName,
+            NodeClass nodeClass,
             CancellationToken cancellationToken)
         {
             IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
-                context, objectHandle, cancellationToken).ConfigureAwait(false);
+                context, parent, cancellationToken).ConfigureAwait(false);
             foreach (ProviderReference reference in references)
             {
                 if (reference.TargetId.IsAbsolute ||
-                    !Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true))
+                    !Matches(reference, BrowseDirection.Forward, referenceTypeId, includeSubtypes: true))
                 {
                     continue;
                 }
-                var targetId = (NodeId)reference.TargetId;
-                if (targetId == declaration.NodeId)
-                {
-                    return null;
-                }
-                NodeHandle? handle = await m_provider.ResolveAsync(targetId, cancellationToken).ConfigureAwait(false);
+                NodeHandle? handle = await m_provider
+                    .ResolveAsync((NodeId)reference.TargetId, cancellationToken)
+                    .ConfigureAwait(false);
                 NodeMetadata? metadata = handle == null
                     ? null
                     : await m_provider.GetMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
-                if (metadata?.NodeClass == NodeClass.Method && metadata.BrowseName == declaration.BrowseName)
+                if (metadata?.NodeClass == nodeClass && metadata.BrowseName == browseName)
                 {
-                    return CreateMethod(targetId, metadata);
+                    return (handle, metadata);
                 }
             }
-            return null;
+            return default;
         }
 
         /// <summary>
@@ -953,6 +1170,12 @@ namespace Opc.Ua.Server
             return includeSubtypes && m_context.TypeTree.IsTypeOf(reference.ReferenceTypeId, referenceTypeId);
         }
 
+        // the answer to an attribute that neither the provider nor the metadata has. The instance
+        // marks the operations the provider left unanswered.
+        private static readonly ServiceResult s_unanswered = new(StatusCodes.BadAttributeIdInvalid);
+
+        private readonly Lock m_addedReferencesLock = new();
+        private readonly HashSet<ExternalReference> m_addedReferences = [];
         private readonly INodeProviderContext m_context;
         private readonly INodeProvider m_provider;
         private readonly ILogger m_logger;
