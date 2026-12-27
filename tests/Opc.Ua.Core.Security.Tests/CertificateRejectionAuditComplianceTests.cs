@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -249,7 +250,9 @@ namespace Opc.Ua.Core.Security.Tests
         }
 
         /// <summary>
-        /// The CA of the certificate is trusted, but the signature is broken.
+        /// The CA of the certificate is trusted, but the signature is broken. The chain
+        /// engine of macOS does not report the signature: it finds no issuer for the
+        /// certificate, so the server refuses it with Bad_CertificateChainIncomplete.
         /// </summary>
         [Test]
         [Property("Compliance", "Auditing Base | AOSCET-003")]
@@ -258,7 +261,9 @@ namespace Opc.Ua.Core.Security.Tests
             return AssertOpenSecureChannelRejectedAsync(
                 m_pki.BrokenSignature,
                 ObjectTypeIds.AuditCertificateInvalidEventType,
-                StatusCodes.BadCertificateInvalid);
+                RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                    ? StatusCodes.BadCertificateChainIncomplete
+                    : StatusCodes.BadCertificateInvalid);
         }
 
         /// <summary>
