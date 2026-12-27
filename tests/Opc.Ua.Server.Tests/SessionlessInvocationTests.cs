@@ -794,12 +794,10 @@ namespace Opc.Ua.Server.Tests
             foreach ((ArrayOf<string?> envelope, string[] expected) in
                 new (ArrayOf<string?>, string[])[] { (["fr"], ["fr"]), ([], s_transportLocales) })
             {
-                using var lifetime = new RequestLifetime
-                {
-                    SessionlessInvoke = new SessionlessInvokeParameters(1, envelope)
-                };
-                context = await manager.ValidateRequestAsync(
-                    new RequestHeader(), channel, RequestType.Read, lifetime).ConfigureAwait(false);
+                context = await ValidateAsync(
+                    manager,
+                    channel.ForRequest(envelope, sessionlessInvokeUrisVersion: 1),
+                    NodeId.Null).ConfigureAwait(false);
                 Assert.That(context.PreferredLocales.ToArray(), Is.EqualTo(expected));
             }
 

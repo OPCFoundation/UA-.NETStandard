@@ -205,12 +205,14 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             };
             var response = new ReadResponse();
             IServiceRequest? invoked = null;
+            SecureChannelContext? invokedContext = null;
             endpoint.AddServiceLocal(
                 DataTypeIds.ReadRequest,
                 typeof(ReadRequest),
-                (request, _, _) =>
+                (request, requestContext, _) =>
                 {
                     invoked = request;
+                    invokedContext = requestContext;
                     return new ValueTask<IServiceResponse>(response);
                 });
 
@@ -221,6 +223,8 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
             Assert.That(queued, Is.SameAs(read));
             Assert.That(invoked, Is.SameAs(read));
+            Assert.That(invokedContext!.SessionlessInvokeUrisVersion, Is.EqualTo(7u));
+            Assert.That(string.Join(",", invokedContext.LocaleIds.ToArray()!), Is.EqualTo("de"));
             mutator.Verify(value => value.MutateResponseAsync(
                 read, response, It.IsAny<CancellationToken>()), Times.Once);
             Assert.That(result, Is.TypeOf<SessionlessInvokeResponse>());
@@ -229,6 +233,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             // the same request without the envelope
             result = await endpoint.ProcessRequestAsync(context, read).ConfigureAwait(false);
             Assert.That(result, Is.SameAs(mutated));
+            Assert.That(invokedContext, Is.SameAs(context));
         }
 
         /// <summary>

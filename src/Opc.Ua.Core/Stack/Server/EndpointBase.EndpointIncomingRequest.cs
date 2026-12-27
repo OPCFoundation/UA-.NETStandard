@@ -68,9 +68,9 @@ namespace Opc.Ua
                 IServiceRequest request)
             {
                 m_endpoint = endpoint;
-                SecureChannelContext = context;
                 // everything from here on sees the Service, also when it was sent in an envelope
-                Request = endpoint.OpenEnvelope(request, context, out m_envelope);
+                Request = endpoint.OpenEnvelope(request, context, out SecureChannelContext requestContext);
+                SecureChannelContext = requestContext;
                 m_parkSink = Request is PublishRequest || endpoint.RequestParkingPolicy?.CanPark(Request) == true
                     ? new RequestParkSink(Request)
                     : null;
@@ -130,10 +130,7 @@ namespace Opc.Ua
                 using var requestLifetime = new RequestLifetime(
                     timeout,
                     cancellationToken,
-                    m_transportCancellationToken)
-                {
-                    SessionlessInvoke = m_envelope
-                };
+                    m_transportCancellationToken);
 
                 // Flow the park sink so a handler that parks (e.g. a held Publish
                 // waiting for notifications) can release the processing worker.
@@ -180,7 +177,7 @@ namespace Opc.Ua
                                 .ConfigureAwait(false);
                         }
 
-                        m_vts.TrySetResult(m_lease, CloseEnvelope(response, m_envelope));
+                        m_vts.TrySetResult(m_lease, CloseEnvelope(response, SecureChannelContext));
                     }
                 }
                 catch (Exception e)
@@ -203,7 +200,7 @@ namespace Opc.Ua
                 }
                 else
                 {
-                    m_vts.TrySetResult(m_lease, CloseEnvelope(response!, m_envelope));
+                    m_vts.TrySetResult(m_lease, CloseEnvelope(response!, SecureChannelContext));
                 }
             }
 
@@ -260,11 +257,6 @@ namespace Opc.Ua
             /// </summary>
             private readonly int m_lease;
             private readonly RequestParkSink? m_parkSink;
-
-            /// <summary>
-            /// What the SessionlessInvoke envelope of the request says, <c>null</c> without one.
-            /// </summary>
-            private readonly SessionlessInvokeParameters? m_envelope;
 
             /// <summary>
             /// The <see cref="Stopwatch"/> timestamp of receipt, before queueing.
