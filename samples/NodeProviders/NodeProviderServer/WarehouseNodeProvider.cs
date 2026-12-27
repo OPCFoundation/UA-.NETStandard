@@ -22,9 +22,10 @@ namespace NodeProviderServer
     /// </para>
     /// <para>
     /// The host derives Browse, BrowseNext and TranslateBrowsePathsToNodeIds from
-    /// <see cref="GetMetadataAsync"/> and <see cref="GetReferencesAsync"/>. The provider
-    /// does not implement <see cref="IMonitoringNodeProvider"/>: data change monitored
-    /// items on its nodes answer <c>Bad_NotSupported</c>, clients poll with Read.
+    /// <see cref="GetMetadataAsync"/> and <see cref="GetReferencesAsync"/>, and answers every
+    /// attribute but the value from the metadata. It also samples the monitored items with
+    /// <see cref="ReadAsync"/>; a store that reports its changes would implement
+    /// <see cref="IMonitoringNodeProvider"/> to push them.
     /// </para>
     /// </remarks>
     internal sealed class WarehouseNodeProvider : IWritableNodeProvider, ICallableNodeProvider
@@ -160,37 +161,32 @@ namespace NodeProviderServer
             // read them with one query.
             foreach (ReadOperation operation in operations.Span)
             {
+                ReadValueId request = operation.Request;
+                if (request.AttributeId != Attributes.Value)
+                {
+                    // the host answers from the metadata.
+                    continue;
+                }
                 if (!TryFind(operation.Handle, out Node node, out Article? article))
                 {
                     operation.SetError(StatusCodes.BadNodeIdUnknown);
                     continue;
                 }
 
-                ReadValueId request = operation.Request;
-                if (!TryReadAttribute(Describe(operation.Handle!, node), article, node.Kind, request.AttributeId, out Variant value))
+                Variant value = GetValue(node.Kind, article);
+                ServiceResult error = BaseVariableState.ApplyIndexRangeAndDataEncoding(
+                    m_context!.DefaultSystemContext,
+                    operation.IndexRange,
+                    request.DataEncoding,
+                    ref value);
+                if (ServiceResult.IsBad(error))
                 {
-                    operation.SetError(StatusCodes.BadAttributeIdInvalid);
+                    operation.SetError(error);
                     continue;
                 }
 
-                if (request.AttributeId == Attributes.Value)
-                {
-                    ServiceResult error = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                        m_context!.DefaultSystemContext,
-                        operation.IndexRange,
-                        request.DataEncoding,
-                        ref value);
-                    if (ServiceResult.IsBad(error))
-                    {
-                        operation.SetError(error);
-                        continue;
-                    }
-                }
-
-                // only the value has a source timestamp.
-                DateTimeUtc now = m_context!.TimeProvider.GetUtcNow().UtcDateTime;
-                DateTimeUtc sourceTimestamp = request.AttributeId == Attributes.Value ? now : DateTimeUtc.MinValue;
-                operation.SetResult(new DataValue(value, StatusCodes.Good, sourceTimestamp, now));
+                DateTimeUtc now = m_context.TimeProvider.GetUtcNow().UtcDateTime;
+                operation.SetResult(new DataValue(value, StatusCodes.Good, now, now));
             }
             return default;
         }
@@ -303,8 +299,8 @@ namespace NodeProviderServer
         }
 
         /// <summary>
-        /// What the host needs to know about a node, and what <see cref="ReadAsync"/> returns
-        /// for every attribute but the value.
+        /// What the host needs to know about a node: it answers every attribute but the value
+        /// from here and refuses what the access level does not allow.
         /// </summary>
         private NodeMetadata Describe(NodeHandle handle, Node node)
         {
@@ -336,49 +332,29 @@ namespace NodeProviderServer
                     NodeKind.Stock => DataTypeIds.UInt32,
                     _ => DataTypeIds.Argument
                 };
-                metadata.ValueRank = node.Kind is NodeKind.InputArguments or NodeKind.OutputArguments
-                    ? ValueRanks.OneDimension
-                    : ValueRanks.Scalar;
+                if (node.Kind is NodeKind.InputArguments or NodeKind.OutputArguments)
+                {
+                    metadata.ValueRank = ValueRanks.OneDimension;
+                    // both argument properties have one element.
+                    metadata.ArrayDimensions = s_argumentDimensions;
+                }
+                else
+                {
+                    metadata.ValueRank = ValueRanks.Scalar;
+                }
             }
             return metadata;
         }
 
-        private static bool TryReadAttribute(
-            NodeMetadata metadata,
-            Article? article,
-            NodeKind kind,
-            uint attributeId,
-            out Variant value)
+        private static Variant GetValue(NodeKind kind, Article? article)
         {
-            Variant? result = (metadata.NodeClass, attributeId) switch
+            return kind switch
             {
-                (_, Attributes.NodeId) => Variant.From(metadata.NodeId),
-                (_, Attributes.NodeClass) => Variant.From((int)metadata.NodeClass),
-                (_, Attributes.BrowseName) => Variant.From(metadata.BrowseName),
-                (_, Attributes.DisplayName) => Variant.From(metadata.DisplayName),
-                (_, Attributes.WriteMask or Attributes.UserWriteMask) => Variant.From(0u),
-                (NodeClass.Object, Attributes.EventNotifier) => Variant.From(EventNotifiers.None),
-                (NodeClass.Method, Attributes.Executable or Attributes.UserExecutable) =>
-                    Variant.From(metadata.Executable),
-                (NodeClass.Variable, Attributes.DataType) => Variant.From(metadata.DataType),
-                (NodeClass.Variable, Attributes.ValueRank) => Variant.From(metadata.ValueRank),
-                // required for arrays; both argument properties have one element.
-                (NodeClass.Variable, Attributes.ArrayDimensions) when metadata.ValueRank > 0 =>
-                    Variant.From(s_argumentDimensions),
-                (NodeClass.Variable, Attributes.AccessLevel or Attributes.UserAccessLevel) =>
-                    Variant.From(metadata.AccessLevel),
-                (NodeClass.Variable, Attributes.Historizing) => Variant.From(false),
-                (NodeClass.Variable, Attributes.Value) => kind switch
-                {
-                    NodeKind.Price => Variant.From(article!.Price),
-                    NodeKind.Stock => Variant.From(article!.Stock),
-                    NodeKind.InputArguments => Variant.FromStructure(s_inputArguments),
-                    _ => Variant.FromStructure(s_outputArguments)
-                },
-                _ => (Variant?)null
+                NodeKind.Price => Variant.From(article!.Price),
+                NodeKind.Stock => Variant.From(article!.Stock),
+                NodeKind.InputArguments => Variant.FromStructure(s_inputArguments),
+                _ => Variant.FromStructure(s_outputArguments)
             };
-            value = result ?? default;
-            return result != null;
         }
 
         private static NodeId GetTypeDefinition(NodeKind kind)

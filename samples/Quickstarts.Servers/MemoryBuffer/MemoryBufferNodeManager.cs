@@ -71,6 +71,8 @@ namespace MemoryBuffer
             base.DefineAddressSpace(definition);
             definition.AddNodes(CreatePredefinedNodes);
             definition.Configure(ConfigureAddressSpaceAsync);
+            definition.ValidateMonitoringFilter(RefuseTagFilterAsync);
+            definition.Observe(new MemoryBufferMonitoringObserver());
         }
 
         private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
@@ -174,33 +176,19 @@ namespace MemoryBuffer
         }
 
         /// <summary>
-        /// Refuses filters on tags, so creating and modifying an item apply
-        /// the same policy.
+        /// Refuses filters on tags when an item is created or modified.
         /// </summary>
-        protected override ValueTask<ValidateMonitoringFilterResult> ValidateMonitoringFilterAsync(
+        private static ValueTask<StatusCode> RefuseTagFilterAsync(
             ServerSystemContext context,
             NodeHandle handle,
             uint attributeId,
-            double samplingInterval,
-            uint queueSize,
             ExtensionObject filter,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
-            if (handle.Node is MemoryTagState &&
-                ExtensionObject.ToEncodeable(filter) is MonitoringFilter)
-            {
-                return new ValueTask<ValidateMonitoringFilterResult>(
-                    new ValidateMonitoringFilterResult { StatusCode = StatusCodes.BadFilterNotAllowed });
-            }
-
-            return base.ValidateMonitoringFilterAsync(
-                context,
-                handle,
-                attributeId,
-                samplingInterval,
-                queueSize,
-                filter,
-                cancellationToken);
+            bool refused = handle.Node is MemoryTagState &&
+                ExtensionObject.ToEncodeable(filter) is MonitoringFilter;
+            return new ValueTask<StatusCode>(
+                refused ? StatusCodes.BadFilterNotAllowed : StatusCodes.Good);
         }
 
         /// <summary>
@@ -296,8 +284,8 @@ namespace MemoryBuffer
         /// <remarks>
         /// Value subscriptions on tags become push items fed by the buffer
         /// scan. Other attributes of a tag are static and use the default
-        /// item. Filters, index ranges and data encodings are not supported
-        /// on tags.
+        /// item. Index ranges and data encodings are not supported on tags;
+        /// <see cref="RefuseTagFilterAsync"/> refuses filters.
         /// </remarks>
         protected override ValueTask<MonitoredItemCreateDecision> OnCreatingMonitoredItemAsync(
             MonitoredItemCreateContext context,
@@ -309,12 +297,6 @@ namespace MemoryBuffer
             }
 
             ReadValueId itemToMonitor = context.Request.ItemToMonitor;
-
-            if (ExtensionObject.ToEncodeable(context.Request.RequestedParameters.Filter)
-                is MonitoringFilter)
-            {
-                return Decide(MonitoredItemCreateDecision.Refuse(StatusCodes.BadFilterNotAllowed));
-            }
 
             if (!string.IsNullOrEmpty(itemToMonitor.IndexRange))
             {
@@ -338,133 +320,6 @@ namespace MemoryBuffer
             {
                 return new ValueTask<MonitoredItemCreateDecision>(decision);
             }
-        }
-
-        /// <summary>
-        /// Connects a new value item on a tag to the buffer scan.
-        /// </summary>
-        /// <remarks>
-        /// Also runs for items restored after a restart. A push item gets no
-        /// initial value from the stack, so the current value is queued here;
-        /// a restored item gets one too, since it resumes with fresh data.
-        /// </remarks>
-        protected override void OnMonitoredItemCreated(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem)
-        {
-            if (TryGetTag(handle, monitoredItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                // read first: a failed read must leave nothing registered
-                // with the scan, since a failed create does not delete.
-                DataValue initialValue = buffer!.ReadDataValue(offset);
-                buffer.AddMonitoredItem(monitoredItem, offset);
-                monitoredItem.QueueValue(initialValue, null);
-            }
-
-            base.OnMonitoredItemCreated(context, handle, monitoredItem);
-        }
-
-        /// <summary>
-        /// Disconnects a deleted value item from the buffer scan.
-        /// </summary>
-        protected override ValueTask OnMonitoredItemDeletedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
-        {
-            if (TryGetTag(handle, monitoredItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                buffer!.RemoveMonitoredItem(monitoredItem, offset);
-            }
-
-            return base.OnMonitoredItemDeletedAsync(context, handle, monitoredItem, cancellationToken);
-        }
-
-        /// <summary>
-        /// Connects a value item that moved to this manager to the buffer scan.
-        /// </summary>
-        protected override ValueTask OnMonitoredItemAttachedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            IMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
-        {
-            if (monitoredItem.DataChangeItem is { } dataItem &&
-                TryGetTag(handle, dataItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                buffer!.AddMonitoredItem(dataItem, offset);
-            }
-
-            return base.OnMonitoredItemAttachedAsync(context, handle, monitoredItem, cancellationToken);
-        }
-
-        /// <summary>
-        /// Disconnects a value item that left this manager from the buffer scan.
-        /// </summary>
-        protected override ValueTask OnMonitoredItemDetachedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            IMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
-        {
-            if (monitoredItem.DataChangeItem is { } dataItem &&
-                TryGetTag(handle, dataItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                buffer!.RemoveMonitoredItem(dataItem, offset);
-            }
-
-            return base.OnMonitoredItemDetachedAsync(context, handle, monitoredItem, cancellationToken);
-        }
-
-        /// <summary>
-        /// Provides an immediate update when a value item on a tag is enabled again.
-        /// </summary>
-        protected override ValueTask OnMonitoringModeChangedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            MonitoringMode previousMode,
-            MonitoringMode monitoringMode,
-            CancellationToken cancellationToken = default)
-        {
-            if (previousMode == MonitoringMode.Disabled &&
-                monitoringMode != MonitoringMode.Disabled &&
-                TryGetTag(handle, monitoredItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                monitoredItem.QueueValue(buffer!.ReadDataValue(offset), null);
-            }
-
-            return base.OnMonitoringModeChangedAsync(
-                context,
-                handle,
-                monitoredItem,
-                previousMode,
-                monitoringMode,
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Gets the buffer and offset behind a value item on a tag.
-        /// </summary>
-        private static bool TryGetTag(
-            NodeHandle? handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            out MemoryBufferState? buffer,
-            out uint offset)
-        {
-            if (monitoredItem.AttributeId == Attributes.Value &&
-                handle?.Node is MemoryTagState { Parent: MemoryBufferState parent } tag)
-            {
-                buffer = parent;
-                offset = tag.Offset;
-                return true;
-            }
-
-            buffer = null;
-            offset = 0;
-            return false;
         }
 
         /// <summary>

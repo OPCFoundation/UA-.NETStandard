@@ -14,7 +14,7 @@ manager. See [Provider tiers](../../docs/NodeManagers.md#provider-tiers).
 | File | Contents |
 | --- | --- |
 | [Program.cs](NodeProviderServer/Program.cs) | Configures the server and registers the provider with `NodeProviders.CreateFactory`. |
-| [WarehouseNodeProvider.cs](NodeProviderServer/WarehouseNodeProvider.cs) | The provider: resolves NodeIds, describes nodes and their references, reads attributes. Implements the write and call capabilities. |
+| [WarehouseNodeProvider.cs](NodeProviderServer/WarehouseNodeProvider.cs) | The provider: resolves NodeIds, describes nodes and their references, reads values. Implements the write and call capabilities. |
 | [WarehouseStore.cs](NodeProviderServer/WarehouseStore.cs) | The backend, plain records without OPC UA types. |
 
 ## Address space
@@ -29,8 +29,10 @@ Objects
     └── ...
 ```
 
-The provider does not implement `IMonitoringNodeProvider`, so data change
-monitored items on its nodes answer `Bad_NotSupported`. Read them instead.
+The provider only reads values. The host answers the other attributes from the
+metadata and samples the nodes for data change monitored items, so clients can
+subscribe to `Stock` and `Price`. A backend that reports its changes would implement
+`IMonitoringNodeProvider` instead.
 
 ## Run
 

@@ -81,35 +81,34 @@ namespace TestData
             SystemContext.SystemHandle = m_system;
         }
 
-        /// <inheritdoc/>
-        protected override void Dispose(bool disposing)
+        /// <summary>
+        /// Releases the structures behind the variables of the static and dynamic data.
+        /// </summary>
+        private ValueTask ReleaseTestData()
         {
-            if (disposing)
-            {
 #if CONDITION_SAMPLES
-                m_systemStatusTimer?.Dispose();
-                m_systemStatusCondition?.Dispose();
-                m_dialog?.Dispose();
+            m_systemStatusTimer?.Dispose();
+            m_systemStatusCondition?.Dispose();
+            m_dialog?.Dispose();
 
-                m_systemStatusTimer = null;
-                m_systemStatusCondition = null;
-                m_dialog = null;
+            m_systemStatusTimer = null;
+            m_systemStatusCondition = null;
+            m_dialog = null;
 #endif
-                (m_dataStaticStructureScalarStructure as IDisposable)?.Dispose();
-                (m_dataDynamicStructureScalarStructure as IDisposable)?.Dispose();
-                (m_dataStaticStructureVectorStructure as IDisposable)?.Dispose();
-                (m_dataDynamicStructureVectorStructure as IDisposable)?.Dispose();
-                (m_dataStaticVectorScalarValue as IDisposable)?.Dispose();
-                (m_dataDynamicVectorScalarValue as IDisposable)?.Dispose();
+            (m_dataStaticStructureScalarStructure as IDisposable)?.Dispose();
+            (m_dataDynamicStructureScalarStructure as IDisposable)?.Dispose();
+            (m_dataStaticStructureVectorStructure as IDisposable)?.Dispose();
+            (m_dataDynamicStructureVectorStructure as IDisposable)?.Dispose();
+            (m_dataStaticVectorScalarValue as IDisposable)?.Dispose();
+            (m_dataDynamicVectorScalarValue as IDisposable)?.Dispose();
 
-                m_dataStaticStructureScalarStructure = null;
-                m_dataDynamicStructureScalarStructure = null;
-                m_dataStaticStructureVectorStructure = null;
-                m_dataDynamicStructureVectorStructure = null;
-                m_dataStaticVectorScalarValue = null;
-                m_dataDynamicVectorScalarValue = null;
-            }
-            base.Dispose(disposing);
+            m_dataStaticStructureScalarStructure = null;
+            m_dataDynamicStructureScalarStructure = null;
+            m_dataStaticStructureVectorStructure = null;
+            m_dataDynamicStructureVectorStructure = null;
+            m_dataStaticVectorScalarValue = null;
+            m_dataDynamicVectorScalarValue = null;
+            return default;
         }
 
         /// <summary>
@@ -278,6 +277,8 @@ namespace TestData
 
             // the test system only generates values somebody monitors.
             definition.Observe(new TestDataMonitoringObserver(m_system));
+
+            definition.OnDispose(ReleaseTestData);
         }
 
         private static void Upgrade<TState>(

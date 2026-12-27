@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using MemoryBuffer;
 using Moq;
@@ -331,6 +332,49 @@ namespace Opc.Ua.Server.Tests
             await Task.Delay(500).ConfigureAwait(false);
 
             Assert.That(item.Invocations, Has.Count.EqualTo(queuedAtDispose));
+        }
+
+        /// <summary>
+        /// The scan feeds an item that moved to the manager until the item leaves again.
+        /// </summary>
+        [Test]
+        public async Task ItemTakenOverIsScannedUntilItLeavesAsync()
+        {
+            var manager = new MemoryBufferNodeManager(
+                m_server.CurrentInstance.AsNodeProviderContext(),
+                m_fixture.Config,
+                [
+                    global::MemoryBuffer.Namespaces.MemoryBuffer,
+                    global::MemoryBuffer.Namespaces.MemoryBuffer + "/Instance"
+                ]);
+            await manager.CreateAddressSpaceAsync(
+                new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            var tag = new MemoryTagState(manager.Buffers["UInt32"], 0);
+            var handle = new NodeHandle(tag.NodeId, tag);
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
+            item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
+            var moved = new Mock<IMonitoredItem>();
+            moved.SetupGet(value => value.DataChangeItem).Returns(item.Object);
+            var observer = new MemoryBufferMonitoringObserver();
+
+            await observer.OnMonitoredItemAttachedAsync(
+                null!, handle, moved.Object, CancellationToken.None).ConfigureAwait(false);
+            item.Invocations.Clear();
+            for (int ii = 0; ii < 50 && item.Invocations.Count == 0; ii++)
+            {
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+            Assert.That(item.Invocations, Is.Not.Empty, "the scan did not run");
+
+            await observer.OnMonitoredItemDetachedAsync(
+                null!, handle, moved.Object, CancellationToken.None).ConfigureAwait(false);
+            // a scan already running when the item left may still finish.
+            await Task.Delay(150).ConfigureAwait(false);
+            int queuedAtDetach = item.Invocations.Count;
+            await Task.Delay(500).ConfigureAwait(false);
+            Assert.That(item.Invocations, Has.Count.EqualTo(queuedAtDetach));
+
+            await manager.DisposeAsync().ConfigureAwait(false);
         }
 
         /// <summary>

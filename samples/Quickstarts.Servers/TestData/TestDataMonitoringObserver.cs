@@ -26,7 +26,7 @@ namespace TestData
         /// Returns true if the system must be scanning to provide updates for the monitored item.
         /// </summary>
         private static bool SystemScanRequired(
-            MonitoredNode2 monitoredNode,
+            NodeState? node,
             ISampledDataChangeMonitoredItem monitoredItem)
         {
             // ignore other types of monitored items.
@@ -36,7 +36,7 @@ namespace TestData
             }
 
             // only care about variables and properties.
-            if (monitoredNode.Node is not BaseVariableState source)
+            if (node is not BaseVariableState source)
             {
                 return false;
             }
@@ -66,15 +66,37 @@ namespace TestData
             NodeHandle handle,
             ISampledDataChangeMonitoredItem monitoredItem)
         {
-            if (SystemScanRequired(handle.MonitoredNode, monitoredItem) &&
-                monitoredItem.MonitoringMode != MonitoringMode.Disabled &&
-                handle.Node is BaseVariableState variable)
+            StartMonitoring(handle, monitoredItem);
+        }
+
+        /// <inheritdoc/>
+        public override ValueTask OnMonitoredItemAttachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            if (monitoredItem.DataChangeItem is { } dataItem)
             {
-                m_system.StartMonitoringValue(
-                    monitoredItem.Id,
-                    monitoredItem.SamplingInterval,
-                    variable);
+                StartMonitoring(handle, dataItem);
             }
+
+            return default;
+        }
+
+        /// <inheritdoc/>
+        public override ValueTask OnMonitoredItemDetachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            if (monitoredItem.DataChangeItem is { } dataItem)
+            {
+                m_system.StopMonitoringValue(dataItem.Id);
+            }
+
+            return default;
         }
 
         /// <inheritdoc/>
@@ -84,7 +106,7 @@ namespace TestData
             ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken)
         {
-            if (SystemScanRequired(handle.MonitoredNode, monitoredItem) &&
+            if (SystemScanRequired(handle.Node, monitoredItem) &&
                 monitoredItem.MonitoringMode != MonitoringMode.Disabled)
             {
                 var source = handle.Node as BaseVariableState;
@@ -106,7 +128,7 @@ namespace TestData
             CancellationToken cancellationToken)
         {
             // check for variables that need to be scanned.
-            if (SystemScanRequired(handle.MonitoredNode, monitoredItem))
+            if (SystemScanRequired(handle.Node, monitoredItem))
             {
                 m_system.StopMonitoringValue(monitoredItem.Id);
             }
@@ -123,7 +145,7 @@ namespace TestData
             MonitoringMode monitoringMode,
             CancellationToken cancellationToken)
         {
-            if (SystemScanRequired(handle.MonitoredNode, monitoredItem))
+            if (SystemScanRequired(handle.Node, monitoredItem))
             {
                 var source = handle.Node as BaseVariableState;
 
@@ -144,6 +166,19 @@ namespace TestData
             }
 
             return default;
+        }
+
+        private void StartMonitoring(NodeHandle handle, ISampledDataChangeMonitoredItem monitoredItem)
+        {
+            if (SystemScanRequired(handle.Node, monitoredItem) &&
+                monitoredItem.MonitoringMode != MonitoringMode.Disabled &&
+                handle.Node is BaseVariableState variable)
+            {
+                m_system.StartMonitoringValue(
+                    monitoredItem.Id,
+                    monitoredItem.SamplingInterval,
+                    variable);
+            }
         }
 
         private readonly TestDataSystem m_system;

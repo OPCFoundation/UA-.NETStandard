@@ -66,40 +66,35 @@ namespace Quickstarts.ReferenceServer
 
         private HistorianBuilder? EventHistorianBuilder { get; set; }
 
-        /// <inheritdoc/>
-        protected override async ValueTask DisposeAsyncCore()
-        {
-            try
-            {
-                await base.DisposeAsyncCore().ConfigureAwait(false);
-            }
-            finally
-            {
-                // Node-owned captures and admitted simulation work drain before their provider and gate.
-                m_historian?.Dispose();
-                m_historian = null;
-                m_semaphore.Dispose();
-            }
-        }
-
-        /// <inheritdoc/>
-        /// <remarks>
-        /// Enables the OPC UA NodeManagement service set (AddNodes /
-        /// DeleteNodes / AddReferences / DeleteReferences) so that conformance
-        /// tests and clients can mutate the address space at runtime. New
-        /// nodes live in this node manager's namespace; cross-NodeManager
-        /// references are written through <see cref="MasterNodeManager"/>.
-        /// </remarks>
-        public override bool AllowNodeManagement => true;
-
         /// <summary>
-        /// Adds the step that initializes the simulation values of the predefined model.
-        /// Runtime historian registration follows in the published generation's readiness callback.
+        /// Adds what the predefined model cannot express: the initial simulation values, node
+        /// management by clients, the historian and the release of what this manager owns.
         /// </summary>
+        /// <remarks>
+        /// Node management (AddNodes, DeleteNodes, AddReferences, DeleteReferences) lets clients
+        /// and conformance tests change the address space at runtime. New nodes live in the
+        /// namespace of this node manager. The historian exists only once the published
+        /// generation is ready, so it is looked up when a history service needs it.
+        /// </remarks>
         /// <param name="definition">The definition builder.</param>
         partial void Define(AddressSpaceDefinitionBuilder definition)
         {
-            definition.Configure(InitializeSimulationAsync);
+            definition
+                .Configure(InitializeSimulationAsync)
+                .AllowNodeManagement()
+                .UseHistorian(_ => m_historian)
+                .OnDispose(ReleaseHistorian);
+        }
+
+        /// <summary>
+        /// Runs once the node-owned captures and the admitted simulation work have drained.
+        /// </summary>
+        private ValueTask ReleaseHistorian()
+        {
+            m_historian?.Dispose();
+            m_historian = null;
+            m_semaphore.Dispose();
+            return default;
         }
 
         private async ValueTask InitializeSimulationAsync(
@@ -465,7 +460,9 @@ namespace Quickstarts.ReferenceServer
             }
         }
 
+#pragma warning disable CA2213 // disposed by ReleaseHistorian, the OnDispose step of the definition
         private readonly SemaphoreSlim m_semaphore = new(1, 1);
+#pragma warning restore CA2213
         private RandomSource m_randomSource = null!;
         private DataGenerator m_generator = null!;
         private bool m_simulationEnabled = true;
@@ -575,7 +572,9 @@ namespace Quickstarts.ReferenceServer
 
         /// <summary>The one history initialization attempt, including its failure on readiness retry.</summary>
         private Task? m_historyInitialization;
+#pragma warning disable CA2213 // disposed by ReleaseHistorian, the OnDispose step of the definition
         private InMemoryHistorianProvider? m_historian;
+#pragma warning restore CA2213
         private BaseObjectState? m_historicalEventNotifier;
 
         private ArrayOf<QualifiedName> m_conformanceUnits =
@@ -661,12 +660,6 @@ namespace Quickstarts.ReferenceServer
         private static readonly ArrayOf<QualifiedName> s_baseConformanceUnits =
             s_baseConformanceUnitNames.ToArrayOf();
 
-        /// <inheritdoc/>
-        protected override IHistorianProvider? GetHistorianProvider(NodeState node)
-        {
-            return m_historian;
-        }
-
         /// <summary>
         /// Enables history archiving on selected scalar variables using
         /// the fluent <see cref="HistorianBuilder"/> API.
@@ -683,7 +676,7 @@ namespace Quickstarts.ReferenceServer
             // Make the provider discoverable to the server-wide registry so
             // server capabilities (HistoryServerCapabilities) reflect what the
             // provider supports. The dispatcher will still prefer the
-            // per-node-manager override returned by GetHistorianProvider.
+            // historian the definition selects with UseHistorian.
             if (Context.Services.GetService<IHistorianRegistryProvider>() is { } registry)
             {
                 registry.HistorianRegistry.RegisterDefault(m_historian);
