@@ -273,6 +273,21 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             Assert.That(change.Create!.RequestedParameters.SamplingInterval, Is.EqualTo(0.5));
         }
 
+        [TestCase(5_000_000L, 1000)]
+        [TestCase(5_000L, 0)]
+        [TestCase(5_000L, -1)]
+        public void SnapshotIntervalEditReplacesCapturedTicks(long ticks, int milliseconds)
+        {
+            MonitoredItemOptions options = m_options.CurrentValue with { SamplingInterval = TimeSpan.FromTicks(ticks) };
+            MonitoredItemStateSnapshot original = MonitoredItemStateSnapshot.AsOptions("sensor", options, 12, 0, null);
+            MonitoredItemStateSnapshot renamed = original with { Name = "renamed" };
+            MonitoredItemStateSnapshot edited = renamed with { SamplingIntervalMs = milliseconds };
+
+            Assert.That(edited.ToOptions().SamplingInterval, Is.EqualTo(TimeSpan.FromMilliseconds(milliseconds)));
+            Assert.That(renamed.ToOptions().SamplingInterval.Ticks, Is.EqualTo(ticks));
+            Assert.That(original.ToOptions().SamplingInterval.Ticks, Is.EqualTo(ticks));
+        }
+
         [Test]
         public void FailedChangeCanBeRequeued()
         {

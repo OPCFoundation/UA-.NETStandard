@@ -1118,6 +1118,10 @@ capability and servers whose limit changes between session lifetimes.
 
 ### Snapshot, save / load, and transfer
 
+`MonitoredItemStateSnapshot` preserves the exact requested sampling interval
+when you edit unrelated settings. Assigning `SamplingIntervalMs` replaces it
+with whole milliseconds, even when the new value is `0` or `-1`.
+
 Multi-partition logical subscriptions snapshot every partition. The
 capture path is:
 
