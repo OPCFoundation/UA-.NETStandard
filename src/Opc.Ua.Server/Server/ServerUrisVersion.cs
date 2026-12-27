@@ -4,6 +4,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server
 {
@@ -26,9 +27,11 @@ namespace Opc.Ua.Server
     /// clock. After that, including while requests are halted (Suspended, Test, Failed), a
     /// change sets the larger of the previous value
     /// plus one and the current time. The value only runs ahead of the clock when more
-    /// changes are made at runtime than seconds pass; a server restarted while it is ahead
-    /// can then report an older value than the previous run until the clock catches up.
-    /// Nothing is persisted across restarts.
+    /// changes are made at runtime than seconds pass; a server restarted while it is ahead,
+    /// or whose clock was set back, reports an older value than the previous run until the
+    /// clock catches up, unless it has an <see cref="IUrisVersionStore"/>. With one it starts
+    /// at a greater value than the last one saved, and saves each value before a Client can
+    /// read it.
     /// </para>
     /// </remarks>
     internal static class ServerUrisVersion
@@ -60,9 +63,63 @@ namespace Opc.Ua.Server
             Tracker tracker = s_trackers.GetValue(urisVersion, _ => new Tracker());
             lock (tracker.Gate)
             {
-                tracker.Started = true;
+                Start(server, tracker, urisVersion.Value);
             }
             Update(server);
+        }
+
+        /// <summary>
+        /// Ends the time in which no Client can read the value.
+        /// </summary>
+        private static void Start(IServerInternal server, Tracker tracker, uint current)
+        {
+            if (!tracker.Started)
+            {
+                tracker.Started = true;
+                Save(server, current);
+            }
+        }
+
+        /// <summary>
+        /// The least value the server may start with: greater than any it had before.
+        /// </summary>
+        private static uint LoadNext(IServerInternal server)
+        {
+            if (server.TryGetUrisVersionStore() is not { } store)
+            {
+                return 0;
+            }
+            try
+            {
+                uint last = store.Load();
+                return last is 0 or uint.MaxValue ? 0 : last + 1;
+            }
+            catch (Exception e)
+            {
+                CreateLogger(server).UrisVersionLoadFailed(e);
+                return 0;
+            }
+        }
+
+        private static void Save(IServerInternal server, uint value)
+        {
+            if (value == 0 || server.TryGetUrisVersionStore() is not { } store)
+            {
+                return;
+            }
+            try
+            {
+                store.Save(value);
+            }
+            catch (Exception e)
+            {
+                CreateLogger(server).UrisVersionSaveFailed(e, value);
+            }
+        }
+
+        private static ILogger CreateLogger(IServerInternal server)
+        {
+            return server.Telemetry.CreateLogger(typeof(ServerUrisVersion).FullName!);
         }
 
         /// <summary>
@@ -84,7 +141,7 @@ namespace Opc.Ua.Server
             {
                 if (!tracker.Started && server!.IsRunning)
                 {
-                    tracker.Started = true;
+                    Start(server, tracker, urisVersion.Value);
                 }
 
                 // read inside the gate, a concurrent caller must not record older versions.
@@ -102,6 +159,10 @@ namespace Opc.Ua.Server
                     .UtcDateTime;
                 uint previous = urisVersion.Value;
                 uint versionTime = ToVersionTime(utcNow);
+                if (!tracker.Initialized)
+                {
+                    versionTime = Math.Max(versionTime, LoadNext(server));
+                }
                 uint value;
                 if (tracker.Started)
                 {
@@ -123,6 +184,10 @@ namespace Opc.Ua.Server
                     return null;
                 }
 
+                if (tracker.Started)
+                {
+                    Save(server, value);
+                }
                 urisVersion.Value = value;
                 urisVersion.Timestamp = utcNow;
                 urisVersion.UpdateChangeMasks(NodeStateChangeMasks.Value);
@@ -177,5 +242,19 @@ namespace Opc.Ua.Server
 
         private static readonly DateTime s_versionTimeBase = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         private static readonly ConditionalWeakTable<PropertyState<uint>, Tracker> s_trackers = new();
+    }
+
+    /// <summary>
+    /// Source-generated log messages for <see cref="ServerUrisVersion"/>.
+    /// </summary>
+    internal static partial class ServerUrisVersionLog
+    {
+        [LoggerMessage(EventId = ServerEventIds.ServerUrisVersion + 0, Level = LogLevel.Error,
+            Message = "Server - Could not load the UrisVersion of the previous run; it starts with the current time.")]
+        public static partial void UrisVersionLoadFailed(this ILogger logger, Exception ex);
+
+        [LoggerMessage(EventId = ServerEventIds.ServerUrisVersion + 1, Level = LogLevel.Error,
+            Message = "Server - Could not save the UrisVersion {UrisVersion}.")]
+        public static partial void UrisVersionSaveFailed(this ILogger logger, Exception ex, uint urisVersion);
     }
 }

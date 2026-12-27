@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.IO;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.Hosting;
 using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
@@ -180,9 +183,137 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ReadUrisVersion(), Is.GreaterThan(before));
         }
 
+        /// <summary>
+        /// With a store the value is greater than the last one of the previous run, which here
+        /// is ahead of the clock, and each value is saved before it can be read.
+        /// </summary>
+        [Test]
+        public async Task UrisVersionRisesAcrossRestartsWithAStoreAsync()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "UrisVersion-" + Guid.NewGuid().ToString("N"));
+            string filePath = Path.Combine(directory, "server", "urisversion.txt");
+            uint ahead = ServerUrisVersion.ToVersionTime(DateTime.UtcNow) + 1_000_000;
+            try
+            {
+                var store = new FileUrisVersionStore(filePath);
+                Assert.That(store.Load(), Is.Zero);
+                store.Save(ahead);
+                uint last = ahead;
+                for (int run = 0; run < 2; run++)
+                {
+                    var fixture = new ServerFixture<StandardServer>(t => new PersistentUrisVersionServer(t, store));
+                    StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
+                    try
+                    {
+                        uint started = ReadUrisVersion(server);
+                        Assert.That(started, Is.GreaterThan(last));
+                        Assert.That(store.Load(), Is.EqualTo(started));
+
+                        server.CurrentInstance.NamespaceUris.Append("urn:uris-version:" + run);
+                        last = ReadUrisVersion(server);
+                        Assert.That(last, Is.EqualTo(started + 1));
+                        Assert.That(store.Load(), Is.EqualTo(last));
+                    }
+                    finally
+                    {
+                        await fixture.StopAsync().ConfigureAwait(false);
+                    }
+                }
+                Assert.That(Directory.GetFiles(Path.GetDirectoryName(filePath)!), Has.Length.EqualTo(1));
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+        }
+
+        /// <summary>
+        /// A store that fails is no reason not to start: the value is that of the clock.
+        /// </summary>
+        [Test]
+        public async Task UrisVersionFollowsTheClockWhenTheStoreFailsAsync()
+        {
+            var store = new Mock<IUrisVersionStore>();
+            store.Setup(value => value.Load()).Throws(new InvalidDataException("damaged"));
+            store.Setup(value => value.Save(It.IsAny<uint>())).Throws(new IOException("disk full"));
+            uint before = ServerUrisVersion.ToVersionTime(DateTime.UtcNow);
+            var fixture = new ServerFixture<StandardServer>(t => new PersistentUrisVersionServer(t, store.Object));
+            StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
+            try
+            {
+                uint started = ReadUrisVersion(server);
+                Assert.That(started, Is.GreaterThanOrEqualTo(before));
+                Assert.That(started, Is.LessThanOrEqualTo(ServerUrisVersion.ToVersionTime(DateTime.UtcNow)));
+
+                server.CurrentInstance.NamespaceUris.Append("urn:uris-version:failing-store");
+                Assert.That(ReadUrisVersion(server), Is.GreaterThan(started));
+                store.Verify(value => value.Load(), Times.Once);
+                store.Verify(value => value.Save(It.IsAny<uint>()), Times.AtLeast(2));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        [Test]
+        public void FileUrisVersionStoreRefusesOtherContent()
+        {
+            string filePath = Path.GetTempFileName();
+            try
+            {
+                var store = new FileUrisVersionStore(filePath);
+                Assert.That(store.Load, Throws.TypeOf<InvalidDataException>(), "empty");
+                File.WriteAllText(filePath, "-5");
+                Assert.That(store.Load, Throws.TypeOf<InvalidDataException>());
+                File.WriteAllText(filePath, "42\r\n");
+                Assert.That(store.Load(), Is.EqualTo(42));
+                store.Save(uint.MaxValue);
+                Assert.That(store.Load(), Is.EqualTo(uint.MaxValue));
+            }
+            finally
+            {
+                File.Delete(filePath);
+            }
+            Assert.That(() => new FileUrisVersionStore(null!), Throws.ArgumentException);
+        }
+
+        [Test]
+        public void AddPersistentUrisVersionRegistersTheStore()
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddOpcUa()
+                .AddServer(options => options.ApplicationName = "UrisVersionServer")
+                .AddPersistentUrisVersion("urisversion.txt");
+            using ServiceProvider provider = services.BuildServiceProvider();
+
+            Assert.That(provider.GetService<IUrisVersionStore>(), Is.InstanceOf<FileUrisVersionStore>());
+            Assert.That(
+                () => OpcUaServerBuilderExtensions.AddPersistentUrisVersion(null!, "urisversion.txt"),
+                Throws.ArgumentNullException);
+        }
+
+        private sealed class PersistentUrisVersionServer : StandardServer
+        {
+            public PersistentUrisVersionServer(ITelemetryContext telemetry, IUrisVersionStore store)
+                : base(telemetry)
+            {
+                Services.AddSingleton(store);
+            }
+        }
+
         private PropertyState<uint> GetUrisVersion()
         {
-            ServerObjectState serverObject = m_server.CurrentInstance.ServerNodeManager
+            return GetUrisVersion(m_server);
+        }
+
+        private static PropertyState<uint> GetUrisVersion(StandardServer server)
+        {
+            ServerObjectState serverObject = server.CurrentInstance.ServerNodeManager
                 .FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             Assert.That(serverObject?.UrisVersion, Is.Not.Null);
             return serverObject!.UrisVersion!;
@@ -190,9 +321,14 @@ namespace Opc.Ua.Server.Tests
 
         private uint ReadUrisVersion()
         {
+            return ReadUrisVersion(m_server);
+        }
+
+        private static uint ReadUrisVersion(StandardServer server)
+        {
             var value = new DataValue();
-            ServiceResult result = GetUrisVersion().ReadAttribute(
-                m_server.CurrentInstance.DefaultSystemContext,
+            ServiceResult result = GetUrisVersion(server).ReadAttribute(
+                server.CurrentInstance.DefaultSystemContext,
                 Attributes.Value,
                 default,
                 default,
