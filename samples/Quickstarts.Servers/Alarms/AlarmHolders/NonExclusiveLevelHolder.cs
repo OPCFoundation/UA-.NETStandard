@@ -34,6 +34,8 @@ namespace Alarms
                 maxShelveTime,
                 false)
         {
+            m_supportsBranching = true;
+
             if (create)
             {
                 Initialize(ObjectTypes.NonExclusiveLevelAlarmType, name, maxShelveTime);
@@ -52,11 +54,6 @@ namespace Alarms
             // Call the base class to set parameters
             base.Initialize(alarmTypeIdentifier, name, maxTimeShelved);
             m_logger.AlarmTypeDefinition(m_alarm.TypeDefinitionId);
-        }
-
-        public override void SetBranching(bool value)
-        {
-            m_supportsBranching = value;
         }
     }
 

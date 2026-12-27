@@ -27,11 +27,7 @@ namespace Alarms
                 interval,
                 optional: false)
         {
-        }
-
-        public override void SetBranching(bool value)
-        {
-            m_supportsBranching = value;
+            m_supportsBranching = true;
         }
     }
 }

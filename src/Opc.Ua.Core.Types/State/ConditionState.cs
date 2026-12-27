@@ -74,7 +74,7 @@ namespace Opc.Ua
         /// the generated address space already builds.
         /// <para>
         /// Because the property is not a child, nothing that copies a condition by walking
-        /// its children carries it. <see cref="CreateBranch"/> copies it explicitly, so
+        /// its children carries it. <see cref="CreateBranch(ISystemContext, NodeId)"/> copies it explicitly, so
         /// branches inherit the parent's setting.
         /// </para>
         /// </remarks>
@@ -308,6 +308,19 @@ namespace Opc.Ua
         /// <returns>ConditionState newly created branch</returns>
         public virtual ConditionState? CreateBranch(ISystemContext context, NodeId branchId)
         {
+            return CreateBranch(context, branchId, default);
+        }
+
+        /// <summary>
+        /// Create a branch based off the original Event
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="branchId">The Desired Branch Id</param>
+        /// <param name="time">The Time of the event that reports the new branch, e.g. the time of the change
+        /// that ended the state. A null time stands for the current time.</param>
+        /// <returns>ConditionState newly created branch</returns>
+        public virtual ConditionState? CreateBranch(ISystemContext context, NodeId branchId, DateTimeUtc time)
+        {
             ConditionState? state = null;
 
             ConditionState? branchedAlarm = CreateBranchInstance();
@@ -321,7 +334,7 @@ namespace Opc.Ua
                 // carry it over with the rest of the condition. Copy it here, otherwise
                 // filtered retain would be silently off for every branch.
                 CopySupportsFilteredRetain(context, branchedAlarm);
-                branchedAlarm.ReportStateChange(context, false);
+                branchedAlarm.ReportStateChange(context, false, time);
 
                 string postEventId = branchedAlarm.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
 
@@ -490,7 +503,7 @@ namespace Opc.Ua
         /// Gets the condition, or its existing branch, that reported an event.
         /// </summary>
         /// <param name="eventId">
-        /// The EventId of the event, which a later event may have superseded. After <see cref="CreateBranch"/>
+        /// The EventId of the event, which a later event may have superseded. After <see cref="CreateBranch(ISystemContext, NodeId)"/>
         /// the EventIds of the state that ended identify the branch.
         /// </param>
         /// <returns>
@@ -630,6 +643,14 @@ namespace Opc.Ua
         /// <param name="ignoreDisabledState">if set to <c>true</c> the event is reported event if the condition is in the disabled state.</param>
         protected void ReportStateChange(ISystemContext context, bool ignoreDisabledState)
         {
+            ReportStateChange(context, ignoreDisabledState, default);
+        }
+
+        /// <summary>
+        /// Reports the state change with the given Time. A null time stands for the current time.
+        /// </summary>
+        private void ReportStateChange(ISystemContext context, bool ignoreDisabledState, DateTimeUtc eventTime)
+        {
             // check the disabled state.
             if (!ignoreDisabledState && !EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
             {
@@ -655,8 +676,9 @@ namespace Opc.Ua
                     root.RekeyBranchIfPresent(this);
                 }
 
-                time.Value = DateTimeUtc.Now;
-                ReceiveTime!.Value = time.Value; // ConditionState.Initialize creates ReceiveTime
+                DateTimeUtc now = DateTimeUtc.Now;
+                time.Value = eventTime.IsNull ? now : eventTime;
+                ReceiveTime!.Value = now; // ConditionState.Initialize creates ReceiveTime
 
                 ClearChangeMasks(context, includeChildren: true);
 
@@ -1280,7 +1302,11 @@ namespace Opc.Ua
         /// <summary>
         /// Removes a branch from the branch table, whatever EventId it is keyed by.
         /// </summary>
-        private protected void RemoveBranch(ConditionState branch)
+        /// <param name="branch">The branch to remove.</param>
+        /// <remarks>
+        /// The caller reports the last event of the branch, with Retain false, if the branch was still retained.
+        /// </remarks>
+        public void RemoveBranch(ConditionState branch)
         {
             lock (m_branchesLock)
             {

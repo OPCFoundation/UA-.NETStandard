@@ -14,8 +14,8 @@ namespace Opc.Ua.History.Tests
     /// <summary>
     /// Compliance tests for the test cases of the A &amp; C Branch conformance unit: a condition that keeps its
     /// previous unacknowledged states as ConditionBranches (Part 9 §4.4, §5.5.2, §5.7.3, §5.7.4 and B.1.3).
-    /// The StartBranch method of the sample turns branching on; the fixture then stops the simulation, and
-    /// the tests create the branches by writing the source of the alarms.
+    /// The fixture stops the simulation, and the tests create the branches by writing the source of the
+    /// alarms.
     /// </summary>
     [TestFixture]
     [Category("AlarmsAndConditions")]
@@ -42,13 +42,12 @@ namespace Opc.Ua.History.Tests
         private static readonly LocalizedText s_resetComment = new("en", string.Empty);
 
         [OneTimeSetUp]
-        public async Task StartBranchingAsync()
+        public async Task StopSimulationAsync()
         {
             if (AlarmsFolderId.IsNull)
             {
                 Assert.Ignore("Server does not expose the Alarms folder.");
             }
-            await CallAlarmsFolderMethodAsync("Alarms.StartBranch", new Variant(uint.MaxValue)).ConfigureAwait(false);
             await CallAlarmsFolderMethodAsync("Alarms.End").ConfigureAwait(false);
 
             // The pass of the simulation (every 100 ms) that follows End may set the sources once more.
@@ -507,6 +506,30 @@ namespace Opc.Ua.History.Tests
             await WaitForEventAsync(probe, condition, mark, e => e.BranchId.IsNull && !e.Retain)
                 .ConfigureAwait(false);
             Assert.That(await RefreshAsync(probe, condition).ConfigureAwait(false), Is.Empty);
+        }
+
+        /// <summary>
+        /// The sample keeps the 10 newest branches of a condition. An older one is reported a last time with
+        /// Retain false.
+        /// </summary>
+        [Test]
+        public async Task OldestBranchIsRemovedWhenThereAreTooManyAsync()
+        {
+            const int maxBranches = 10;
+            NodeId condition = RequireCttAlarm(AcknowledgeOnlyCondition);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            BranchedState state = await CreateBranchesAsync(probe, condition, maxBranches).ConfigureAwait(false);
+
+            int mark = probe.Events(0).Count;
+            await WriteSourceAsync(Normal).ConfigureAwait(false);
+            ConditionEvent removed = await WaitForEventAsync(
+                probe, condition, mark, e => !e.BranchId.IsNull && !e.Retain).ConfigureAwait(false);
+            Assert.That(removed.BranchId, Is.EqualTo(state.Branches[0].BranchId));
+
+            ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
+            NodeId[] branches = [.. refreshed.Where(e => !e.BranchId.IsNull).Select(e => e.BranchId)];
+            Assert.That(branches, Has.Length.EqualTo(maxBranches));
+            Assert.That(state.Branches.Skip(1).Select(e => e.BranchId), Is.SubsetOf(branches));
         }
 
         /// <summary>

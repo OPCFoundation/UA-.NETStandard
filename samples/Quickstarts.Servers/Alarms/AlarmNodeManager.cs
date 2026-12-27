@@ -131,7 +131,6 @@ namespace Alarms
         {
             FolderState? alarmsFolder = null;
             MethodState? startMethod = null;
-            MethodState? startBranchMethod = null;
             MethodState? endMethod = null;
             try
             {
@@ -163,19 +162,6 @@ namespace Alarms
                     startMethodName);
                 AlarmHelpers.AddStartInputParameters(startMethod, NamespaceIndex);
                 startMethod.OnCall = MethodCall.FromSync(OnStart);
-
-                const string startBranchMethodName = "StartBranch";
-                const string startBranchMethodNodeName = alarmsNodeName +
-                    "." +
-                    startBranchMethodName;
-                startBranchMethod = AlarmHelpers.CreateMethod(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    startBranchMethodNodeName,
-                    startBranchMethodName);
-                AlarmHelpers.AddStartInputParameters(startBranchMethod, NamespaceIndex);
-                startBranchMethod.OnCall
-                    = MethodCall.FromSync(OnStartBranch);
 
                 const string endMethodName = "End";
                 const string endMethodNodeName = alarmsNodeName + "." + endMethodName;
@@ -477,7 +463,6 @@ namespace Alarms
                 // ownership transferred to predefined nodes
                 alarmsFolder = null;
                 startMethod = null;
-                startBranchMethod = null;
                 endMethod = null;
 
             }
@@ -756,61 +741,6 @@ namespace Alarms
                         string identifier = reference.TargetId.ToString();
                         if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
                         {
-                            holder.SetBranching(false);
-                            holder.Start(seconds);
-                            bool updated = holder.Controller.Update(SystemContext);
-                            holder.Update(updated, sourceController.Source.Timestamp);
-                        }
-                    }
-                }
-            }
-
-            return ServiceResult.Good;
-        }
-
-        public ServiceResult OnStartBranch(NodeCallbackContext callContext, MethodCall call)
-        {
-            NodeState node = call.Method;
-            ArrayOf<Variant> inputArguments = call.InputArguments;
-
-            // all arguments must be provided.
-            uint seconds;
-            if (inputArguments.Count < 1)
-            {
-                return StatusCodes.BadArgumentsMissing;
-            }
-
-            try
-            {
-                seconds = (uint)inputArguments[0];
-            }
-            catch
-            {
-                return new ServiceResult(StatusCodes.BadInvalidArgument);
-            }
-
-            Dictionary<string, SourceController> sourceControllers = GetUnitAlarms(node);
-            if (m_logger.IsEnabled(LogLevel.Information))
-            {
-                m_logger.StartingBranchForAlarmGroup(GetUnitFromNodeId(node.NodeId));
-            }
-
-            lock (m_alarmsLock)
-            {
-                foreach (SourceController sourceController in sourceControllers.Values)
-                {
-                    IList<IReference> references = [];
-                    sourceController.Source.GetReferences(
-                        SystemContext,
-                        references,
-                        ReferenceTypeIds.HasCondition,
-                        false);
-                    foreach (IReference reference in references)
-                    {
-                        string identifier = reference.TargetId.ToString();
-                        if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
-                        {
-                            holder.SetBranching(true);
                             holder.Start(seconds);
                             bool updated = holder.Controller.Update(SystemContext);
                             holder.Update(updated, sourceController.Source.Timestamp);
@@ -1399,11 +1329,6 @@ namespace Alarms
             EventId = QuickstartsServersEventIds.AlarmNodeManager + 5, Level = LogLevel.Information,
             Message = "Starting up alarm group {NodeId}")]
         public static partial void StartingAlarmGroup(this ILogger logger, string nodeId);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 6, Level = LogLevel.Information,
-            Message = "Starting up Branch for alarm group {Name}")]
-        public static partial void StartingBranchForAlarmGroup(this ILogger logger, string name);
 
         [LoggerMessage(
             EventId = QuickstartsServersEventIds.AlarmNodeManager + 7, Level = LogLevel.Information,

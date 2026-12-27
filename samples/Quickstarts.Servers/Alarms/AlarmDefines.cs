@@ -38,6 +38,12 @@ namespace Alarms
         public const int BOOL_SEVERITY = 500;
 
         public const double NORMAL_MAX_TIME_SHELVED = 2000000;
+
+        /// <summary>
+        /// The number of branches that a condition keeps.
+        /// </summary>
+        public const int MAX_BRANCHES = 10;
+
         public const double SHORT_MAX_TIME_SHELVED = 30000;
 
         public const int MILLISECONDS_PER_SECOND = 1000;

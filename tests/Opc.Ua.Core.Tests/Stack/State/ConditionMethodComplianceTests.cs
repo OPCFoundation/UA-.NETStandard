@@ -508,6 +508,25 @@ namespace Opc.Ua.Core.Tests.Stack.State
             Assert.That(alarm.ConfirmedState.Id!.Value, Is.False);
         }
 
+        /// <summary>
+        /// The event of a new branch carries the time that the caller gives, else the current time.
+        /// </summary>
+        [Test]
+        public void CreateBranchReportsTheBranchWithTheGivenTime()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            DateTimeUtc change = DateTime.UtcNow.AddMinutes(-1);
+
+            ConditionState withTime = alarm.CreateBranch(m_context, new NodeId(42), change)!;
+            ConditionState withoutTime = alarm.CreateBranch(m_context, new NodeId(43))!;
+
+            Assert.That(withTime.Time!.Value, Is.EqualTo(change));
+            Assert.That(withTime.ReceiveTime!.Value > change, Is.True);
+            Assert.That(withoutTime.Time!.Value > change, Is.True);
+        }
+
         private void AssertAcknowledgesBranch(TestAlarm alarm, ConditionState branch, ByteString eventId)
         {
             Assert.That(alarm.GetReportedCondition(eventId), Is.SameAs(branch));

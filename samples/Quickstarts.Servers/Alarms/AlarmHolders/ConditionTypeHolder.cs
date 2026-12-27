@@ -98,7 +98,7 @@ namespace Alarms
                         (acknowledgeable.SupportsConfirm() && !acknowledgeable.ConfirmedState!.Id!.Value)))
                 {
                     NodeId branchId = GetNewBranchId();
-                    ConditionState branch = alarm.CreateBranch(SystemContext, branchId)!;
+                    ConditionState branch = alarm.CreateBranch(SystemContext, branchId, GetEventTime(alarm))!;
 
                     string postEventId = branch.EventId!.Value.ToHexString();
 
@@ -111,8 +111,37 @@ namespace Alarms
                         " created, Message " +
                         alarm.Message!.Value.Text);
 
+                    if (alarm.GetBranchCount() > AlarmDefines.MAX_BRANCHES)
+                    {
+                        RemoveOldestBranch(alarm);
+                    }
                     m_alarmController.SetBranchCount(alarm.GetBranchCount());
                 }
+            }
+        }
+
+        /// <summary>
+        /// Removes the oldest branch, and reports it a last time with Retain false. The simulation can run
+        /// without a client that acknowledges the states, so the number of branches has to be limited.
+        /// </summary>
+        private void RemoveOldestBranch(ConditionState alarm)
+        {
+            ConditionState? oldest = null;
+            uint oldestId = uint.MaxValue;
+            foreach (ConditionState branch in alarm.GetBranches().Values)
+            {
+                if (branch.BranchId!.Value.TryGetValue(out uint id) && id < oldestId)
+                {
+                    oldest = branch;
+                    oldestId = id;
+                }
+            }
+
+            if (oldest != null)
+            {
+                alarm.RemoveBranch(oldest);
+                oldest.Retain!.Value = false;
+                ReportEvent(oldest);
             }
         }
 
@@ -170,6 +199,15 @@ namespace Alarms
             }
         }
 
+        /// <summary>
+        /// An event caused by a source change carries the time of that change, unless the condition
+        /// reported another event (e.g. a method call) since: Time never goes back.
+        /// </summary>
+        private static DateTimeUtc GetEventTime(ConditionState alarm)
+        {
+            return !s_changeTime.IsNull && s_changeTime > alarm.Time!.Value ? s_changeTime : DateTimeUtc.Now;
+        }
+
         public void ReportEvent(ConditionState? alarm = null)
         {
             alarm ??= GetAlarm();
@@ -177,14 +215,8 @@ namespace Alarms
             if (alarm.EnabledState!.Id!.Value)
             {
                 alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
-                DateTimeUtc now = DateTimeUtc.Now;
-
-                // An event caused by a source change carries the time of that change, unless the
-                // condition reported another event (e.g. a method call) since: Time never goes back.
-                alarm.Time!.Value = !s_changeTime.IsNull && s_changeTime > alarm.Time.Value
-                    ? s_changeTime
-                    : now;
-                alarm.ReceiveTime!.Value = now;
+                alarm.Time!.Value = GetEventTime(alarm);
+                alarm.ReceiveTime!.Value = DateTimeUtc.Now;
 
                 Log(
                     "ReportEvent",
