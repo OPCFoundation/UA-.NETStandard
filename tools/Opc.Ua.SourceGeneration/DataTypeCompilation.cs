@@ -637,8 +637,7 @@ namespace Opc.Ua.SourceGeneration
                 Fields = EquatableArray<TypeFieldModel>.From(CollectFields(symbol, ct)),
                 BaseClassName = symbol.BaseType?.Name == "Object"
                     ? null : symbol.BaseType?.Name,
-                EncodeableValueVisitorName = DataTypeGenerator.GetEncodeableValueVisitorName(
-                    symbol.Name, name => HasMemberInHierarchy(symbol, name)),
+                EncodeableValueVisitorName = AllocateVisitorName(symbol),
                 BaseEncodeableValueVisitorName = baseTypeIsEncodeable
                     ? ResolveBaseEncodeableValueVisitor(compilation, symbol)
                     : null,
@@ -1005,6 +1004,37 @@ namespace Opc.Ua.SourceGeneration
         internal static string FormatNodeIdLiteral(uint identifier)
         {
             return $"new global::Opc.Ua.NodeId({identifier}u)";
+        }
+
+        private static string AllocateVisitorName(INamedTypeSymbol symbol)
+        {
+            // Roslyn cannot see helpers emitted in this run. Only ancestors with the same simple
+            // name can generate the same helper, so reserve those names in base-first order.
+            Stack<INamedTypeSymbol> ancestors = null;
+            for (INamedTypeSymbol type = symbol.BaseType; type != null; type = type.BaseType)
+            {
+                if (type.Name == symbol.Name && !type.DeclaringSyntaxReferences.IsEmpty &&
+                    type.HasAttribute("DataTypeAttribute"))
+                {
+                    (ancestors ??= new Stack<INamedTypeSymbol>()).Push(type);
+                }
+            }
+            HashSet<string> generated = null;
+            if (ancestors != null)
+            {
+                generated = new HashSet<string>(StringComparer.Ordinal);
+                foreach (INamedTypeSymbol ancestor in ancestors)
+                {
+                    generated.Add(Allocate(ancestor));
+                }
+            }
+            return Allocate(symbol);
+
+            string Allocate(INamedTypeSymbol type)
+            {
+                return DataTypeGenerator.GetEncodeableValueVisitorName(type.Name,
+                    name => generated?.Contains(name) == true || HasMemberInHierarchy(type, name));
+            }
         }
 
         private static bool HasMemberInHierarchy(INamedTypeSymbol symbol, string name)

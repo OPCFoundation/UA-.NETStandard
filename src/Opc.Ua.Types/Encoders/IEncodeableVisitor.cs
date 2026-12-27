@@ -82,43 +82,49 @@ namespace Opc.Ua
     }
 
     /// <summary>
-    /// Typed helpers shared by generated implementations of <see cref="IVisitableEncodeable"/>.
+    /// Checks that a base codec without a traversal helper did not capture inaccessible values.
+    /// Generated derived types take this snapshot immediately before calling the base decoder.
     /// </summary>
-    public static class EncodeableTraversal
+    public readonly ref struct BaseFieldCaptureGuard
     {
         /// <summary>
-        /// Decodes the inherited fields of a generated type whose base has no callable traversal helper.
+        /// Records the nested capture count for retained decoding. Ordinary decoding needs no check.
         /// </summary>
         /// <param name="decoder">The decoder positioned at the start of the inherited fields.</param>
-        /// <param name="decodeBase">The base implementation of <see cref="IEncodeable.Decode"/>.</param>
-        /// <exception cref="ServiceResultException">
-        /// Retained decoding captured a body the derived visitor cannot reach.
-        /// </exception>
-        public static void DecodeBaseWithoutVisitor(IDecoder decoder, Action<IDecoder> decodeBase)
+        public BaseFieldCaptureGuard(IDecoder decoder)
         {
             if (decoder == null)
             {
                 throw new ArgumentNullException(nameof(decoder));
             }
-            if (decodeBase == null)
-            {
-                throw new ArgumentNullException(nameof(decodeBase));
-            }
-            if (decoder.Context is not ServiceMessageContext { IsRetainedDecode: true } context)
-            {
-                decodeBase(decoder);
-                return;
-            }
-            // A derived visitor does not prove that its base can expose a captured field.
-            int before = context.CapturedNestedBodies;
-            decodeBase(decoder);
-            if (context.CapturedNestedBodies != before)
+            m_context = decoder.Context is ServiceMessageContext { IsRetainedDecode: true } context ? context : null;
+            m_before = m_context?.CapturedNestedBodies ?? 0;
+        }
+
+        /// <summary>
+        /// Checks the inherited fields before the derived decoder reads its own fields.
+        /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// The base decoder captured a body the derived visitor cannot reach.
+        /// </exception>
+        public void Validate()
+        {
+            if (m_context != null && m_context.CapturedNestedBodies != m_before)
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported,
                     "The base codec captured a field without a traversal helper. Regenerate the base type.");
             }
         }
 
+        private readonly ServiceMessageContext? m_context;
+        private readonly int m_before;
+    }
+
+    /// <summary>
+    /// Typed helpers shared by generated implementations of <see cref="IVisitableEncodeable"/>.
+    /// </summary>
+    public static class EncodeableTraversal
+    {
         /// <summary>
         /// Visits a child, retaining the same box for the call and the write-back.
         /// </summary>

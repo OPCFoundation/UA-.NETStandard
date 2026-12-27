@@ -302,10 +302,17 @@ namespace Opc.Ua.SourceGeneration
             context.Template.AddReplacement(Tokens.AccessModifier,
                 model.AccessModifier ?? (model.IsInternal ? "internal" : "public"));
 
-            context.Template.AddReplacement(Tokens.DecodeBase,
-                model.BaseEncodeableValueVisitorName == null
-                    ? "global::Opc.Ua.EncodeableTraversal.DecodeBaseWithoutVisitor(decoder, base.Decode);"
-                    : "base.Decode(decoder);");
+            if (model.IsDerived)
+            {
+                if (model.BaseEncodeableValueVisitorName == null)
+                {
+                    context.Template.AddReplacement(Tokens.DecodeBase, TypeSourceTemplates.GuardedBaseDecode, [model]);
+                }
+                else
+                {
+                    context.Template.AddReplacement(Tokens.DecodeBase, "base.Decode(decoder);");
+                }
+            }
             context.Template.AddReplacement(
                 Tokens.ListOfEncodedFields,
                 model.Fields,

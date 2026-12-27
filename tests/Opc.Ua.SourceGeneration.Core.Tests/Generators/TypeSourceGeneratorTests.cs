@@ -156,7 +156,9 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(result, Does.Contain("override void Encode"));
             Assert.That(result, Does.Contain("base.Encode(encoder)"));
             Assert.That(result, Does.Contain("override void Decode"));
-            Assert.That(result, Does.Contain("EncodeableTraversal.DecodeBaseWithoutVisitor(decoder, base.Decode)"));
+            Assert.That(result, Does.Contain("base.Decode(decoder)"));
+            Assert.That(result, Does.Contain("new global::Opc.Ua.BaseFieldCaptureGuard(decoder)")
+                .And.Contain("baseFields.Validate();"));
             Assert.That(result, Does.Contain("override bool IsEqual"));
             Assert.That(result, Does.Contain("Equals(encodeable as MyDerivedRecord)"));
             Assert.That(result, Does.Not.Contain("this with { }"),

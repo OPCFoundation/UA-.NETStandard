@@ -845,6 +845,43 @@ namespace TestApp.Incremental
         }
 
         /// <summary>
+        /// Generated helpers on same-named types in other namespaces are absent from the input symbols.
+        /// </summary>
+        [Test]
+        public void DerivedVisitorAvoidsHelpersGeneratedInTheSameCompilation()
+        {
+            const string source = """
+                using Opc.Ua;
+
+                namespace Derived
+                {
+                    [DataType]
+                    public sealed partial class Reading : Base.Reading
+                    {
+                        public Variant Declared { get; set; }
+                    }
+                }
+
+                namespace Base
+                {
+                    [DataType]
+                    public partial class Reading
+                    {
+                        public Variant VisitReadingFields { get; set; }
+                    }
+                }
+                """;
+            RunGenerator(source, out Compilation compilation);
+            Assert.That(compilation.GetDiagnostics().Where(d => d.Id == "CS0108"), Is.Empty);
+            Type type = Assembly.Load(Emit(compilation)).GetType("Derived.Reading", throwOnError: true)!;
+            var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
+            var visitor = new FieldNumberVisitor();
+            instance.VisitFields(visitor);
+            string[] expected = ["VisitReadingFields", "Declared"];
+            Assert.That(visitor.Fields, Is.EqualTo(expected));
+        }
+
+        /// <summary>
         /// The consumer sees only the producer's metadata, not its syntax or generated sources.
         /// </summary>
         [TestCase(false, false, TestName = "DerivedVisitorIncludesFieldsFromReferencedDataType")]
@@ -1622,6 +1659,9 @@ namespace TestApp.InitDefaults
                 {
                     [DataTypeField(Name = "wire-name")]
                     public Variant VisitChildFields { get; set; }
+
+                    [DataTypeField]
+                    public int baseFields { get; set; }
                 }
             }
             """;
