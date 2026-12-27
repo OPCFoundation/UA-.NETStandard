@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -79,6 +80,31 @@ namespace Opc.Ua.Gds.Tests
             {
                 ByteString.From(ca.RawData),
                 ByteString.From(previous.RawData)
+            }));
+        }
+
+        [Test]
+        public async Task ChainOfSubordinateCaWithTheKeyOfItsRootContainsTheRootAsync()
+        {
+            using Certificate root = CreateCa("Root");
+            using RSA publicKey = root.GetRSAPublicKey()!;
+            using RSA privateKey = root.GetRSAPrivateKey()!;
+            using Certificate publicCa = CertificateBuilder
+                .Create($"CN=Subordinate, O={Guid.NewGuid():N}")
+                .SetCAConstraint()
+                .SetIssuer(root)
+                .SetRSAPublicKey(publicKey)
+                .CreateForRSA();
+            using Certificate ca = publicCa.CopyWithPrivateKey(privateKey);
+            using Certificate leaf = CreateLeaf(ca);
+            await AddAsync("issuers", root).ConfigureAwait(false);
+
+            ArrayOf<ByteString> chain = await BuildAsync(ca, leaf).ConfigureAwait(false);
+
+            Assert.That(chain.ToArray(), Is.EqualTo(new[]
+            {
+                ByteString.From(ca.RawData),
+                ByteString.From(root.RawData)
             }));
         }
 

@@ -875,8 +875,9 @@ namespace Opc.Ua.Gds.Server
                     X509Certificate2 clone = X509CertificateLoader.LoadCertificate(kvp.Value.RawData);
                     clones.Add(clone);
                     candidates.Add(clone);
-                    // a CA with a renewed key can have the subject of its issuer.
-                    hasParent |= !X509Utils.VerifySelfSigned(kvp.Value);
+                    // a CA can have the subject or the key of its issuer.
+                    hasParent |= !X509Utils.IsSelfSigned(kvp.Value) ||
+                        !X509Utils.VerifySelfSigned(kvp.Value);
                 }
 
                 if (hasParent)
@@ -911,10 +912,25 @@ namespace Opc.Ua.Gds.Server
                     // ChainElements is leaf-first; skip the leaf and emit
                     // the remaining issuers in order (immediate issuer
                     // first).
+                    bool linked = true;
                     for (int i = 1; i < chain.ChainElements.Count; i++)
                     {
-                        byte[] raw = chain.ChainElements[i].Certificate.RawData;
-                        issuerChain.Add(ByteString.From(raw));
+                        X509Certificate2 issuer = chain.ChainElements[i].Certificate;
+                        linked &= X509Utils.CompareDistinguishedName(
+                            chain.ChainElements[i - 1].Certificate.IssuerName,
+                            issuer.SubjectName);
+                        issuerChain.Add(ByteString.From(issuer.RawData));
+                    }
+
+                    // Windows finds issuers by key and leaves out a CA that
+                    // has the same key as its issuer.
+                    if (!linked)
+                    {
+                        List<ByteString> issuers = FindIssuersByName(leaf, candidates);
+                        if (issuers.Count > 0)
+                        {
+                            issuerChain = issuers;
+                        }
                     }
                 }
             }
@@ -942,6 +958,39 @@ namespace Opc.Ua.Gds.Server
             }
 
             return [.. issuerChain];
+        }
+
+        /// <summary>
+        /// Follows the issuer names and signatures from <paramref name="certificate"/>
+        /// up to a self-signed certificate or the last issuer in <paramref name="candidates"/>.
+        /// </summary>
+        private static List<ByteString> FindIssuersByName(
+            X509Certificate2 certificate,
+            X509Certificate2Collection candidates)
+        {
+            var issuers = new List<ByteString>();
+            X509Certificate2? current = certificate;
+            while (current != null && !IsIssuer(current, current))
+            {
+                X509Certificate2? issuer = null;
+                foreach (X509Certificate2 candidate in candidates)
+                {
+                    if (!issuers.Contains(ByteString.From(candidate.RawData)) && IsIssuer(candidate, current))
+                    {
+                        issuer = candidate;
+                        issuers.Add(ByteString.From(candidate.RawData));
+                        break;
+                    }
+                }
+                current = issuer;
+            }
+            return issuers;
+
+            static bool IsIssuer(X509Certificate2 issuer, X509Certificate2 subject)
+            {
+                return X509Utils.CompareDistinguishedName(subject.IssuerName, issuer.SubjectName) &&
+                    new X509Signature(subject.RawData).Verify(issuer);
+            }
         }
 
         /// <summary>
