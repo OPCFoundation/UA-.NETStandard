@@ -30,6 +30,7 @@ has the complete list of changes.
 | `CS0115` on `override CreateSessionManager` / `CreateSubscriptionManager` / `CreateRoleManager` or another `StandardServer.Create…` method; `DependencyInjectionStandardServer` or `ReverseConnectServer` not found | [Server components and reverse connect](../../MigrationGuide.md#server-components-and-reverse-connect) |
 | `new MonitoredItem(...)` fails; `IDataChangeMonitoredItem2`, `IInitialValueMonitoredItem` not found; `QueueValue` / `QueueEvent` not found on `MonitoredItem` | [Server monitored items](../../MigrationGuide.md#server-monitored-items) |
 | `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or a `NodeManagerCleanup…` type is inaccessible | [NodeManager lifecycle public surface](../../MigrationGuide.md#nodemanager-lifecycle-public-surface-in-21) |
+| `CS0618` on `SessionLessServiceMessage` or `SessionLessMessage` | [The session-less client](../../SessionlessInvocation.md#the-session-less-client) |
 | `ParsedIndexRange` not found on `ReadValueId` / `WriteValue`; `CS1612` or `CS0037` on a `ReadValueId` / `WriteValue` element or `null` | [Value-type ReadValueId and WriteValue](../../MigrationGuide.md#value-type-readvalueid-and-writevalue-in-21) |
 | `CS0535` or `CS1503` between `IServerInternal` and `INodeProviderContext` on `IAsyncNodeManagerFactory.CreateAsync` or a node manager constructor; `Server` not found on a node manager (or resolving to a `…Server` namespace) | [`node-managers.md`](node-managers.md#provider-context) |
 

@@ -276,7 +276,7 @@ namespace Opc.Ua.Bindings
                     messageContext.MaxMessageSize,
                     cts.Token).ConfigureAwait(false);
 
-                IServiceResponse response = JsonDecoder.DecodeMessage<IServiceResponse>(responseBytes, messageContext);
+                IServiceResponse response = ServiceResponseDecoder.FromJson(responseBytes, messageContext);
                 completed = true;
                 return response;
             }

@@ -115,6 +115,18 @@ namespace Opc.Ua
             StartObject();
         }
 
+        /// <summary>
+        /// Create an encoder that continues the object <paramref name="outer"/> is writing,
+        /// with another context. It owns nothing and is not closed.
+        /// </summary>
+        private JsonEncoder(JsonEncoder outer, IServiceMessageContext context)
+        {
+            Context = context;
+            m_options = outer.m_options;
+            m_writer = outer.m_writer;
+            m_messageStart = outer.m_messageStart;
+        }
+
         /// <inheritdoc/>
         public EncodingType EncodingType => EncodingType.Json;
 
@@ -209,6 +221,37 @@ namespace Opc.Ua
             {
                 m_serverMappings = serverUris.CreateMapping(Context.ServerUris, false);
             }
+            m_undefinedIndexesAreUnknown = false;
+        }
+
+        /// <summary>
+        /// Writes the fields of a value whose namespace and server indexes are those of another
+        /// context than the one of this encoder.
+        /// </summary>
+        /// <typeparam name="T">The type of the value.</typeparam>
+        /// <param name="value">The value.</param>
+        /// <param name="context">The context the value belongs to.</param>
+        /// <param name="namespaceMappings">The namespace index to write for each index in
+        /// <paramref name="context"/>, <see cref="IndexMapping.Unknown"/> for the indexes beyond its end;
+        /// <c>null</c> to write the indexes as they are. It only applies to an index that is not
+        /// written as a URI.</param>
+        /// <param name="serverMappings">The server index to write for each index in
+        /// <paramref name="context"/>, like <paramref name="namespaceMappings"/>.</param>
+        internal void WriteFields<T>(
+            T value,
+            IServiceMessageContext context,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings) where T : IEncodeable
+        {
+#pragma warning disable CA2000 // Dispose would end the object this encoder is still writing
+            var encoder = new JsonEncoder(this, context)
+            {
+                m_namespaceMappings = namespaceMappings,
+                m_serverMappings = serverMappings,
+                m_undefinedIndexesAreUnknown = true
+            };
+#pragma warning restore CA2000
+            value.Encode(encoder);
         }
 
         /// <inheritdoc/>
@@ -1393,13 +1436,13 @@ namespace Opc.Ua
             mappedIndex = namespaceIndex;
             if (m_namespaceMappings == null ||
                 namespaceIndex == 0 ||
-                namespaceIndex >= m_namespaceMappings.Length ||
+                (namespaceIndex >= m_namespaceMappings.Length && !m_undefinedIndexesAreUnknown) ||
                 (m_options.ForceNamespaceUri &&
                     !string.IsNullOrEmpty(Context.NamespaceUris.GetString(namespaceIndex))))
             {
                 return false;
             }
-            mappedIndex = m_namespaceMappings[namespaceIndex];
+            mappedIndex = IndexMapping.Map(m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
             return true;
         }
 
@@ -1413,13 +1456,13 @@ namespace Opc.Ua
             mappedIndex = serverIndex;
             if (m_serverMappings == null ||
                 serverIndex == 0 ||
-                serverIndex >= m_serverMappings.Length ||
+                (serverIndex >= m_serverMappings.Length && !m_undefinedIndexesAreUnknown) ||
                 (m_options.ForceNamespaceUri &&
                     !string.IsNullOrEmpty(Context.ServerUris.GetString(serverIndex))))
             {
                 return false;
             }
-            mappedIndex = m_serverMappings[serverIndex];
+            mappedIndex = IndexMapping.Map(m_serverMappings, serverIndex, m_undefinedIndexesAreUnknown);
             return true;
         }
 
@@ -3066,6 +3109,7 @@ namespace Opc.Ua
         private readonly Utf8JsonWriter m_writer;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private bool m_undefinedIndexesAreUnknown;
         private bool m_disposed;
         private long m_messageStart = -1;
         private const int kMaxPooledJsonWriters = 32;

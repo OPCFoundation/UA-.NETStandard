@@ -8,6 +8,8 @@ namespace Opc.Ua
     /// <summary>
     /// A session-less service message.
     /// </summary>
+    [Obsolete("The JSON of this type is not the SessionlessInvoke envelope of OPC 10000-4 §6.3. " +
+        "Use SessionlessClient to invoke Services without a Session.")]
     public class SessionLessServiceMessage
     {
         /// <summary>

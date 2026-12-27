@@ -9,7 +9,8 @@ OPC 10000-4 [§6.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/6.3
 lets a Client invoke a subset of the Services without CreateSession and
 ActivateSession. The request then carries either an Access Token in
 `RequestHeader.authenticationToken`, or no token at all. This page shows how
-to enable it on a server built with this stack.
+to enable it on a server built with this stack, and how to
+[call a server](#the-session-less-client) with the client library.
 
 ## Contents
 
@@ -20,6 +21,7 @@ to enable it on a server built with this stack.
 - [Answers without the feature](#answers-without-the-feature)
 - [Limiting concurrent requests](#limiting-concurrent-requests)
 - [Calling the server](#calling-the-server)
+- [The session-less client](#the-session-less-client)
 - [The SessionlessInvoke envelope](#the-sessionlessinvoke-envelope)
 
 ## Which Services
@@ -195,7 +197,9 @@ services.AddOpcUa()
 
 ## Calling the server
 
-Over opc.tcp, any client channel without a Session works, for example a
+Use the [session-less client](#the-session-less-client) if the server supports the
+SessionlessInvoke envelope, as one built with this stack does. Without the
+envelope, any client channel without a Session works over opc.tcp, for example a
 `SessionClient` on a channel from `ClientChannelManager`:
 
 ```csharp
@@ -217,6 +221,91 @@ request header:
   "NodesToRead": [ { "NodeId": "i=2259", "AttributeId": 13 } ]
 }
 ```
+
+## The session-less client
+
+`SessionlessClient` calls the Services of [Which Services](#which-services) in the
+[SessionlessInvoke envelope](#the-sessionlessinvoke-envelope). It has the same
+methods as a Session, so it also works with the generated proxies and with
+everything else that takes an `ISessionClient`.
+
+```csharp
+var factory = new SessionlessClientFactory(configuration, channelManager, telemetry);
+using SessionlessClient client = await factory.CreateAsync(endpoint, ct: ct);
+client.AccessToken = accessToken;
+
+ushort ns = client.NamespaceUris.GetIndexOrAppend("http://example.org/machine/");
+ReadResponse response = await client.ReadAsync(
+    null,
+    0,
+    TimestampsToReturn.Neither,
+    [new ReadValueId { NodeId = new NodeId("Temperature", ns), AttributeId = Attributes.Value }],
+    ct);
+```
+
+`configuration` is the `ApplicationConfiguration` of the client, and
+`channelManager` an `IClientChannelManager`, for example
+`new ClientChannelManager(configuration)`. With dependency injection, `AddClient`
+registers the factory:
+
+```csharp
+ISessionlessClientFactory factory = provider.GetRequiredService<ISessionlessClientFactory>();
+```
+
+The factory refuses a server whose certificate does not have the host name of the
+endpoint, because the client could send it an access token. Pass
+`checkDomain: false` to connect anyway.
+
+The client works over opc.tcp and opc.wss, and over HTTPS and WebSockets with the
+binary or the JSON encoding. Its constructor takes any open `ITransportChannel`,
+and refuses those of the [REST binding](WebApi.md), which have no envelope.
+
+**Indexes.** The indexes in requests and responses are those of
+`client.NamespaceUris` and `client.ServerUris`, not those of the server. Get the
+index for a URI with `GetIndexOrAppend`. The client appends the URIs the server
+uses, so an index keeps its meaning even if the server changes its tables. A
+namespace or server the server does not know is sent as an unknown index: only
+the operations that use it fail.
+
+**A series of calls.** By default every request and response lists the URIs, which
+is right for a single call. For a series, let the client refer to the tables of
+the server by their version:
+
+```csharp
+var options = new SessionlessInvokeOptions
+{
+    UseUrisVersion = true,
+    LocaleIds = ["de", "en"]
+};
+using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct: ct);
+```
+
+- The client reads the UrisVersion, the NamespaceArray and the ServerArray in one
+  call before the first request, and again after the connection was lost.
+- When the server answers with `Bad_InvalidArgument`, the version may be outdated.
+  The client reads the tables again and, if the version is another one, repeats the
+  request once. The server has not run the refused request, so this is safe for a
+  Call or a Write as well.
+- A server without a UrisVersion gets the lists.
+- Use this option if there are more than 1024 namespaces, the most a server built
+  with this stack accepts in a list.
+
+**Access token.** `AccessToken` is sent with every request and can be replaced at
+any time, for example before it expires. The client never sends it over a channel
+that is not encrypted: the call then fails with `Bad_SecurityModeInsufficient`.
+Leave it `null` if the certificate of the client application is sufficient
+(`AllowAnonymous`).
+
+**Errors.** A call throws a `ServiceResultException` like that of a Session. A
+Service that needs a Session, such as CreateSubscription, fails with
+`Bad_ServiceUnsupported` and is not sent.
+
+The channel is shared with the Sessions and other clients of the same channel
+manager and endpoint. When the connection is lost, it repeats a Read or a Browse in
+an envelope as it does without one, but not a Write or a Call.
+
+`SessionLessServiceMessage` and `SessionLessMessage` are obsolete. The JSON they
+create is not the envelope of the specification.
 
 ## The SessionlessInvoke envelope
 
@@ -274,4 +363,5 @@ empty. A ServiceFault is sent without an envelope.
 - A body that is not the request of the `serviceId` is answered with
   `Bad_InvalidArgument`.
 
-The client library sends session-less requests without the envelope.
+The client library sends the envelope with the
+[session-less client](#the-session-less-client).

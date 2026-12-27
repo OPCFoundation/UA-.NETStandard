@@ -288,7 +288,8 @@ canonical URI string before claiming a facet):
   base for custom NodeManagers. See [Async Server Support](AsyncServerSupport.md).
 - **Session-less invocation** (Part 4 §6.3) - opt-in invocation of the permitted
   service sets through the existing identity/authorization pipeline, with or
-  without the SessionlessInvoke envelope of §6.3.2; this does not enable
+  without the SessionlessInvoke envelope of §6.3.2, which the client sends with
+  `SessionlessClient`; this does not enable
   session-less subscriptions. See [Session-less invocation](SessionlessInvocation.md).
 - **Final-value publication before node removal** - a node manager can await
   inclusion of final values in server Publish responses before retiring dynamic

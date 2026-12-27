@@ -197,6 +197,7 @@ namespace Opc.Ua
             }
             m_namespaceMappings = null;
             m_serverMappings = null;
+            m_undefinedIndexesAreUnknown = false;
             m_nestingLevel = 0;
             m_closed = false;
 #if DEBUG
@@ -286,6 +287,34 @@ namespace Opc.Ua
             {
                 m_serverMappings = serverUris.CreateMapping(Context.ServerUris, false);
             }
+            m_undefinedIndexesAreUnknown = false;
+        }
+
+        /// <summary>
+        /// Writes the fields of a value whose namespace and server indexes are those of another
+        /// context than the one of this encoder.
+        /// </summary>
+        /// <typeparam name="T">The type of the value.</typeparam>
+        /// <param name="value">The value.</param>
+        /// <param name="context">The context the value belongs to.</param>
+        /// <param name="namespaceMappings">The namespace index to write for each index in
+        /// <paramref name="context"/>, <see cref="IndexMapping.Unknown"/> for the indexes beyond its end;
+        /// <c>null</c> to write the indexes as they are.</param>
+        /// <param name="serverMappings">The server index to write for each index in
+        /// <paramref name="context"/>, like <paramref name="namespaceMappings"/>.</param>
+        internal void WriteFields<T>(
+            T value,
+            IServiceMessageContext context,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings) where T : IEncodeable
+        {
+            using var encoder = new BinaryEncoder(context);
+            encoder.m_namespaceMappings = namespaceMappings;
+            encoder.m_serverMappings = serverMappings;
+            encoder.m_undefinedIndexesAreUnknown = true;
+            encoder.m_nestingLevel = m_nestingLevel;
+            value.Encode(encoder);
+            WriteBytes(encoder.CloseAndReturnBuffer() ?? []);
         }
 
         /// <summary>
@@ -883,9 +912,10 @@ namespace Opc.Ua
             IdType idType = value.IdType;
             ushort namespaceIndex = value.NamespaceIndex;
 
-            if (m_namespaceMappings != null && m_namespaceMappings.Length > namespaceIndex)
+            if (m_namespaceMappings != null)
             {
-                namespaceIndex = m_namespaceMappings[namespaceIndex];
+                namespaceIndex = IndexMapping.Map(
+                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
             }
 
             // get the node encoding.
@@ -914,14 +944,15 @@ namespace Opc.Ua
 
             ushort namespaceIndex = value.NamespaceIndex;
 
-            if (m_namespaceMappings != null && m_namespaceMappings.Length > namespaceIndex)
+            if (m_namespaceMappings != null)
             {
-                namespaceIndex = m_namespaceMappings[namespaceIndex];
+                namespaceIndex = IndexMapping.Map(
+                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
             }
 
-            if (m_serverMappings != null && m_serverMappings.Length > serverIndex)
+            if (m_serverMappings != null)
             {
-                serverIndex = m_serverMappings[serverIndex];
+                serverIndex = IndexMapping.Map(m_serverMappings, serverIndex, m_undefinedIndexesAreUnknown);
             }
 
             // get the node encoding.
@@ -975,9 +1006,10 @@ namespace Opc.Ua
         {
             ushort namespaceIndex = value.NamespaceIndex;
 
-            if (m_namespaceMappings != null && m_namespaceMappings.Length > namespaceIndex)
+            if (m_namespaceMappings != null)
             {
-                namespaceIndex = m_namespaceMappings[namespaceIndex];
+                namespaceIndex = IndexMapping.Map(
+                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
             }
 
             WriteUInt16(null, namespaceIndex);
@@ -1285,6 +1317,7 @@ namespace Opc.Ua
                 // mappings and continue this encoder's nesting budget.
                 encoder.m_namespaceMappings = m_namespaceMappings;
                 encoder.m_serverMappings = m_serverMappings;
+                encoder.m_undefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
                 encoder.m_nestingLevel = m_nestingLevel;
 
                 encoder.WriteEncodeable(encodeable);
@@ -3069,6 +3102,7 @@ namespace Opc.Ua
         private readonly bool m_borrowsWriter;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private bool m_undefinedIndexesAreUnknown;
         private uint m_nestingLevel;
     }
 

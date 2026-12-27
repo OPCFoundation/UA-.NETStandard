@@ -342,8 +342,9 @@ namespace Opc.Ua
             // or corrupt continuation state. Non-idempotent requests surface
             // the transport error instead, letting the caller or a
             // higher-level recovery loop (for example the subscription
-            // engine's own re-create) decide how to retry.
-            return request is ReadRequest
+            // engine's own re-create) decide how to retry. A request in a
+            // SessionlessInvoke envelope is judged by the request it carries.
+            return SessionlessInvokeBody.Unwrap(request) is ReadRequest
                 or BrowseRequest
                 or TranslateBrowsePathsToNodeIdsRequest
                 or GetEndpointsRequest

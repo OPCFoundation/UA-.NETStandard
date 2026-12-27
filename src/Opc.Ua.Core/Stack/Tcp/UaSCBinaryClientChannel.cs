@@ -1550,7 +1550,8 @@ namespace Opc.Ua.Bindings
             // the chunk boundaries, as the server decodes requests.
             IServiceResponse? response = DecodeMessage<IServiceResponse>(
                 chunksToProcess,
-                Quotas.MessageContext);
+                Quotas.MessageContext,
+                SessionlessInvokeResponse.Create);
             return response ??
                 throw ServiceResultException.Create(
                     StatusCodes.BadStructureMissing,
@@ -2372,7 +2373,10 @@ namespace Opc.Ua.Bindings
                 if (IsSingleChunkMessage(messageBody, isServerContext: false))
                 {
                     singleChunk = messageBody;
-                    response = DecodeMessage<IServiceResponse>(singleChunk, Quotas.MessageContext);
+                    response = DecodeMessage<IServiceResponse>(
+                        singleChunk,
+                        Quotas.MessageContext,
+                        SessionlessInvokeResponse.Create);
                 }
                 else
                 {

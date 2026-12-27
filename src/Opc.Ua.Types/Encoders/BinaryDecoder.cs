@@ -286,6 +286,23 @@ namespace Opc.Ua
         internal long RemainingLength => GetRemainingLength();
 
         /// <summary>
+        /// Reads the bytes that are left to decode.
+        /// </summary>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadDecodingError"/>
+        /// if their number is unknown.</exception>
+        internal byte[] ReadRemainingBytes()
+        {
+            long remaining = GetRemainingLength();
+            if (remaining is < 0 or > int.MaxValue)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    "The end of the message is not known.");
+            }
+            return SafeReadBytes((int)remaining);
+        }
+
+        /// <summary>
         /// Adopts already resolved mapping tables and the current nesting depth
         /// from an outer decoder. Used when an ExtensionObject body is decoded
         /// from inside another decoder - the nested body is part of the same

@@ -883,9 +883,9 @@ namespace Opc.Ua.Bindings
             {
                 using var memory = new MemoryStream();
                 stream.CopyTo(memory);
-                return JsonDecoder.DecodeMessage<IServiceResponse>(memory.ToArray(), context);
+                return ServiceResponseDecoder.FromJson(memory.ToArray(), context);
             }
-            return BinaryDecoder.DecodeMessage<IServiceResponse>(stream, context);
+            return ServiceResponseDecoder.FromBinary(stream, context);
         }
 
         /// <summary>

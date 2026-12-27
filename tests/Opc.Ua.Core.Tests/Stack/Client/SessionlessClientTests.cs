@@ -1,0 +1,807 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Buffers;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Moq;
+using NUnit.Framework;
+using Opc.Ua.Bindings;
+using Opc.Ua.Tests;
+
+namespace Opc.Ua.Core.Tests.Stack.Client
+{
+    /// <summary>
+    /// Tests the client side of the SessionlessInvoke envelope (OPC 10000-4 §6.3) against a
+    /// server that decodes and encodes the messages with tables of its own.
+    /// </summary>
+    [TestFixture(RequestEncoding.Binary)]
+    [TestFixture(RequestEncoding.Json)]
+    [Category("SessionLess")]
+    [SetCulture("en-us")]
+    [SetUICulture("en-us")]
+    [Parallelizable]
+    public sealed class SessionlessClientTests
+    {
+        private const string UriA = "urn:sessionless:a";
+        private const string UriB = "urn:sessionless:b";
+        private const string UriUnknown = "urn:sessionless:unknown";
+        private const string ServerUri = "urn:sessionless:server";
+        private const string RemoteUri = "urn:sessionless:remote";
+        private static readonly SessionlessInvokeOptions s_versionMode = new() { UseUrisVersion = true };
+        private static readonly string[] s_locales = ["de-DE", "en-US"];
+
+        private readonly RequestEncoding m_encoding;
+        private readonly ITelemetryContext m_telemetry = NUnitTelemetryContext.Create();
+
+        public SessionlessClientTests(RequestEncoding encoding)
+        {
+            m_encoding = encoding;
+        }
+
+        /// <summary>
+        /// The indexes in requests and responses are those of the client, whatever the indexes of
+        /// the server are.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task IndexesAreThoseOfTheClientAsync(bool useVersion)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            var remote = new ExpandedNodeId(new NodeId("node", a), null, client.ServerUris.GetIndexOrAppend(RemoteUri));
+            Assert.That(a, Is.Not.EqualTo(server.NamespaceIndex(UriA)), "the test needs different indexes");
+
+            ReadValueId received = default;
+            server.Handler = request =>
+            {
+                received = ((ReadRequest)request).NodesToRead[0];
+                return FakeServer.Response(
+                    new Variant(new NodeId("a", server.NamespaceIndex(UriA))),
+                    new Variant(new QualifiedName("b", server.NamespaceIndex(UriB))),
+                    new Variant(new ExpandedNodeId(
+                        new NodeId("node", server.NamespaceIndex(UriA)), null, server.ServerIndex(RemoteUri))));
+            };
+
+            ReadResponse response = await ReadAsync(client, new NodeId("a", a), new QualifiedName("enc", a))
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(received.NodeId, Is.EqualTo(new NodeId("a", server.NamespaceIndex(UriA))));
+                Assert.That(
+                    received.DataEncoding,
+                    Is.EqualTo(new QualifiedName("enc", server.NamespaceIndex(UriA))));
+                Assert.That(
+                    response.Results[0].WrappedValue.TryGetValue(out NodeId nodeId) ? nodeId : default,
+                    Is.EqualTo(new NodeId("a", a)));
+                Assert.That(
+                    response.Results[1].WrappedValue.TryGetValue(out QualifiedName name) ? name : default,
+                    Is.EqualTo(new QualifiedName("b", (ushort)client.NamespaceUris.GetIndex(UriB))));
+                Assert.That(
+                    response.Results[2].WrappedValue.TryGetValue(out ExpandedNodeId id) ? id : default,
+                    Is.EqualTo(remote));
+                Assert.That(client.NamespaceUris.GetIndex(UriB), Is.GreaterThan(0));
+            });
+        }
+
+        /// <summary>
+        /// Sessions can use the same channel, so its tables stay as they are.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TheTablesOfTheChannelAreLeftAloneAsync(bool useVersion)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(server.ClientContext.NamespaceUris.Count, Is.EqualTo(1));
+                Assert.That(server.ClientContext.ServerUris.Count, Is.Zero);
+                Assert.That(client.NamespaceUris.GetIndex(UriA), Is.GreaterThan(0));
+                Assert.That(client.ServerUris.GetString(0), Is.EqualTo(ServerUri));
+                Assert.That(client.ServerUris.GetIndex(RemoteUri), Is.GreaterThan(0));
+            });
+        }
+
+        /// <summary>
+        /// An index that is in no table never becomes the index of a namespace, and a namespace
+        /// the server does not have is unknown to it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UndefinedIndexesStayUndefinedAsync(bool useVersion)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            ushort unknown = client.NamespaceUris.GetIndexOrAppend(UriUnknown);
+            var received = new List<NodeId>();
+            server.Handler = request =>
+            {
+                received.Add(((ReadRequest)request).NodesToRead[0].NodeId);
+                return FakeServer.Response(new Variant(new NodeId("undefined", 77)));
+            };
+
+            // fewer namespaces than the server has, and one that only the client has
+            await ReadAsync(client, new NodeId("x", 3)).ConfigureAwait(false);
+            ReadResponse response = await ReadAsync(client, new NodeId("x", 99)).ConfigureAwait(false);
+            await ReadAsync(client, new NodeId("x", unknown)).ConfigureAwait(false);
+
+            Assert.That(received[1].NamespaceIndex, Is.EqualTo(ushort.MaxValue));
+            // JSON has the URI instead of the index; it stays in the identifier (OPC 10000-6 §5.4.2.10)
+            Assert.That(
+                received[2],
+                Is.EqualTo(m_encoding == RequestEncoding.Json
+                    ? new NodeId("nsu=" + UriUnknown + ";s=x", 0)
+                    : new NodeId("x", ushort.MaxValue)));
+            Assert.That(response.Results[0].WrappedValue.TryGetValue(out NodeId nodeId), Is.True);
+            Assert.That(nodeId.NamespaceIndex, Is.EqualTo(ushort.MaxValue));
+        }
+
+        /// <summary>
+        /// Without a version every request lists the URIs, without index 0.
+        /// </summary>
+        [Test]
+        public async Task ASingleCallListsTheUrisAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: false);
+            client.NamespaceUris.GetIndexOrAppend(UriA);
+            client.ServerUris.GetIndexOrAppend(RemoteUri);
+
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            SessionlessInvokeRequest request = server.Requests.Single();
+            Assert.Multiple(() =>
+            {
+                Assert.That(request.UrisVersion, Is.Zero);
+                Assert.That(request.NamespaceUris.ToArray(), Is.EqualTo(new[] { UriA }));
+                Assert.That(request.ServerUris.ToArray(), Is.EqualTo(new[] { RemoteUri }));
+                Assert.That(request.ServiceId, Is.EqualTo(DataTypes.ReadRequest));
+            });
+        }
+
+        /// <summary>
+        /// A series of calls reads the tables once, also when the calls start together, and
+        /// lists no URIs.
+        /// </summary>
+        [Test]
+        public async Task ASeriesOfCallsReadsTheVersionOnceAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+
+            await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => ReadAsync(client, ObjectIds.Server)))
+                .ConfigureAwait(false);
+
+            SessionlessInvokeRequest[] requests = [.. server.Requests];
+            Assert.That(requests, Has.Length.EqualTo(6));
+            ReadRequest read = (ReadRequest)requests[0].Request!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(requests[0].UrisVersion, Is.Zero);
+                Assert.That(
+                    read.NodesToRead.ToArray()!.Select(node => node.NodeId),
+                    Is.EqualTo(new[]
+                    {
+                        VariableIds.Server_UrisVersion,
+                        VariableIds.Server_NamespaceArray,
+                        VariableIds.Server_ServerArray
+                    }));
+                Assert.That(requests.Skip(1).Select(r => r.UrisVersion), Is.All.EqualTo(server.Version));
+                Assert.That(requests.Skip(1).Select(r => r.NamespaceUris.Count), Is.All.Zero);
+                Assert.That(requests.Skip(1).Select(r => r.ServerUris.Count), Is.All.Zero);
+            });
+        }
+
+        /// <summary>
+        /// When the server refuses the version, the client reads the tables again and repeats the
+        /// call once.
+        /// </summary>
+        [Test]
+        public async Task AnOutdatedVersionIsReadAgainAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            await ReadAsync(client, new NodeId("x", a)).ConfigureAwait(false);
+            server.Requests.Clear();
+            server.InsertNamespace("urn:sessionless:inserted");
+            uint outdated = server.Version - 1;
+
+            NodeId? received = null;
+            server.Handler = request =>
+            {
+                received = ((ReadRequest)request).NodesToRead[0].NodeId;
+                return FakeServer.Response(new Variant(1));
+            };
+            await ReadAsync(client, new NodeId("x", a)).ConfigureAwait(false);
+
+            Assert.That(
+                server.Requests.Select(r => r.UrisVersion),
+                Is.EqualTo(new[] { outdated, 0u, server.Version }));
+            Assert.That(received, Is.EqualTo(new NodeId("x", server.NamespaceIndex(UriA))));
+        }
+
+        /// <summary>
+        /// Bad_InvalidArgument has other reasons than an outdated version. The call is not
+        /// repeated when the version is the same.
+        /// </summary>
+        [Test]
+        public async Task ACallIsNotRepeatedWithTheSameVersionAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            int calls = 0;
+            server.Handler = _ =>
+            {
+                calls++;
+                return FakeServer.Fault(StatusCodes.BadInvalidArgument);
+            };
+
+            await AssertFailsAsync(client, StatusCodes.BadInvalidArgument).ConfigureAwait(false);
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A repeated call that is refused again is not repeated a second time.
+        /// </summary>
+        [Test]
+        public async Task ACallIsRepeatedOnlyOnceAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            int calls = 0;
+            server.Handler = _ =>
+            {
+                calls++;
+                server.InsertNamespace("urn:sessionless:inserted:" + calls);
+                return FakeServer.Fault(StatusCodes.BadInvalidArgument);
+            };
+
+            await AssertFailsAsync(client, StatusCodes.BadInvalidArgument).ConfigureAwait(false);
+            Assert.That(calls, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// A server without a version gets the lists.
+        /// </summary>
+        [Test]
+        public async Task AServerWithoutVersionGetsTheUrisAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry) { HasVersion = false };
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            client.NamespaceUris.GetIndexOrAppend(UriA);
+
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(server.Requests, Has.Count.EqualTo(3));
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.All.Zero);
+            Assert.That(server.Requests.Select(r => r.NamespaceUris.Count), Is.All.GreaterThan(0));
+        }
+
+        /// <summary>
+        /// The call fails like the read of the tables does.
+        /// </summary>
+        [Test]
+        public async Task AFailedReadOfTheVersionFailsTheCallAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry)
+            {
+                Refuse = _ => StatusCodes.BadIdentityTokenRejected
+            };
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+
+            await AssertFailsAsync(client, StatusCodes.BadIdentityTokenRejected).ConfigureAwait(false);
+            Assert.That(server.Requests, Has.Count.EqualTo(1));
+
+            // and is made again for the next call
+            server.Refuse = null;
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            Assert.That(server.Requests, Has.Count.EqualTo(3));
+        }
+
+        /// <summary>
+        /// After a reconnect the client reads the version again.
+        /// </summary>
+        [Test]
+        public async Task AReconnectDropsTheVersionAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            server.Requests.Clear();
+
+            await client.TransportChannel.ReconnectAsync().ConfigureAwait(false);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { 0u, server.Version }));
+        }
+
+        /// <summary>
+        /// A managed channel reconnects on its own. The client then reads the version again.
+        /// </summary>
+        [Test]
+        public async Task AReconnectOfAManagedChannelDropsTheVersionAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            var channel = new Mock<IManagedTransportChannel>();
+            channel.SetupGet(c => c.MessageContext).Returns(server.ClientContext);
+            channel.SetupGet(c => c.EndpointDescription).Returns(server.Channel.EndpointDescription);
+            channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((IServiceRequest request, CancellationToken ct) =>
+                    server.Channel.SendRequestAsync(request, ct));
+            using (var client = new SessionlessClient(channel.Object, m_telemetry, s_versionMode))
+            {
+                await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+                server.Requests.Clear();
+
+                channel.Raise(
+                    c => c.StateChanged += null,
+                    channel.Object,
+                    new ChannelStateChange(ChannelState.TransportConnecting, ChannelState.Ready, null, 0));
+                await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+                Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { server.Version }));
+                server.Requests.Clear();
+
+                channel.Raise(
+                    c => c.StateChanged += null,
+                    channel.Object,
+                    new ChannelStateChange(ChannelState.Ready, ChannelState.TransportReconnecting, null, 1));
+                await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+                Assert.That(
+                    server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { 0u, server.Version }));
+            }
+
+            channel.VerifyRemove(
+                c => c.StateChanged -= It.IsAny<Action<IManagedTransportChannel, ChannelStateChange>>(),
+                Times.Once);
+        }
+
+        /// <summary>
+        /// The locales are sent with every request.
+        /// </summary>
+        [Test]
+        public async Task TheLocalesAreSentAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using var client = new SessionlessClient(
+                server.Channel,
+                m_telemetry,
+                new SessionlessInvokeOptions { LocaleIds = s_locales });
+
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(server.Requests.Single().LocaleIds.ToArray(), Is.EqualTo(s_locales));
+        }
+
+        /// <summary>
+        /// The access token is in the header of every request, also of the read of the version.
+        /// </summary>
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.SignAndEncrypt)]
+        [TestCase("opc.https://localhost:4840", MessageSecurityMode.None)]
+        [TestCase("https://localhost:4840", MessageSecurityMode.None)]
+        [TestCase("opc.wss://localhost:4840", MessageSecurityMode.None)]
+        public async Task TheAccessTokenIsSentOverAnEncryptedChannelAsync(string url, MessageSecurityMode mode)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry, url, mode);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            Assert.That(client.AccessToken, Is.Null);
+
+            client.AccessToken = "token";
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(client.AccessToken, Is.EqualTo("token"));
+            Assert.That(server.Requests, Has.Count.EqualTo(2));
+            Assert.That(
+                server.Requests.Select(r => r.RequestHeader.AuthenticationToken),
+                Is.All.EqualTo(new NodeId("token", 0)));
+
+            client.AccessToken = null;
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            Assert.That(server.Requests[^1].RequestHeader.AuthenticationToken.IsNull, Is.True);
+        }
+
+        /// <summary>
+        /// The access token never leaves the client over a channel others can read.
+        /// </summary>
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.Sign, SecurityPolicies.Basic256Sha256)]
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.None, SecurityPolicies.None)]
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.SignAndEncrypt, SecurityPolicies.None)]
+        [TestCase("http://localhost:4840", MessageSecurityMode.None, SecurityPolicies.None)]
+        public async Task TheAccessTokenIsNotSentWithoutEncryptionAsync(
+            string url,
+            MessageSecurityMode mode,
+            string policy)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry, url, mode, policy);
+            using SessionlessClient client = CreateClient(server, useVersion: false);
+            client.AccessToken = "token";
+
+            await AssertFailsAsync(client, StatusCodes.BadSecurityModeInsufficient).ConfigureAwait(false);
+            Assert.That(server.Requests, Is.Empty);
+
+            // the server decides about a request without a token
+            client.AccessToken = null;
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            Assert.That(server.Requests, Has.Count.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Services that need a Session are not sent.
+        /// </summary>
+        [Test]
+        public async Task ServicesThatNeedASessionAreNotSentAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: false);
+
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await client.CreateSubscriptionAsync(null, 1000, 10, 10, 0, true, 0, default)
+                    .ConfigureAwait(false)))!;
+
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadServiceUnsupported));
+            Assert.That(server.Requests, Is.Empty);
+        }
+
+        /// <summary>
+        /// A failed Service is answered with a ServiceFault that has no envelope.
+        /// </summary>
+        [Test]
+        public async Task AServiceFaultIsReportedAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry)
+            {
+                Handler = _ => FakeServer.Fault(StatusCodes.BadServerTooBusy)
+            };
+            using SessionlessClient client = CreateClient(server, useVersion: false);
+
+            await AssertFailsAsync(client, StatusCodes.BadServerTooBusy).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A response that is no fault has an envelope.
+        /// </summary>
+        [Test]
+        public async Task AResponseWithoutEnvelopeIsRefusedAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry) { OmitEnvelope = true };
+            using SessionlessClient client = CreateClient(server, useVersion: false);
+
+            await AssertFailsAsync(client, StatusCodes.BadUnknownResponse).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The OpenAPI transports have no envelope.
+        /// </summary>
+        [TestCase(Profiles.HttpsOpenApiTransport)]
+        [TestCase(Profiles.WssOpenApiTransport)]
+        public void OpenApiTransportsAreRefused(string profile)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry, "opc.https://localhost:4840");
+            server.Channel.EndpointDescription.TransportProfileUri = profile;
+
+            Assert.That(
+                () => new SessionlessClient(server.Channel, m_telemetry),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadNotSupported));
+        }
+
+        /// <summary>
+        /// The channel passes everything else on to the inner channel, and owns it.
+        /// </summary>
+        [Test]
+        public async Task TheChannelDelegatesToTheInnerChannelAsync()
+        {
+            var inner = new Mock<ITransportChannel>();
+            inner.SetupGet(c => c.EndpointDescription).Returns(new EndpointDescription());
+            inner.SetupGet(c => c.EndpointConfiguration).Returns(new EndpointConfiguration());
+            inner.SetupGet(c => c.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            inner.SetupGet(c => c.SupportedFeatures).Returns(TransportChannelFeatures.Reconnect);
+            inner.SetupGet(c => c.ChannelThumbprint).Returns([1]);
+            inner.SetupGet(c => c.ClientChannelCertificate).Returns([2]);
+            inner.SetupGet(c => c.ServerChannelCertificate).Returns([3]);
+            inner.SetupProperty(c => c.OperationTimeout, 5);
+
+            using (var channel = new SessionlessInvokeChannel(inner.Object))
+            {
+                channel.OperationTimeout = 7;
+                Assert.Multiple(() =>
+                {
+                    Assert.That(channel.EndpointConfiguration, Is.SameAs(inner.Object.EndpointConfiguration));
+                    Assert.That(channel.SupportedFeatures, Is.EqualTo(TransportChannelFeatures.Reconnect));
+                    Assert.That(channel.ChannelThumbprint, Is.EqualTo(new byte[] { 1 }));
+                    Assert.That(channel.ClientChannelCertificate, Is.EqualTo(new byte[] { 2 }));
+                    Assert.That(channel.ServerChannelCertificate, Is.EqualTo(new byte[] { 3 }));
+                    Assert.That(channel.OperationTimeout, Is.EqualTo(7));
+                    Assert.That(inner.Object.OperationTimeout, Is.EqualTo(7));
+                    // the application URI of the server is not known
+                    Assert.That(channel.MessageContext.ServerUris.ToArray(), Is.EqualTo(new[] { string.Empty }));
+                    Assert.That(() => new SessionlessInvokeChannel(null!), Throws.ArgumentNullException);
+                    Assert.That(
+                        async () => await channel.SendRequestAsync(null!).ConfigureAwait(false),
+                        Throws.ArgumentNullException);
+                });
+                await channel.CloseAsync().ConfigureAwait(false);
+            }
+
+            inner.Verify(c => c.CloseAsync(It.IsAny<CancellationToken>()), Times.Once);
+            inner.Verify(c => c.Dispose(), Times.Once);
+        }
+
+        /// <summary>
+        /// A managed channel repeats a Read in an envelope after the connection was lost, like
+        /// one without it, but never a Call.
+        /// </summary>
+        [Test]
+        public async Task AManagedChannelRepeatsAReadButNoCallAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            var transport = new Mock<IChannel>();
+            transport.SetupGet(c => c.SupportedFeatures).Returns(TransportChannelFeatures.Reconnect);
+            transport.SetupGet(c => c.MessageContext).Returns(server.ClientContext);
+            transport.SetupGet(c => c.EndpointDescription).Returns(server.Channel.EndpointDescription);
+            var sent = new List<IServiceRequest>();
+            bool lost = false;
+            transport
+                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((IServiceRequest request, CancellationToken ct) =>
+                {
+                    sent.Add(request);
+                    if (lost)
+                    {
+                        lost = false;
+                        throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                    }
+                    return server.Channel.SendRequestAsync(request, ct);
+                });
+            var bindings = new Mock<ITransportChannelBindings>();
+            bindings.Setup(b => b.Create(It.IsAny<string>(), It.IsAny<ITelemetryContext>()))
+                .Returns(transport.Object);
+            var manager = new ClientChannelManager(
+                new ApplicationConfiguration(m_telemetry), m_telemetry, bindings.Object);
+            await using (manager.ConfigureAwait(false))
+            {
+                var endpoint = new ConfiguredEndpoint(null!, new EndpointDescription
+                {
+                    EndpointUrl = "opc.tcp://localhost:4840",
+                    SecurityMode = MessageSecurityMode.None,
+                    SecurityPolicyUri = SecurityPolicies.None
+                });
+                using var client = new SessionlessClient(
+                    await manager.GetAsync(
+                        new ClientChannelReconnectParticipant("test", endpoint), CancellationToken.None)
+                        .ConfigureAwait(false),
+                    m_telemetry);
+
+                lost = true;
+                await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+                Assert.That(sent, Has.Count.EqualTo(2));
+
+                sent.Clear();
+                lost = true;
+                ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await client.CallAsync(null, [new CallMethodRequest()], default)
+                        .ConfigureAwait(false)))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadConnectionClosed));
+                Assert.That(sent, Has.Count.EqualTo(1));
+            }
+        }
+
+        private SessionlessClient CreateClient(FakeServer server, bool useVersion)
+        {
+            return new SessionlessClient(server.Channel, m_telemetry, useVersion ? s_versionMode : null);
+        }
+
+        private static async Task<ReadResponse> ReadAsync(
+            SessionlessClient client,
+            NodeId nodeId,
+            QualifiedName dataEncoding = default)
+        {
+            return await client.ReadAsync(
+                null,
+                0,
+                TimestampsToReturn.Neither,
+                [
+                    new ReadValueId
+                    {
+                        NodeId = nodeId,
+                        AttributeId = Attributes.Value,
+                        DataEncoding = dataEncoding
+                    }
+                ],
+                CancellationToken.None).ConfigureAwait(false);
+        }
+
+        private static async Task AssertFailsAsync(SessionlessClient client, StatusCode expected)
+        {
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => ReadAsync(client, ObjectIds.Server)).ConfigureAwait(false))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(expected));
+        }
+
+        public interface IChannel : ITransportChannel, ISecureChannel;
+
+        /// <summary>
+        /// A server behind a channel. Both ends encode and decode every message.
+        /// </summary>
+        private sealed class FakeServer
+        {
+            public FakeServer(
+                RequestEncoding encoding,
+                ITelemetryContext telemetry,
+                string url = "opc.tcp://localhost:4840",
+                MessageSecurityMode mode = MessageSecurityMode.SignAndEncrypt,
+                string? policy = null)
+            {
+                m_encoding = encoding;
+                m_context = ServiceMessageContext.Create(telemetry);
+                m_context.NamespaceUris.Update([Ua.Namespaces.OpcUa, UriB, "urn:sessionless:other", UriA]);
+                m_context.ServerUris.Update([ServerUri, "urn:sessionless:other", RemoteUri]);
+                ClientContext = ServiceMessageContext.Create(telemetry);
+                var channel = new Mock<ITransportChannel>();
+                channel.SetupGet(c => c.MessageContext).Returns(ClientContext);
+                channel.SetupGet(c => c.EndpointDescription).Returns(new EndpointDescription
+                {
+                    EndpointUrl = url,
+                    SecurityMode = mode,
+                    SecurityPolicyUri = policy ??
+                        (mode == MessageSecurityMode.None ? SecurityPolicies.None : SecurityPolicies.Basic256Sha256),
+                    Server = new ApplicationDescription { ApplicationUri = ServerUri }
+                });
+                channel
+                    .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                    .Returns((IServiceRequest request, CancellationToken _) => SendAsync(request));
+                Channel = channel.Object;
+            }
+
+            public ITransportChannel Channel { get; }
+
+            /// <summary>
+            /// The context of the channel.
+            /// </summary>
+            public ServiceMessageContext ClientContext { get; }
+
+            /// <summary>
+            /// The envelopes received, decoded.
+            /// </summary>
+            public List<SessionlessInvokeRequest> Requests { get; } = [];
+
+            /// <summary>
+            /// The version of the tables.
+            /// </summary>
+            public uint Version { get; private set; } = 100;
+
+            public bool HasVersion { get; init; } = true;
+
+            public bool OmitEnvelope { get; init; }
+
+            /// <summary>
+            /// Answers requests that do not read the tables.
+            /// </summary>
+            public Func<IServiceRequest, IServiceResponse> Handler { get; set; } =
+                _ => Response(new Variant(1));
+
+            /// <summary>
+            /// Returns the status to refuse a request with.
+            /// </summary>
+            public Func<SessionlessInvokeRequest, StatusCode>? Refuse { get; set; }
+
+            public ushort NamespaceIndex(string uri)
+            {
+                return (ushort)m_context.NamespaceUris.GetIndex(uri);
+            }
+
+            public uint ServerIndex(string uri)
+            {
+                return (uint)m_context.ServerUris.GetIndex(uri);
+            }
+
+            /// <summary>
+            /// Changes the indexes of all namespaces but that of OPC UA.
+            /// </summary>
+            public void InsertNamespace(string uri)
+            {
+                m_context.NamespaceUris.Update(
+                    [Ua.Namespaces.OpcUa, uri, .. m_context.NamespaceUris.ToArray().Skip(1)]);
+                Version++;
+            }
+
+            public static ReadResponse Response(params Variant[] values)
+            {
+                return new ReadResponse { Results = [.. values.Select(value => new DataValue(value))] };
+            }
+
+            public static ServiceFault Fault(StatusCode status)
+            {
+                return new ServiceFault { ResponseHeader = new ResponseHeader { ServiceResult = status } };
+            }
+
+            private async ValueTask<IServiceResponse> SendAsync(IServiceRequest request)
+            {
+                await Task.Yield();
+                byte[] message = Encode(request, ClientContext);
+                SessionlessInvokeRequest envelope;
+                IServiceResponse response;
+                lock (m_lock)
+                {
+                    envelope = (SessionlessInvokeRequest)(m_encoding == RequestEncoding.Binary
+                        ? ServiceRequestDecoder.FromBinary(message, m_context)
+                        : ServiceRequestDecoder.FromJson(message, m_context));
+                    Requests.Add(envelope);
+                    response = Invoke(envelope);
+                    if (response is not ServiceFault && !OmitEnvelope)
+                    {
+                        response = new SessionlessInvokeResponse(response, envelope.UrisVersion == 0);
+                    }
+                    message = Encode(response, m_context);
+                }
+
+                if (m_encoding == RequestEncoding.Json)
+                {
+                    return ServiceResponseDecoder.FromJson(message, ClientContext);
+                }
+                using var stream = new MemoryStream(message);
+                return ServiceResponseDecoder.FromBinary(stream, ClientContext);
+            }
+
+            private IServiceResponse Invoke(SessionlessInvokeRequest envelope)
+            {
+                StatusCode refused = Refuse?.Invoke(envelope) ?? StatusCodes.Good;
+                if (StatusCode.IsBad(refused))
+                {
+                    return Fault(refused);
+                }
+                if (envelope.UrisVersion != 0 && envelope.UrisVersion != Version)
+                {
+                    return Fault(StatusCodes.BadInvalidArgument);
+                }
+                return envelope.Request is ReadRequest read &&
+                    read.NodesToRead[0].NodeId == VariableIds.Server_UrisVersion
+                    ? new ReadResponse
+                    {
+                        Results =
+                        [
+                            HasVersion
+                                ? new DataValue(new Variant(Version))
+                                : DataValue.FromStatusCode(StatusCodes.BadNodeIdUnknown),
+                            new DataValue(new Variant(m_context.NamespaceUris.ToArrayOf())),
+                            new DataValue(new Variant(m_context.ServerUris.ToArrayOf()))
+                        ]
+                    }
+                    : Handler(envelope.Request!);
+            }
+
+            private byte[] Encode(IEncodeable message, IServiceMessageContext context)
+            {
+                if (m_encoding == RequestEncoding.Binary)
+                {
+                    return BinaryEncoder.EncodeMessage(message, context);
+                }
+                using var stream = new MemoryStream();
+                using (var encoder = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+                {
+                    encoder.EncodeMessage(message, message.TypeId);
+                }
+                return stream.ToArray();
+            }
+
+            private readonly RequestEncoding m_encoding;
+            private readonly ServiceMessageContext m_context;
+            private readonly System.Threading.Lock m_lock = new();
+        }
+    }
+}

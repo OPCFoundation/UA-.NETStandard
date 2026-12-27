@@ -957,10 +957,17 @@ namespace Opc.Ua.Bindings
         /// Decodes a message in one buffer, without a stream over it.
         /// </summary>
         /// <typeparam name="T">The type of the message.</typeparam>
-        private protected static T DecodeMessage<T>(ArraySegment<byte> buffer, IServiceMessageContext context)
+        /// <param name="buffer">The buffer that holds the message.</param>
+        /// <param name="context">The message context.</param>
+        /// <param name="createMessage">Creates the message for a type id the factory does not
+        /// know, or returns <c>null</c>.</param>
+        private protected static T DecodeMessage<T>(
+            ArraySegment<byte> buffer,
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?>? createMessage = null)
             where T : IEncodeable
         {
-            return BinaryDecoder.DecodeMessageWithThreadDecoder<T>(buffer, context);
+            return BinaryDecoder.DecodeMessageWithThreadDecoder<T>(buffer, context, createMessage);
         }
 
         /// <summary>
@@ -968,12 +975,17 @@ namespace Opc.Ua.Bindings
         /// boundaries and without a stream over them.
         /// </summary>
         /// <typeparam name="T">The type of the message.</typeparam>
+        /// <param name="chunks">The chunks that hold the message.</param>
+        /// <param name="context">The message context.</param>
+        /// <param name="createMessage">Creates the message for a type id the factory does not
+        /// know, or returns <c>null</c>.</param>
         private protected static T DecodeMessage<T>(
             IReadOnlyList<ArraySegment<byte>> chunks,
-            IServiceMessageContext context)
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?>? createMessage = null)
             where T : IEncodeable
         {
-            return BinaryDecoder.DecodeMessageWithThreadDecoder<T>(chunks, context);
+            return BinaryDecoder.DecodeMessageWithThreadDecoder<T>(chunks, context, createMessage);
         }
 
         /// <summary>

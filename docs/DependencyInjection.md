@@ -1335,7 +1335,9 @@ ManagedSession session = await sessionFactory(ct);
 
 `AddClient` also registers `ITelemetryContext`, `ISessionFactory` (a
 `DefaultSessionFactory` configured with the V2 subscription engine),
-`ManagedSessionFactory`, `IManagedSessionFactory`, and the top-level
+`ManagedSessionFactory`, `IManagedSessionFactory`, `ISessionlessClientFactory`
+(see [The session-less client](SessionlessInvocation.md#the-session-less-client)),
+and the top-level
 `OpcUaClientOptions`. The cached delegate is convenient for a single fixed
 endpoint; resolve `IManagedSessionFactory` when endpoints are selected at
 runtime:
