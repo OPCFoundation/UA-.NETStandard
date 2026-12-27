@@ -136,43 +136,13 @@ namespace Opc.Ua
         /// than replacing it, and follow the terminal waiting-point contract of <see cref="IRequestParkSink"/>.
         /// The server's global decoupling switch may keep the worker attached even when a sink is present.
         /// </remarks>
-        public IRequestParkSink? ParkSink
-        {
-            get => m_parkSink is SessionlessInvokeParameters envelope ? envelope.ParkSink : m_parkSink;
-            set
-            {
-                if (m_parkSink is SessionlessInvokeParameters envelope)
-                {
-                    envelope.ParkSink = value;
-                }
-                else
-                {
-                    m_parkSink = value;
-                }
-            }
-        }
+        public IRequestParkSink? ParkSink { get; set; }
 
         /// <summary>
         /// What the SessionlessInvoke envelope that carried the request says about it, or
         /// <c>null</c> for a request that was not sent in one (OPC 10000-4 §6.3).
         /// </summary>
-        /// <remarks>
-        /// Kept in the field of the <see cref="ParkSink"/>, so that the lifetime of every other
-        /// request does not grow. It is set once, before the Service runs.
-        /// </remarks>
-        internal SessionlessInvokeParameters? SessionlessInvoke
-        {
-            get => m_parkSink as SessionlessInvokeParameters;
-            set
-            {
-                IRequestParkSink? parkSink = ParkSink;
-                if (value != null)
-                {
-                    value.ParkSink = parkSink;
-                }
-                m_parkSink = value ?? parkSink;
-            }
-        }
+        internal SessionlessInvokeParameters? SessionlessInvoke { get; init; }
 
         /// <summary>
         /// Attempts to cancel the request and assigns the corresponding status code.
@@ -343,6 +313,5 @@ namespace Opc.Ua
         private readonly CancellationToken m_second;
         private readonly long m_deadline = long.MaxValue;
         private long m_state;
-        private IRequestParkSink? m_parkSink;
     }
 }

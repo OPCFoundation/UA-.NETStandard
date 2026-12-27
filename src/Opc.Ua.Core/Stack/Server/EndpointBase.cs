@@ -23,7 +23,7 @@ namespace Opc.Ua
         /// </summary>
         protected EndpointBase()
         {
-            SupportedServices = CreateSupportedServices();
+            SupportedServices = [];
 
             try
             {
@@ -53,7 +53,7 @@ namespace Opc.Ua
             m_server = host.Server;
             m_logger = MessageContext.Telemetry.CreateLogger(this);
 
-            SupportedServices = CreateSupportedServices();
+            SupportedServices = [];
         }
 
         /// <summary>
@@ -65,7 +65,7 @@ namespace Opc.Ua
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = MessageContext.Telemetry.CreateLogger(this);
 
-            SupportedServices = CreateSupportedServices();
+            SupportedServices = [];
         }
 
         /// <inheritdoc/>
@@ -224,16 +224,22 @@ namespace Opc.Ua
             {
                 SetRequestContext(RequestEncoding.Binary);
 
+                IServiceRequest request = OpenEnvelope(
+                    incoming, secureChannelContext, out SessionlessInvokeParameters? envelope);
+
                 // find service.
-                if (!SupportedServices.TryGetValue(incoming.TypeId, out ServiceDefinition? service) ||
+                if (!SupportedServices.TryGetValue(request.TypeId, out ServiceDefinition? service) ||
                     service == null)
                 {
                     throw new ServiceResultException(StatusCodes.BadServiceUnsupported, Utils
-                        .Format("'{0}' is an unrecognized service identifier.", incoming.TypeId));
+                        .Format("'{0}' is an unrecognized service identifier.", request.TypeId));
                 }
-                using var requestLifetime = new RequestLifetime(cancellationToken);
+                using var requestLifetime = new RequestLifetime(cancellationToken) { SessionlessInvoke = envelope };
                 // invoke service.
-                return await service.InvokeAsync(incoming, secureChannelContext, requestLifetime).ConfigureAwait(false);
+                IServiceResponse response = await service
+                    .InvokeAsync(request, secureChannelContext, requestLifetime)
+                    .ConfigureAwait(false);
+                return CloseEnvelope(response, envelope);
             }
             catch (Exception e)
             {
@@ -382,49 +388,49 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// The services every endpoint handles itself: the SessionlessInvoke envelope.
+        /// Takes the request of the Service out of a SessionlessInvoke envelope
+        /// (OPC 10000-4 §6.3). From here on it is processed like one that was sent without
+        /// the envelope, and the Service checks the caller itself.
         /// </summary>
-        private Dictionary<ExpandedNodeId, ServiceDefinition> CreateSupportedServices()
-        {
-            return new Dictionary<ExpandedNodeId, ServiceDefinition>
-            {
-                [DataTypeIds.SessionlessInvokeRequestType] = new ServiceDefinition(
-                    typeof(SessionlessInvokeRequest),
-                    new InvokeService(InvokeSessionlessAsync))
-            };
-        }
-
-        /// <summary>
-        /// Invokes the Service in a SessionlessInvoke envelope (OPC 10000-4 §6.3).
-        /// </summary>
-        /// <remarks>
-        /// The Service runs like one that was sent without the envelope and checks the caller
-        /// itself. A failed Service is answered with its ServiceFault, which has no envelope.
-        /// </remarks>
+        /// <param name="request">The received request.</param>
+        /// <param name="secureChannelContext">The channel the request arrived on.</param>
+        /// <param name="envelope">What the envelope says about the request, or <c>null</c> if
+        /// it was sent without one.</param>
+        /// <returns>The request of the Service.</returns>
         /// <exception cref="ServiceResultException">The envelope is not accepted.</exception>
-        private async ValueTask<IServiceResponse> InvokeSessionlessAsync(
+        private IServiceRequest OpenEnvelope(
             IServiceRequest request,
             SecureChannelContext secureChannelContext,
-            RequestLifetime requestLifetime)
+            out SessionlessInvokeParameters? envelope)
         {
-            var envelope = (SessionlessInvokeRequest)request;
+            if (request is not SessionlessInvokeRequest sessionless)
+            {
+                envelope = null;
+                return request;
+            }
+
             if (ServerForContext is not ISessionlessInvokeServer server)
             {
                 throw new ServiceResultException(StatusCodes.BadServiceUnsupported);
             }
+            IServiceRequest serviceRequest = server.ValidateSessionlessInvoke(sessionless, secureChannelContext);
+            envelope = new SessionlessInvokeParameters(sessionless.UrisVersion, sessionless.LocaleIds);
+            return serviceRequest;
+        }
 
-            IServiceRequest serviceRequest = server.ValidateSessionlessInvoke(envelope, secureChannelContext);
-
-            ServiceDefinition service = FindService(serviceRequest.TypeId);
-            requestLifetime.SessionlessInvoke = new SessionlessInvokeParameters(
-                envelope.UrisVersion,
-                envelope.LocaleIds);
-            IServiceResponse response = await service
-                .InvokeAsync(serviceRequest, secureChannelContext, requestLifetime)
-                .ConfigureAwait(false);
-
-            return response is ServiceFault
-                ? response
+        /// <summary>
+        /// Puts the response of a Service whose request was sent in a SessionlessInvoke
+        /// envelope in one as well. A ServiceFault is sent without it.
+        /// </summary>
+        /// <param name="response">The response of the Service.</param>
+        /// <param name="envelope">What <see cref="OpenEnvelope"/> returned for the request.</param>
+        /// <returns>The response to send.</returns>
+        private static IServiceResponse CloseEnvelope(
+            IServiceResponse response,
+            SessionlessInvokeParameters? envelope)
+        {
+            return envelope == null || response is null or ServiceFault
+                ? response!
                 : new SessionlessInvokeResponse(response, includeUris: envelope.UrisVersion == 0);
         }
 

@@ -7,11 +7,7 @@ namespace Opc.Ua
     /// The parameters of a SessionlessInvoke envelope that apply to the Service request
     /// it carries (OPC 10000-4 §6.3.2). They are untrusted input.
     /// </summary>
-    /// <remarks>
-    /// Also the <see cref="IRequestParkSink"/> of the request, see
-    /// <see cref="RequestLifetime.SessionlessInvoke"/>.
-    /// </remarks>
-    internal sealed class SessionlessInvokeParameters : IRequestParkSink
+    internal sealed class SessionlessInvokeParameters
     {
         /// <summary>
         /// Creates the parameters.
@@ -34,16 +30,5 @@ namespace Opc.Ua
         /// The locales for the response, most preferred first.
         /// </summary>
         public ArrayOf<string?> LocaleIds { get; }
-
-        /// <summary>
-        /// The sink of the request, or <c>null</c> if it does not park.
-        /// </summary>
-        public IRequestParkSink? ParkSink { get; set; }
-
-        /// <inheritdoc/>
-        public void NotifyParked()
-        {
-            ParkSink?.NotifyParked();
-        }
     }
 }
