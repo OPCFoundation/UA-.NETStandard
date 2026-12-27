@@ -290,7 +290,8 @@ namespace Opc.Ua.Bindings
                 // OPC UA service pipeline (SessionManager / role
                 // resolution) can cross-check it against any body-level
                 // UserIdentityToken on ActivateSession.
-                UpstreamIdentity = context.Identity
+                UpstreamIdentity = context.Identity,
+                LocaleIds = context.LocaleIds
             };
 
             try

@@ -281,13 +281,71 @@ namespace Opc.Ua.Sessions.Tests
         }
 
         /// <summary>
+        /// OPC 10000-6 G.3: a message on the OpenAPI sub-protocol has the service request in
+        /// its body and names the Service with a NodeId, and so has the response.
+        /// </summary>
+        [Test]
+        public async Task ServiceWithoutASessionOverWssOpenApiIsAnsweredInTheEnvelopeAsync()
+        {
+            const string accessToken = "wss.openapi.access-token";
+            var sessionManager = (Server.SessionManager)m_server.CurrentInstance.SessionManager;
+            var authenticator = new HttpsWebApiIntegrationTests.SingleAccessTokenAuthenticator(accessToken);
+            m_server.CurrentInstance.IdentityRegistry.Register(authenticator);
+            sessionManager.SessionlessInvocation = new Server.SessionlessInvocationOptions();
+            try
+            {
+                using JsonDocument accepted = await SendJsonAsync(
+                    Request(accessToken), Profiles.OpcUaWsSubProtocolOpenApi).ConfigureAwait(false);
+                Assert.That(
+                    accepted.RootElement.GetProperty("ServiceId").GetString(),
+                    Is.EqualTo("i=632"),
+                    accepted.RootElement.GetRawText());
+                JsonElement response = accepted.RootElement.GetProperty("Body");
+                Assert.That(
+                    response.GetProperty("ResponseHeader").GetProperty("RequestHandle").GetUInt32(),
+                    Is.EqualTo(7));
+                Assert.That(response.GetProperty("Results").GetArrayLength(), Is.EqualTo(1));
+                Assert.That(response.GetProperty("Results")[0].TryGetProperty("Status", out _), Is.False);
+                Assert.That(authenticator.Accepted, Is.GreaterThan(0));
+
+                using JsonDocument refused = await SendJsonAsync(
+                    Request("unknown"), Profiles.OpcUaWsSubProtocolOpenApi).ConfigureAwait(false);
+                Assert.That(
+                    refused.RootElement.GetProperty("ServiceId").GetString(),
+                    Is.EqualTo("i=" + DataTypes.ServiceFault.ToString(CultureInfo.InvariantCulture)));
+                Assert.That(
+                    refused.RootElement.GetProperty("Body").GetProperty("ResponseHeader")
+                        .GetProperty("ServiceResult").GetRawText(),
+                    Does.Contain(((uint)StatusCodes.BadIdentityTokenRejected)
+                        .ToString(CultureInfo.InvariantCulture)));
+            }
+            finally
+            {
+                sessionManager.SessionlessInvocation = null;
+                m_server.CurrentInstance.IdentityRegistry.Unregister(authenticator);
+            }
+
+            static string Request(string token)
+            {
+                return
+                    $$$"""
+                    {"ServiceId":"i=629","LocaleIds":["de","en"],"Body":{
+                    "RequestHeader":{"AuthenticationToken":"s={{{token}}}","RequestHandle":7},
+                    "NodesToRead":[{"NodeId":"i=2259","AttributeId":13}]}}
+                    """;
+            }
+        }
+
+        /// <summary>
         /// Sends one message over a WebSocket of its own and returns the response.
         /// </summary>
-        private async Task<JsonDocument> SendJsonAsync(string message)
+        private async Task<JsonDocument> SendJsonAsync(
+            string message,
+            string subProtocol = Profiles.OpcUaWsSubProtocolUaJson)
         {
             using var timeout = new CancellationTokenSource(kMaxTimeout);
             using var socket = new ClientWebSocket();
-            socket.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolUaJson);
+            socket.Options.AddSubProtocol(subProtocol);
             EndpointDescription[] endpoints = m_server.GetEndpoints().ToArray()!;
             socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
                 certificate != null &&

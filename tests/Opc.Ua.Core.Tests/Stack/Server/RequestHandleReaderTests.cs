@@ -187,6 +187,46 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         }
 
         /// <summary>
+        /// The envelope of the OpenAPI mapping (OPC 10000-6 G.3) has no UaTypeId and the
+        /// request in its Body.
+        /// </summary>
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}},\"ServiceId\":\"i=629\"}", 42u)]
+        [TestCase("{\"RequestHeader\":{\"RequestHandle\":1},\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}, broken", 42u)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"RequestHeader\":{\"RequestHandle\":42}}", 0u)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}}", 0u)]
+        [TestCase("", 0u)]
+        public void FromOpenApiEnvelopeFindsTheHandleInTheBody(string json, uint expected)
+        {
+            Assert.That(
+                RequestHandleReader.FromOpenApiEnvelope(Encoding.UTF8.GetBytes(json)),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A SessionlessInvoke envelope has a UaTypeId and a ServiceId that is a number.
+        /// </summary>
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{}}", true)]
+        [TestCase("{\"Body\":{\"UaTypeId\":\"i=629\"},\"LocaleIds\":[\"en\"],\"ServiceId\":\"i=629\"}", true)]
+        [TestCase("{\"ServiceId\":\"i=629\", broken", true)]
+        [TestCase("{\"ServiceId\":629,\"UaTypeId\":\"i=15901\",\"Body\":{}}", false)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"ServiceId\":629,\"Body\":{}}", false)]
+        [TestCase("{\"UaTypeId\":\"i=629\",\"RequestHeader\":{}}", false)]
+        [TestCase("{\"Body\":{\"ServiceId\":\"i=629\"}}", false)]
+        [TestCase("{\"ServiceId\":", false)]
+        [TestCase("{\"Body\": broken", false)]
+        [TestCase("[\"ServiceId\",\"i=629\"]", false)]
+        [TestCase("{}", false)]
+        [TestCase("", false)]
+        public void OpenApiEnvelopeIsRecognizedByItsServiceId(string json, bool expected)
+        {
+            Assert.That(
+                Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(Encoding.UTF8.GetBytes(json)),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
         /// The same for a response, whose envelope has another type.
         /// </summary>
         [TestCase("{\"UaTypeId\":\"i=632\",\"ResponseHeader\":{\"RequestHandle\":42}}", 42u)]

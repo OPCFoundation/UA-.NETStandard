@@ -16,11 +16,14 @@ to enable it on a server built with this stack.
 - [Which Services](#which-services)
 - [Enabling it](#enabling-it)
 - [Caller identity](#caller-identity)
+  - [User name and password over HTTPS](#user-name-and-password-over-https)
   - [Anonymous requests and the channel](#anonymous-requests-and-the-channel)
+- [Locales](#locales)
 - [Answers without the feature](#answers-without-the-feature)
 - [Limiting concurrent requests](#limiting-concurrent-requests)
 - [Calling the server](#calling-the-server)
 - [The SessionlessInvoke envelope](#the-sessionlessinvoke-envelope)
+  - [Keeping the UrisVersion across restarts](#keeping-the-urisversion-across-restarts)
 
 ## Which Services
 
@@ -70,12 +73,14 @@ sessionManager.SessionlessInvocation = new SessionlessInvocationOptions();
 
 | Request | Identity | Option |
 | --- | --- | --- |
-| `authenticationToken` is a String NodeId | The Access Token, validated as an issued JWT token (OPC 10000-6 §7.6.5.2.3) by the server's identity registry, the authenticators ActivateSession uses | `AcceptAccessTokens` (default `true`) |
+| `authenticationToken` is a String NodeId, or the request is an HTTPS POST with `Authorization: Bearer` | The Access Token, validated as an issued JWT token (OPC 10000-6 §7.6.5.2.3) by the server's identity registry, the authenticators ActivateSession uses | `AcceptAccessTokens` (default `true`) |
+| no `authenticationToken`, HTTPS POST with `Authorization: Basic` | The [user name and password](#user-name-and-password-over-https), checked by the same authenticators | `AcceptBasicAuthentication` (default `false`) |
 | no `authenticationToken`, validated [WSS OpenAPI bearer offer](WebApi.md) | The default user identity mapped at the TLS WebSocket upgrade (OPC 10000-6 Table 81) | `AcceptAccessTokens` (default `true`) |
-| neither `authenticationToken` nor validated WSS bearer identity | An anonymous user | `AllowAnonymous` (default `false`) |
+| none of these | An anonymous user | `AllowAnonymous` (default `false`) |
 
-A request token takes precedence over the WebSocket default. If validation
-of that token fails, the request does not fall back to the default identity.
+A request token takes precedence over the identities of the transport. If
+validation of a token or password fails, the request does not fall back to
+another identity.
 Disabling `AcceptAccessTokens` also refuses a bearer-authenticated WSS
 default, even when anonymous calls are allowed. Neither a plain WebSocket
 upgrade nor an arbitrary `UpstreamIdentity` supplies this default.
@@ -115,6 +120,36 @@ WebSocket's bearer token is still valid.
 Override `SessionManager.ValidateSessionlessRequestAsync` for different
 rules.
 
+### User name and password over HTTPS
+
+OPC 10000-6 [§7.4.2](https://reference.opcfoundation.org/specs/OPC-10000-6/v1.05.07/7.4.2)
+lets a Client name the user in the `Authorization` header of a request without a
+Session. The server accepts the Basic scheme on the binary and the JSON POST when
+it is enabled:
+
+```csharp
+services.AddOpcUa()
+    .AddServer(options => { /* … */ })
+    .AddSessionlessInvocation(options => options.AcceptBasicAuthentication = true);
+```
+
+- The user needs what ActivateSession demands on the same endpoint: a user name
+  token policy (otherwise `Bad_IdentityTokenRejected`) and, with a security mode
+  or policy other than None or with `HttpsMutualTls`, the TLS client certificate
+  (otherwise `Bad_SecurityChecksFailed`).
+- While the option is off, a request with Basic credentials is answered with
+  `Bad_IdentityTokenRejected`. It does not run as an anonymous user.
+- Failed attempts count towards the lockout of ActivateSession
+  (`MaxFailedAuthenticationAttempts`), for the same client and user.
+- A user who has to change the password first runs without the roles of the user,
+  as in a Session.
+- The header has no effect on a request with an `authenticationToken` and on
+  CreateSession. ActivateSession names the user of a Session.
+- The password is checked for every request, and that is slow on purpose. Use an
+  Access Token or a Session for frequent requests.
+- The routes of the [REST binding](WebApi.md#authentication) use the authentication
+  schemes of the web host instead, for example `AddWebApiBasicAuth`.
+
 ### Anonymous requests and the channel
 
 §6.3.1 lets a Server skip the Access Token and assume an anonymous user "if
@@ -140,6 +175,20 @@ and HTTPS authenticates the application when a Session is created. With
 presents its application certificate in the TLS handshake. A request that
 carries an Access Token does not need the client certificate: the token
 authenticates the caller, and HTTPS keeps it confidential.
+
+## Locales
+
+A Session has the locales of ActivateSession. A request without a Session names
+them itself, most preferred first:
+
+| Transport | Locales |
+| --- | --- |
+| [SessionlessInvoke envelope](#the-sessionlessinvoke-envelope), any transport | `localeIds` |
+| HTTPS POST and the REST routes | The `Accept-Language` header, ordered by quality and then by position (OPC 10000-6 §7.4.2) |
+| WebSocket with the OpenAPI sub-protocol | `LocaleIds` of the [message](WebApi.md#websocket-messages) (OPC 10000-6 G.3) |
+
+The `localeIds` of an envelope take precedence if there are any. The list is
+limited as that of a Session. For a request of a Session these are ignored.
 
 ## Answers without the feature
 
@@ -208,6 +257,16 @@ ReadResponse response = await client.ReadAsync(
     ct);
 ```
 
+An HTTPS POST with the binary or the JSON encoding can carry the token, the user
+and the locales in its headers:
+
+```http
+POST /MyServer HTTP/1.1
+Content-Type: application/opcua+uajson
+Authorization: Bearer <access-token>
+Accept-Language: de, en;q=0.5
+```
+
 Over the [REST binding](WebApi.md) the token is a String NodeId in the JSON
 request header:
 
@@ -258,9 +317,9 @@ empty. A ServiceFault is sent without an envelope.
   such an index is stored as 65535. The indexes in a structure of a DataType the
   server does not know are not translated, because its body stays encoded: use
   the indexes of the server and the `urisVersion` to write such values.
-- The server does not keep the `urisVersion` across a restart. Read it and the
-  tables again after the connection to the server was lost: the value of the
-  tables read before could be in use for others.
+- Read the `urisVersion` and the tables again after the connection to the server
+  was lost. Without a [store](#keeping-the-urisversion-across-restarts) the value of
+  the tables read before could be in use for others.
 - The envelope always needs an encrypted channel: `SignAndEncrypt`, HTTPS, or a
   TLS WebSocket. Other channels are answered with
   `Bad_SecurityModeInsufficient`, with `AllowAnonymous` as well.
@@ -275,3 +334,27 @@ empty. A ServiceFault is sent without an envelope.
   `Bad_InvalidArgument`.
 
 The client library sends session-less requests without the envelope.
+
+### Keeping the UrisVersion across restarts
+
+OPC 10000-5 §6.3.1 requires the UrisVersion to rise whenever a table changes. It
+is the time of the change in seconds, so it also rises across a restart as long as
+the clock does. It can fall back if the clock was set back, or if the server
+changed the tables more than once per second for a while and then restarted. Give
+the server a place to keep the value to rule that out:
+
+```csharp
+services.AddOpcUa()
+    .AddServer(options => { /* … */ })
+    .AddPersistentUrisVersion("/var/lib/my-server/urisversion");
+```
+
+- The server starts with a value greater than the last one it saved, and saves
+  each value before a Client can read it.
+- `FileUrisVersionStore` replaces the file as a whole. Each server needs a file of
+  its own.
+- Register an `IUrisVersionStore` to keep the value elsewhere, for example in a
+  database. Without a host, add it before the server starts:
+  `server.Services.AddSingleton<IUrisVersionStore>(store)`.
+- A store that fails is logged as an error and does not stop the server. The value
+  then follows the clock.

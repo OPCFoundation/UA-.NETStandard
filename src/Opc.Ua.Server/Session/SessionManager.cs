@@ -2011,11 +2011,13 @@ namespace Opc.Ua.Server
                         requestLifetime.CancellationToken)
                     .ConfigureAwait(false);
 
-                string[] preferredLocales = [];
-                if (requestLifetime.SessionlessInvoke is { } envelope)
+                // the envelope of the request names the locales, or the transport does
+                ArrayOf<string?> localeIds = requestLifetime.SessionlessInvoke?.LocaleIds ?? default;
+                if (localeIds.Count == 0)
                 {
-                    preferredLocales = Session.GetPreferredLocales(envelope.LocaleIds);
+                    localeIds = secureChannelContext.LocaleIds;
                 }
+                string[] preferredLocales = localeIds.Count == 0 ? [] : Session.GetPreferredLocales(localeIds);
 
                 var context = new OperationContext(
                     requestHeader,
@@ -2212,6 +2214,18 @@ namespace Opc.Ua.Server
                     resolution.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
             }
 
+            // Part 6 §7.4.2: the Authorization header of HTTPS names the user.
+            if (secureChannelContext.BasicCredentials is { } credentials)
+            {
+                return await AuthenticateBasicCredentialsAsync(
+                        credentials,
+                        endpoint,
+                        secureChannelContext,
+                        options,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             // Part 6, Table 81: the authenticated WSS offer is the default, never a
             // replacement for an explicit request token or a generic upstream principal.
             if (secureChannelContext.WssBearerIdentity is { } bearerIdentity)
@@ -2234,7 +2248,7 @@ namespace Opc.Ua.Server
 
             if (options.AllowAnonymous)
             {
-                ValidateAnonymousSessionlessChannel(endpoint, secureChannelContext);
+                ValidateSessionlessChannel(endpoint, secureChannelContext, UserTokenType.Anonymous);
                 return new UserIdentity();
             }
 
@@ -2266,6 +2280,86 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Authenticates the user name and password a Session-less request carries in the
+        /// Authorization header of HTTPS (OPC 10000-6 §7.4.2), under the rules of
+        /// ActivateSession: the endpoint has to offer user names, and failed attempts count
+        /// towards the same lockout of the account.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The user is not accepted.</exception>
+        private async ValueTask<IUserIdentity> AuthenticateBasicCredentialsAsync(
+            UserNameIdentityTokenHandler credentials,
+            EndpointDescription? endpoint,
+            SecureChannelContext secureChannelContext,
+            SessionlessInvocationOptions options,
+            CancellationToken cancellationToken)
+        {
+            if (!options.AcceptBasicAuthentication)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadIdentityTokenRejected,
+                    "Session-less Basic authentication is not enabled on this Server.");
+            }
+            if (endpoint == null || !IsConfidential(secureChannelContext))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecurityModeInsufficient,
+                    "A password requires an encrypted SecureChannel.");
+            }
+            UserTokenPolicy policy = ValidateSessionlessChannel(
+                endpoint, secureChannelContext, UserTokenType.UserName);
+            if (string.IsNullOrEmpty(credentials.UserName))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadIdentityTokenInvalid,
+                    "The Basic credentials of the request are malformed.");
+            }
+
+            AuthenticationLockoutKey? lockoutKey = m_maxFailedAuthenticationAttempts > 0
+                ? new AuthenticationLockoutKey(
+                    GetClientLockoutKey(secureChannelContext),
+                    UserTokenType.UserName,
+                    GetLockoutAccount(Encoding.UTF8.GetBytes(credentials.UserName)))
+                : null;
+            ThrowIfAuthenticationLockedOut(lockoutKey);
+
+            credentials.UpdatePolicy(policy);
+            IdentityResolution resolution;
+            try
+            {
+                resolution = await ResolveIdentityAsync(
+                        new AuthenticationContext(credentials, policy, endpoint, m_server.MessageContext),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (ServiceResultException e) when (
+                lockoutKey.HasValue &&
+                (e.StatusCode == StatusCodes.BadUserAccessDenied ||
+                    e.StatusCode == StatusCodes.BadIdentityTokenRejected ||
+                    e.StatusCode == StatusCodes.BadIdentityTokenInvalid))
+            {
+                RecordFailedAuthentication(lockoutKey.Value);
+                throw;
+            }
+
+            if (resolution.Outcome == AuthenticationOutcome.Accepted && resolution.Identity != null)
+            {
+                if (lockoutKey is { } successfulKey)
+                {
+                    ClearFailedAuthentication(successfulKey);
+                }
+                return resolution.Identity;
+            }
+
+            if (lockoutKey is { } failedKey)
+            {
+                RecordFailedAuthentication(failedKey);
+            }
+            m_logger.SessionlessBasicCredentialsRejected(resolution.Outcome);
+            throw new ServiceResultException(
+                resolution.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+        }
+
+        /// <summary>
         /// Returns whether <paramref name="authenticationToken"/> carries an
         /// Access Token: a non-empty String NodeId. Session tokens are UInt32
         /// or ByteString NodeIds.
@@ -2286,7 +2380,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Checks that a Session-less request without an Access Token may run
-        /// as an anonymous user on the channel it arrived on.
+        /// on the channel it arrived on, as an anonymous user or as one with a password.
         /// </summary>
         /// <remarks>
         /// "If application authentication through the SecureChannel is
@@ -2294,16 +2388,18 @@ namespace Opc.Ua.Server
         /// anonymous user" (OPC 10000-4 §6.3.1). The request therefore has to
         /// meet what the endpoint demands of CreateSession and ActivateSession:
         /// the client application certificate of the channel where the
-        /// endpoint uses security, or HTTPS with mutual TLS, and an anonymous
-        /// user token policy.
+        /// endpoint uses security, or HTTPS with mutual TLS, and a policy for the
+        /// user token.
         /// </remarks>
+        /// <returns>The policy of the endpoint for the user token.</returns>
         /// <exception cref="ServiceResultException">
         /// The channel does not authenticate the application, or the endpoint
-        /// offers no anonymous user token policy.
+        /// offers no such user token policy.
         /// </exception>
-        private void ValidateAnonymousSessionlessChannel(
+        private UserTokenPolicy ValidateSessionlessChannel(
             EndpointDescription? endpoint,
-            SecureChannelContext secureChannelContext)
+            SecureChannelContext secureChannelContext,
+            UserTokenType tokenType)
         {
             if (endpoint == null)
             {
@@ -2328,31 +2424,20 @@ namespace Opc.Ua.Server
                     "The Session-less request carries no Access Token and its channel has no client certificate.");
             }
 
-            // Anonymous only where an anonymous Session would be possible: the
-            // check of ActivateSession for an anonymous user identity token. An
-            // empty list accepts no token type (Part 4 7.14), anonymous included.
-            if (!OffersAnonymousUserTokenPolicy(endpoint))
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadIdentityTokenRejected,
-                    "Anonymous user token policy not supported.");
-            }
-        }
-
-        /// <summary>
-        /// Returns whether <paramref name="endpoint"/> lists an anonymous user token policy.
-        /// </summary>
-        private static bool OffersAnonymousUserTokenPolicy(EndpointDescription endpoint)
-        {
+            // Only where a Session of such a user would be possible: the check of
+            // ActivateSession for the user identity token. An empty list accepts no
+            // token type (Part 4 7.14), anonymous included.
             for (int ii = 0; ii < endpoint.UserIdentityTokens.Count; ii++)
             {
-                if (endpoint.UserIdentityTokens[ii].TokenType == UserTokenType.Anonymous)
+                if (endpoint.UserIdentityTokens[ii].TokenType == tokenType)
                 {
-                    return true;
+                    return endpoint.UserIdentityTokens[ii];
                 }
             }
-
-            return false;
+            throw ServiceResultException.Create(
+                StatusCodes.BadIdentityTokenRejected,
+                "{0} user token policy not supported.",
+                tokenType);
         }
 
         /// <summary>
@@ -3792,12 +3877,38 @@ namespace Opc.Ua.Server
 
             if (channelContext?.PeerAddress != null)
             {
-                return "peer:" + channelContext.PeerAddress;
+                return GetPeerLockoutKey(channelContext.PeerAddress);
             }
 
             // HTTP bindings may share a channel id across the entire listener.
             // Without an observed peer, isolate the fallback to this server-created session.
             return "session:" + session.Id;
+        }
+
+        /// <summary>
+        /// Gets the lockout key for the client of a Session-less request, the one its Session
+        /// would have.
+        /// </summary>
+        private static string GetClientLockoutKey(SecureChannelContext channelContext)
+        {
+            if (channelContext.ClientChannelCertificate.Length > 0)
+            {
+                using Certificate certificate = Certificate.FromRawData(channelContext.ClientChannelCertificate);
+                return certificate.Thumbprint;
+            }
+            return channelContext.PeerAddress != null
+                ? GetPeerLockoutKey(channelContext.PeerAddress)
+                : "channel:" + channelContext.SecureChannelId;
+        }
+
+        private static string GetPeerLockoutKey(System.Net.IPAddress peerAddress)
+        {
+            return "peer:" + peerAddress;
+        }
+
+        private static string GetLockoutAccount(byte[] account)
+        {
+            return CoreUtils.ToHexString(SHA256.HashData(account));
         }
 
         /// <summary>
@@ -3832,7 +3943,7 @@ namespace Opc.Ua.Server
             return new AuthenticationLockoutKey(
                 GetClientLockoutKey(session, channelContext),
                 identity.TokenType,
-                account == null ? null : CoreUtils.ToHexString(SHA256.HashData(account)));
+                account == null ? null : GetLockoutAccount(account));
         }
 
         private bool RequiresUserCertificateSignature(ISession session, UserTokenPolicy? policy)
@@ -4264,6 +4375,12 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.SessionManager + 18, Level = LogLevel.Warning,
             Message = "Server - Rejected the access token of a session-less request ({Outcome}).")]
         public static partial void SessionlessAccessTokenRejected(
+            this ILogger logger,
+            AuthenticationOutcome outcome);
+
+        [LoggerMessage(EventId = ServerEventIds.SessionManager + 13, Level = LogLevel.Warning,
+            Message = "Server - Rejected the Basic credentials of a session-less request ({Outcome}).")]
+        public static partial void SessionlessBasicCredentialsRejected(
             this ILogger logger,
             AuthenticationOutcome outcome);
 

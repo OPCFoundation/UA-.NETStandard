@@ -406,6 +406,30 @@ the spec's component schemas property-for-property; see
 `WebApiEncoderConformanceTests` in
 `tests/Opc.Ua.Core.Tests/Stack/WebApi/`.
 
+The `Accept-Language` header names the locales of a request without a
+Session, see [Session-less invocation](SessionlessInvocation.md#locales).
+
+### WebSocket messages
+
+A WebSocket has no route that names the Service, so each message names it
+itself. The server accepts two forms on the `opcua+openapi` sub-protocol and
+answers in the form of the request, also with a ServiceFault:
+
+| Form | Request |
+|---|---|
+| Envelope of OPC 10000-6 G.3 | `{ "ServiceId": "i=629", "LocaleIds": [ "de", "en" ], "Body": { … } }` |
+| JSON message of OPC 10000-6 §5.4.9 | `{ "UaTypeId": "i=629", … }` |
+
+- `ServiceId` is the NodeId of the DataType of the body: of the request, and in
+  the answer of the response.
+- `LocaleIds` is optional and applies to this request, if it has no Session.
+- A message without a `Body` or with another `ServiceId` than that of a request
+  is answered with `Bad_DecodingError`.
+- The server neither accepts nor sends messages compressed with gzip, which G.3
+  leaves optional.
+- The SessionlessInvoke envelope of OPC 10000-4 §6.3.2 is a message of the second
+  form.
+
 ## Authentication
 
 Four auth modes are pluggable via DI:
@@ -455,6 +479,10 @@ to preserve the historical anonymous request flow.
 
 Outside validated WSS bearer upgrades, the default `ISessionlessIdentityProvider`
 returns no identity. Register a provider to map authenticated HTTPS principals.
+
+These schemes apply to the REST routes. The binary and the JSON POST take the
+`Authorization` header to the identity authenticators of the server, see
+[Session-less invocation](SessionlessInvocation.md#user-name-and-password-over-https).
 
 ### JWT claim projection (built-in)
 

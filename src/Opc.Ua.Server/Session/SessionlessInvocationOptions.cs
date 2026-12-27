@@ -28,6 +28,11 @@ namespace Opc.Ua.Server
     /// be encrypted (SignAndEncrypt), or HTTPS, so the token is not exposed;
     /// </item>
     /// <item>
+    /// otherwise the user name and password of the Basic scheme in the
+    /// Authorization header of HTTPS (OPC 10000-6 §7.4.2), when
+    /// <see cref="AcceptBasicAuthentication"/> is set;
+    /// </item>
+    /// <item>
     /// otherwise the validated bearer identity of an OpenAPI WebSocket
     /// (OPC 10000-6 Table 81), when the upgrade supplied one;
     /// </item>
@@ -54,6 +59,29 @@ namespace Opc.Ua.Server
         /// <see langword="true"/>.
         /// </summary>
         public bool AcceptAccessTokens { get; set; } = true;
+
+        /// <summary>
+        /// Gets or sets whether the user name and password in the Authorization
+        /// header of an HTTPS request, the Basic scheme, are accepted (OPC 10000-6
+        /// §7.4.2). Defaults to <see langword="false"/>: a request with Basic
+        /// credentials is rejected with Bad_IdentityTokenRejected, it does not run as
+        /// an anonymous user.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The user has to be able to activate a Session with the password on the same
+        /// endpoint: it needs a user name token policy and, where the endpoint asks for
+        /// one, the client certificate of the channel. Failed attempts count towards the
+        /// lockout of the account, together with those of ActivateSession.
+        /// </para>
+        /// <para>
+        /// The password is checked for each request, which costs far more than the check
+        /// of an Access Token. Prefer a Session or an Access Token for frequent requests.
+        /// Requests to the REST routes are authenticated by the authentication schemes of
+        /// the web host instead.
+        /// </para>
+        /// </remarks>
+        public bool AcceptBasicAuthentication { get; set; }
 
         /// <summary>
         /// Gets or sets whether a request that presents no Access Token runs
