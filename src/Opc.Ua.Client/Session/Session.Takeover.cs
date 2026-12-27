@@ -417,7 +417,12 @@ namespace Opc.Ua.Client
         /// <param name="client">The client the attempt created the server session with.</param>
         /// <param name="sessionId">The id of the late server session.</param>
         /// <param name="authenticationToken">The authentication token of the late server session.</param>
-        private Task CloseLateServerSessionAsync(SessionClient client, NodeId sessionId, NodeId authenticationToken)
+        /// <param name="ct">Stops waiting for the Server.</param>
+        private Task CloseLateServerSessionAsync(
+            SessionClient client,
+            NodeId sessionId,
+            NodeId authenticationToken,
+            CancellationToken ct = default)
         {
             ITransportChannel? channel = client.TransportChannel;
             if (channel == null || authenticationToken.IsNull)
@@ -426,7 +431,8 @@ namespace Opc.Ua.Client
             }
             return RetireServerSessionAsync(
                 new RetiredServerSession(sessionId, authenticationToken, channel),
-                disposeChannel: false);
+                disposeChannel: false,
+                ct);
         }
 
         /// <summary>

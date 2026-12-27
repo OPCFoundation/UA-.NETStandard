@@ -2637,6 +2637,42 @@ namespace Opc.Ua.Client.Tests
             sut.Channel.Verify();
         }
 
+        /// <summary>
+        /// Cancelling an open that already closes its session after a failed activation does
+        /// not wait for a Server that no longer answers.
+        /// </summary>
+        [Test]
+        public async Task OpenAsyncCancelledDuringCleanupDoesNotWaitForTheServerAsync()
+        {
+            using var sut = SessionMock.Create();
+            using var cancellation = new CancellationTokenSource();
+            var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ConfigureSuccessfulOpenResponses(
+                sut.Channel, [sut.ConfiguredEndpoint.Description], [1, 2, 3, 4], NodeId.Parse("s=auth"));
+            sut.Channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<ActivateSessionRequest>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new ServiceResultException(StatusCodes.BadUserAccessDenied));
+            sut.Channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<CloseSessionRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((IServiceRequest _, CancellationToken ct) => NeverAnswerAsync(ct));
+
+            Task open = sut.OpenAsync("test", new UserIdentity(), cancellation.Token);
+            await closing.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Assert.That(open.IsCompleted, Is.False);
+            await cancellation.CancelAsync().ConfigureAwait(false);
+
+            ServiceResultException sre = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await open.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false)))!;
+            Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+
+            async ValueTask<IServiceResponse> NeverAnswerAsync(CancellationToken ct)
+            {
+                closing.TrySetResult(true);
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                throw new ServiceResultException(StatusCodes.BadUnexpectedError);
+            }
+        }
+
         [Test]
         public async Task OpenAsyncShouldHandleInvalidServerResponse()
         {

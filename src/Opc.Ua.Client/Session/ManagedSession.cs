@@ -1069,14 +1069,33 @@ namespace Opc.Ua.Client
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidState, "The managed session cannot start the requested reconnect.");
             }
-            await StateMachine.WaitForConnectedAsync(ct).ConfigureAwait(false);
-            if (superseded?.Task.IsCompleted == true)
+            if (superseded == null)
             {
-                // Connected, but not through the connection or channel the caller supplied.
+                await StateMachine.WaitForConnectedAsync(ct).ConfigureAwait(false);
+                return;
+            }
+
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task connected = StateMachine.WaitForConnectedAsync(waiting.Token).AsTask();
+            await Task.WhenAny(connected, superseded.Task).ConfigureAwait(false);
+            if (superseded.Task.IsCompleted)
+            {
+                // The outcome of the failover says nothing about the connection or channel the
+                // caller supplied, so it is not waited for.
+                await waiting.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await connected.ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is OperationCanceledException or ServiceResultException)
+                {
+                    // Replaced by the error below.
+                }
                 throw new ServiceResultException(
                     StatusCodes.BadRequestCancelledByClient,
                     "A failover to another server replaced the requested reconnect.");
             }
+            await connected.ConfigureAwait(false);
         }
 
         /// <inheritdoc/>

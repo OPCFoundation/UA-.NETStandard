@@ -32,9 +32,11 @@ namespace Opc.Ua.Client
         /// abandoned, so an application that knows the Server in use is gone does
         /// not wait for the reconnect policy to give up; an explicit reconnect with a
         /// supplied connection or channel then fails with
-        /// <see cref="StatusCodes.BadRequestCancelledByClient"/>. The target is selected
+        /// <see cref="StatusCodes.BadRequestCancelledByClient"/> without waiting for the
+        /// failover. The target is selected
         /// from the last known redundancy snapshot, and the members are only resolved and
-        /// probed again when that snapshot has no eligible target.
+        /// probed again when that snapshot has no eligible target. The same applies while a
+        /// channel manager recovers the channel of a session that is still reported connected.
         /// When the failover fails the session transitions to
         /// <see cref="ConnectionState.Reconnecting"/> and the reconnect policy
         /// restores it. Cancelling <paramref name="ct"/> stops waiting; a
@@ -83,7 +85,8 @@ namespace Opc.Ua.Client
             CancellationToken ct)
         {
             ServerRedundancyInfo? known = m_redundancyInfo;
-            if (StateMachine.IsConnected || known == null)
+            bool serverInUse = StateMachine.IsConnected && m_session?.ChannelRecoveryInProgress != true;
+            if (serverInUse || known == null)
             {
                 await RefreshRedundancyInfoBestEffortAsync(ct).ConfigureAwait(false);
             }
@@ -154,8 +157,10 @@ namespace Opc.Ua.Client
             CancellationToken ct)
         {
             // Closing the previous session on a Server that is being reconnected to would
-            // delay the failover until that request times out.
-            bool retirePreviousSession = !StateMachine.FailoverInterruptedReconnect;
+            // delay the failover until that request times out. A channel manager can do so
+            // while the session is still connected.
+            bool retirePreviousSession = !StateMachine.FailoverInterruptedReconnect &&
+                m_session?.ChannelRecoveryInProgress != true;
             try
             {
                 m_logger.ManagedSessionFailingOverEndpoint(target.EndpointUrl);

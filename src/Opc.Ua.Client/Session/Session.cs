@@ -1892,21 +1892,23 @@ namespace Opc.Ua.Client
 
                 try
                 {
-                    // A cancelled open must not wait for a Server that no longer answers.
-                    using CancellationTokenSource? closeTimeout = ct.IsCancellationRequested
-                        ? new CancellationTokenSource(s_cancelledOpenCloseTimeout)
-                        : null;
+                    // A cancelled open must not wait for a Server that no longer answers,
+                    // also when it is cancelled while this waits already.
+                    using var closeTimeout = new CancellationTokenSource();
+                    using CancellationTokenRegistration cancelled = ct.Register(
+                        static state => ((CancellationTokenSource)state!).CancelAfter(s_cancelledOpenCloseTimeout),
+                        closeTimeout);
                     if (IsServerSessionRetained)
                     {
                         // The fence blocks the regular close, but this attempt created the
                         // server session, which is not the retained one.
-                        await CloseLateServerSessionAsync(serviceClient, sessionId, sessionCookie)
-                            .ConfigureAwait(false);
+                        await CloseLateServerSessionAsync(
+                            serviceClient, sessionId, sessionCookie, closeTimeout.Token).ConfigureAwait(false);
                     }
                     else
                     {
                         await serviceClient.CloseSessionAsync(
-                            null, false, closeTimeout?.Token ?? CancellationToken.None).ConfigureAwait(false);
+                            null, false, closeTimeout.Token).ConfigureAwait(false);
                     }
                 }
                 catch (Exception e)
@@ -4231,7 +4233,7 @@ namespace Opc.Ua.Client
                 }
 
                 managedLeaseActivated = true;
-                Volatile.Write(ref m_channelReactivationSkipped, false);
+                CompleteChannelSwitch();
                 if (newManagedLease != null &&
                     oldManagedLease != null &&
                     !ReferenceEquals(oldManagedLease, newManagedLease) &&
@@ -4257,6 +4259,8 @@ namespace Opc.Ua.Client
                     if (oldManagedLease != null &&
                         !ReferenceEquals(oldManagedLease, newManagedLease))
                     {
+                        // Its callbacks were turned away while the new lease was bound.
+                        Volatile.Write(ref m_channelReactivationSkipped, true);
                         m_managedChannel = oldManagedLease;
                         InitializeChannel(oldManagedLease);
                     }

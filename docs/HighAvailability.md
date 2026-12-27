@@ -351,7 +351,7 @@ sealed class ApplicationHandler(
   instead of waiting for the reconnect policy to give up. In any other state,
   including `Disconnected`, it throws `BadInvalidState`. A `ReconnectAsync` call
   with a supplied connection or channel that the failover replaces throws
-  `BadRequestCancelledByClient`.
+  `BadRequestCancelledByClient` without waiting for the failover.
 - Return `null` from `SelectFailoverTarget` unless the application data names
   another server. The session also asks the handler when the reconnect policy
   is exhausted, and falling back to "the other server" would then move it to a
@@ -359,9 +359,10 @@ sealed class ApplicationHandler(
   reconnect in progress running.
 - When the failover fails, `FailoverAsync` throws and the session goes back to
   reconnecting to the previous server.
-- When the failover replaces a reconnect, the session on the previous server is
-  not closed there. If that server is still running, it keeps the session until
-  the session timeout.
+- When the failover replaces a reconnect, or a channel manager is recovering the
+  channel to the previous server, the session on that server is not closed
+  there. If the server is still running, it keeps the session until the session
+  timeout.
 - A service call issued during the switch waits and is then sent to whichever
   server the session is connected to. An application that must not write to the
   wrong server has to serialize its writes with the switch.
