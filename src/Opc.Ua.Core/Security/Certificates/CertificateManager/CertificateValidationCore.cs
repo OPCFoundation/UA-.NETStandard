@@ -987,6 +987,7 @@ namespace Opc.Ua
 
                 // build chain.
                 bool chainIncomplete = false;
+                bool signatureErrorReported = false;
                 using (var chain = new X509Chain())
                 {
                     chain.ChainPolicy = policy;
@@ -1026,6 +1027,7 @@ namespace Opc.Ua
                                 isIssuerTrusted = false;
                                 break;
                             case X509ChainStatusFlags.NotSignatureValid:
+                                signatureErrorReported = true;
                                 sresult = new ServiceResult(ServiceResult.Create(
                                     StatusCodes.BadCertificateInvalid,
                                     "Certificate validation failed. {0}: {1}",
@@ -1344,10 +1346,22 @@ namespace Opc.Ua
 
                 if (issuedByCA && chainIncomplete)
                 {
+                    // The macOS chain engine finds no issuer for a certificate whose
+                    // signature is broken and does not report the signature. When every
+                    // issuer up to the root is known, the signature is the reason, which
+                    // OPC 10000-4 6.1.3 Table 100 reports as Bad_CertificateInvalid.
+                    bool signatureInvalid = !signatureErrorReported &&
+                        issuers.Count > 0 &&
+                        X509Utils.IsSelfSigned(issuers[^1].Certificate) &&
+                        HasInvalidSignature(certificate, issuers);
                     sresult = new ServiceResult(
                         null,
-                        StatusCodes.BadCertificateChainIncomplete,
-                        LocalizedText.From("Certificate chain validation incomplete."),
+                        signatureInvalid
+                            ? StatusCodes.BadCertificateInvalid
+                            : StatusCodes.BadCertificateChainIncomplete,
+                        LocalizedText.From(signatureInvalid
+                            ? "Certificate validation failed. The signature of a certificate in the chain is invalid."
+                            : "Certificate chain validation incomplete."),
                         null,
                         sresult);
                 }
@@ -2044,6 +2058,25 @@ namespace Opc.Ua
                 throw srex;
             }
             return result;
+        }
+
+        /// <summary>
+        /// Returns whether the signature of the certificate, or of one of its issuers,
+        /// does not match the public key of the next issuer.
+        /// </summary>
+        private static bool HasInvalidSignature(
+            Certificate certificate,
+            List<CertificateIssuerReference> issuers)
+        {
+            foreach (CertificateIssuerReference issuer in issuers)
+            {
+                if (CertificateValidationHelpers.IsSignatureInvalid(certificate, issuer.Certificate))
+                {
+                    return true;
+                }
+                certificate = issuer.Certificate;
+            }
+            return false;
         }
 
         /// <summary>

@@ -435,6 +435,94 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
+        /// <summary>
+        /// A broken signature is Bad_CertificateInvalid (OPC 10000-4 6.1.3 Table 100),
+        /// also with a chain engine that reports a missing issuer instead.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task ValidateAsyncBrokenSignatureReturnsBadCertificateInvalidAsync(
+            bool ecdsa,
+            bool engineFindsNoIssuer)
+        {
+            using Certificate root = CreateRoot(ecdsa);
+            using Certificate valid = CreateSignedBy(root, ecdsa);
+            using Certificate broken = BreakSignature(valid);
+            CertificateValidationCore core = NewCoreTrusting(root, engineFindsNoIssuer);
+            using CertificateCollection chain = Chain(broken);
+            int callbackCount = 0;
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain,
+                (_, _) =>
+                {
+                    callbackCount++;
+                    return true;
+                },
+                null,
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateInvalid));
+            Assert.That(result.IsSuppressible, Is.False);
+            Assert.That(callbackCount, Is.Zero);
+        }
+
+        [Test]
+        public async Task ValidateAsyncBrokenIntermediateSignatureReturnsBadCertificateInvalidAsync()
+        {
+            using Certificate broken = BreakSignature(m_intermediateCa);
+            CertificateValidationCore core = NewCoreTrusting(m_rootCa, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(m_leafUnderIntermediate, broken);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateInvalid));
+            Assert.That(result.IsSuppressible, Is.False);
+        }
+
+        [Test]
+        public async Task ValidateAsyncValidSignatureWithIncompleteEngineChainStaysChainIncompleteAsync()
+        {
+            CertificateValidationCore core = NewCoreTrusting(m_rootCa, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(m_leaf);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+            Assert.That(ContainsStatusCode(result, StatusCodes.BadCertificateInvalid), Is.False);
+        }
+
+        [Test]
+        public async Task ValidateAsyncBrokenSignatureWithoutRootStaysChainIncompleteAsync()
+        {
+            // The chain is built before the signatures are checked.
+            using Certificate broken = BreakSignature(m_leafUnderIntermediate);
+            CertificateValidationCore core = NewCoreTrusting(m_intermediateCa, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(broken);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+        }
+
+        [Test]
+        public void SignatureThatCannotBeCheckedIsNotReportedAsInvalid()
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=CVC PSS", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+            using X509Certificate2 native = request.CreateSelfSigned(s_leafFrom, s_leafTo);
+            using var pss = Certificate.FromRawData(native.RawData);
+
+            Assert.That(CertificateValidationHelpers.IsSignatureInvalid(pss, pss), Is.False);
+        }
+
         [Test]
         public async Task ValidateAsyncIntermediateChainReturnsSuccessAsync()
         {
@@ -1620,6 +1708,60 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// A core that trusts <paramref name="root"/>. With <paramref name="engineFindsNoIssuer"/>
+        /// the platform chain engine gets an unrelated certificate in place of the root, so it
+        /// reports a partial chain like the one of macOS does for a broken signature.
+        /// </summary>
+        private CertificateValidationCore NewCoreTrusting(Certificate root, bool engineFindsNoIssuer)
+        {
+            string thumbprint = root.Thumbprint;
+            var core = new CertificateValidationCore(
+                m_telemetry,
+                static _ => null,
+                certificate => engineFindsNoIssuer && certificate.Thumbprint == thumbprint
+                    ? m_selfSignedApp.AsX509Certificate2()
+                    : certificate.AsX509Certificate2(),
+                TimeProvider.System);
+            m_cores.Add(core);
+            core.Update(null, new CertificateTrustList
+            {
+                TrustedCertificates = [new CertificateIdentifier { RawData = root.RawData }]
+            }, null);
+            return core;
+        }
+
+        private static Certificate CreateRoot(bool ecdsa)
+        {
+            ICertificateBuilder builder = CertificateBuilder
+                .Create("CN=CVC Signature Root CA, O=OPC Foundation")
+                .SetNotBefore(s_rootFrom)
+                .SetNotAfter(s_rootTo)
+                .SetCAConstraint(-1);
+            return ecdsa
+                ? builder.SetECCurve(ECCurve.NamedCurves.nistP256).CreateForECDsa()
+                : builder.SetRSAKeySize(2048).CreateForRSA();
+        }
+
+        private static Certificate CreateSignedBy(Certificate issuer, bool ecdsa)
+        {
+            ICertificateBuilder builder = CertificateBuilder
+                .Create("CN=CVC Signature Leaf")
+                .SetNotBefore(s_leafFrom)
+                .SetNotAfter(s_leafTo);
+            return ecdsa
+                ? builder.SetIssuer(issuer).SetECCurve(ECCurve.NamedCurves.nistP256).CreateForECDsa()
+                : builder.SetIssuer(issuer).SetRSAKeySize(2048).CreateForRSA();
+        }
+
+        /// <summary>A copy whose signature, at the end of the DER encoding, is changed.</summary>
+        private static Certificate BreakSignature(Certificate certificate)
+        {
+            byte[] der = [.. certificate.RawData];
+            der[^5] ^= 0xFF;
+            return Certificate.FromRawData(der);
         }
 
         private CertificateValidationCore NewCore()
