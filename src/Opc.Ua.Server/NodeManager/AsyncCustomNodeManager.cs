@@ -503,6 +503,7 @@ namespace Opc.Ua.Server
                 m_valuePublicationShutdown.Dispose();
                 await DisposeOwnedResourceAsync(m_componentCacheSemaphore,
                     () => m_componentCache?.Clear(), errors).ConfigureAwait(false);
+                await RunDisposeStepsAsync(errors).ConfigureAwait(false);
                 if (errors.Count > 0)
                 {
                     m_disposalCompleted.TrySetException(
@@ -517,6 +518,27 @@ namespace Opc.Ua.Server
             {
                 m_logger.NodeManagerDeferredCleanupFailed(ex);
                 m_disposalCompleted.TrySetException(ex);
+            }
+        }
+
+        /// <summary>
+        /// Runs the release steps of the definition in reverse registration order. A manager whose
+        /// definition was never built owns nothing yet.
+        /// </summary>
+        private async ValueTask RunDisposeStepsAsync(List<Exception> errors)
+        {
+            IReadOnlyList<Func<ValueTask>> steps = BuiltDefinition?.DisposeSteps ?? [];
+            for (int ii = steps.Count - 1; ii >= 0; ii--)
+            {
+                try
+                {
+                    await steps[ii]().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    m_logger.NodeManagerDeferredCleanupFailed(ex);
+                    errors.Add(ex);
+                }
             }
         }
 
@@ -1163,7 +1185,9 @@ namespace Opc.Ua.Server
             IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            return default;
+            return NotifyObserversAsync(
+                (observer, ct) => observer.OnMonitoredItemAttachedAsync(context, handle, monitoredItem, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -1175,7 +1199,9 @@ namespace Opc.Ua.Server
             IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            return default;
+            return NotifyObserversAsync(
+                (observer, ct) => observer.OnMonitoredItemDetachedAsync(context, handle, monitoredItem, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -2321,10 +2347,11 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// Defaults to <c>false</c> so that existing node managers do not
-        /// accept NodeManagement service requests. Sub-classes override this
-        /// property to opt in.
+        /// accept NodeManagement service requests. A manager opts in with
+        /// <see cref="AddressSpaceDefinitionBuilder.AllowNodeManagement"/>, or by
+        /// overriding this property.
         /// </remarks>
-        public virtual bool AllowNodeManagement => false;
+        public virtual bool AllowNodeManagement => Definition.AllowsNodeManagement;
 
         /// <inheritdoc/>
         public virtual ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
@@ -7456,7 +7483,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         protected virtual IHistorianProvider? GetHistorianProvider(NodeState node)
         {
-            return Definition.Historian;
+            return Definition.HistorianSelector?.Invoke(node);
         }
 
         /// <summary>
@@ -11378,6 +11405,17 @@ namespace Opc.Ua.Server
             ExtensionObject filter,
             CancellationToken cancellationToken = default)
         {
+            IReadOnlyList<MonitoringFilterValidator> validators = Definition.FilterValidators;
+            for (int ii = 0; !filter.IsNull && ii < validators.Count; ii++)
+            {
+                StatusCode refused = await validators[ii](
+                    context, handle, attributeId, filter, cancellationToken).ConfigureAwait(false);
+                if (StatusCode.IsBad(refused))
+                {
+                    return new ValidateMonitoringFilterResult { StatusCode = refused };
+                }
+            }
+
             ValidateMonitoringFilterResult result = MonitoredItemFilterValidation.Validate(
                 Server, context, handle.Node, attributeId, filter);
             if (StatusCode.IsGood(result.StatusCode) && result.FilterToUse is ServerAggregateFilter aggregate)
@@ -12041,8 +12079,14 @@ namespace Opc.Ua.Server
             IList<IMonitoredItem> monitoredItems,
             CancellationToken cancellationToken = default)
         {
-            // defined by the sub-class
-            return new ValueTask();
+            if (monitoredItems.Count == 0 || Definition.Observers.Count == 0)
+            {
+                return default;
+            }
+            IReadOnlyList<IMonitoredItem> transferred = [.. monitoredItems];
+            return NotifyObserversAsync(
+                (observer, ct) => observer.OnMonitoredItemsTransferredAsync(context, transferred, ct),
+                cancellationToken);
         }
 
         /// <summary>

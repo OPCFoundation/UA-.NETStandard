@@ -81,6 +81,11 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The definition when it was built already, else <c>null</c>.
+        /// </summary>
+        private AddressSpaceDefinition? BuiltDefinition => Volatile.Read(ref m_definition);
+
+        /// <summary>
         /// The editor through which nodes and references are added and removed at
         /// runtime (and by the configure steps of the activation).
         /// </summary>

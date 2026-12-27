@@ -1,0 +1,818 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.TestFramework;
+
+namespace Opc.Ua.Server.Tests.NodeManager.Providers
+{
+    /// <summary>
+    /// The attributes and the monitored items the host serves for a raw provider that answers
+    /// only the Value attribute, and the hooks of a definition for monitored items.
+    /// </summary>
+    public sealed partial class ProviderTierTests
+    {
+        private const string SpeedPath = "Plant.Line.Station.Speed";
+        private const string ReloadNamespaceUri = "urn:opcfoundation.org:tests:providers:reload";
+
+        // the metadata of a raw node has no Description and no MinimumSamplingInterval, and the
+        // NodeId and the BrowseName differ in the namespace.
+        private static readonly uint[] s_sharedAttributes =
+        [
+            Attributes.NodeClass, Attributes.DisplayName, Attributes.WriteMask, Attributes.UserWriteMask,
+            Attributes.IsAbstract, Attributes.Symmetric, Attributes.InverseName, Attributes.ContainsNoLoops,
+            Attributes.EventNotifier, Attributes.Value, Attributes.DataType, Attributes.ValueRank,
+            Attributes.ArrayDimensions, Attributes.AccessLevel, Attributes.UserAccessLevel,
+            Attributes.Historizing, Attributes.Executable, Attributes.UserExecutable,
+            Attributes.DataTypeDefinition, Attributes.RolePermissions, Attributes.UserRolePermissions,
+            Attributes.AccessRestrictions, Attributes.AccessLevelEx
+        ];
+
+        private static readonly uint[] s_dimensions = [3];
+
+        [Test]
+        public async Task AttributesOfRawAndInMemoryTiersAgreeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            try
+            {
+                raw.Overlays[SpeedPath] = metadata => metadata.AccessLevel = AccessLevels.CurrentRead;
+                foreach (string path in s_paths)
+                {
+                    foreach (uint attributeId in s_sharedAttributes)
+                    {
+                        DataValue expected = await ReadAttributeAsync(InMemoryId(path), attributeId)
+                            .ConfigureAwait(false);
+                        DataValue actual = await ReadAttributeAsync(raw.Id(path), attributeId).ConfigureAwait(false);
+                        Assert.That(
+                            (actual.StatusCode, actual.WrappedValue),
+                            Is.EqualTo((expected.StatusCode, expected.WrappedValue)),
+                            $"{Attributes.GetBrowseName(attributeId)} of {path}");
+                    }
+                }
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        [Test]
+        public async Task HostAnswersAttributesFromTheMetadataAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id(SpeedPath);
+            ArrayOf<RolePermissionType> permissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.Read | PermissionType.ReadRolePermissions)
+                }
+            ];
+            try
+            {
+                raw.Overlays[SpeedPath] = metadata =>
+                {
+                    metadata.ValueRank = ValueRanks.OneDimension;
+                    metadata.ArrayDimensions = s_dimensions;
+                    metadata.WriteMask = AttributeWriteMask.Description;
+                    metadata.AccessRestrictions = AccessRestrictionType.ApplyRestrictionsToBrowse;
+                    metadata.RolePermissions = permissions;
+                    metadata.UserRolePermissions = permissions;
+                };
+
+                await ExpectAsync(speed, Attributes.NodeId, Variant.From(speed)).ConfigureAwait(false);
+                await ExpectAsync(
+                    speed, Attributes.BrowseName, Variant.From(new QualifiedName("Speed", raw.NamespaceIndex)))
+                    .ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.ValueRank, Variant.From(ValueRanks.OneDimension))
+                    .ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.ArrayDimensions, Variant.From(s_dimensions.ToArrayOf()))
+                    .ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.WriteMask, Variant.From((uint)AttributeWriteMask.Description))
+                    .ConfigureAwait(false);
+                await ExpectAsync(
+                    speed,
+                    Attributes.AccessRestrictions,
+                    Variant.From((ushort)AccessRestrictionType.ApplyRestrictionsToBrowse)).ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.RolePermissions, Variant.FromStructure(permissions))
+                    .ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.UserRolePermissions, Variant.FromStructure(permissions))
+                    .ConfigureAwait(false);
+                await ExpectAsync(raw.Id("Tools.Echo"), Attributes.Executable, Variant.From(true)).ConfigureAwait(false);
+
+                // the metadata has no member for the Description, and an Object has no DataType.
+                DataValue description = await ReadAttributeAsync(speed, Attributes.Description).ConfigureAwait(false);
+                Assert.That(description.StatusCode, Is.EqualTo(StatusCodes.BadAttributeIdInvalid));
+                DataValue dataType = await ReadAttributeAsync(raw.Id("Plant"), Attributes.DataType).ConfigureAwait(false);
+                Assert.That(dataType.StatusCode, Is.EqualTo(StatusCodes.BadAttributeIdInvalid));
+
+                // a node the provider recognizes by the form of its id, but does not have.
+                DataValue missing = await ReadAttributeAsync(raw.Id("Remote.Gone"), Attributes.NodeClass)
+                    .ConfigureAwait(false);
+                Assert.That(missing.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+
+            async Task ExpectAsync(NodeId nodeId, uint attributeId, Variant expected)
+            {
+                DataValue value = await ReadAttributeAsync(nodeId, attributeId).ConfigureAwait(false);
+                string name = Attributes.GetBrowseName(attributeId);
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good), name);
+                Assert.That(value.WrappedValue, Is.EqualTo(expected), name);
+            }
+        }
+
+        [Test]
+        public async Task HostSamplesTheNodesOfARawProviderAsync()
+        {
+            DictionaryNodeProvider raw = m_server.ReadOnlyProvider.Inner;
+            NodeId speed = raw.Id(SpeedPath);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                MonitoredItemCreateResult item = await client.MonitorAsync(speed).ConfigureAwait(false);
+                Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+
+                raw.SetValue(SpeedPath, Variant.From(43.0));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(43.0));
+
+                // a change within the deadband is sampled, but not reported.
+                Assert.That(
+                    await client.ModifyAsync(item.MonitoredItemId, Deadband(DeadbandType.Absolute, 5)).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+                raw.SetValue(SpeedPath, Variant.From(45.0));
+                await SampledAsync(raw).ConfigureAwait(false);
+                raw.SetValue(SpeedPath, Variant.From(60.0));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(60.0));
+
+                await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
+                await SamplingStoppedAsync(raw).ConfigureAwait(false);
+                raw.SetValue(SpeedPath, Variant.From(61.0));
+
+                // the first sample after enabling the item is always reported.
+                await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Reporting).ConfigureAwait(false);
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(61.0));
+
+                await client.DeleteAsync(item.MonitoredItemId).ConfigureAwait(false);
+                await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            }
+            finally
+            {
+                raw.SetValue(SpeedPath, Variant.From(42.0));
+            }
+        }
+
+        /// <summary>
+        /// Every sample checks the permission the attribute needs: Read for the Value, Browse for
+        /// the DisplayName.
+        /// </summary>
+        [Test]
+        public async Task SamplesCheckThePermissionOfTheAttributeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id(SpeedPath);
+            ArrayOf<NodeId> roles = [ObjectIds.WellKnownRole_Anonymous, ObjectIds.WellKnownRole_AuthenticatedUser];
+            ArrayOf<RolePermissionType> browseOnly = roles.ToList()
+                .ConvertAll(role => new RolePermissionType { RoleId = role, Permissions = (uint)PermissionType.Browse })
+                .ToArrayOf();
+            await using Subscriber value = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await using Subscriber name = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                Assert.That(
+                    (await value.MonitorAsync(speed).ConfigureAwait(false)).StatusCode,
+                    Is.EqualTo(StatusCodes.Good));
+                Assert.That(
+                    (await name.MonitorAsync(speed, null, Attributes.DisplayName).ConfigureAwait(false)).StatusCode,
+                    Is.EqualTo(StatusCodes.Good));
+                Assert.That((await value.NextAsync().ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That((await name.NextAsync().ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.Good));
+
+                raw.Overlays[SpeedPath] = metadata =>
+                {
+                    metadata.DisplayName = LocalizedText.From("Renamed");
+                    metadata.RolePermissions = browseOnly;
+                    metadata.UserRolePermissions = browseOnly;
+                };
+
+                Assert.That(
+                    (await value.NextAsync().ConfigureAwait(false)).StatusCode,
+                    Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                DataValue renamed = await name.NextAsync().ConfigureAwait(false);
+                Assert.That(renamed.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(renamed.WrappedValue, Is.EqualTo(Variant.From(LocalizedText.From("Renamed"))));
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        [Test]
+        public async Task PercentDeadbandOfARawProviderUsesTheEuRangeOfTheNodeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+
+            // the range of Level is 200, so 10 % are 20.
+            MonitoredItemCreateResult item = await client
+                .MonitorAsync(raw.Id("Tools.Level"), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            raw.SetValue("Tools.Level", Variant.From(115.0));
+            await SampledAsync(raw).ConfigureAwait(false);
+            raw.SetValue("Tools.Level", Variant.From(125.0));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(125.0));
+            raw.SetValue("Tools.Level", Variant.From(100.0));
+
+            MonitoredItemCreateResult withoutRange = await client
+                .MonitorAsync(raw.Id(SpeedPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+            Assert.That(withoutRange.StatusCode, Is.EqualTo(StatusCodes.BadDeadbandFilterInvalid));
+        }
+
+        [Test]
+        public async Task HostRefusesItemsThatCannotBeSampledAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id(SpeedPath);
+            var aggregate = new AggregateFilter
+            {
+                AggregateType = ObjectIds.AggregateFunction_Average,
+                ProcessingInterval = 1000,
+                StartTime = DateTimeUtc.Now,
+                AggregateConfiguration = new AggregateConfiguration { UseServerCapabilitiesDefaults = true }
+            };
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+
+            await RefusedAsync(raw.Id("Plant"), Attributes.Value, null, StatusCodes.BadAttributeIdInvalid)
+                .ConfigureAwait(false);
+            await RefusedAsync(speed, Attributes.Description, null, StatusCodes.BadAttributeIdInvalid)
+                .ConfigureAwait(false);
+            await RefusedAsync(raw.Id("Remote.Gone"), Attributes.Value, null, StatusCodes.BadNodeIdUnknown)
+                .ConfigureAwait(false);
+            await RefusedAsync(raw.Id("Plant.Line.Secret"), Attributes.DisplayName, null, StatusCodes.BadUserAccessDenied)
+                .ConfigureAwait(false);
+            await RefusedAsync(speed, Attributes.Value, aggregate, StatusCodes.BadMonitoredItemFilterUnsupported)
+                .ConfigureAwait(false);
+
+            MonitoredItemCreateResult item = await client.MonitorAsync(speed).ConfigureAwait(false);
+            Assert.That(
+                await client.ModifyAsync(item.MonitoredItemId, aggregate).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadMonitoredItemFilterUnsupported));
+            try
+            {
+                // the item is created, and reports that its variable is not readable.
+                raw.Overlays[SpeedPath] = metadata => metadata.AccessLevel = AccessLevels.CurrentWrite;
+                await using Subscriber other = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+                MonitoredItemCreateResult unreadable = await other.MonitorAsync(speed).ConfigureAwait(false);
+                Assert.That(unreadable.StatusCode, Is.EqualTo(StatusCodes.Good));
+                DataValue value = await other.NextAsync().ConfigureAwait(false);
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
+
+                raw.Overlays[SpeedPath] = _ => throw new ServiceResultException(StatusCodes.BadNoCommunication);
+                Assert.That(
+                    await client.ModifyAsync(item.MonitoredItemId, null).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadNoCommunication));
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+
+            async Task RefusedAsync(NodeId nodeId, uint attributeId, MonitoringFilter? filter, StatusCode expected)
+            {
+                MonitoredItemCreateResult result = await client
+                    .MonitorAsync(nodeId, filter, attributeId).ConfigureAwait(false);
+                Assert.That(result.StatusCode, Is.EqualTo(expected), $"{nodeId} {attributeId}");
+            }
+        }
+
+        /// <summary>
+        /// The test server has no factory for durable queues, so the queues are regular ones.
+        /// </summary>
+        [Test]
+        public async Task HostRestoresStoredItemsAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            IStoredMonitoredItem[] stored = [Store(raw.Id(SpeedPath), 1), Store(raw.Id("Gone"), 2)];
+            IMonitoredItem[] items = new IMonitoredItem[2];
+
+            await host.RestoreMonitoredItemsAsync(stored, items, new UserIdentity()).ConfigureAwait(false);
+
+            Assert.That(stored[0].IsRestored, Is.True);
+            Assert.That(items[0].NodeId, Is.EqualTo(raw.Id(SpeedPath)));
+            Assert.That(stored[1].IsRestored, Is.False);
+            Assert.That(items[1], Is.Null);
+            await SampledAsync(raw).ConfigureAwait(false);
+
+            MonitoredItemOperation[] operations = NodeManagerOperations.CreateMonitoredItem(
+                [items[0]], out ServiceResult[] errors);
+            using var context = new OperationContext(items[0]);
+            await host.TransferMonitoredItemsAsync(
+                context, sendInitialValues: true, operations, new MonitoredItemTransferOptions()).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+            await host.DeleteMonitoredItemsAsync(context, operations).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            items[0].Dispose();
+
+            static StoredMonitoredItem Store(NodeId nodeId, uint id)
+            {
+                return new StoredMonitoredItem
+                {
+                    Id = id,
+                    SubscriptionId = 1,
+                    NodeId = nodeId,
+                    AttributeId = Attributes.Value,
+                    IndexRange = string.Empty,
+                    TypeMask = MonitoredItemTypeMask.DataChange,
+                    MonitoringMode = MonitoringMode.Reporting,
+                    TimestampsToReturn = TimestampsToReturn.Both,
+                    SamplingInterval = 100,
+                    SourceSamplingInterval = 1,
+                    QueueSize = 10
+                };
+            }
+        }
+
+        /// <summary>
+        /// The items belong to the host, so they continue with the provider that replaces theirs.
+        /// </summary>
+        [Test]
+        public async Task MonitoredItemsSurviveTheReplacementOfTheirProviderAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider first = null!;
+            DictionaryNodeProvider second = null!;
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(NodeProviders.CreateFactory(
+                        (_, _) => first = new DictionaryNodeProvider(ReloadNamespaceUri), ReloadNamespaceUri))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            NodeManagerSlot slot = added.Registrations[0].Slot;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client
+                .MonitorAsync(first.Id(SpeedPath), Deadband(DeadbandType.Absolute, 1)).ConfigureAwait(false);
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+
+            LifecycleResult replaced = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Replace(slot, NodeProviders.CreateFactory(
+                        (_, _) => second = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialSpeed = 7.0 },
+                        ReloadNamespaceUri))
+                ],
+                timeout.Token).ConfigureAwait(false);
+
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
+            second.SetValue(SpeedPath, Variant.From(9.0));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(9.0));
+            await replaced.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(first.Stopped, Is.True);
+            await SamplingStoppedAsync(first).ConfigureAwait(false);
+
+            // the service still knows the item.
+            Assert.That(
+                await client.ModifyAsync(item.MonitoredItemId, null).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.Good));
+
+            await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
+            DataValue removed = await client.NextAsync().ConfigureAwait(false);
+            Assert.That(removed.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            await SamplingStoppedAsync(second).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The references other node managers declared move to the replacement; without the node
+        /// the other side goes too.
+        /// </summary>
+        [Test]
+        public async Task ReferencesOfOtherManagersSurviveTheReplacementOfTheProviderAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            IAddressSpaceDirectory directory = m_server.RawProvider.Context.AddressSpace;
+            DictionaryNodeProvider first = null!;
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(NodeProviders.CreateFactory(
+                        (_, _) => first = new DictionaryNodeProvider(ReloadNamespaceUri), ReloadNamespaceUri))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            NodeManagerSlot slot = added.Registrations[0].Slot;
+            NodeId other = InMemoryId("Plant.Line");
+            string[] sources = ["Plant.Line.Station", "Plant.Line.Secret", "Tools"];
+            foreach (string source in sources)
+            {
+                await ReferBothWaysAsync(first.Id(source)).ConfigureAwait(false);
+            }
+            await directory.RemoveReferencesAsync(
+                [
+                    new LocalReference(first.Id("Tools"), ReferenceTypeIds.HasEventSource, false, other),
+                    new LocalReference(other, ReferenceTypeIds.HasEventSource, true, first.Id("Tools"))
+                ]).ConfigureAwait(false);
+            Assert.That(await RefersToAsync(first.Id("Tools"), other).ConfigureAwait(false), Is.False);
+            Assert.That(HasSource("Tools"), Is.False);
+            Assert.That(HasSource("Plant.Line.Secret"), Is.True);
+
+            LifecycleResult replaced = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Replace(slot, NodeProviders.CreateFactory(
+                        (_, _) => new DictionaryNodeProvider(ReloadNamespaceUri) { Omitted = "Plant.Line.Secret" },
+                        ReloadNamespaceUri))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            // the references to a node that is gone are removed with the old provider.
+            await replaced.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(await RefersToAsync(first.Id("Plant.Line.Station"), other).ConfigureAwait(false), Is.True);
+            Assert.That(await RefersToAsync(other, first.Id("Plant.Line.Station")).ConfigureAwait(false), Is.True);
+            Assert.That(HasSource("Plant.Line.Station"), Is.True);
+            Assert.That(HasSource("Plant.Line.Secret"), Is.False);
+            Assert.That(await RefersToAsync(first.Id("Tools"), other).ConfigureAwait(false), Is.False);
+
+            NotSupportedException? refused = await Assert.ThrowsAsync<NotSupportedException>(
+                async () => await m_server.NodeManagerLifecycle.ApplyAsync(
+                    [LifecycleChange.Replace(slot, CreateObservedFactory(new CountingObserver()))],
+                    timeout.Token).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(refused!.Message, Does.Contain("raw provider"));
+            await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
+
+            async Task ReferBothWaysAsync(NodeId source)
+            {
+                await directory.AddReferencesAsync(
+                    source,
+                    [
+                        new ReferenceNode
+                        {
+                            ReferenceTypeId = ReferenceTypeIds.HasEventSource,
+                            IsInverse = false,
+                            TargetId = other
+                        }
+                    ]).ConfigureAwait(false);
+                await directory.AddReferencesAsync(
+                    other,
+                    [
+                        new ReferenceNode
+                        {
+                            ReferenceTypeId = ReferenceTypeIds.HasEventSource,
+                            IsInverse = true,
+                            TargetId = source
+                        }
+                    ]).ConfigureAwait(false);
+            }
+
+            // Browse hides a reference to a node that is gone, so look at the node itself.
+            bool HasSource(string path)
+            {
+                return m_server.InMemory.Find(other)!
+                    .ReferenceExists(ReferenceTypeIds.HasEventSource, true, first.Id(path));
+            }
+
+            async Task<bool> RefersToAsync(NodeId source, NodeId target)
+            {
+                ArrayOf<ReferenceDescription> references = await BrowseAsync(source, BrowseDirection.Both)
+                    .ConfigureAwait(false);
+                return references.ToList().Any(
+                    reference => reference.ReferenceTypeId == ReferenceTypeIds.HasEventSource &&
+                        reference.NodeId == target);
+            }
+        }
+
+        [Test]
+        public async Task ObserverSeesItemsThatMoveToAnotherManagerAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var first = new CountingObserver();
+            var second = new CountingObserver();
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Add(CreateObservedFactory(first))], timeout.Token).ConfigureAwait(false);
+            NodeManagerSlot slot = added.Registrations[0].Slot;
+            NodeId variable = NodeId.Create(
+                "Variable", ReloadNamespaceUri, m_server.CurrentInstance.NamespaceUris);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(variable).ConfigureAwait(false);
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+
+            await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Replace(slot, CreateObservedFactory(second))], timeout.Token)
+                .ConfigureAwait(false);
+
+            Assert.That((first.Created, first.Attached, first.Detached), Is.EqualTo((1, 0, 1)));
+            Assert.That((second.Created, second.Attached, second.Detached), Is.EqualTo((0, 1, 0)));
+            await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The validator of the in-memory manager refuses the trigger on the timestamp.
+        /// </summary>
+        [Test]
+        public async Task ValidatorOfTheDefinitionRefusesFiltersAsync()
+        {
+            NodeId speed = InMemoryId(SpeedPath);
+            var refused = new DataChangeFilter { Trigger = DataChangeTrigger.StatusValueTimestamp };
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+
+            MonitoredItemCreateResult created = await client.MonitorAsync(speed, refused).ConfigureAwait(false);
+            Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.BadFilterNotAllowed));
+
+            MonitoredItemCreateResult item = await client
+                .MonitorAsync(speed, Deadband(DeadbandType.Absolute, 1)).ConfigureAwait(false);
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(
+                await client.ModifyAsync(item.MonitoredItemId, refused).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadFilterNotAllowed));
+            Assert.That(
+                await client.ModifyAsync(item.MonitoredItemId, null).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.Good));
+        }
+
+        private static ReloadableManagerFactory CreateObservedFactory(CountingObserver observer)
+        {
+            return new ReloadableManagerFactory(observer);
+        }
+
+        private static DataChangeFilter Deadband(DeadbandType type, double value)
+        {
+            return new DataChangeFilter
+            {
+                Trigger = DataChangeTrigger.StatusValue,
+                DeadbandType = (uint)type,
+                DeadbandValue = value
+            };
+        }
+
+        private IAsyncNodeManager HostOf(string namespaceUri)
+        {
+            return ((MasterNodeManager)m_server.CurrentInstance.NodeManager).AsyncNodeManagers
+                .First(manager => manager.NamespaceUris.Contains(namespaceUri));
+        }
+
+        private async Task<DataValue> ReadAttributeAsync(NodeId nodeId, uint attributeId)
+        {
+            m_requestHeader.Timestamp = DateTimeUtc.Now;
+            ReadResponse response = await m_server.ReadAsync(
+                m_secureChannelContext,
+                m_requestHeader,
+                0,
+                TimestampsToReturn.Neither,
+                [new ReadValueId { NodeId = nodeId, AttributeId = attributeId }],
+                RequestLifetime.None).ConfigureAwait(false);
+            return response.Results[0];
+        }
+
+        /// <summary>
+        /// Waits until the provider was read twice: the second read started after the call.
+        /// </summary>
+        private static async Task SampledAsync(DictionaryNodeProvider provider)
+        {
+            provider.ForgetReceived();
+            var elapsed = Stopwatch.StartNew();
+            while (provider.Received.Count < 2)
+            {
+                Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The provider is not sampled.");
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Waits until the provider was not read for longer than the sampling interval.
+        /// </summary>
+        private static async Task SamplingStoppedAsync(DictionaryNodeProvider provider)
+        {
+            var elapsed = Stopwatch.StartNew();
+            do
+            {
+                Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The provider is still sampled.");
+                provider.ForgetReceived();
+                await Task.Delay(500).ConfigureAwait(false);
+            }
+            while (!provider.Received.IsEmpty);
+        }
+
+        /// <summary>
+        /// A session with one subscription.
+        /// </summary>
+        private sealed class Subscriber : IAsyncDisposable
+        {
+            private Subscriber(
+                ProviderTierTestServer server,
+                RequestHeader header,
+                SecureChannelContext channel,
+                uint subscriptionId)
+            {
+                m_server = server;
+                m_header = header;
+                m_channel = channel;
+                m_subscriptionId = subscriptionId;
+            }
+
+            public static async Task<Subscriber> CreateAsync(ProviderTierTestServer server)
+            {
+                (RequestHeader header, SecureChannelContext channel) = await server
+                    .CreateAndActivateSessionAsync(nameof(Subscriber)).ConfigureAwait(false);
+                header.Timestamp = DateTimeUtc.Now;
+                CreateSubscriptionResponse response = await server.CreateSubscriptionAsync(
+                    channel, header, 50, 600, 10, 0, true, 0, RequestLifetime.None).ConfigureAwait(false);
+                return new Subscriber(server, header, channel, response.SubscriptionId);
+            }
+
+            public async Task<MonitoredItemCreateResult> MonitorAsync(
+                NodeId nodeId,
+                MonitoringFilter? filter = null,
+                uint attributeId = Attributes.Value)
+            {
+                CreateMonitoredItemsResponse response = await m_server.CreateMonitoredItemsAsync(
+                    m_channel,
+                    Header(),
+                    m_subscriptionId,
+                    TimestampsToReturn.Both,
+                    [
+                        new MonitoredItemCreateRequest
+                        {
+                            ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId },
+                            MonitoringMode = MonitoringMode.Reporting,
+                            RequestedParameters = Parameters(filter)
+                        }
+                    ],
+                    RequestLifetime.None).ConfigureAwait(false);
+                return response.Results[0];
+            }
+
+            public async Task<StatusCode> ModifyAsync(uint itemId, MonitoringFilter? filter)
+            {
+                ModifyMonitoredItemsResponse response = await m_server.ModifyMonitoredItemsAsync(
+                    m_channel,
+                    Header(),
+                    m_subscriptionId,
+                    TimestampsToReturn.Both,
+                    [new MonitoredItemModifyRequest { MonitoredItemId = itemId, RequestedParameters = Parameters(filter) }],
+                    RequestLifetime.None).ConfigureAwait(false);
+                return response.Results[0].StatusCode;
+            }
+
+            public async Task SetModeAsync(uint itemId, MonitoringMode mode)
+            {
+                SetMonitoringModeResponse response = await m_server.SetMonitoringModeAsync(
+                    m_channel, Header(), m_subscriptionId, mode, [itemId], RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(response.Results[0], Is.EqualTo(StatusCodes.Good));
+            }
+
+            public async Task DeleteAsync(uint itemId)
+            {
+                DeleteMonitoredItemsResponse response = await m_server.DeleteMonitoredItemsAsync(
+                    m_channel, Header(), m_subscriptionId, [itemId], RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(response.Results[0], Is.EqualTo(StatusCodes.Good));
+            }
+
+            /// <summary>
+            /// The next value of type <typeparamref name="T"/> that a monitored item reports.
+            /// </summary>
+            public async Task<T> NextAsync<T>()
+            {
+                DataValue value = await NextAsync().ConfigureAwait(false);
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(value.WrappedValue.AsBoxedObject(), Is.InstanceOf<T>());
+                return (T)value.WrappedValue.AsBoxedObject()!;
+            }
+
+            /// <summary>
+            /// The next value that a monitored item reports.
+            /// </summary>
+            public async Task<DataValue> NextAsync()
+            {
+                var elapsed = Stopwatch.StartNew();
+                while (m_values.Count == 0)
+                {
+                    Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "No value was reported.");
+                    PublishResponse response = await m_server.PublishAsync(
+                        m_channel, Header(), m_acknowledgements, RequestLifetime.None).ConfigureAwait(false);
+                    m_acknowledgements = [];
+                    foreach (ExtensionObject data in response.NotificationMessage.NotificationData)
+                    {
+                        if (data.TryGetValue(out DataChangeNotification? changes))
+                        {
+                            foreach (MonitoredItemNotification change in changes!.MonitoredItems)
+                            {
+                                m_values.Enqueue(change.Value);
+                            }
+                            m_acknowledgements =
+                            [
+                                new SubscriptionAcknowledgement
+                                {
+                                    SubscriptionId = response.SubscriptionId,
+                                    SequenceNumber = response.NotificationMessage.SequenceNumber
+                                }
+                            ];
+                        }
+                    }
+                }
+                return m_values.Dequeue();
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                await m_server.CloseSessionAsync(m_channel, Header(), true, RequestLifetime.None).ConfigureAwait(false);
+            }
+
+            private static MonitoringParameters Parameters(MonitoringFilter? filter)
+            {
+                return new MonitoringParameters
+                {
+                    SamplingInterval = 50,
+                    QueueSize = 10,
+                    DiscardOldest = true,
+                    Filter = filter == null ? default : new ExtensionObject(filter)
+                };
+            }
+
+            private RequestHeader Header()
+            {
+                m_header.Timestamp = DateTimeUtc.Now;
+                return m_header;
+            }
+
+            private readonly ProviderTierTestServer m_server;
+            private readonly RequestHeader m_header;
+            private readonly SecureChannelContext m_channel;
+            private readonly uint m_subscriptionId;
+            private readonly Queue<DataValue> m_values = new();
+            private ArrayOf<SubscriptionAcknowledgement> m_acknowledgements = [];
+        }
+        private sealed class ReloadableManagerFactory(CountingObserver observer) : IAsyncNodeManagerFactory
+        {
+            public ArrayOf<string> NamespacesUris => [ReloadNamespaceUri];
+
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext context,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<IAsyncNodeManager>(new ReloadableManager(context, configuration, observer));
+            }
+        }
+
+        /// <summary>
+        /// A fluent node manager with one variable that can be replaced at runtime.
+        /// </summary>
+        private sealed class ReloadableManager : FluentNodeManagerBase, INodeManagerReloadParticipant
+        {
+            public ReloadableManager(
+                INodeProviderContext context,
+                ApplicationConfiguration configuration,
+                CountingObserver observer)
+                : base(context, configuration, ReloadNamespaceUri)
+            {
+                m_observer = observer;
+            }
+
+            public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
+                IAsyncNodeManager replacement,
+                CancellationToken ct = default)
+            {
+                return new ValueTask<ArrayOf<LocalReference>>([]);
+            }
+
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition
+                    .AddNodes(context =>
+                    [
+                        new BaseDataVariableState(null)
+                        {
+                            NodeId = NodeId.Create("Variable", ReloadNamespaceUri, context.NamespaceUris),
+                            BrowseName = QualifiedName.From("Variable"),
+                            DisplayName = LocalizedText.From("Variable"),
+                            TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                            DataType = DataTypeIds.Double,
+                            ValueRank = ValueRanks.Scalar,
+                            AccessLevel = AccessLevels.CurrentRead,
+                            UserAccessLevel = AccessLevels.CurrentRead,
+                            Value = Variant.From(1.0)
+                        }
+                    ])
+                    .Observe(m_observer);
+            }
+
+            private readonly CountingObserver m_observer;
+        }
+    }
+}

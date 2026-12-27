@@ -34,7 +34,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     .AddNodes(context => CreateTree(context))
                     .ConfigureFluent(nodes => nodes.AddFolder("Authored"))
                     .Observe(Observer)
-                    .UseHistorian(Historian),
+                    .UseHistorian(Historian)
+                    .ValidateMonitoringFilter(RefuseTimestampTrigger),
                 InMemoryNamespaceUri)));
 
             AddNodeManager(NodeProviders.CreateFactory(
@@ -75,6 +76,20 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 Historian.Dispose();
             }
+        }
+
+        private static ValueTask<StatusCode> RefuseTimestampTrigger(
+            ServerSystemContext context,
+            NodeHandle handle,
+            uint attributeId,
+            ExtensionObject filter,
+            CancellationToken cancellationToken)
+        {
+            return new ValueTask<StatusCode>(
+                filter.TryGetValue(out DataChangeFilter? change) &&
+                change!.Trigger == DataChangeTrigger.StatusValueTimestamp
+                    ? StatusCodes.BadFilterNotAllowed
+                    : StatusCodes.Good);
         }
 
         private void BuildMachine(INodeManagerBuilder nodes)
@@ -235,6 +250,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         public int SessionsClosing => Volatile.Read(ref m_sessionsClosing);
 
+        public int Attached => Volatile.Read(ref m_attached);
+
+        public int Detached => Volatile.Read(ref m_detached);
+
         public (MonitoringMode Previous, MonitoringMode Current) LastModeChange { get; private set; }
 
         public override ValueTask OnMonitoredItemModifiedAsync(
@@ -287,6 +306,28 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
+        public override ValueTask OnMonitoredItemAttachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_attached);
+            return default;
+        }
+
+        public override ValueTask OnMonitoredItemDetachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_detached);
+            return default;
+        }
+
+        private int m_attached;
+        private int m_detached;
         private int m_created;
         private int m_deleted;
         private int m_modified;
@@ -328,6 +369,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Whether <see cref="StopAsync"/> ran.</summary>
         public bool Stopped { get; private set; }
 
+        /// <summary>The value of the node Speed when the provider starts.</summary>
+        public double InitialSpeed { get; init; } = 42.0;
+
+        /// <summary>The path of a node the provider does not have, or nothing.</summary>
+        public string? Omitted { get; init; }
+
         /// <summary>Changes to the metadata of a node, by path.</summary>
         public ConcurrentDictionary<string, Action<NodeMetadata>> Overlays { get; } = new();
 
@@ -358,7 +405,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Add("Plant", NodeClass.Object, ObjectTypeIds.FolderType, default);
             Add("Plant.Line", NodeClass.Object, ObjectTypeIds.FolderType, default);
             Add("Plant.Line.Station", NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
-            Add("Plant.Line.Station.Speed", NodeClass.Variable, VariableTypeIds.BaseDataVariableType, Variant.From(42.0));
+            Add("Plant.Line.Station.Speed", NodeClass.Variable, VariableTypeIds.BaseDataVariableType, Variant.From(InitialSpeed));
             Link("Plant", ReferenceTypeIds.Organizes, "Plant.Line");
             Link("Plant.Line", ReferenceTypeIds.Organizes, "Plant.Line.Station");
             Link("Plant.Line.Station", ReferenceTypeIds.HasComponent, "Plant.Line.Station.Speed");
@@ -368,11 +415,23 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Add("Tools", NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
             Add("Tools.Echo", NodeClass.Method, NodeId.Null, default);
             Link("Tools", ReferenceTypeIds.HasComponent, "Tools.Echo");
+            Add("Tools.Level", NodeClass.Variable, VariableTypeIds.AnalogUnitRangeType, Variant.From(100.0));
+            Link("Tools", ReferenceTypeIds.HasComponent, "Tools.Level");
+            Add(
+                "Tools.Level.EURange",
+                NodeClass.Variable,
+                VariableTypeIds.PropertyType,
+                Variant.FromStructure(new Range { Low = 0, High = 200 }));
+            Link("Tools.Level", ReferenceTypeIds.HasProperty, "Tools.Level.EURange");
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(
                 new ProviderReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
             references.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, Id("Plant"));
+            if (Omitted != null)
+            {
+                m_nodes.Remove(Omitted, out _);
+            }
             return default;
         }
 
@@ -393,6 +452,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return new ValueTask<NodeHandle?>(exists || path.StartsWith("Remote.", StringComparison.Ordinal)
                 ? new NodeHandle { NodeId = nodeId, Validated = exists }
                 : null);
+        }
+
+        /// <summary>Changes the value of a node.</summary>
+        public void SetValue(string path, Variant value)
+        {
+            m_nodes[path].Value = value;
         }
 
         /// <summary>Adds a reference to a node of the provider.</summary>
@@ -417,7 +482,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             var metadata = new NodeMetadata(handle, handle.NodeId)
             {
                 NodeClass = node.NodeClass,
-                BrowseName = new QualifiedName(node.Name, NamespaceIndex),
+                BrowseName = new QualifiedName(node.Name, node.Name == BrowseNames.EURange ? (ushort)0 : NamespaceIndex),
                 DisplayName = new LocalizedText(node.Name),
                 TypeDefinition = node.TypeDefinition
             };
@@ -475,31 +540,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 if (!TryGet(operation.Handle, out Node? node))
                 {
                     operation.SetError(StatusCodes.BadNodeIdUnknown);
-                    continue;
                 }
-                Variant value;
-                switch (operation.Request.AttributeId)
+                else if (operation.Request.AttributeId == Attributes.Value && node.NodeClass == NodeClass.Variable)
                 {
-                    case Attributes.NodeId:
-                        value = Variant.From(operation.Handle!.NodeId);
-                        break;
-                    case Attributes.NodeClass:
-                        value = Variant.From((int)node.NodeClass);
-                        break;
-                    case Attributes.BrowseName:
-                        value = Variant.From(new QualifiedName(node.Name, NamespaceIndex));
-                        break;
-                    case Attributes.DisplayName:
-                        value = Variant.From(new LocalizedText(node.Name));
-                        break;
-                    case Attributes.Value when node.NodeClass == NodeClass.Variable:
-                        value = node.Value;
-                        break;
-                    default:
-                        operation.SetError(StatusCodes.BadAttributeIdInvalid);
-                        continue;
+                    operation.SetResult(new DataValue(node.Value));
                 }
-                operation.SetResult(new DataValue(value));
+                // the host answers the other attributes with the metadata.
             }
             return default;
         }
@@ -657,6 +703,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     /// </summary>
     public sealed class ReadOnlyNodeProvider(DictionaryNodeProvider inner) : INodeProvider
     {
+        /// <summary>The provider with the nodes.</summary>
+        public DictionaryNodeProvider Inner => inner;
+
         public IReadOnlyList<string> NamespaceUris => inner.NamespaceUris;
 
         public NodeId Id(string path)

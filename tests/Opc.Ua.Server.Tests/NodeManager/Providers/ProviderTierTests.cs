@@ -23,7 +23,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [NonParallelizable]
-    public sealed class ProviderTierTests
+    public sealed partial class ProviderTierTests
     {
         private static readonly string[] s_paths =
             ["Plant", "Plant.Line", "Plant.Line.Station", "Plant.Line.Station.Speed"];
@@ -420,15 +420,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Is.EqualTo(StatusCodes.BadNotWritable));
             CallMethodResult call = await CallAsync(raw.Id("Tools"), raw.Id("Tools.Echo")).ConfigureAwait(false);
             Assert.That(StatusCode.IsBad(call.StatusCode), Is.True);
-
-            uint subscriptionId = await CreateSubscriptionAsync(m_secureChannelContext, m_requestHeader)
-                .ConfigureAwait(false);
-            CreateMonitoredItemsResponse items = await m_server.CreateMonitoredItemsAsync(
-                m_secureChannelContext, m_requestHeader, subscriptionId, TimestampsToReturn.Both,
-                [Monitor(speed)], RequestLifetime.None).ConfigureAwait(false);
-            Assert.That(items.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
-            await m_server.DeleteSubscriptionsAsync(
-                m_secureChannelContext, m_requestHeader, [subscriptionId], RequestLifetime.None).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -343,7 +343,9 @@ namespace Opc.Ua.Server
                 monitoringMode != MonitoringMode.Disabled;
 
             // the value read below is the immediate update after enabling, so the
-            // sampling group does not take another one.
+            // sampling group does not take another one. Without a NodeState to read
+            // it from, the group takes it.
+            enabled = enabled && handle?.Node != null;
             if (enabled)
             {
                 m_samplingGroupManager.MarkInitialValueQueued(monitoredItem);
@@ -358,47 +360,44 @@ namespace Opc.Ua.Server
                 !monitoredItem.IsDeleted &&
                 (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.ExternalValueSource) == 0)
             {
+                NodeState node = handle!.Node;
                 var initialValue = new DataValue(
                     Variant.Null,
                     StatusCodes.BadWaitingForInitialData,
                     DateTimeUtc.MinValue,
                     DateTime.UtcNow);
+                ReadValueId read = monitoredItem.GetReadValueId();
+                (ServiceResult error, DataValue value) = await node.ReadAttributeAsync(
+                    context,
+                    monitoredItem.AttributeId,
+                    monitoredItem.IndexRange,
+                    read.DataEncoding,
+                    initialValue,
+                    cancellationToken).ConfigureAwait(false);
+                initialValue = value;
 
-                if (handle?.Node is NodeState node)
+                if (ServiceResult.IsBad(error))
                 {
-                    ReadValueId read = monitoredItem.GetReadValueId();
-                    (ServiceResult error, DataValue value) = await node.ReadAttributeAsync(
-                        context,
-                        monitoredItem.AttributeId,
-                        monitoredItem.IndexRange,
-                        read.DataEncoding,
-                        initialValue,
-                        cancellationToken).ConfigureAwait(false);
-                    initialValue = value;
-
-                    if (ServiceResult.IsBad(error))
-                    {
-                        initialValue = initialValue
-                            .WithWrappedValue(default)
-                            .WithStatus(error.StatusCode);
-                    }
-                    using OperationContext operation = MonitoredReadAuthorization.CreateContext(monitoredItem);
-                    ServerSystemContext subscriber = context.Copy(operation);
-                    ServiceResult authorization = await m_nodeManager.ValidateRolePermissionsAsync(
-                        operation, node.NodeId, MonitoredReadAuthorization.PermissionFor(monitoredItem.AttributeId),
-                        cancellationToken).ConfigureAwait(false);
-                    if (!ServiceResult.IsBad(authorization))
-                    {
-                        authorization = await MonitoredReadAuthorization.ValidateAsync(
-                            m_nodeManager, node, subscriber, monitoredItem.AttributeId, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    initialValue = ServiceResult.IsBad(authorization)
-                        ? DataValue.FromStatusCode(authorization.StatusCode)
-                        : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                            m_nodeManager, operation, node.NodeId, monitoredItem.AttributeId, initialValue,
-                            cancellationToken).ConfigureAwait(false);
+                    initialValue = initialValue
+                        .WithWrappedValue(default)
+                        .WithStatus(error.StatusCode);
                 }
+                using OperationContext operation = MonitoredReadAuthorization.CreateContext(monitoredItem);
+                ServerSystemContext subscriber = context.Copy(operation);
+                ServiceResult authorization = await m_nodeManager.ValidateRolePermissionsAsync(
+                    operation, node.NodeId, MonitoredReadAuthorization.PermissionFor(monitoredItem.AttributeId),
+                    cancellationToken).ConfigureAwait(false);
+                if (!ServiceResult.IsBad(authorization))
+                {
+                    authorization = await MonitoredReadAuthorization.ValidateAsync(
+                        m_nodeManager, node, subscriber, monitoredItem.AttributeId, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                initialValue = ServiceResult.IsBad(authorization)
+                    ? DataValue.FromStatusCode(authorization.StatusCode)
+                    : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                        m_nodeManager, operation, node.NodeId, monitoredItem.AttributeId, initialValue,
+                        cancellationToken).ConfigureAwait(false);
 
                 if (MonitoredItemFastPath.TryGetNative(monitoredItem, out DataChangeMonitoredItem? concreteItem) &&
                     context.OperationContext is OperationContext operationContext)

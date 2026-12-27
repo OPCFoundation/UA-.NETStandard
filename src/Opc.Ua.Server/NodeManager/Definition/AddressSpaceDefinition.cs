@@ -70,6 +70,25 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
+    /// Checks the filter a client requests for a data change monitored item.
+    /// </summary>
+    /// <param name="context">The context of the operation.</param>
+    /// <param name="handle">The handle of the monitored node.</param>
+    /// <param name="attributeId">The monitored attribute.</param>
+    /// <param name="filter">The filter; never null.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    /// <returns>
+    /// The status that refuses the filter, for example <c>Bad_FilterNotAllowed</c>, or
+    /// <c>Good</c> to let the server validate it.
+    /// </returns>
+    public delegate ValueTask<StatusCode> MonitoringFilterValidator(
+        ServerSystemContext context,
+        NodeHandle handle,
+        uint attributeId,
+        ExtensionObject filter,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// The immutable description of a node manager's address space: where its
     /// predefined nodes come from, the hooks that turn them into active nodes, and the
     /// steps that run once they are indexed.
@@ -148,9 +167,30 @@ namespace Opc.Ua.Server
         public IReadOnlyList<NodeManagerObserver> Observers { get; }
 
         /// <summary>
-        /// The historian of the manager's historizing nodes, or null to use the server's historian registry.
+        /// The historian of the manager's historizing nodes, or null when none is set or it is
+        /// selected per node.
         /// </summary>
         public IHistorianProvider? Historian { get; }
+
+        /// <summary>
+        /// Whether clients may add and delete nodes and references of the manager.
+        /// </summary>
+        public bool AllowsNodeManagement { get; internal init; }
+
+        /// <summary>
+        /// Selects the historian of a node, or null to use the server's historian registry.
+        /// </summary>
+        internal Func<NodeState, IHistorianProvider?>? HistorianSelector { get; init; }
+
+        /// <summary>
+        /// The checks of the filters of monitored items, in registration order.
+        /// </summary>
+        internal IReadOnlyList<MonitoringFilterValidator> FilterValidators { get; init; } = [];
+
+        /// <summary>
+        /// The steps that release what the manager owns, in registration order.
+        /// </summary>
+        internal IReadOnlyList<Func<ValueTask>> DisposeSteps { get; init; } = [];
 
         /// <summary>
         /// Whether any instance hook is registered.
@@ -449,6 +489,65 @@ namespace Opc.Ua.Server
         {
             ThrowIfBuilt();
             m_historian = historian ?? throw new ArgumentNullException(nameof(historian));
+            m_historianSelector = null;
+            return this;
+        }
+
+        /// <summary>
+        /// Asks <paramref name="select"/> for the historian of a historizing node each time a
+        /// history service needs it.
+        /// </summary>
+        /// <remarks>
+        /// For a historian that is created after the definition, for example once the server has
+        /// started, or that differs between nodes. While the result is <c>null</c> the server's
+        /// historian registry applies.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="select"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder UseHistorian(Func<NodeState, IHistorianProvider?> select)
+        {
+            ThrowIfBuilt();
+            m_historianSelector = select ?? throw new ArgumentNullException(nameof(select));
+            m_historian = null;
+            return this;
+        }
+
+        /// <summary>
+        /// Lets clients add and delete nodes and references of the manager with the
+        /// NodeManagement services. The permissions of the nodes still apply.
+        /// </summary>
+        public AddressSpaceDefinitionBuilder AllowNodeManagement()
+        {
+            ThrowIfBuilt();
+            m_allowsNodeManagement = true;
+            return this;
+        }
+
+        /// <summary>
+        /// Checks the filter of a data change monitored item when the item is created, modified
+        /// or taken over from a replaced manager. The server validates the filters that are not
+        /// refused.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="validator"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder ValidateMonitoringFilter(MonitoringFilterValidator validator)
+        {
+            ThrowIfBuilt();
+            m_filterValidators.Add(validator ?? throw new ArgumentNullException(nameof(validator)));
+            return this;
+        }
+
+        /// <summary>
+        /// Adds a step that releases a resource of the manager when the manager is disposed.
+        /// </summary>
+        /// <remarks>
+        /// The steps run in reverse registration order, once no service uses the manager any more
+        /// and its nodes and monitored items are released. They also run when the activation
+        /// failed.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="release"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder OnDispose(Func<ValueTask> release)
+        {
+            ThrowIfBuilt();
+            m_disposeSteps.Add(release ?? throw new ArgumentNullException(nameof(release)));
             return this;
         }
 
@@ -467,7 +566,13 @@ namespace Opc.Ua.Server
                 [.. m_configureSteps],
                 [.. m_activatedSteps],
                 [.. m_observers],
-                m_historian);
+                m_historian)
+            {
+                AllowsNodeManagement = m_allowsNodeManagement,
+                HistorianSelector = m_historianSelector ?? (m_historian is { } historian ? _ => historian : null),
+                FilterValidators = [.. m_filterValidators],
+                DisposeSteps = [.. m_disposeSteps]
+            };
         }
 
         private void ThrowIfBuilt()
@@ -485,7 +590,11 @@ namespace Opc.Ua.Server
         private readonly List<AddressSpaceActivationStep> m_configureSteps = [];
         private readonly List<AddressSpaceActivationStep> m_activatedSteps = [];
         private readonly List<NodeManagerObserver> m_observers = [];
+        private readonly List<MonitoringFilterValidator> m_filterValidators = [];
+        private readonly List<Func<ValueTask>> m_disposeSteps = [];
         private IHistorianProvider? m_historian;
+        private Func<NodeState, IHistorianProvider?>? m_historianSelector;
+        private bool m_allowsNodeManagement;
         private bool m_built;
     }
 }

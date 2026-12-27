@@ -751,7 +751,7 @@ namespace Opc.Ua.Server
                     .ValidateRolePermissionsAsync(
                         context,
                         itemsToRead[ii].NodeId,
-                        PermissionType.Read,
+                        MonitoredReadAuthorization.PermissionFor(itemsToRead[ii].AttributeId),
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -1569,7 +1569,7 @@ namespace Opc.Ua.Server
                             .ValidateRolePermissionsAsync(
                                 context,
                                 readValueId.NodeId,
-                                PermissionType.Read,
+                                MonitoredReadAuthorization.PermissionFor(readValueId.AttributeId),
                                 cancellationToken)
                             .ConfigureAwait(false);
 
