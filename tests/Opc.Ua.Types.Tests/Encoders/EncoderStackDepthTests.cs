@@ -393,6 +393,49 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         [Test]
+        public void JsonDecoderBoundsXmlElementDepthInJsonBodyAtTheSameLimit(
+            [Values] bool separateBody,
+            [Values] bool typed,
+            [Values(0, 1)] int beyond)
+        {
+            // the extension object and the variant take one nesting level each,
+            // a separate UaBody takes none.
+            string body = "\"Value\":{\"UaType\":16,\"Value\":\"" +
+                CreateNestedXml(DefaultEncodingLimits.MaxEncodingNestingLevels - 1 + beyond) + "\"}";
+            string input = "{\"Value\":{\"UaTypeId\":\"i=88901\"," +
+                (separateBody ? "\"UaBody\":{" + body + "}" : body) + "}}";
+            var options = new JsonDecoderOptions { ParseStrict = false };
+            Holder? holder = null;
+
+            ServiceResultException sre = RunOnThread(
+                kOneMegabyte,
+                () =>
+                {
+                    using var decoder = new JsonDecoder(input, CreateContext(null), options);
+                    if (typed)
+                    {
+                        holder = decoder.ReadEncodeableAsExtensionObject<Holder>("Value");
+                    }
+                    else
+                    {
+                        decoder.ReadExtensionObject("Value").TryGetValue(out holder);
+                    }
+                });
+
+            if (beyond == 0)
+            {
+                Assert.That(sre, Is.Null, sre?.ToString());
+                Assert.That(holder, Is.Not.Null);
+                Assert.That(holder!.Value.TryGetValue(out XmlElement _), Is.True);
+            }
+            else
+            {
+                Assert.That(sre, Is.Not.Null);
+                Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+        }
+
+        [Test]
         public void XmlExtensionObjectBodyIsDecodedAsItsDomReadsIt(
             [Values(
                 "\uFEFF",

@@ -2018,7 +2018,7 @@ namespace Opc.Ua
                                             if (!m_options.ParseStrict &&
                                                 uaBody.ValueKind != JsonValueKind.Undefined)
                                             {
-                                                m_stack.Push(uaBody);
+                                                PushSeparateBody(uaBody);
                                             }
                                             encodeable.Decode(this);
                                             value = new ExtensionObject(typeId, encodeable);
@@ -2033,7 +2033,7 @@ namespace Opc.Ua
                                             if (!m_options.ParseStrict &&
                                                 uaBody.ValueKind != JsonValueKind.Undefined)
                                             {
-                                                m_stack.Pop();
+                                                PopSeparateBody();
                                             }
                                         }
                                     }
@@ -2075,6 +2075,24 @@ namespace Opc.Ua
                     value = ExtensionObject.Null;
                     return false;
             }
+        }
+
+        /// <summary>
+        /// Enter the UaBody object of an extension object that is not inlined.
+        /// </summary>
+        private void PushSeparateBody(JsonElement uaBody)
+        {
+            m_stack.Push(uaBody);
+            m_separateBodies++;
+        }
+
+        /// <summary>
+        /// Leave the object entered with <see cref="PushSeparateBody"/>.
+        /// </summary>
+        private void PopSeparateBody()
+        {
+            m_stack.Pop();
+            m_separateBodies--;
         }
 
         /// <summary>
@@ -3087,7 +3105,7 @@ namespace Opc.Ua
                                                     // Return default
                                                     return true;
                                                 case JsonValueKind.Object:
-                                                    m_stack.Push(uaBody);
+                                                    PushSeparateBody(uaBody);
                                                     try
                                                     {
                                                         value.Decode(this);
@@ -3096,7 +3114,7 @@ namespace Opc.Ua
                                                     {
                                                         // keep the element stack balanced
                                                         // when the body throws.
-                                                        m_stack.Pop();
+                                                        PopSeparateBody();
                                                     }
                                                     return true;
                                             }
@@ -4321,7 +4339,8 @@ namespace Opc.Ua
 
         /// <summary>
         /// Get xml element from json element. The nesting level it is read at is
-        /// the size of the stack without <paramref name="uncountedFrames"/>.
+        /// the size of the stack without <paramref name="uncountedFrames"/> and
+        /// without the separate bodies, whose extension object is counted already.
         /// </summary>
         private bool TryGetXmlElementFromElement(
             JsonElement element,
@@ -4330,7 +4349,7 @@ namespace Opc.Ua
         {
             if (TryGetStringFromElement(element, out string? xmlString))
             {
-                uint nestingLevel = (uint)Math.Max(0, m_stack.Count - uncountedFrames);
+                uint nestingLevel = (uint)Math.Max(0, m_stack.Count - uncountedFrames - m_separateBodies);
                 EncodingLimits.CheckXmlElementDepth(
                     xmlString,
                     EncodingLimits.GetMaxXmlElementDepth(Context, nestingLevel));
@@ -4872,6 +4891,7 @@ namespace Opc.Ua
         private long m_binaryBodyBytes;
         private readonly long m_inputLength;
         private readonly Stack<JsonElement> m_stack = new();
+        private int m_separateBodies;
         private readonly JsonDocument m_document;
         private readonly JsonDecoderOptions m_options;
         private bool m_disposed;
