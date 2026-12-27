@@ -32,7 +32,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The index of the operation in the request.
+        /// The index of the operation in the request, or 0 for a change without a request, such as
+        /// the subscription of an existing item to a new node manager.
         /// </summary>
         public int Index => m_change.Index;
 

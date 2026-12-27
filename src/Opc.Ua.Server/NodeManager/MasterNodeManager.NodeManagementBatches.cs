@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -50,7 +51,7 @@ namespace Opc.Ua.Server
             INodeManagerBatchAdmission admission,
             CancellationToken cancellationToken)
         {
-            await InvokeOwnersAsync(
+            OperationCanceledException? cancelled = await InvokeOwnersAsync(
                 context,
                 batch,
                 static change => new AddNodeOperation(change),
@@ -87,6 +88,7 @@ namespace Opc.Ua.Server
                 results[change.Index] = GetNodeManagementResult(change, cancellationToken);
                 addedNodeIds[change.Index] = change.AddedNodeId;
             }
+            ThrowIfCancelled(cancelled);
             batch.Clear();
         }
 
@@ -107,7 +109,7 @@ namespace Opc.Ua.Server
                 nodes[ii] = batch[ii].Handle!.Node;
             }
 
-            await InvokeOwnersAsync(
+            OperationCanceledException? cancelled = await InvokeOwnersAsync(
                 context,
                 batch,
                 static change => new DeleteNodeOperation(change),
@@ -150,6 +152,7 @@ namespace Opc.Ua.Server
             {
                 results[change.Index] = GetNodeManagementResult(change, cancellationToken);
             }
+            ThrowIfCancelled(cancelled);
             batch.Clear();
         }
 
@@ -318,7 +321,7 @@ namespace Opc.Ua.Server
             Func<OperationContext, List<ReferenceChange<TItem>>, ValueTask> rollback,
             CancellationToken cancellationToken)
         {
-            await InvokeOwnersAsync(
+            OperationCanceledException? cancelled = await InvokeOwnersAsync(
                 context,
                 changes.ConvertAll(static change => change.Source),
                 create,
@@ -328,12 +331,11 @@ namespace Opc.Ua.Server
 
             var sources = new List<ReferenceChange<TItem>>(changes.Count);
             var inverses = new List<NodeManagementChange<TItem>>(changes.Count);
-            NodeManagementChange<TItem>? cancelled = null;
             foreach (ReferenceChange<TItem> change in changes)
             {
                 if (IsCancelled(change.Source, cancellationToken))
                 {
-                    cancelled = change.Source;
+                    cancelled ??= (OperationCanceledException)change.Source.Exception!;
                     continue;
                 }
                 results[change.Source.Index] = GetNodeManagementResult(change.Source, CancellationToken.None);
@@ -353,10 +355,10 @@ namespace Opc.Ua.Server
             {
                 // no reference keeps an end without the other one.
                 await rollback(context, sources).ConfigureAwait(false);
-                cancelled.ThrowIfFailed();
+                ThrowIfCancelled(cancelled);
             }
 
-            await InvokeOwnersAsync(
+            cancelled = await InvokeOwnersAsync(
                 context, inverses, create, invoke, admission: null, cancellationToken).ConfigureAwait(false);
 
             List<ReferenceChange<TItem>>? failed = null;
@@ -375,7 +377,7 @@ namespace Opc.Ua.Server
                 (failed ??= []).Add(sources[ii]);
                 if (IsCancelled(inverse, cancellationToken))
                 {
-                    cancelled = inverse;
+                    cancelled ??= (OperationCanceledException)inverse.Exception!;
                     continue;
                 }
                 results[inverse.Index] = GetNodeManagementResult(inverse, CancellationToken.None);
@@ -384,7 +386,7 @@ namespace Opc.Ua.Server
             {
                 await rollback(context, failed).ConfigureAwait(false);
             }
-            cancelled?.ThrowIfFailed();
+            ThrowIfCancelled(cancelled);
         }
 
         private async ValueTask RollbackAddedReferencesAsync(
@@ -494,7 +496,12 @@ namespace Opc.Ua.Server
         /// <c>null</c> when the service has none.
         /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask InvokeOwnersAsync<TItem, TOperation>(
+        /// <returns>
+        /// The cancellation of the request, or <c>null</c>. An owner can report the result of every
+        /// change before it is cancelled, so the changes do not always show it: the caller throws it
+        /// when it has completed or undone the changes.
+        /// </returns>
+        private async ValueTask<OperationCanceledException?> InvokeOwnersAsync<TItem, TOperation>(
             OperationContext context,
             List<NodeManagementChange<TItem>> changes,
             Func<NodeManagementChange<TItem>, TOperation> create,
@@ -504,7 +511,7 @@ namespace Opc.Ua.Server
         {
             if (changes.Count == 0)
             {
-                return;
+                return null;
             }
 
             var owners = OwnerPartition.Create(changes.Count);
@@ -531,6 +538,7 @@ namespace Opc.Ua.Server
                     {
                         try
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             await InvokeOwnerAsync(owner, new ReadOnlyMemory<TOperation>(
                                 operations, owners.GetStart(group), owners.GetLength(group))).ConfigureAwait(false);
                         }
@@ -554,6 +562,7 @@ namespace Opc.Ua.Server
                         }
                     }
                 }
+                return cancelled;
             }
             finally
             {
@@ -582,6 +591,14 @@ namespace Opc.Ua.Server
                 {
                     await permit.DisposeAsync().ConfigureAwait(false);
                 }
+            }
+        }
+
+        private static void ThrowIfCancelled(OperationCanceledException? cancelled)
+        {
+            if (cancelled != null)
+            {
+                ExceptionDispatchInfo.Capture(cancelled).Throw();
             }
         }
 

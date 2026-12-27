@@ -632,8 +632,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_mock.SetupGet(m => m.NamespaceUris).Returns([namespaceUri]);
                 m_mock.Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns((NodeId nodeId, CancellationToken _) => new ValueTask<NodeHandle?>(
-                        nodeId.NamespaceIndex == NamespaceIndex && !Name(nodeId).Equals(Harness.Unknown, StringComparison.Ordinal) &&
-                        !m_missing.ContainsKey(Name(nodeId))
+                        (OwnsServer && nodeId == ObjectIds.Server) ||
+                        (nodeId.NamespaceIndex == NamespaceIndex &&
+                            !Name(nodeId).Equals(Harness.Unknown, StringComparison.Ordinal) &&
+                            !m_missing.ContainsKey(Name(nodeId)))
                             ? new NodeHandle { NodeId = nodeId }
                             : null));
                 m_mock.Setup(m => m.GetPermissionMetadataAsync(
@@ -746,7 +748,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
-                    NodeClass = Name(nodeId).StartsWith(ObjectPrefix, StringComparison.Ordinal)
+                    NodeClass = nodeId == ObjectIds.Server || Name(nodeId).StartsWith(ObjectPrefix, StringComparison.Ordinal)
                         ? NodeClass.Object
                         : NodeClass.Variable,
                     BrowseName = new QualifiedName(Name(nodeId), nodeId.NamespaceIndex),

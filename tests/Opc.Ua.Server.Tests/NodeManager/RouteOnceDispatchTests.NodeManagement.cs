@@ -6,6 +6,8 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 
@@ -187,8 +189,236 @@ namespace Opc.Ua.Server.Tests.NodeManager
             });
         }
 
+        [Test]
+        public async Task AddedTypeReachesItsOwnerAfterTheItemsBeforeItAsync()
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            AddNodesItem type = Harness.AddNode(harness.A, "object-p", harness.A, "type");
+            type.NodeClass = NodeClass.ObjectType;
+            type.TypeDefinition = ExpandedNodeId.Null;
+            type.NodeAttributes = new ExtensionObject(new ObjectTypeAttributes());
+            int callsBeforeInstance = -1;
+            harness.B.BeforeService = () =>
+            {
+                callsBeforeInstance = harness.A.Calls("AddNodes").Length;
+                return Task.CompletedTask;
+            };
+
+            ArrayOf<AddNodesResult> results = await harness.AddNodesAsync(
+                Harness.AddNode(harness.A, "object-p", harness.A, "a1"),
+                Harness.AddNode(harness.A, "object-p", harness.B, "b1"),
+                type).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results).Select(r => r.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(harness.A.Calls("AddNodes"), Is.EqualTo(new[] { new[] { 0 }, new[] { 2 } }));
+                Assert.That(callsBeforeInstance, Is.EqualTo(1), "the type was added before the instance");
+            });
+        }
+
+        /// <summary>
+        /// The rollback of the first deletion restores the reference before the second item
+        /// deletes it.
+        /// </summary>
+        [Test]
+        public async Task OneSidedDeleteFollowsBidirectionalDeleteOfTheSameReferenceAsync()
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            harness.B.FailAt = "object-bad";
+            NodeId source = harness.A.Node("object-1");
+            NodeId target = harness.B.Node("object-bad");
+            DeleteReferencesItem oneSided = Harness.DeleteReference(source, target);
+            oneSided.DeleteBidirectional = false;
+
+            ArrayOf<StatusCode> results = await harness.DeleteReferencesAsync(
+                Harness.DeleteReference(source, target), oneSided).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results), Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.BadUnexpectedError, StatusCodes.Good
+                }));
+                Assert.That(harness.A.Calls("DeleteReferences"), Is.EqualTo(new[] { new[] { 0 }, new[] { 1 } }));
+                Assert.That(harness.A.Calls("AddReferences"), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.B.Calls("DeleteReferences"), Is.EqualTo(new[] { new[] { 0 } }));
+            });
+        }
+
+        /// <summary>
+        /// A cancelled request ends even when the owner reported a result for every item: no
+        /// other owner is called, and no reference keeps an end without the other one.
+        /// </summary>
+        /// <param name="service">The service.</param>
+        /// <param name="ownerThrows">Whether the owner reports the cancellation.</param>
+        [Test]
+        public void CancellationAfterTheResultsOfAnOwnerEndsTheRequest(
+            [Values("AddNodes", "DeleteNodes", "AddReferences", "DeleteReferences")] string service,
+            [Values] bool ownerThrows)
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            using var cancellation = new CancellationTokenSource();
+            harness.A.AfterChange = () =>
+            {
+                harness.A.AfterChange = null;
+                cancellation.Cancel();
+                if (ownerThrows)
+                {
+                    cancellation.Token.ThrowIfCancellationRequested();
+                }
+            };
+
+            Assert.That(
+                () => harness.ChangeAsync(service, cancellation.Token),
+                Throws.InstanceOf<OperationCanceledException>());
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(harness.A.Calls(service), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.B.Calls(service), Is.Empty);
+                if (service.EndsWith("References", StringComparison.Ordinal))
+                {
+                    string undo = service == "AddReferences" ? "DeleteReferences" : "AddReferences";
+                    Assert.That(harness.A.Calls(undo), Is.EqualTo(new[] { new[] { 0 } }));
+                }
+            });
+        }
+
+        [Test]
+        public void DefaultNodeManagementStopsAtTheItemThatIsCancelled(
+            [Values("AddNodes", "DeleteNodes", "AddReferences", "DeleteReferences")] string service)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using MonitoredItemQueueFactory disposableQueues = queues;
+            using var manager = new CancellingNodeManager(
+                server.Object,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                NullLogger.Instance,
+                "urn:route-once:cancelling");
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.AddNodes, RequestLifetime.None);
+            CancellationToken token = manager.Cancellation.Token;
+
+            ValueTask call = service switch
+            {
+                "AddNodes" => manager.AddNodesAsync(
+                    context, Operations(new AddNodesItem(), change => new AddNodeOperation(change)), token),
+                "DeleteNodes" => manager.DeleteNodesAsync(
+                    context, Operations(new DeleteNodesItem(), change => new DeleteNodeOperation(change)), token),
+                "AddReferences" => manager.AddReferencesAsync(
+                    context, Operations(new AddReferencesItem(), change => new AddReferenceOperation(change)), token),
+                _ => manager.DeleteReferencesAsync(
+                    context, Operations(new DeleteReferencesItem(), change => new DeleteReferenceOperation(change)), token)
+            };
+            Task task = call.AsTask();
+
+            Assert.That(() => task, Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(manager.Changes, Is.EqualTo(1));
+
+            ReadOnlyMemory<TOperation> Operations<TItem, TOperation>(
+                TItem item, Func<NodeManagementChange<TItem>, TOperation> create)
+            {
+                return Enumerable.Range(0, 3).Select(index => create(new NodeManagementChange<TItem>(
+                    index, item, manager, handle: null, StatusCodes.BadNotSupported))).ToArray();
+            }
+        }
+
+        /// <summary>
+        /// A node manager whose first change cancels the request and succeeds.
+        /// </summary>
+        private sealed class CancellingNodeManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            ILogger logger,
+            params string[] namespaceUris)
+            : TestableAsyncCustomNodeManager(server, configuration, logger, namespaceUris)
+        {
+            public CancellationTokenSource Cancellation { get; } = new();
+
+            public int Changes { get; private set; }
+
+            public override ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
+                OperationContext context, AddNodesItem item, CancellationToken cancellationToken = default)
+            {
+                Record();
+                return new ValueTask<(ServiceResult, NodeId)>((ServiceResult.Good, new NodeId(1)));
+            }
+
+            public override ValueTask<ServiceResult> DeleteNodeAsync(
+                OperationContext context, DeleteNodesItem item, CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<ServiceResult>(Record());
+            }
+
+            public override ValueTask<ServiceResult> AddReferenceAsync(
+                OperationContext context, AddReferencesItem item, CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<ServiceResult>(Record());
+            }
+
+            public override ValueTask<ServiceResult> DeleteReferenceAsync(
+                OperationContext context, DeleteReferencesItem item, CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<ServiceResult>(Record());
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    Cancellation.Dispose();
+                }
+                base.Dispose(disposing);
+            }
+
+            private ServiceResult Record()
+            {
+                Changes++;
+                Cancellation.Cancel();
+                return ServiceResult.Good;
+            }
+        }
+
         private sealed partial class Harness
         {
+            /// <summary>
+            /// Calls a service with one change of the first owner and one of the second.
+            /// </summary>
+            public async Task ChangeAsync(string service, CancellationToken cancellationToken)
+            {
+                NodeId first = A.Node("object-1");
+                NodeId second = B.Node("object-1");
+                switch (service)
+                {
+                    case "AddNodes":
+                        await Master.AddNodesAsync(
+                            Client(RequestType.AddNodes),
+                            [AddNode(A, "object-p", A, "a1"), AddNode(A, "object-p", B, "b1")],
+                            cancellationToken).ConfigureAwait(false);
+                        break;
+                    case "DeleteNodes":
+                        await Master.DeleteNodesAsync(
+                            Client(RequestType.DeleteNodes),
+                            [new DeleteNodesItem { NodeId = first }, new DeleteNodesItem { NodeId = second }],
+                            cancellationToken).ConfigureAwait(false);
+                        break;
+                    case "AddReferences":
+                        await Master.AddReferencesAsync(
+                            Client(RequestType.AddReferences), [AddReference(first, second)], cancellationToken)
+                            .ConfigureAwait(false);
+                        break;
+                    default:
+                        await Master.DeleteReferencesAsync(
+                            Client(RequestType.DeleteReferences), [DeleteReference(first, second)], cancellationToken)
+                            .ConfigureAwait(false);
+                        break;
+                }
+            }
+
             public static AddNodesItem AddNode(FakeOwner parentOwner, string parent, FakeOwner owner, string name)
             {
                 return new AddNodesItem
@@ -272,6 +502,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private sealed partial class FakeOwner
         {
             /// <summary>
+            /// Runs after the owner reported the results of a node management call.
+            /// </summary>
+            public Action? AfterChange { get; set; }
+
+            /// <summary>
             /// Makes a node unknown until it is added.
             /// </summary>
             public void SetMissing(string name)
@@ -300,6 +535,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             m_missing.TryRemove(Name(nodeId), out _);
                             operation.SetResult(nodeId);
                         }
+                        AfterChange?.Invoke();
                     });
                 m_mock.Setup(m => m.DeleteNodesAsync(
                         It.IsAny<OperationContext>(),
@@ -315,6 +551,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             ThrowIfFailing(operation.Item.NodeId);
                             operation.SetError(ServiceResult.Good);
                         }
+                        AfterChange?.Invoke();
                     });
                 m_mock.Setup(m => m.AddReferencesAsync(
                         It.IsAny<OperationContext>(),
@@ -331,6 +568,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             operation.SetError(GetReferenceResult(operation.Item.SourceNodeId));
                         }
+                        AfterChange?.Invoke();
                     });
                 m_mock.Setup(m => m.DeleteReferencesAsync(
                         It.IsAny<OperationContext>(),
@@ -347,6 +585,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             operation.SetError(GetReferenceResult(operation.Item.SourceNodeId));
                         }
+                        AfterChange?.Invoke();
                     });
             }
 

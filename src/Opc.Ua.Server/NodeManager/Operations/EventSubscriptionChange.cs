@@ -119,6 +119,7 @@ namespace Opc.Ua.Server
         /// manager generation, whose state decides whether and when the node manager is called.
         /// </remarks>
         public static async ValueTask<ServiceResult> ChangeAllEventsAsync(
+            int index,
             IAsyncNodeManager nodeManager,
             OperationContext context,
             uint subscriptionId,
@@ -128,7 +129,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             var change = new EventSubscriptionChange(
-                0, nodeManager, handle: null, subscriptionId, monitoredItem, unsubscribe, binding);
+                index, nodeManager, handle: null, subscriptionId, monitoredItem, unsubscribe, binding);
             await nodeManager.SubscribeToEventsAsync(
                 context,
                 new EventSubscriptionOperation[] { new(change) },

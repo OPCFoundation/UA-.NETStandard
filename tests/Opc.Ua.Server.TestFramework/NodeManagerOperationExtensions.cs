@@ -191,7 +191,7 @@ namespace Opc.Ua.Server.TestFramework
             CancellationToken cancellationToken = default)
         {
             return EventSubscriptionChange.ChangeAllEventsAsync(
-                manager, context, subscriptionId, monitoredItem, unsubscribe, binding, cancellationToken);
+                0, manager, context, subscriptionId, monitoredItem, unsubscribe, binding, cancellationToken);
         }
 
         /// <summary>

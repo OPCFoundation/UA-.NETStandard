@@ -10211,6 +10211,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    TakeLookupCache(handle, operationCache);
                     NodeState source;
                     try
                     {

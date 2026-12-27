@@ -227,9 +227,17 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
+                bool isBarrier = RequiresServerWideInvalidation(item);
+                if (isBarrier)
+                {
+                    // the items before it must not see the node, such as a new type.
+                    await AddNodesBatchAsync(
+                        context, batch, results, addedNodeIds, mutationAdmission, cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 batch.Add(new NodeManagementChange<AddNodesItem>(
                     ii, item, owner!, handle: null, StatusCodes.BadNotSupported));
-                if (RequiresServerWideInvalidation(item))
+                if (isBarrier)
                 {
                     // the node can change the permissions of the following items.
                     await AddNodesBatchAsync(
@@ -279,14 +287,30 @@ namespace Opc.Ua.Server
                     await ValidateNodeManagementItemAsync(
                         () => ValidateDeleteNodeAsync(context, ii, item, cancellationToken), cancellationToken)
                         .ConfigureAwait(false);
+                if (error != null && batch.Count > 0)
+                {
+                    // the batch may delete the node, for example together with its parent.
+                    await DeleteNodesBatchAsync(context, batch, results, mutationAdmission, cancellationToken)
+                        .ConfigureAwait(false);
+                    (error, change) = await ValidateNodeManagementItemAsync(
+                        () => ValidateDeleteNodeAsync(context, ii, item, cancellationToken), cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 if (error != null)
                 {
                     results[ii] = error;
                     continue;
                 }
 
-                batch.Add(change!);
-                if (RequiresServerWideInvalidation(change!.Owner, change.Handle!.Node))
+                bool isBarrier = RequiresServerWideInvalidation(change!.Owner, change.Handle!.Node);
+                if (isBarrier)
+                {
+                    // the items before it still use the node, such as a type.
+                    await DeleteNodesBatchAsync(context, batch, results, mutationAdmission, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                batch.Add(change);
+                if (isBarrier)
                 {
                     // the deletion can change the permissions of the following items, and other
                     // requests must not use the verdicts it invalidates.
@@ -947,17 +971,16 @@ namespace Opc.Ua.Server
                 return (permissionResult, null);
             }
 
-            NodeId targetNodeId = NodeId.Null;
+            // the target of a one-sided deletion is known too: the item depends on the other
+            // items of the request that change the same reference.
+            bool isLocalTarget = TryGetExplicitLocalTargetNodeId(
+                targetServerUri: null,
+                item.TargetNodeId,
+                out NodeId targetNodeId);
             IAsyncNodeManager? targetOwner = null;
             NodeMetadata? targetMetadata = null;
             NodeHandle? targetHandle = null;
-            bool explicitlyLocalTarget =
-                item.DeleteBidirectional &&
-                TryGetExplicitLocalTargetNodeId(
-                    targetServerUri: null,
-                    item.TargetNodeId,
-                    out targetNodeId);
-            if (explicitlyLocalTarget)
+            if (item.DeleteBidirectional && isLocalTarget)
             {
                 (targetHandle, targetOwner) = await m_serviceDispatch.GetManagerHandleAsync(
                     context,
@@ -1019,7 +1042,7 @@ namespace Opc.Ua.Server
                 targetOwner,
                 targetHandle,
                 targetMetadata,
-                explicitlyLocalTarget ? targetNodeId : NodeId.Null));
+                targetNodeId));
         }
 
         private bool TryGetExplicitLocalTargetNodeId(

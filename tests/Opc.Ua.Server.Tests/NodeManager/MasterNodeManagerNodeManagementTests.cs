@@ -3017,6 +3017,78 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The deletion of a node includes its children, so a later item for a child finds no
+        /// node, even if the user could not have deleted the child itself.
+        /// </summary>
+        [Test]
+        public async Task DeleteNodesOfProtectedChildAfterItsParentReturnsBadNodeIdUnknownAsync()
+        {
+#pragma warning disable CA2000 // The MasterNodeManager disposes its registered node managers.
+            var manager = new NodeManagementAsyncCustomNodeManager(
+                m_server.CurrentInstance,
+                m_fixture.Config,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                E2eNamespaceUri + "ProtectedChild/");
+#pragma warning restore CA2000
+            using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
+                m_server.CurrentInstance, m_fixture.Config, additionalAsyncManagers: [manager]);
+            ServerSystemContext systemContext = manager.SystemContext;
+            ushort ns = manager.NamespaceIndexes[0];
+            NodeId role = ObjectIds.WellKnownRole_Operator;
+            var parent = new BaseObjectState(null);
+            parent.CreateAsPredefinedNode(systemContext);
+            parent.NodeId = new NodeId("Parent", ns);
+            parent.BrowseName = new QualifiedName("Parent", ns);
+            parent.RolePermissions =
+            [
+                new RolePermissionType { RoleId = role, Permissions = (uint)PermissionType.DeleteNode }
+            ];
+            var child = new BaseDataVariableState(parent);
+            child.CreateAsPredefinedNode(systemContext);
+            child.NodeId = new NodeId("Child", ns);
+            child.BrowseName = new QualifiedName("Child", ns);
+            child.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+            child.RolePermissions =
+            [
+                new RolePermissionType { RoleId = role, Permissions = (uint)PermissionType.Browse }
+            ];
+            parent.AddChild(child);
+            await manager.AddNodeAsync(systemContext, default, parent).ConfigureAwait(false);
+
+            var identity = new Mock<IUserIdentity>();
+            identity.SetupGet(user => user.GrantedRoleIds).Returns(new[] { role }.ToArrayOf());
+            var session = new Mock<ISession>();
+            session.SetupGet(value => value.Id).Returns(new NodeId("ProtectedChildSession", 0));
+            session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
+            session.SetupGet(value => value.PreferredLocales).Returns([]);
+            var endpoint = new EndpointDescription
+            {
+                SecurityMode = MessageSecurityMode.SignAndEncrypt,
+                SecurityPolicyUri = SecurityPolicies.Basic256Sha256,
+                TransportProfileUri = Profiles.UaTcpTransport
+            };
+            using var context = new OperationContext(
+                new RequestHeader(),
+                new SecureChannelContext("ProtectedChildChannel", endpoint, RequestEncoding.Binary),
+                RequestType.DeleteNodes,
+                RequestLifetime.None,
+                session.Object);
+
+            (ArrayOf<StatusCode> denied, _) = await sut.DeleteNodesAsync(
+                context, [new DeleteNodesItem { NodeId = child.NodeId }]).ConfigureAwait(false);
+            (ArrayOf<StatusCode> results, _) = await sut.DeleteNodesAsync(
+                context,
+                [
+                    new DeleteNodesItem { NodeId = parent.NodeId },
+                    new DeleteNodesItem { NodeId = child.NodeId }
+                ]).ConfigureAwait(false);
+
+            Assert.That(denied[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
+            Assert.That(results[1], Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+        }
+
+        /// <summary>
         /// An <see cref="AsyncCustomNodeManager"/> that accepts node management.
         /// </summary>
         private sealed class NodeManagementAsyncCustomNodeManager(

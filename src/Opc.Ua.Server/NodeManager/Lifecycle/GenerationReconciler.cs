@@ -943,6 +943,7 @@ namespace Opc.Ua.Server
         {
             using var context = new OperationContext(monitoredItem);
             return await EventSubscriptionChange.ChangeAllEventsAsync(
+                0,
                 nodeManager, context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, binding,
                 cancellationToken).ConfigureAwait(false);
         }

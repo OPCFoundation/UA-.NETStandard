@@ -113,6 +113,52 @@ namespace Opc.Ua.Server.Tests.NodeManager
             });
         }
 
+        /// <summary>
+        /// The all-events change can suspend while the owners of the other items change, so the
+        /// items before it take effect first. Its operations have the request index of the item.
+        /// </summary>
+        [Test]
+        public async Task AllEventsItemKeepsItsRequestIndexAndFollowsTheItemsBeforeItAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.UseServerObject();
+            var before = new ConcurrentQueue<(int Subscribed, int Unsubscribed)>();
+            harness.C.BeforeService = () =>
+            {
+                before.Enqueue((harness.B.Calls("Subscribe").Length, harness.B.Calls("Unsubscribe").Length));
+                return Task.CompletedTask;
+            };
+
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.B.Node("object-1"),
+                ObjectIds.Server).ConfigureAwait(false);
+            var modified = new ServiceResult[items.Length];
+            await harness.Master.ModifyMonitoredItemsAsync(
+                harness.Client(RequestType.ModifyMonitoredItems),
+                TimestampsToReturn.Both,
+                items,
+                items.Select(item => new MonitoredItemModifyRequest
+                {
+                    MonitoredItemId = item.Id,
+                    RequestedParameters = Harness.EventParameters()
+                }).ToArray().ToArrayOf(),
+                modified,
+                new MonitoringFilterResult[items.Length]).ConfigureAwait(false);
+            var deleted = new ServiceResult[items.Length];
+            await harness.Master.DeleteMonitoredItemsAsync(
+                harness.Client(RequestType.DeleteMonitoredItems), 1, items, deleted).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(modified.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(deleted.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(harness.C.Calls("SubscribeAll"), Is.EqualTo(new[] { new[] { 1 }, new[] { 1 } }));
+                Assert.That(harness.C.Calls("UnsubscribeAll"), Is.EqualTo(new[] { new[] { 1 } }));
+                Assert.That(before, Is.EqualTo(new[] { (1, 0), (2, 0), (2, 1) }));
+            });
+        }
+
         private sealed partial class Harness
         {
             public const string DeniedObject = "object-denied";
@@ -128,8 +174,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 C.SetupEvents();
             }
 
-            public async Task<(ServiceResult[] Errors, IMonitoredItem[] Items)> CreateEventItemsAsync(
-                params NodeId[] nodeIds)
+            /// <summary>
+            /// Lets the first owner resolve the Server object.
+            /// </summary>
+            public void UseServerObject()
+            {
+                Master.RegisterNamespaceManager(Ua.Namespaces.OpcUa, A.Object);
+                A.OwnsServer = true;
+            }
+
+            public static MonitoringParameters EventParameters()
             {
                 var filter = new EventFilter
                 {
@@ -143,16 +197,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         }
                     ]
                 };
+                return new MonitoringParameters
+                {
+                    ClientHandle = 1,
+                    QueueSize = 1,
+                    Filter = new ExtensionObject(filter)
+                };
+            }
+
+            public async Task<(ServiceResult[] Errors, IMonitoredItem[] Items)> CreateEventItemsAsync(
+                params NodeId[] nodeIds)
+            {
                 MonitoredItemCreateRequest[] requests = nodeIds.Select(nodeId => new MonitoredItemCreateRequest
                 {
                     ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = Attributes.EventNotifier },
                     MonitoringMode = MonitoringMode.Reporting,
-                    RequestedParameters = new MonitoringParameters
-                    {
-                        ClientHandle = 1,
-                        QueueSize = 1,
-                        Filter = new ExtensionObject(filter)
-                    }
+                    RequestedParameters = EventParameters()
                 }).ToArray();
                 var errors = new ServiceResult[requests.Length];
                 var items = new IMonitoredItem[requests.Length];
@@ -166,6 +226,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         private sealed partial class FakeOwner
         {
+            /// <summary>
+            /// Whether the owner has the Server object, whose event items reach every owner.
+            /// </summary>
+            public bool OwnsServer { get; set; }
+
             /// <summary>
             /// The names of the notifiers of every condition refresh.
             /// </summary>
@@ -181,6 +246,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         CancellationToken _) =>
                     {
                         EventSubscriptionOperation[] items = operations.ToArray();
+                        if (items[0].IsAllEvents)
+                        {
+                            await EnterAsync(
+                                items[0].Unsubscribe ? "UnsubscribeAll" : "SubscribeAll",
+                                [.. items.Select(o => o.Index)],
+                                []).ConfigureAwait(false);
+                            items[0].SetError(ServiceResult.Good);
+                            return;
+                        }
                         await EnterAsync(
                             items[0].Unsubscribe ? "Unsubscribe" : "Subscribe",
                             [.. items.Select(o => o.Index)],

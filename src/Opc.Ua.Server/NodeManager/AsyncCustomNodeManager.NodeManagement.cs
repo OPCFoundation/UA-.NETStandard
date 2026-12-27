@@ -21,6 +21,7 @@ namespace Opc.Ua.Server
         {
             for (int ii = 0; ii < operations.Length; ii++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 AddNodeOperation operation = operations.Span[ii];
                 try
                 {
@@ -54,6 +55,7 @@ namespace Opc.Ua.Server
         {
             for (int ii = 0; ii < operations.Length; ii++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 DeleteNodeOperation operation = operations.Span[ii];
                 try
                 {
@@ -79,6 +81,7 @@ namespace Opc.Ua.Server
         {
             for (int ii = 0; ii < operations.Length; ii++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 AddReferenceOperation operation = operations.Span[ii];
                 try
                 {
@@ -104,6 +107,7 @@ namespace Opc.Ua.Server
         {
             for (int ii = 0; ii < operations.Length; ii++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 DeleteReferenceOperation operation = operations.Span[ii];
                 try
                 {
