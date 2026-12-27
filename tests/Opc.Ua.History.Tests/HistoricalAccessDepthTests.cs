@@ -894,10 +894,10 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
-        /// Verifies per-node response handling for an unknown raw-history data encoding.
+        /// Verifies that an unknown data encoding of a raw-history request is ignored (Part 4 5.11.3.2).
         /// </summary>
         [Test]
-        public async Task ReadRawErr007BadDataEncodingAsync()
+        public async Task ReadRawErr007UnknownDataEncodingIsIgnoredAsync()
         {
             NodeId nodeId = ToNodeId(Constants.HistoricalDouble);
             DateTime endTime = DateTime.UtcNow;
@@ -925,7 +925,7 @@ namespace Opc.Ua.History.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(response.Results.Count, Is.EqualTo(1));
-            IgnoreIfUnsupported(response.Results[0].StatusCode);
+            Assert.That(StatusCode.IsGood(response.Results[0].StatusCode), Is.True);
         }
 
         /// <summary>
