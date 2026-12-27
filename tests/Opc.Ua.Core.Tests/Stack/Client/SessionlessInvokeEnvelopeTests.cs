@@ -80,7 +80,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         public void TheBodyIsNeitherDecodedNorEncodedAsXml()
         {
             SessionlessInvokeBody body = Body(new ReadRequest());
-            using var decoder = new BinaryDecoder([], m_context);
+            using var decoder = new BinaryDecoder(Array.Empty<byte>(), m_context);
             using var encoder = new XmlEncoder(m_context);
 
             AssertThrows(() => body.Decode(decoder), StatusCodes.BadDecodingError);
