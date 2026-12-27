@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -67,6 +68,47 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             MonitoringMode previousMode,
             MonitoringMode monitoringMode,
+            CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// An existing monitored item moved to the manager, because the manager replaced the one
+        /// that owned the item or because the node of the item came back.
+        /// </summary>
+        /// <remarks>
+        /// The item was not created again: <see cref="OnMonitoredItemCreated"/> is not called.
+        /// An exception refuses the item.
+        /// </remarks>
+        public virtual ValueTask OnMonitoredItemAttachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// A monitored item left the manager without being deleted, because the manager is
+        /// replaced or removed.
+        /// </summary>
+        public virtual ValueTask OnMonitoredItemDetachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Monitored items of the manager moved to another session with their subscription.
+        /// </summary>
+        public virtual ValueTask OnMonitoredItemsTransferredAsync(
+            ServerSystemContext context,
+            IReadOnlyList<IMonitoredItem> monitoredItems,
             CancellationToken cancellationToken)
         {
             return default;
