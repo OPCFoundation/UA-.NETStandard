@@ -81,8 +81,8 @@ namespace Opc.Ua
             }
             else
             {
+                BeginOccurrenceIfAcknowledged();
                 UpdateStateAfterUnacknowledge(context);
-                m_unacknowledgeCount++;
             }
 
             AckedState!.Timestamp = DateTimeUtc.Now;
@@ -119,8 +119,8 @@ namespace Opc.Ua
             }
             else
             {
+                BeginOccurrenceIfAcknowledged();
                 UpdateStateAfterUnacknowledge(context);
-                m_unacknowledgeCount++;
             }
 
             AckedState!.Timestamp = DateTimeUtc.Now; // ConditionState.Initialize creates AckedState
@@ -261,12 +261,12 @@ namespace Opc.Ua
             ByteString eventId,
             LocalizedText comment)
         {
+            // before OnAcknowledge, which may report a new event of the condition.
+            AcknowledgeableConditionState? branch = GetAcknowledgeableBranch(eventId);
             ServiceResult error = ProcessBeforeAcknowledge(context, eventId, comment);
 
             if (ServiceResult.IsGood(error))
             {
-                AcknowledgeableConditionState? branch = GetAcknowledgeableBranch(eventId);
-
                 if (branch != null)
                 {
                     error = branch.OnAcknowledgeCalled(context, method, objectId, eventId, comment);
@@ -291,6 +291,7 @@ namespace Opc.Ua
                     {
                         SetConfirmedState(context, false);
                     }
+                    RecordMethodTarget(eventId);
                 }
             }
 
@@ -462,12 +463,12 @@ namespace Opc.Ua
             ByteString eventId,
             LocalizedText comment)
         {
+            // before OnConfirm, which may report a new event of the condition.
+            AcknowledgeableConditionState? branch = GetAcknowledgeableBranch(eventId);
             ServiceResult error = ProcessBeforeConfirm(context, eventId, comment);
 
             if (ServiceResult.IsGood(error))
             {
-                AcknowledgeableConditionState? branch = GetAcknowledgeableBranch(eventId);
-
                 if (branch != null)
                 {
                     error = branch.OnConfirmCalled(context, method, objectId, eventId, comment);
@@ -480,6 +481,7 @@ namespace Opc.Ua
                 else
                 {
                     SetConfirmedState(context, true);
+                    RecordMethodTarget(eventId);
                 }
             }
 
@@ -682,6 +684,18 @@ namespace Opc.Ua
             }
 
             return supportsConfirm;
+        }
+
+        /// <summary>
+        /// Starts a new occurrence when an acknowledged condition becomes unacknowledged. A condition that
+        /// is still unacknowledged stays in the same occurrence.
+        /// </summary>
+        private void BeginOccurrenceIfAcknowledged()
+        {
+            if (AckedState!.Id!.Value) // ConditionState.Initialize creates AckedState/Id
+            {
+                m_occurrence++;
+            }
         }
 
         /// <summary>

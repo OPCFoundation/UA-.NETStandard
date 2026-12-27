@@ -1259,6 +1259,31 @@ namespace Alarms
             return nodeHandle;
         }
 
+        /// <summary>
+        /// Adds the current branches of all alarms to the events of a refresh.
+        /// </summary>
+        [Obsolete("Use ConditionState.ConditionRefresh, which adds the retained branches of the condition.")]
+        public void GetBranchesForConditionRefresh(List<IFilterTarget> events)
+        {
+            // Don't look at Certificates, they won't have branches
+            foreach (AlarmHolder alarmHolder in m_alarms.Values)
+            {
+                alarmHolder.GetBranchesForConditionRefresh(events);
+            }
+        }
+
+        /// <summary>
+        /// Changes the state of an alarm from a timer, apart from the changes of the simulation, of writes
+        /// to the sources and of condition methods.
+        /// </summary>
+        internal void UpdateAlarmState(Action update)
+        {
+            lock (m_alarmsLock)
+            {
+                update();
+            }
+        }
+
         private static bool IsAckConfirm(NodeId methodId)
         {
             bool isAckConfirm = false;

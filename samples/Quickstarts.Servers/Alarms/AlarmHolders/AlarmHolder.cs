@@ -78,6 +78,19 @@ namespace Alarms
             }
         }
 
+        /// <summary>
+        /// Adds the current branches to the events of a refresh.
+        /// </summary>
+        [Obsolete("Use ConditionState.ConditionRefresh, which adds the retained branches of the condition.")]
+        public void GetBranchesForConditionRefresh(List<IFilterTarget> events)
+        {
+            if (m_alarm is ConditionState alarm)
+            {
+                Dictionary<string, ConditionState> branches = alarm.GetBranches();
+                events.AddRange(branches.Values);
+            }
+        }
+
         protected virtual void CreateBranch()
         {
         }

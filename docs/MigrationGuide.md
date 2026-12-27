@@ -177,11 +177,12 @@ limit.
 
 ### Kept for now
 
-This member stays `[Obsolete]` in 2.1 because a protocol still needs it:
+These members stay `[Obsolete]` in 2.1:
 
 | Member | Why it stays |
 | --- | --- |
 | GDS server `RequestAccessTokenAsync` (`IAccessTokenProvider`, `ICallerIdentityAccessTokenProvider`, `AuthorizationServiceManager`, `InMemoryAccessTokenProvider`) | The GDS serves the Part 12 `RequestAccessToken` method through it, so v1.04 clients keep working. |
+| `AlarmNodeManager.GetBranchesForConditionRefresh`, `AlarmHolder.GetBranchesForConditionRefresh` (`Quickstarts.Servers`) | Callers of the published sample package keep working. The sample itself no longer calls them: use `ConditionState.ConditionRefresh`, which adds the retained branches of a condition to the refresh. |
 
 ### Custom certificate store types
 

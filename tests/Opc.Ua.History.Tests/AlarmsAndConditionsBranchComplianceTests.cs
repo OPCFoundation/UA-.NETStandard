@@ -562,6 +562,58 @@ namespace Opc.Ua.History.Tests
             Assert.That(await RefreshAsync(probe, condition).ConfigureAwait(false), Is.Empty);
         }
 
+        /// <summary>
+        /// The end of a timed shelving waits for a condition method that runs, so it cannot change the state
+        /// between a write to the source and the branch that keeps the previous state.
+        /// </summary>
+        [Test]
+        public async Task TimedUnshelveWaitsForARunningConditionMethodAsync()
+        {
+            NodeId condition = RequireCttAlarm(ConfirmAlarm);
+            var alarm = (AlarmConditionState)(await ReferenceServer.CurrentInstance.NodeManager
+                .FindNodeInAddressSpaceAsync(condition).ConfigureAwait(false))!;
+            CallMethodResult result = await CallMethodOnAlarmAsync(
+                condition, MethodIds.ShelvedStateMachineType_TimedShelve, new Variant(30000.0)).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "TimedShelve");
+
+            ConditionAddCommentEventHandler onAddComment = alarm.OnAddComment!;
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            alarm.OnAddComment = (context, target, eventId, comment) =>
+            {
+                entered.Set();
+                release.Wait(s_eventTimeout);
+                return onAddComment(context, target, eventId, comment);
+            };
+            try
+            {
+                Task<CallMethodResult> call = CallMethodOnAlarmAsync(
+                    condition,
+                    MethodIds.ConditionType_AddComment,
+                    new Variant(alarm.EventId!.Value),
+                    new Variant(s_resetComment));
+                Assert.That(entered.Wait(s_eventTimeout), Is.True, "AddComment runs.");
+
+                Task unshelve = Task.Run(() => alarm.OnTimedUnshelve(
+                    ReferenceServer.CurrentInstance.DefaultSystemContext, alarm));
+                await Task.WhenAny(unshelve, Task.Delay(500)).ConfigureAwait(false);
+                bool waited = !unshelve.IsCompleted;
+                release.Set();
+                await unshelve.ConfigureAwait(false);
+
+                Assert.That(waited, Is.True, "The unshelve waits for AddComment.");
+                Assert.That((await call.ConfigureAwait(false)).StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
+                Assert.That(
+                    alarm.ShelvingState!.CurrentState!.Id!.Value,
+                    Is.EqualTo(ObjectIds.ShelvedStateMachineType_Unshelved));
+            }
+            finally
+            {
+                release.Set();
+                alarm.OnAddComment = onAddComment;
+            }
+        }
+
         // ---------------------------------------------------------------
         // Helpers
         // ---------------------------------------------------------------

@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Opc.Ua.Tests;
@@ -303,6 +304,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
             TestAlarm alarm = CreateAlarm();
             alarm.AutoReportStateChanges = true;
             MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, true);
             ByteString earlier = Report(alarm);
             alarm.SetAcknowledgedState(m_context, false);
             ByteString first = Report(alarm);
@@ -353,6 +355,166 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 alarm.CallAcknowledge(m_context, current).StatusCode,
                 Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
             Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.False);
+        }
+
+        /// <summary>
+        /// Looking up the current EventId after a branch was created does not take it from the branch.
+        /// </summary>
+        [Test]
+        public void LookupOfTheCurrentEventIdKeepsItWithTheBranch()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString ended = Report(alarm);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+
+            Assert.That(alarm.GetReportedCondition(ended), Is.SameAs(alarm));
+            alarm.OnAcknowledge = (_, _, _, _) => StatusCodes.BadUserAccessDenied;
+            Assert.That(
+                alarm.CallAcknowledge(m_context, ended).StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            alarm.OnAcknowledge = null!;
+            Report(alarm);
+
+            AssertAcknowledgesBranch(alarm, branch, ended);
+        }
+
+        /// <summary>
+        /// An OnAcknowledge handler that reports a new event does not redirect the method to the branch.
+        /// </summary>
+        [Test]
+        public void EventReportedByOnAcknowledgeDoesNotRedirectTheMethodToTheBranch()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString current = Report(alarm);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            alarm.OnAcknowledge = (_, _, _, _) =>
+            {
+                Report(alarm);
+                return ServiceResult.Good;
+            };
+
+            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, current)), Is.True);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.True);
+            Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.False);
+        }
+
+        /// <summary>
+        /// An event that was captured before its state became a branch and is published later identifies the
+        /// branch.
+        /// </summary>
+        [Test]
+        public async Task EventPublishedAfterCreateBranchIdentifiesTheBranchAsync([Values] bool reportAsync)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString late = alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            var snapshot = new InstanceStateSnapshot();
+            snapshot.Initialize(m_context, alarm);
+            Report(alarm);
+
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            alarm.SetAcknowledgedState(m_context, false);
+            Report(alarm);
+            if (reportAsync)
+            {
+                await alarm.ReportEventAsync(m_context, snapshot).ConfigureAwait(false);
+            }
+            else
+            {
+                alarm.ReportEvent(m_context, snapshot);
+            }
+
+            AssertAcknowledgesBranch(alarm, branch, late);
+        }
+
+        /// <summary>
+        /// Setting an unacknowledged condition unacknowledged again does not start a new occurrence.
+        /// </summary>
+        [Test]
+        public async Task RedundantUnacknowledgeKeepsTheOccurrenceAsync([Values] bool setAsync)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString first = Report(alarm);
+            if (setAsync)
+            {
+                await alarm.SetAcknowledgedStateAsync(m_context, false).ConfigureAwait(false);
+            }
+            else
+            {
+                alarm.SetAcknowledgedState(m_context, false);
+            }
+            Report(alarm);
+
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            Report(alarm);
+
+            AssertAcknowledgesBranch(alarm, branch, first);
+        }
+
+        /// <summary>
+        /// An EventId that was reported as confirmed stays confirmed when a branch takes over its state, and
+        /// the EventIds of the state that waits for Confirm confirm the branch.
+        /// </summary>
+        [Test]
+        public void BranchKeepsTheConfirmationHistoryOfItsEventIds([Values] bool publishLate)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            alarm.ConfirmedState = new TwoStateVariableState(alarm);
+            alarm.ConfirmedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
+            alarm.SetConfirmedState(m_context, true);
+            alarm.SetAcknowledgedState(m_context, false);
+            MonitorEvents(alarm);
+            ByteString confirmed = alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            var snapshot = new InstanceStateSnapshot();
+            snapshot.Initialize(m_context, alarm);
+            if (!publishLate)
+            {
+                alarm.ReportEvent(m_context, snapshot);
+            }
+            ByteString next = Report(alarm);
+
+            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, next)), Is.True);
+            ByteString unconfirmed = alarm.EventId.Value;
+            Report(alarm);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            Report(alarm);
+            if (publishLate)
+            {
+                alarm.ReportEvent(m_context, snapshot);
+            }
+
+            Assert.That(alarm.GetReportedCondition(confirmed), Is.SameAs(branch));
+            Assert.That(
+                alarm.CallConfirm(m_context, confirmed).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
+            Assert.That(
+                alarm.CallAcknowledge(m_context, confirmed).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(alarm.GetReportedCondition(unconfirmed), Is.SameAs(branch));
+            Assert.That(ServiceResult.IsGood(alarm.CallConfirm(m_context, unconfirmed)), Is.True);
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+            Assert.That(alarm.ConfirmedState.Id!.Value, Is.False);
+        }
+
+        private void AssertAcknowledgesBranch(TestAlarm alarm, ConditionState branch, ByteString eventId)
+        {
+            Assert.That(alarm.GetReportedCondition(eventId), Is.SameAs(branch));
+            ServiceResult ack = alarm.CallAcknowledge(m_context, eventId);
+            Assert.That(ServiceResult.IsGood(ack), Is.True, ack.ToString());
+            Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.True);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
         }
 
         private ByteString Report(TestAlarm alarm)
