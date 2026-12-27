@@ -444,7 +444,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             try
             {
                 raw.Overlays["Plant.Line.Station.Speed"] = metadata => metadata.AccessLevel = AccessLevels.CurrentWrite;
-                raw.Received.Clear();
+                raw.ForgetReceived();
                 m_requestHeader.Timestamp = DateTimeUtc.Now;
                 ReadResponse read = await m_server.ReadAsync(
                     m_secureChannelContext,
@@ -469,7 +469,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     metadata.AccessLevel = AccessLevels.CurrentRead;
                     metadata.WriteMask = AttributeWriteMask.DisplayName;
                 };
-                raw.Received.Clear();
+                raw.ForgetReceived();
                 Assert.That(
                     await WriteValueAsync(speed, Variant.From(1.0)).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.BadNotWritable));
@@ -493,7 +493,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             NodeId echo = raw.Id("Tools.Echo");
-            raw.Received.Clear();
+            raw.ForgetReceived();
             try
             {
                 CallMethodResult variable = await CallAsync(raw.Id("Plant.Line.Station.Speed"), echo).ConfigureAwait(false);
@@ -532,7 +532,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             NodeId tools = raw.Id("Tools");
             NodeId declaration = CallbackId("Add");
             var name = new QualifiedName("Add", declaration.NamespaceIndex);
-            raw.Received.Clear();
+            raw.ForgetReceived();
             try
             {
                 // the object has no such method: the provider decides.
@@ -545,7 +545,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(called.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(raw.Received.Last(), Is.EqualTo("Call Tools.Echo"));
 
-                raw.Received.Clear();
+                raw.ForgetReceived();
                 raw.Overlays["Tools.Echo"] = metadata =>
                 {
                     metadata.BrowseName = name;

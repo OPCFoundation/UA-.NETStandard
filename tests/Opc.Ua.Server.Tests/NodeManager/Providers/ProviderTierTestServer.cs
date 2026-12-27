@@ -334,6 +334,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The operations the host passed on, as "service path".</summary>
         public ConcurrentQueue<string> Received { get; } = new();
 
+        /// <summary>Empties <see cref="Received"/>.</summary>
+        public void ForgetReceived()
+        {
+            while (Received.TryDequeue(out _))
+            {
+            }
+        }
+
         public NodeId Id(string path)
         {
             return new NodeId(path, NamespaceIndex);
