@@ -327,9 +327,7 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 Variant value = m_values[prim + "|" + prop];
                 Node node = NavigateTo(root, rootOrder, prim);
-                (string usdType, string formatted) = value.TryGetValue(out int integer)
-                    ? ("int", integer.ToString(CultureInfo.InvariantCulture))
-                    : FormatValue(prop, value);
+                (string usdType, string formatted) = FormatValue(prop, value);
                 node.Props.Add((prop, usdType, formatted));
             }
             foreach (string prim in m_transformOrder)
@@ -559,6 +557,10 @@ namespace Opc.Ua.OpenUsd.Client
 
         private static (string UsdType, string Value) FormatValue(string prop, Variant value)
         {
+            if (value.TryGetValue(out int integer))
+            {
+                return ("int", integer.ToString(CultureInfo.InvariantCulture));
+            }
             if (value.TryGetValue(out ArrayOf<float> colour) && colour.Count >= 3)
             {
                 string body = "(" + F(colour[0]) + ", " + F(colour[1]) + ", " + F(colour[2]) + ")";

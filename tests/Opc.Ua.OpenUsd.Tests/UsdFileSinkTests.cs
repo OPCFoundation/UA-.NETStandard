@@ -323,6 +323,25 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         }
 
         [Test]
+        public void IntegerDefaultsAndTimeSamplesRetainTheirTypeAndValue()
+        {
+            var sink = new UsdFileSink(m_path);
+            var start = new DateTime(1970, 1, 1, 0, 0, 1, DateTimeKind.Utc);
+            using (sink.BeginBatch())
+            {
+                sink.SetAttribute("/Pump", "setpoint", Variant.From(42));
+                sink.SetTimeSample("/Pump", "setpoint", start, Variant.From(42));
+                sink.SetTimeSample("/Pump", "setpoint", start.AddSeconds(1), Variant.From(int.MinValue));
+            }
+
+            string layer = ReadLayer();
+            Assert.That(layer, Does.Contain("int setpoint = 42\n"));
+            Assert.That(layer, Does.Contain("int setpoint.timeSamples = {"));
+            Assert.That(layer, Does.Contain("1.000: 42,\n"));
+            Assert.That(layer, Does.Contain("2.000: -2147483648,\n"));
+        }
+
+        [Test]
         public void BatchDefersWriteUntilScopeDisposed()
         {
             var sink = new UsdFileSink(m_path);
