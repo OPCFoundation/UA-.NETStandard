@@ -687,13 +687,13 @@ namespace Opc.Ua.Server.Tests.Compliance
                 var manager = (SessionManager)m_server.CurrentInstance.SessionManager;
                 foreach (RequestHeader requestHeader in new[] { header, CoreUtils.Clone(m_session.Header)! })
                 {
-                    using var lifetime = new RequestLifetime
-                    {
-                        SessionlessInvoke = new SessionlessInvokeParameters(0, default)
-                    };
+                    using var lifetime = new RequestLifetime();
                     await Assert.ThatAsync(
                         async () => await manager.ValidateRequestAsync(
-                            requestHeader, m_session.Channel, RequestType.CreateSubscription, lifetime)
+                            requestHeader,
+                            m_session.Channel.ForRequest(default, sessionlessInvokeUrisVersion: 0),
+                            RequestType.CreateSubscription,
+                            lifetime)
                             .ConfigureAwait(false),
                         Throws.TypeOf<ServiceResultException>()
                             .With.Property(nameof(ServiceResultException.StatusCode))
@@ -712,15 +712,13 @@ namespace Opc.Ua.Server.Tests.Compliance
             await WithSessionlessAsync(async header =>
             {
                 var manager = (SessionManager)m_server.CurrentInstance.SessionManager;
-                var lifetime = new RequestLifetime
-                {
-                    // more than a session keeps, and a null entry
-                    SessionlessInvoke = new SessionlessInvokeParameters(
-                        0, [null, "de-DE", .. Enumerable.Repeat<string?>("en-US", 1000)])
-                };
-                using (lifetime)
+                // more than a session keeps, and a null entry
+                SecureChannelContext channel = EncryptedChannel("SessionlessInvokeLocales").ForRequest(
+                    [null, "de-DE", .. Enumerable.Repeat<string?>("en-US", 1000)],
+                    sessionlessInvokeUrisVersion: 0);
+                using (var lifetime = new RequestLifetime())
                 using (OperationContext context = await manager.ValidateRequestAsync(
-                    header, EncryptedChannel("SessionlessInvokeLocales"), RequestType.Read, lifetime)
+                    header, channel, RequestType.Read, lifetime)
                     .ConfigureAwait(false))
                 {
                     Assert.That(context.Session, Is.Null);

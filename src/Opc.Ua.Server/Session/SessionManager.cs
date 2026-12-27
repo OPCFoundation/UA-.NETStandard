@@ -1757,7 +1757,7 @@ namespace Opc.Ua.Server
                     return new OperationContext(requestHeader, secureChannelContext, requestType, requestLifetime);
                 }
 
-                if (requestLifetime is { SessionlessInvoke: not null })
+                if (secureChannelContext is { SessionlessInvokeUrisVersion: not null })
                 {
                     // Sent in a SessionlessInvoke envelope: never run as a Session, even
                     // if the token names one.
@@ -1977,7 +1977,7 @@ namespace Opc.Ua.Server
                 // Bad_SessionIdInvalid, which is what a Client whose
                 // Session expired needs to see.
                 if (requestHeader.AuthenticationToken.IsNull ||
-                    requestLifetime is { SessionlessInvoke: not null })
+                    secureChannelContext is { SessionlessInvokeUrisVersion: not null })
                 {
                     throw SessionlessInvocationNotEnabled();
                 }
@@ -2011,12 +2011,7 @@ namespace Opc.Ua.Server
                         requestLifetime.CancellationToken)
                     .ConfigureAwait(false);
 
-                // the envelope of the request names the locales, or the transport does
-                ArrayOf<string?> localeIds = requestLifetime.SessionlessInvoke?.LocaleIds ?? default;
-                if (localeIds.Count == 0)
-                {
-                    localeIds = secureChannelContext.LocaleIds;
-                }
+                ArrayOf<string?> localeIds = secureChannelContext.LocaleIds;
                 string[] preferredLocales = localeIds.Count == 0 ? [] : Session.GetPreferredLocales(localeIds);
 
                 var context = new OperationContext(

@@ -2544,10 +2544,10 @@ namespace Opc.Ua.Server
                 {
                     routing.PinRequest(context);
                 }
-                if (requestLifetime.SessionlessInvoke is { } envelope)
+                if (secureChannelContext is { SessionlessInvokeUrisVersion: uint urisVersion })
                 {
                     SessionManager.Require(serverInternal.SessionManager)
-                        .ValidateUrisVersion(envelope.UrisVersion);
+                        .ValidateUrisVersion(urisVersion);
                 }
                 await OnRequestValidatedAsync(context).ConfigureAwait(false);
             }
