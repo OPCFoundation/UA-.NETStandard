@@ -126,11 +126,16 @@ namespace Opc.Ua.Server
             NamespaceUris = MessageContext.NamespaceUris;
             Factory = MessageContext.Factory;
 
-            ServerUris = new StringTable();
+            // the transports decode and encode the messages with the same table
+            ServerUris = MessageContext.ServerUris;
             TypeTree = new TypeTable(NamespaceUris);
             HistorianRegistry = new Historian.HistorianProviderRegistry(NamespaceUris);
 
-            // add the server uri to the server table.
+            // the server uri is the first one in the server table.
+            if (ServerUris.Count > 0)
+            {
+                ServerUris.Update([]);
+            }
             ServerUris.Append(m_configuration.ApplicationUri!);
 
             // create the default system context.

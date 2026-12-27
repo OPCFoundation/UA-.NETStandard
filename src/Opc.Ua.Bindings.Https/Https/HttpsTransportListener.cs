@@ -492,7 +492,7 @@ namespace Opc.Ua.Bindings
                 MaxEncodingNestingLevels = configuration.MaxEncodingNestingLevels,
                 MaxDecoderRecoveries = configuration.MaxDecoderRecoveries,
                 NamespaceUris = namespaceUris,
-                ServerUris = new StringTable()
+                ServerUris = settings.ServerUris ?? new StringTable()
             })
             {
                 MaxBufferSize = configuration.MaxBufferSize,

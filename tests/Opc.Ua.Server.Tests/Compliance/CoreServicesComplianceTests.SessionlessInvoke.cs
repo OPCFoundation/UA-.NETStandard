@@ -15,6 +15,7 @@ using Opc.Ua.Lds.Server;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
+using Quickstarts.ReferenceServer;
 
 namespace Opc.Ua.Server.Tests.Compliance
 {
@@ -388,6 +389,50 @@ namespace Opc.Ua.Server.Tests.Compliance
         }
 
         /// <summary>
+        /// A namespace that is published while the request is validated changes what its indexes
+        /// mean, so the version is checked against the tables the request runs with.
+        /// </summary>
+        [Test]
+        public async Task SessionlessInvokeVersionIsThatOfTheTablesTheRequestRunsWithAsync()
+        {
+            var factory = new PublishingSessionManagerFactory();
+            var fixture = new ServerFixture<ReferenceServer>(
+                t => new ReferenceServer(t) { SessionManagerFactory = factory })
+            {
+                AutoAccept = true,
+                SecurityNone = true
+            };
+            ReferenceServer server = await fixture.StartAsync().ConfigureAwait(false);
+            try
+            {
+                PublishingSessionManager manager = factory.Manager!;
+                manager.SessionlessInvocation = new SessionlessInvocationOptions
+                {
+                    AllowAnonymous = true,
+                    MaxConcurrentRequests = 1
+                };
+                ReadValueId read = Read(ObjectIds.Server, Attributes.BrowseName);
+                uint version = ServerUrisVersion.GetCurrent(server.CurrentInstance);
+                var header = new RequestHeader { Timestamp = DateTimeUtc.Now, TimeoutHint = 30000 };
+                AssertGood(await InvokeAsync(Envelope(header, version, read), server: server).ConfigureAwait(false));
+
+                manager.NamespaceToPublish = "urn:sessionless:published";
+                AssertFault(
+                    await InvokeAsync(Envelope(header, version, read), server: server).ConfigureAwait(false),
+                    StatusCodes.BadInvalidArgument);
+
+                // the refused request is no longer in the budget
+                Assert.That(manager.NamespaceToPublish, Is.Null);
+                version = ServerUrisVersion.GetCurrent(server.CurrentInstance);
+                AssertGood(await InvokeAsync(Envelope(header, version, read), server: server).ConfigureAwait(false));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Version 0 with URIs the server does not know: the service succeeds, and only the
         /// operations that use them fail.
         /// </summary>
@@ -609,15 +654,18 @@ namespace Opc.Ua.Server.Tests.Compliance
                     var header = new RequestHeader { AuthenticationToken = new NodeId(token, 0) };
                     ReadValueId read = Read(ObjectIds.Server, Attributes.BrowseName);
 
+                    // without the budget the second request waits for the release, too
+                    var deadline = TimeSpan.FromSeconds(30);
                     Task<IServiceResponse> held = InvokeAsync(Envelope(header, 0, read));
-                    await authenticator.Held.ConfigureAwait(false);
+                    await authenticator.Held.WaitAsync(deadline).ConfigureAwait(false);
                     AssertFault(
-                        await InvokeAsync(Envelope(header, 0, read)).ConfigureAwait(false),
+                        await InvokeAsync(Envelope(header, 0, read)).WaitAsync(deadline).ConfigureAwait(false),
                         StatusCodes.BadServerTooBusy);
 
                     authenticator.Release();
-                    AssertGood(await held.ConfigureAwait(false));
-                    AssertGood(await InvokeAsync(Envelope(header, 0, read)).ConfigureAwait(false));
+                    AssertGood(await held.WaitAsync(deadline).ConfigureAwait(false));
+                    AssertGood(await InvokeAsync(Envelope(header, 0, read))
+                        .WaitAsync(deadline).ConfigureAwait(false));
                 }).ConfigureAwait(false);
             }
             finally
@@ -756,6 +804,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                     SessionlessInvokeRequest request = Envelope(
                         header, 0, Read(new NodeId("Scalar_Static_Int32", 1), Attributes.BrowseName));
                     request.NamespaceUris = [Ns];
+                    request.ServerUris = [m_server.CurrentInstance.ServerUris.GetString(0)];
 
                     IServiceResponse response = await channel.SendRequestAsync(request, CancellationToken.None)
                         .ConfigureAwait(false);
@@ -767,6 +816,14 @@ namespace Opc.Ua.Server.Tests.Compliance
                     else
                     {
                         AssertGood((SessionlessInvokeResponse)response);
+
+                        // the listener decodes and encodes with the server table of the server
+                        const string server = "urn:sessionless:tcp-server";
+                        m_server.CurrentInstance.ServerUris.GetIndexOrAppend(server);
+                        response = await channel.SendRequestAsync(request, CancellationToken.None)
+                            .ConfigureAwait(false);
+                        Assert.That(
+                            ((SessionlessInvokeResponse)response).ServerUris.ToArray(), Does.Contain(server));
                     }
                 }).ConfigureAwait(false);
             }
@@ -935,6 +992,50 @@ namespace Opc.Ua.Server.Tests.Compliance
         {
             Assert.That(response, Is.InstanceOf<ServiceFault>(), message);
             Assert.That(response.ResponseHeader.ServiceResult, Is.EqualTo(expected), message);
+        }
+
+        private sealed class PublishingSessionManagerFactory : ISessionManagerFactory
+        {
+            public PublishingSessionManager? Manager { get; private set; }
+
+            public SessionManager Create(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                TimeProvider timeProvider,
+                Func<string, Certificate?> serverCertificateProvider)
+            {
+                Manager = new PublishingSessionManager(server, configuration, timeProvider);
+                return Manager;
+            }
+        }
+
+        /// <summary>
+        /// Publishes a namespace after it has validated a request.
+        /// </summary>
+        private sealed class PublishingSessionManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            TimeProvider timeProvider) : SessionManager(server, configuration, timeProvider)
+        {
+            public string? NamespaceToPublish { get; set; }
+
+            public override async ValueTask<OperationContext> ValidateRequestAsync(
+                RequestHeader? requestHeader,
+                SecureChannelContext secureChannelContext,
+                RequestType requestType,
+                RequestLifetime requestLifetime)
+            {
+                OperationContext context = await base.ValidateRequestAsync(
+                    requestHeader, secureChannelContext, requestType, requestLifetime).ConfigureAwait(false);
+                if (NamespaceToPublish is { } namespaceUri)
+                {
+                    NamespaceToPublish = null;
+                    m_namespaceUris.GetIndexOrAppend(namespaceUri);
+                }
+                return context;
+            }
+
+            private readonly NamespaceTable m_namespaceUris = server.NamespaceUris;
         }
 
         /// <summary>

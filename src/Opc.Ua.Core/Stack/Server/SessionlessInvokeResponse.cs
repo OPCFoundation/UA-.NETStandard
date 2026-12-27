@@ -67,13 +67,19 @@ namespace Opc.Ua
         /// <returns>The response, or <c>null</c> for every other message.</returns>
         public static IEncodeable? Create(NodeId typeId)
         {
+            return IsEnvelope(typeId) ? new SessionlessInvokeResponse() : null;
+        }
+
+        /// <summary>
+        /// Whether a message that starts with <paramref name="typeId"/> is the envelope.
+        /// </summary>
+        public static bool IsEnvelope(NodeId typeId)
+        {
             return typeId.NamespaceIndex == 0 &&
                 typeId.TryGetValue(out uint identifier) &&
                 identifier is
                     DataTypes.SessionlessInvokeResponseType or
-                    Objects.SessionlessInvokeResponseType_Encoding_DefaultBinary
-                ? new SessionlessInvokeResponse()
-                : null;
+                    Objects.SessionlessInvokeResponseType_Encoding_DefaultBinary;
         }
 
         /// <inheritdoc/>

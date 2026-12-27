@@ -2014,7 +2014,6 @@ namespace Opc.Ua.Server
                 string[] preferredLocales = [];
                 if (requestLifetime.SessionlessInvoke is { } envelope)
                 {
-                    ValidateUrisVersion(envelope.UrisVersion);
                     preferredLocales = Session.GetPreferredLocales(envelope.LocaleIds);
                 }
 
@@ -2067,11 +2066,18 @@ namespace Opc.Ua.Server
         /// value 0 is ignored: the envelope lists the URIs instead.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// Called once the routing view of the request is pinned. A NodeManager that is added
+        /// extends the tables before its view is published, so a version that is still current
+        /// covers every namespace and server of the pinned view.
+        /// </para>
+        /// <para>
         /// §6.3.3 names the result Bad_VersionTimeInvalid, but the StatusCodes of OPC 10000-6
         /// (1.05.07) assign no value to it, so the closest one is returned.
+        /// </para>
         /// </remarks>
         /// <exception cref="ServiceResultException">The version is not that of the Server.</exception>
-        private void ValidateUrisVersion(uint urisVersion)
+        internal void ValidateUrisVersion(uint urisVersion)
         {
             if (urisVersion != 0 && urisVersion != ServerUrisVersion.GetCurrent(m_server))
             {
@@ -2183,7 +2189,7 @@ namespace Opc.Ua.Server
 
                 // "The SecureChannel shall have encryption enabled to prevent
                 // eavesdroppers from seeing the Access Token." HTTPS and
-                // bearer-authenticated OpenAPI WebSockets use TLS.
+                // the WebSocket transports use TLS.
                 if (endpoint == null || !IsConfidential(secureChannelContext))
                 {
                     throw ServiceResultException.Create(
@@ -2351,14 +2357,14 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Returns whether a channel keeps an Access Token confidential:
-        /// SignAndEncrypt, an HTTPS endpoint, whose transport encrypts, or a
-        /// bearer-authenticated OpenAPI WebSocket, which uses TLS.
+        /// SignAndEncrypt, or an HTTPS or WebSocket endpoint, whose transport
+        /// encrypts with TLS.
         /// </summary>
         private static bool IsConfidential(SecureChannelContext secureChannelContext)
         {
             return secureChannelContext.EndpointDescription is { } endpoint &&
                 (secureChannelContext.WssBearerIdentity != null ||
-                    endpoint.SecurityMode == MessageSecurityMode.SignAndEncrypt ||
+                    MonitoredReadAuthorization.IsConfidential(endpoint) ||
                     (endpoint.EndpointUrl != null && Utils.IsUriHttpsScheme(endpoint.EndpointUrl)));
         }
 

@@ -343,6 +343,7 @@ namespace Opc.Ua
             }
 
             m_serverMappings = null;
+            m_undefinedIndexesAreUnknown = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -359,10 +360,12 @@ namespace Opc.Ua
         internal void InheritDecodingState(
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
-            uint nestingLevel)
+            uint nestingLevel,
+            bool undefinedIndexesAreUnknown = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
+            m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
             m_nestingLevel = nestingLevel;
         }
 
@@ -924,10 +927,10 @@ namespace Opc.Ua
                 EndField(fieldName);
 
                 ValidateNamespaceMapping(value.NamespaceIndex);
-                if (m_namespaceMappings != null &&
-                    m_namespaceMappings.Length > value.NamespaceIndex)
+                if (m_namespaceMappings != null)
                 {
-                    return value.WithNamespaceIndex(m_namespaceMappings[value.NamespaceIndex]);
+                    return value.WithNamespaceIndex(IndexMapping.Map(
+                        m_namespaceMappings, value.NamespaceIndex, m_undefinedIndexesAreUnknown));
                 }
 
                 return value;
@@ -977,17 +980,16 @@ namespace Opc.Ua
                 // NamespaceIndex to map, and WithNamespaceIndex would drop the uri.
                 if (m_namespaceMappings != null &&
                     string.IsNullOrEmpty(value.NamespaceUri) &&
-                    m_namespaceMappings.Length > value.NamespaceIndex &&
                     !value.IsNull)
                 {
-                    value = value.WithNamespaceIndex(m_namespaceMappings[value.NamespaceIndex]);
+                    value = value.WithNamespaceIndex(IndexMapping.Map(
+                        m_namespaceMappings, value.NamespaceIndex, m_undefinedIndexesAreUnknown));
                 }
 
-                if (m_serverMappings != null &&
-                    m_serverMappings.Length > value.ServerIndex &&
-                    !value.IsNull)
+                if (m_serverMappings != null && !value.IsNull)
                 {
-                    value = value.WithServerIndex(m_serverMappings[value.ServerIndex]);
+                    value = value.WithServerIndex(IndexMapping.Map(
+                        m_serverMappings, value.ServerIndex, m_undefinedIndexesAreUnknown));
                 }
 
                 return value;
@@ -1055,10 +1057,8 @@ namespace Opc.Ua
                 EndField(fieldName);
 
                 ValidateNamespaceMapping(namespaceIndex);
-                if (m_namespaceMappings != null && m_namespaceMappings.Length > namespaceIndex)
-                {
-                    namespaceIndex = m_namespaceMappings[namespaceIndex];
-                }
+                namespaceIndex = IndexMapping.Map(
+                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
 
                 return new QualifiedName(name ?? string.Empty, namespaceIndex);
             }
@@ -3622,6 +3622,7 @@ namespace Opc.Ua
         private readonly Stack<string> m_namespaces = [];
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private bool m_undefinedIndexesAreUnknown;
         private uint m_nestingLevel;
     }
 }

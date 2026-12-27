@@ -259,6 +259,7 @@ namespace Opc.Ua
             }
 
             m_serverMappings = null;
+            m_undefinedIndexesAreUnknown = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -267,14 +268,16 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Sets already resolved mappings of the namespace and server indexes.
+        /// Sets already resolved mappings of the namespace and server indexes. An index
+        /// beyond the end of its mapping becomes <see cref="IndexMapping.Unknown"/>.
         /// </summary>
         /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
         /// <param name="serverMappings">The server index for each index in the data.</param>
-        internal void SetIndexMappings(ushort[]? namespaceMappings, ushort[]? serverMappings)
+        internal void SetIndexMappings(ushort[] namespaceMappings, ushort[] serverMappings)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
+            m_undefinedIndexesAreUnknown = true;
         }
 
         /// <summary>
@@ -296,15 +299,19 @@ namespace Opc.Ua
         /// decoder is such a body, -1 when unknown.
         /// </param>
         /// <param name="recoveries">The recoveries of the response, if shared.</param>
+        /// <param name="undefinedIndexesAreUnknown">Whether the outer decoder maps the indexes
+        /// beyond its mappings to <see cref="IndexMapping.Unknown"/>.</param>
         internal void InheritDecodingState(
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             uint nestingLevel,
             int bodyEnd = -1,
-            DecoderRecoveries? recoveries = null)
+            DecoderRecoveries? recoveries = null,
+            bool undefinedIndexesAreUnknown = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
+            m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
             m_nestingLevel = nestingLevel;
             m_bodyEnd = bodyEnd;
             m_recoveries = recoveries;
@@ -796,6 +803,7 @@ namespace Opc.Ua
             m_logger = null;
             m_namespaceMappings = null;
             m_serverMappings = null;
+            m_undefinedIndexesAreUnknown = false;
             m_bufferPosition = 0;
             m_synchronizedStreamPosition = 0;
             m_nestingLevel = 0;
@@ -1311,9 +1319,10 @@ namespace Opc.Ua
 
             ReadNodeIdBody(encodingByte, out NodeId value);
 
-            if (m_namespaceMappings != null && m_namespaceMappings.Length > value.NamespaceIndex)
+            if (m_namespaceMappings != null)
             {
-                return value.WithNamespaceIndex(m_namespaceMappings[value.NamespaceIndex]);
+                return value.WithNamespaceIndex(IndexMapping.Map(
+                    m_namespaceMappings, value.NamespaceIndex, m_undefinedIndexesAreUnknown));
             }
 
             return value;
@@ -1345,18 +1354,16 @@ namespace Opc.Ua
             // NamespaceIndex is 0 and carries no meaning, so there is no index
             // to map. WithNamespaceIndex would also discard the decoded uri.
             if (m_namespaceMappings != null &&
-                string.IsNullOrEmpty(expandedNodeId.NamespaceUri) &&
-                m_namespaceMappings.Length > expandedNodeId.NamespaceIndex)
+                string.IsNullOrEmpty(expandedNodeId.NamespaceUri))
             {
-                expandedNodeId = expandedNodeId.WithNamespaceIndex(
-                    m_namespaceMappings[expandedNodeId.NamespaceIndex]);
+                expandedNodeId = expandedNodeId.WithNamespaceIndex(IndexMapping.Map(
+                    m_namespaceMappings, expandedNodeId.NamespaceIndex, m_undefinedIndexesAreUnknown));
             }
 
-            if (m_serverMappings != null &&
-                m_serverMappings.Length > expandedNodeId.ServerIndex)
+            if (m_serverMappings != null)
             {
-                expandedNodeId = expandedNodeId.WithServerIndex(
-                    m_serverMappings[expandedNodeId.ServerIndex]);
+                expandedNodeId = expandedNodeId.WithServerIndex(IndexMapping.Map(
+                    m_serverMappings, expandedNodeId.ServerIndex, m_undefinedIndexesAreUnknown));
             }
 
             return expandedNodeId;
@@ -1380,9 +1387,10 @@ namespace Opc.Ua
             ushort namespaceIndex = ReadUInt16(null);
             string? name = ReadString(null);
 
-            if (m_namespaceMappings != null && m_namespaceMappings.Length > namespaceIndex)
+            if (m_namespaceMappings != null)
             {
-                namespaceIndex = m_namespaceMappings[namespaceIndex];
+                namespaceIndex = IndexMapping.Map(
+                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
             }
 
             return new QualifiedName(name, namespaceIndex);
@@ -1594,7 +1602,8 @@ namespace Opc.Ua
                     xmlDecoder.InheritDecodingState(
                         m_namespaceMappings,
                         m_serverMappings,
-                        m_nestingLevel);
+                        m_nestingLevel,
+                        m_undefinedIndexesAreUnknown);
                     try
                     {
                         // A body that does not parse as an element is malformed input.
@@ -1701,7 +1710,8 @@ namespace Opc.Ua
                     m_serverMappings,
                     m_nestingLevel,
                     body.Length,
-                    ShareEncodeableCount());
+                    ShareEncodeableCount(),
+                    m_undefinedIndexesAreUnknown);
                 return bodyDecoder.ReadBinaryExtensionObject(typeId, extension, activator, length);
             }
 
@@ -4299,6 +4309,7 @@ namespace Opc.Ua
         private BinaryReader m_reader;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private bool m_undefinedIndexesAreUnknown;
         // The buffer being read, one of m_segments when the input is a sequence
         // of buffers, and the position in it. m_segmentStart is the position of
         // the buffer in the input.

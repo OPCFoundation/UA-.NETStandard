@@ -160,8 +160,21 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":42}, broken", 42u)]
         [TestCase("{\"UaBody\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
         [TestCase("{\"Other\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
-        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
-        [TestCase("{\"Body\":{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}}", 0u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"UaTypeId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":1}}}", 0u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":1}},\"RequestHeader\":{\"RequestHandle\":42}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":1}},\"RequestHeader\":{\"RequestHandle\":42}}", 42u)]
+        [TestCase("{\"RequestHeader\":{\"RequestHandle\":42},\"Body\":{\"RequestHeader\":{\"RequestHandle\":1}},\"UaTypeId\":\"i=629\"}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"nsu=http://opcfoundation.org/UA/;i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"nsu=http://other.org/;i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"UaTypeId\":15901,\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"UaTypeId\":[\"i=15901\"],\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}, broken", 42u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}},\"UaTypeId\":\"i=15901\"}", 42u)]
+        [TestCase("{\"RequestHeader\":{\"RequestHandle\":1},\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}},\"UaTypeId\":\"i=15901\"}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"RequestHeader\":{\"RequestHandle\":42}}", 0u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"Body\":{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}}", 0u)]
         [TestCase("{\"RequestHandle\":42}", 0u)]
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":\"42\"}}", 0u)]
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":-1}}", 0u)]
@@ -171,6 +184,18 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         public void FromJsonFindsOnlyTheRequestHeaderHandle(string json, uint expected)
         {
             Assert.That(RequestHandleReader.FromJson(Encoding.UTF8.GetBytes(json)), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The same for a response, whose envelope has another type.
+        /// </summary>
+        [TestCase("{\"UaTypeId\":\"i=632\",\"ResponseHeader\":{\"RequestHandle\":42}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=632\",\"Body\":{\"ResponseHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"UaTypeId\":\"i=20999\",\"Body\":{\"ResponseHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"Body\":{\"ResponseHeader\":{\"RequestHandle\":42}}}", 0u)]
+        public void FromJsonResponseFindsOnlyTheResponseHeaderHandle(string json, uint expected)
+        {
+            Assert.That(RequestHandleReader.FromJsonResponse(Encoding.UTF8.GetBytes(json)), Is.EqualTo(expected));
         }
 
         /// <summary>

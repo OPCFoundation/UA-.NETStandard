@@ -7,6 +7,9 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -220,6 +223,93 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(getResp.Endpoints.Count, Is.GreaterThan(0));
 
             await channel.CloseAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// TLS keeps an Access Token on the JSON sub-protocol confidential, although its
+        /// endpoint has the security mode None: the token is accepted in a request and in the
+        /// SessionlessInvoke envelope (OPC 10000-4 §6.3).
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task AccessTokenOverWssJsonIsAcceptedAsync(bool envelope)
+        {
+            const string accessToken = "wss.session-less.access-token";
+            var sessionManager = (Server.SessionManager)m_server.CurrentInstance.SessionManager;
+            var authenticator = new HttpsWebApiIntegrationTests.SingleAccessTokenAuthenticator(accessToken);
+            m_server.CurrentInstance.IdentityRegistry.Register(authenticator);
+            sessionManager.SessionlessInvocation = new Server.SessionlessInvocationOptions();
+            try
+            {
+                using JsonDocument accepted = await SendJsonAsync(Request(accessToken)).ConfigureAwait(false);
+                JsonElement response = accepted.RootElement;
+                Assert.That(
+                    response.GetProperty("UaTypeId").GetString(),
+                    Does.EndWith(envelope ? "i=20999" : "i=632"),
+                    response.GetRawText());
+                if (envelope)
+                {
+                    response = response.GetProperty("Body");
+                }
+                Assert.That(response.GetProperty("Results").GetArrayLength(), Is.EqualTo(1));
+                Assert.That(response.GetProperty("Results")[0].TryGetProperty("Status", out _), Is.False);
+                Assert.That(authenticator.Accepted, Is.GreaterThan(0));
+
+                using JsonDocument refused = await SendJsonAsync(Request("unknown")).ConfigureAwait(false);
+                Assert.That(
+                    refused.RootElement.GetProperty("ResponseHeader").GetProperty("ServiceResult").GetRawText(),
+                    Does.Contain(((uint)StatusCodes.BadIdentityTokenRejected)
+                        .ToString(CultureInfo.InvariantCulture)));
+            }
+            finally
+            {
+                sessionManager.SessionlessInvocation = null;
+                m_server.CurrentInstance.IdentityRegistry.Unregister(authenticator);
+            }
+
+            string Request(string token)
+            {
+                string body =
+                    $$"""
+                    "RequestHeader":{"AuthenticationToken":"s={{token}}","RequestHandle":7},
+                    "NodesToRead":[{"NodeId":"i=2259","AttributeId":13}]
+                    """;
+                return envelope
+                    ? """{"UaTypeId":"i=15901","ServiceId":629,"Body":{""" + body + "}}"
+                    : """{"UaTypeId":"i=629",""" + body + "}";
+            }
+        }
+
+        /// <summary>
+        /// Sends one message over a WebSocket of its own and returns the response.
+        /// </summary>
+        private async Task<JsonDocument> SendJsonAsync(string message)
+        {
+            using var timeout = new CancellationTokenSource(kMaxTimeout);
+            using var socket = new ClientWebSocket();
+            socket.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolUaJson);
+            EndpointDescription[] endpoints = m_server.GetEndpoints().ToArray()!;
+            socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                certificate != null &&
+                endpoints.Any(endpoint =>
+                    endpoint.ServerCertificate.Span.StartsWith(certificate.GetRawCertData()));
+            await socket.ConnectAsync(
+                new UriBuilder(m_endpointUrl) { Scheme = "wss" }.Uri, timeout.Token).ConfigureAwait(false);
+            await socket.SendAsync(
+                Encoding.UTF8.GetBytes(message).AsMemory(), WebSocketMessageType.Text, true, timeout.Token)
+                .ConfigureAwait(false);
+
+            using var response = new MemoryStream();
+            byte[] buffer = new byte[4096];
+            System.Net.WebSockets.ValueWebSocketReceiveResult result;
+            do
+            {
+                result = await socket.ReceiveAsync(buffer.AsMemory(), timeout.Token).ConfigureAwait(false);
+                response.Write(buffer, 0, result.Count);
+            }
+            while (!result.EndOfMessage);
+            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token).ConfigureAwait(false);
+            return JsonDocument.Parse(response.ToArray());
         }
 
         private TransportChannelSettings CreateClientSettings(

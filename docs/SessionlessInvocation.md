@@ -91,9 +91,8 @@ WebSocket's bearer token is still valid.
   A request without a Session has no client application certificate, so it is
   not granted the TrustedApplication role and no application-based mapping.
 - §6.3.1 requires encryption for the Access Token. It is only accepted over
-  a SecureChannel with `SignAndEncrypt`, over HTTPS, or on a TLS WebSocket
-  with a validated OpenAPI bearer offer. On any other channel the request
-  is rejected.
+  a SecureChannel with `SignAndEncrypt`, over HTTPS, or on a TLS WebSocket.
+  On any other channel the request is rejected.
 - A token no authenticator accepts is answered with the authenticator's
   error, or `Bad_IdentityTokenRejected`.
 - A request without a token or default identity is answered with
@@ -231,7 +230,7 @@ the [REST binding](WebApi.md) do not have an envelope.
 | Field | Handling |
 | --- | --- |
 | `urisVersion` | 0: the lists below define the indexes. Otherwise the request uses the indexes of the server, the lists are ignored, and the value has to be the current `UrisVersion` Property of the Server Object; any other value is answered with `Bad_InvalidArgument`, because OPC 10000-6 assigns no value to the `Bad_VersionTimeInvalid` that §6.3.3 names. |
-| `namespaceUris`, `serverUris` | The URIs of the indexes 1, 2, … in the request; index 0 is never listed. At most 1024 each, otherwise `Bad_EncodingLimitsExceeded`. |
+| `namespaceUris`, `serverUris` | The URIs of the indexes 1, 2, … in the request; index 0 is never listed. For a `urisVersion` of 0 at most 1024 each, otherwise `Bad_EncodingLimitsExceeded`. |
 | `localeIds` | The locales for the response, limited as those of a Session. |
 | `serviceId` | The numeric identifier of the DataType of the request, for example 629 for ReadRequest. |
 | `body` | The request. Its RequestHeader carries the Access Token and is the only one in the message. |
@@ -259,9 +258,12 @@ empty. A ServiceFault is sent without an envelope.
   such an index is stored as 65535. The indexes in a structure of a DataType the
   server does not know are not translated, because its body stays encoded: use
   the indexes of the server and the `urisVersion` to write such values.
+- The server does not keep the `urisVersion` across a restart. Read it and the
+  tables again after the connection to the server was lost: the value of the
+  tables read before could be in use for others.
 - The envelope always needs an encrypted channel: `SignAndEncrypt`, HTTPS, or a
-  TLS WebSocket with a validated OpenAPI bearer offer. Other channels are
-  answered with `Bad_SecurityModeInsufficient`, with `AllowAnonymous` as well.
+  TLS WebSocket. Other channels are answered with
+  `Bad_SecurityModeInsufficient`, with `AllowAnonymous` as well.
 - [Caller identity](#caller-identity), roles, permissions and the
   [limits](#limiting-concurrent-requests) are those of a session-less request
   without the envelope. The token of a Session is not accepted in an envelope

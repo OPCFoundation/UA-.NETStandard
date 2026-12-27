@@ -191,6 +191,7 @@ namespace Opc.Ua
             }
 
             m_serverMappings = null;
+            m_undefinedIndexesAreUnknown = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -295,14 +296,16 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Sets already resolved mappings of the namespace and server indexes.
+        /// Sets already resolved mappings of the namespace and server indexes. An index
+        /// beyond the end of its mapping becomes <see cref="IndexMapping.Unknown"/>.
         /// </summary>
         /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
         /// <param name="serverMappings">The server index for each index in the data.</param>
-        internal void SetIndexMappings(ushort[]? namespaceMappings, ushort[]? serverMappings)
+        internal void SetIndexMappings(ushort[] namespaceMappings, ushort[] serverMappings)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
+            m_undefinedIndexesAreUnknown = true;
         }
 
         /// <inheritdoc/>
@@ -1906,7 +1909,8 @@ namespace Opc.Ua
                         {
                             UpdateTables = m_options.UpdateNamespaceTable,
                             NamespaceMappings = m_namespaceMappings,
-                            ServerMappings = m_serverMappings
+                            ServerMappings = m_serverMappings,
+                            UndefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown
                         },
                         out value,
                         out NodeIdParseError error))
@@ -2589,7 +2593,8 @@ namespace Opc.Ua
                         {
                             UpdateTables = m_options.UpdateNamespaceTable,
                             NamespaceMappings = m_namespaceMappings,
-                            ServerMappings = m_serverMappings
+                            ServerMappings = m_serverMappings,
+                            UndefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown
                         },
                         out ExpandedNodeId expandedNodeId) &&
                         // a NodeId cannot reference another server ("svr=").
@@ -2732,9 +2737,8 @@ namespace Opc.Ua
                         // namespace 0, so an out of range index is invalid.
                         return false;
                     }
-                    namespaceIndex = m_namespaceMappings != null && ns < m_namespaceMappings.Length
-                        ? m_namespaceMappings[ns]
-                        : ns;
+                    namespaceIndex = IndexMapping.Map(
+                        m_namespaceMappings, ns, m_undefinedIndexesAreUnknown);
                     nameStart = digits + 1;
                 }
             }
@@ -3070,7 +3074,8 @@ namespace Opc.Ua
                                             m_serverMappings,
                                             (uint)m_stack.Count,
                                             body.Length,
-                                            m_binaryBodyRecoveries);
+                                            m_binaryBodyRecoveries,
+                                            m_undefinedIndexesAreUnknown);
                                         value = decoder.ReadEncodeable<T>(null, typeId);
                                         if (decoder.Position != body.Length)
                                         {
@@ -3095,7 +3100,8 @@ namespace Opc.Ua
                                         decoder.InheritDecodingState(
                                             m_namespaceMappings,
                                             m_serverMappings,
-                                            (uint)m_stack.Count);
+                                            (uint)m_stack.Count,
+                                            m_undefinedIndexesAreUnknown);
                                         decoder.PushNamespace(xmlElement.NamespaceURI);
                                         value = decoder.ReadEncodeable<T>(xmlElement.LocalName, typeId);
                                         decoder.PopNamespace();
@@ -4671,7 +4677,7 @@ namespace Opc.Ua
         /// Try get top element or named element from object
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private JsonElement GetPropertyElement(string? fieldName)
+        internal JsonElement GetPropertyElement(string? fieldName)
         {
             if (m_stack.Count == 0)
             {
@@ -4900,6 +4906,7 @@ namespace Opc.Ua
         private readonly ILogger m_logger;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private bool m_undefinedIndexesAreUnknown;
 
         // Shared by the decoders of the binary bodies embedded in this message.
         private DecoderRecoveries? m_binaryBodyRecoveries;

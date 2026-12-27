@@ -131,6 +131,45 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The same for a ServerIndex, which can be larger than a table can be, and for the
+        /// indexes in an ExtensionObject.
+        /// </summary>
+        [Test]
+        public void UndefinedIndexesInValuesAddressNothing([Values] bool json)
+        {
+            foreach (uint index in new uint[] { 2, 40000, ushort.MaxValue, 70000 })
+            {
+                SessionlessInvokeRequest envelope = Create(new WriteRequest
+                {
+                    NodesToWrite =
+                    [
+                        new WriteValue
+                        {
+                            NodeId = new NodeId("a", 1),
+                            AttributeId = Attributes.Value,
+                            Value = new DataValue(new Variant(new ExtensionObject(new AddReferencesItem
+                            {
+                                SourceNodeId = new NodeId("b", (ushort)Math.Min(index, 60000)),
+                                TargetNodeId = new ExpandedNodeId("c", (ushort)Math.Min(index, 60000), null, index)
+                            })))
+                        }
+                    ]
+                });
+                envelope.NamespaceUris = [First];
+                envelope.ServerUris = [First];
+
+                var request = (WriteRequest)Decode(envelope, json).Request!;
+
+                Assert.That(
+                    request.NodesToWrite[0].Value.WrappedValue.TryGetValue(out ExtensionObject value), Is.True);
+                Assert.That(value.TryGetValue(out AddReferencesItem? item), Is.True);
+                Assert.That(item!.SourceNodeId.NamespaceIndex, Is.EqualTo(ushort.MaxValue), $"index {index}");
+                Assert.That(item.TargetNodeId.NamespaceIndex, Is.EqualTo(ushort.MaxValue), $"index {index}");
+                Assert.That(item.TargetNodeId.ServerIndex, Is.EqualTo(ushort.MaxValue), $"index {index}");
+            }
+        }
+
+        /// <summary>
         /// A URI may be listed more than once, and the one of namespace 0 too.
         /// </summary>
         [Test]
@@ -230,6 +269,10 @@ namespace Opc.Ua.Server.Tests
                 {
                     Assert.That(Decode(envelope, json).Request, Is.Not.Null);
                 }
+
+                // the lists shall be ignored if there is a version
+                envelope.UrisVersion = 1;
+                Assert.That(Decode(envelope, json).Request, Is.Not.Null);
             }
         }
 
@@ -466,6 +509,67 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A JSON message without the request of the service is refused rather than read as a
+        /// request with default values.
+        /// </summary>
+        [TestCase("")]
+        [TestCase(",\"Body\":null")]
+        [TestCase(",\"Body\":5")]
+        [TestCase(",\"Body\":[]")]
+        [TestCase(",\"UrisVersion\":1")]
+        public void JsonWithoutABodyIsRefused(string fields)
+        {
+            AssertRefused(
+                () => _ = DecodeMessage(
+                    Encoding.UTF8.GetBytes("{\"UaTypeId\":\"i=15901\",\"ServiceId\":629" + fields + "}"),
+                    json: true,
+                    Context()),
+                StatusCodes.BadInvalidArgument);
+        }
+
+        /// <summary>
+        /// A body with the fields of another service is refused, and none is refused for the
+        /// fields of its own service.
+        /// </summary>
+        [Test]
+        public void TheBodyIsTheRequestOfTheService([Values] bool json)
+        {
+            IServiceRequest[] requests =
+            [
+                new BrowseRequest(), new BrowseNextRequest(), new TranslateBrowsePathsToNodeIdsRequest(),
+                new ReadRequest(), new HistoryReadRequest(), new WriteRequest(), new HistoryUpdateRequest(),
+                new CallRequest(), new AddNodesRequest(), new AddReferencesRequest(), new DeleteNodesRequest(),
+                new DeleteReferencesRequest(), new QueryFirstRequest(), new QueryNextRequest()
+            ];
+            foreach (IServiceRequest request in requests)
+            {
+                Assert.That(request.TypeId.TryGetValue(out uint serviceId), Is.True);
+                Assert.That(SessionlessInvokeRequest.IsSessionlessService(serviceId), Is.True);
+                Assert.That(Decode(Create(request), json).Request, Is.InstanceOf(request.GetType()));
+                if (!json)
+                {
+                    continue; // most requests with default values are encoded alike
+                }
+
+                // the verbose encoding has the fields with default values, too
+                Assert.That(
+                    ((SessionlessInvokeRequest)DecodeMessage(
+                        Encode(Create(request), json, JsonEncoderOptions.Verbose), json, Context())).Request,
+                    Is.InstanceOf(request.GetType()));
+                foreach (IServiceRequest other in requests.Where(other => other != request))
+                {
+                    SessionlessInvokeRequest envelope = Create(other);
+                    envelope.ServiceId = serviceId;
+                    byte[] message = Encode(envelope, json, JsonEncoderOptions.Verbose);
+                    AssertRefused(
+                        () => _ = DecodeMessage(message, json, Context()),
+                        StatusCodes.BadInvalidArgument,
+                        $"{other.GetType().Name} sent as {request.GetType().Name}");
+                }
+            }
+        }
+
+        /// <summary>
         /// JSON messages address the namespace by index or by URI.
         /// </summary>
         [TestCase("ns=1;s=a", 2)]
@@ -544,7 +648,7 @@ namespace Opc.Ua.Server.Tests
             return context;
         }
 
-        private static byte[] Encode(IEncodeable message, bool json)
+        private static byte[] Encode(IEncodeable message, bool json, JsonEncoderOptions? options = null)
         {
             ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             if (!json)
@@ -552,7 +656,7 @@ namespace Opc.Ua.Server.Tests
                 return BinaryEncoder.EncodeMessage(message, context);
             }
             using var stream = new System.IO.MemoryStream();
-            using (var encoder = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+            using (var encoder = new JsonEncoder(stream, context, options ?? JsonEncoderOptions.Compact))
             {
                 encoder.EncodeMessage(message, message.TypeId);
             }
@@ -574,10 +678,10 @@ namespace Opc.Ua.Server.Tests
             return (SessionlessInvokeRequest)DecodeMessage(Encode(envelope, json), json, context ?? Context());
         }
 
-        private static void AssertRefused(Action decode, StatusCode expected)
+        private static void AssertRefused(Action decode, StatusCode expected, string message = "")
         {
-            ServiceResultException? error = Assert.Throws<ServiceResultException>(decode);
-            Assert.That(error!.StatusCode, Is.EqualTo(expected));
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(decode, message);
+            Assert.That(error!.StatusCode, Is.EqualTo(expected), message);
         }
     }
 }

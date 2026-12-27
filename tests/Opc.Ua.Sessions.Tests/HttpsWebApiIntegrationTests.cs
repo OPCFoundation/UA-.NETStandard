@@ -658,7 +658,7 @@ namespace Opc.Ua.Sessions.Tests
         /// <summary>
         /// Accepts one Access Token, as an identity provider would issue it.
         /// </summary>
-        private sealed class SingleAccessTokenAuthenticator : Identity.IUserTokenAuthenticator
+        internal sealed class SingleAccessTokenAuthenticator : Identity.IUserTokenAuthenticator
         {
             public SingleAccessTokenAuthenticator(string accessToken)
             {

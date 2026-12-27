@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Buffers;
+using System.Text.Json;
 
 namespace Opc.Ua
 {
@@ -26,15 +26,10 @@ namespace Opc.Ua
     internal sealed class SessionlessInvokeRequest : IServiceRequest, IPooledEncodeable
     {
         /// <summary>
-        /// The most entries accepted in the namespaceUris and in the serverUris. Each is looked
-        /// up in the table of the Server.
+        /// The most entries accepted in the namespaceUris and in the serverUris when they define
+        /// the indexes. Each is looked up in the table of the Server.
         /// </summary>
         public const int MaxUris = 1024;
-
-        /// <summary>
-        /// The index of a namespace or server the Server does not know.
-        /// </summary>
-        public const ushort UnknownIndex = ushort.MaxValue;
 
         /// <summary>
         /// The version of the URI tables the indexes refer to; 0 if the envelope lists the URIs.
@@ -178,32 +173,86 @@ namespace Opc.Ua
                 return;
             }
 
-            // The indexes are those of the Server when the version is given: the lists are
-            // ignored then, and the version is checked when the request is dispatched.
-            if (UrisVersion != 0)
+            // The indexes are those of the Server when the version is given: the lists shall be
+            // ignored then, however long they are, and the version is checked when the request
+            // is dispatched.
+            if (UrisVersion == 0)
             {
-                Request = ReadBody(decoder);
-                return;
+                CheckUriCount(NamespaceUris, "namespaceUris");
+                CheckUriCount(ServerUris, "serverUris");
+                SetIndexMappings(
+                    decoder,
+                    decoder.Context.NamespaceUris.CreateIndexMapping(NamespaceUris),
+                    decoder.Context.ServerUris.CreateIndexMapping(ServerUris));
             }
 
-            CheckUriCount(NamespaceUris, "namespaceUris");
-            CheckUriCount(ServerUris, "serverUris");
-            ushort[] namespaces = ArrayPool<ushort>.Shared.Rent(kIndexCount);
-            ushort[] servers = ArrayPool<ushort>.Shared.Rent(kIndexCount);
-            try
+            if (decoder is JsonDecoder json)
             {
-                FillMapping(namespaces, decoder.Context.NamespaceUris, NamespaceUris);
-                FillMapping(servers, decoder.Context.ServerUris, ServerUris);
-                SetIndexMappings(decoder, namespaces, servers);
-                Request = ReadBody(decoder);
+                CheckJsonBody(json);
             }
-            finally
+            Request = ReadBody(decoder);
+        }
+
+        /// <summary>
+        /// Checks that a JSON body can be the request of the Service. The decoder reads missing
+        /// fields as their defaults and skips the fields it does not know, so it would read
+        /// every body as the request of any Service.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The body is not that request.</exception>
+        private void CheckJsonBody(JsonDecoder decoder)
+        {
+            JsonElement body = decoder.GetPropertyElement("Body");
+            if (body.ValueKind != JsonValueKind.Object)
             {
-                // the decoder must not use the arrays once they are returned
-                SetIndexMappings(decoder, null, null);
-                ArrayPool<ushort>.Shared.Return(namespaces);
-                ArrayPool<ushort>.Shared.Return(servers);
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInvalidArgument,
+                    "The SessionlessInvoke request for Service {0} has no body.",
+                    ServiceId);
             }
+            foreach (JsonProperty field in body.EnumerateObject())
+            {
+                if (IsFieldOfOtherServices(ServiceId, field.Name))
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadInvalidArgument,
+                        "The request of Service {0} has no field {1}.",
+                        ServiceId,
+                        field.Name);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether a request that can be sent without a Session has the field
+        /// <paramref name="name"/>, but the one of <paramref name="serviceId"/> does not.
+        /// </summary>
+        private static bool IsFieldOfOtherServices(uint serviceId, string name)
+        {
+            return name switch
+            {
+                "View" => serviceId is not (DataTypes.BrowseRequest or DataTypes.QueryFirstRequest),
+                "RequestedMaxReferencesPerNode" or "NodesToBrowse" => serviceId != DataTypes.BrowseRequest,
+                "ReleaseContinuationPoints" =>
+                    serviceId is not (DataTypes.BrowseNextRequest or DataTypes.HistoryReadRequest),
+                "ContinuationPoints" => serviceId != DataTypes.BrowseNextRequest,
+                "BrowsePaths" => serviceId != DataTypes.TranslateBrowsePathsToNodeIdsRequest,
+                "MaxAge" => serviceId != DataTypes.ReadRequest,
+                "TimestampsToReturn" or "NodesToRead" =>
+                    serviceId is not (DataTypes.ReadRequest or DataTypes.HistoryReadRequest),
+                "HistoryReadDetails" => serviceId != DataTypes.HistoryReadRequest,
+                "NodesToWrite" => serviceId != DataTypes.WriteRequest,
+                "HistoryUpdateDetails" => serviceId != DataTypes.HistoryUpdateRequest,
+                "MethodsToCall" => serviceId != DataTypes.CallRequest,
+                "NodesToAdd" => serviceId != DataTypes.AddNodesRequest,
+                "ReferencesToAdd" => serviceId != DataTypes.AddReferencesRequest,
+                "NodesToDelete" => serviceId != DataTypes.DeleteNodesRequest,
+                "ReferencesToDelete" => serviceId != DataTypes.DeleteReferencesRequest,
+                "NodeTypes" or "Filter" or "MaxDataSetsToReturn" or "MaxReferencesToReturn" =>
+                    serviceId != DataTypes.QueryFirstRequest,
+                "ReleaseContinuationPoint" or "ContinuationPoint" =>
+                    serviceId != DataTypes.QueryNextRequest,
+                _ => false
+            };
         }
 
         /// <summary>
@@ -270,7 +319,7 @@ namespace Opc.Ua
         /// Sets the mappings the decoder applies to the indexes it reads.
         /// </summary>
         /// <exception cref="ServiceResultException">The decoder does not map indexes.</exception>
-        private static void SetIndexMappings(IDecoder decoder, ushort[]? namespaces, ushort[]? servers)
+        private static void SetIndexMappings(IDecoder decoder, ushort[] namespaces, ushort[] servers)
         {
             switch (decoder)
             {
@@ -302,30 +351,6 @@ namespace Opc.Ua
                     uris.Count,
                     name,
                     MaxUris);
-            }
-        }
-
-        /// <summary>
-        /// Maps the indexes used in the envelope to those of the Server.
-        /// </summary>
-        /// <remarks>
-        /// The decoders keep an index beyond the mapping, so it covers every index: one that is
-        /// kept would name whatever the Server adds to its table later.
-        /// </remarks>
-        /// <param name="mapping">Receives the index in <paramref name="table"/> for each index.</param>
-        /// <param name="table">The table of the Server.</param>
-        /// <param name="uris">The URIs of the envelope, starting with index 1.</param>
-        private static void FillMapping(ushort[] mapping, StringTable table, ArrayOf<string?> uris)
-        {
-            mapping.AsSpan().Fill(UnknownIndex);
-            mapping[0] = 0;
-            for (int ii = 0; ii < uris.Count; ii++)
-            {
-                int index = table.GetIndex(uris[ii]!);
-                if (index >= 0)
-                {
-                    mapping[ii + 1] = (ushort)index;
-                }
             }
         }
 
@@ -379,11 +404,6 @@ namespace Opc.Ua
                 return MemberwiseClone();
             }
         }
-
-        /// <summary>
-        /// The number of indexes a NodeId can have.
-        /// </summary>
-        private const int kIndexCount = ushort.MaxValue + 1;
 
         private RequestHeader m_requestHeader = new();
     }
