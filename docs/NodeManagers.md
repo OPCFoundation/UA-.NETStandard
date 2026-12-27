@@ -535,20 +535,43 @@ of the manager. It takes precedence over the historian registry of the server.
 
 - `ResolveAsync` must not block on I/O for ids it cannot answer cheaply; return an
   unvalidated handle and let `GetMetadataAsync` return null for unknown nodes.
-- `GetMetadataAsync` feeds routing, permission checks and the target attributes
+  A handle claims the node: when several node managers share a namespace, the
+  server asks no other one. Return null for every id outside the provider's part
+  of the namespace.
+- `GetMetadataAsync` feeds routing, access checks and the target attributes
   of Browse results (`NodeClass`, `BrowseName`, `DisplayName`,
-  `TypeDefinition`, `RolePermissions`, `AccessLevel`, `Executable`).
+  `TypeDefinition`, `RolePermissions`, `AccessLevel`, `Executable`). The host asks
+  for it several times per operation, so cache the metadata of a remote backend.
+- The host enforces the metadata, so an attribute that is not set denies the
+  access. It answers `Bad_NotReadable` and `Bad_NotWritable` from the
+  `AccessLevel` of a Variable, `Bad_NotWritable` for any other attribute whose
+  `WriteMask` bit is not set, and `Bad_NotExecutable` from `Executable`.
+- `DefaultRolePermissions`, `DefaultUserRolePermissions` and
+  `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
+  node that sets none of its own, as they do to in-memory nodes.
 - `GetReferencesAsync` returns every reference of a node, forward and inverse
   (`HasTypeDefinition` included). The host filters by direction, reference type
   and node class, pages with BrowseNext and answers TranslateBrowsePathsToNodeIds
   from the same list, so Browse and path translation always agree.
-  It leaves out targets the user may not browse, so set `RolePermissions` in the
-  metadata of nodes that are not visible to everybody.
+  It leaves out targets the user may not browse, so set `RolePermissions` and
+  `AccessRestrictions` in the metadata of nodes that are not visible to everybody.
 - A Browse of a raw provider's node with a View answers `Bad_ViewIdUnknown`.
 - `ReadAsync` (and `WriteAsync`, `CallAsync` of the capabilities) receive the
   routed operation slices of the request; set a result or an error on every
   operation. Permissions are checked before the provider is called, and a call
   whose method is unknown or no method answers `Bad_MethodInvalid`.
+- A client may call the method of an object by the declaration on its type, also
+  when another node manager owns the type. `CallOperation.Method` is then the
+  component of the object with the name of the declaration, and its permissions
+  count. The provider validates that the method belongs to the object.
+- `IMonitoringNodeProvider` reports the values, so it also reports
+  `Bad_NotReadable` for a Variable that is not readable. Its monitored items
+  cannot move to another provider: items of a durable subscription answer
+  `Bad_NotSupported`, and a runtime reload or removal of the provider fails with
+  a `NotSupportedException` while clients monitor its nodes.
+- `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
+  existed. The host treats a reference that is already gone as removed; throw when
+  it exists and cannot be removed.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
   `ICallableNodeProvider` calls fail before they reach the provider; without
   `IMonitoringNodeProvider` data change monitored items answer
