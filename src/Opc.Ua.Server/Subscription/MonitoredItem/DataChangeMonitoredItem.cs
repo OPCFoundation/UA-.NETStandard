@@ -704,18 +704,17 @@ namespace Opc.Ua.Server
         /// <exception cref="ServiceResultException"></exception>
         public void QueueValue(in DataValue value, ServiceResult? error, bool ignoreFilters)
         {
-            QueueValueCore(
-                in value,
-                error,
-                ignoreFilters,
-                initialValue: TakeAdmittedInitialValue(),
-                sourceEmission: TakeAdmittedSourceEmission());
+            QueueReportedValue(in value, error, ignoreFilters, initialValue: false);
         }
 
         /// <summary>
         /// Admits a value only if the identity used to authorize its read still owns this item.
         /// </summary>
-        internal void QueueValueIfCurrent(
+        /// <returns>
+        /// <c>false</c> when the identity changed: the value is not queued and needs a new
+        /// authorization.
+        /// </returns>
+        internal bool QueueValueIfCurrent(
             OperationContext context,
             in DataValue value,
             ServiceResult? error,
@@ -727,13 +726,13 @@ namespace Opc.Ua.Server
             {
                 if (m_isDisposed)
                 {
-                    return;
+                    return true;
                 }
                 ISession? session = Session ?? context.Session;
                 if (!ReferenceEquals(context.Session, session) ||
                     !NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
                 {
-                    return;
+                    return false;
                 }
                 if (m_subscription == null)
                 {
@@ -745,56 +744,14 @@ namespace Opc.Ua.Server
                     m_notificationSession = session;
                     m_notificationAuthorization = context.NotificationAuthorization;
                 }
-                QueueAdmittedValue(value, error, ignoreFilters, initialValue, sourceEmission);
+                QueueValueCore(in value, error, ignoreFilters, initialValue, sourceEmission);
                 if (!NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
                 {
                     ClearQueuedNotifications();
+                    return false;
                 }
+                return true;
             }
-        }
-
-        private void QueueAdmittedValue(
-            in DataValue value,
-            ServiceResult? error,
-            bool ignoreFilters,
-            bool initialValue,
-            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission)
-        {
-            NodeManagerEventSources.SourceEmissionAdmission? previous = m_admittedSourceEmission;
-            bool previousInitialValue = m_admittedInitialValue;
-            m_admittedSourceEmission = sourceEmission;
-            m_admittedInitialValue = initialValue;
-            try
-            {
-                QueueValue(in value, error, ignoreFilters);
-            }
-            finally
-            {
-                m_admittedSourceEmission = previous;
-                m_admittedInitialValue = previousInitialValue;
-            }
-        }
-
-        private bool TakeAdmittedInitialValue()
-        {
-            if (!m_lock.IsHeldByCurrentThread)
-            {
-                return false;
-            }
-            bool admitted = m_admittedInitialValue;
-            m_admittedInitialValue = false;
-            return admitted;
-        }
-
-        private NodeManagerEventSources.SourceEmissionAdmission? TakeAdmittedSourceEmission()
-        {
-            if (!m_lock.IsHeldByCurrentThread)
-            {
-                return null;
-            }
-            NodeManagerEventSources.SourceEmissionAdmission? admitted = m_admittedSourceEmission;
-            m_admittedSourceEmission = null;
-            return admitted;
         }
 
         /// <inheritdoc/>
@@ -803,7 +760,7 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters)
         {
-            QueueValueCore(in value, error, ignoreFilters, initialValue: true);
+            QueueReportedValue(in value, error, ignoreFilters, initialValue: true);
         }
 
         /// <inheritdoc/>
@@ -815,12 +772,20 @@ namespace Opc.Ua.Server
             }
         }
 
-        private void QueueValueCore(
+        /// <summary>
+        /// Queues a value.
+        /// </summary>
+        /// <returns>
+        /// <c>false</c> when the value is not <paramref name="authorized"/> and the item checks the
+        /// access of the subscriber: the value is not queued.
+        /// </returns>
+        private bool QueueValueCore(
             in DataValue value,
             ServiceResult? error,
             bool ignoreFilters,
             bool initialValue,
-            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
+            bool authorized = true)
         {
             bool capturedSourceEmission = sourceEmission.HasValue;
             NodeManagerEventSources.SourceEmissionAdmission? emission = null;
@@ -836,19 +801,23 @@ namespace Opc.Ua.Server
             using var emissionLease = emission;
             if (!admitted)
             {
-                return;
+                return true;
             }
             lock (m_lock)
             {
                 if (m_isDisposed)
                 {
-                    return;
+                    return true;
+                }
+                if (!authorized && m_deliveries != null)
+                {
+                    return false;
                 }
                 if ((sourceEmission ?? emission) is { Generation: var generation } &&
                     !IsBoundToGeneration(generation) &&
                     !(capturedSourceEmission && Generation is null && ReferenceEquals(m_slot, generation.Slot)))
                 {
-                    return;
+                    return true;
                 }
                 EnsureNotificationAuthorizationLocked();
 
@@ -859,20 +828,20 @@ namespace Opc.Ua.Server
                         !CanQueueSourceEmission() &&
                         !IsBadNodeIdUnknown(value, error)))
                 {
-                    return;
+                    return true;
                 }
 
                 // A terminal observation is pinned until its real Publish response is built.
                 // Older asynchronous reads and report-by-exception work cannot replace it.
                 if (m_valuePublication != null)
                 {
-                    return;
+                    return true;
                 }
 
                 if (!initialValue &&
                     AggregateFilter?.TryBufferLiveValue(value, error, ignoreFilters) == true)
                 {
-                    return;
+                    return true;
                 }
 
                 QueueValueLocked(
@@ -887,6 +856,7 @@ namespace Opc.Ua.Server
                     QueueNodeIdUnknown();
                 }
             }
+            return true;
         }
 
         private void QueueBufferedValue(in DataValue value, ServiceResult? error, bool ignoreFilters)
@@ -1356,16 +1326,6 @@ namespace Opc.Ua.Server
                 (FilterToUse as DataChangeFilter)!,
                 m_range);
         }
-
-        /// <summary>
-        /// This item's source-emission admission, carried through the value queue calls while its lock is held.
-        /// </summary>
-        private NodeManagerEventSources.SourceEmissionAdmission? m_admittedSourceEmission;
-
-        /// <summary>
-        /// Indicates that the current value queue call carries an initial value.
-        /// </summary>
-        private bool m_admittedInitialValue;
 
         private string? m_indexRange;
         private NumericRange m_parsedIndexRange;

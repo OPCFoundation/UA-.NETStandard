@@ -7519,7 +7519,17 @@ namespace Opc.Ua.Server
             return false;
         }
 
-        private IHistorianProvider? ResolveHistorianProvider(NodeState node)
+        /// <summary>
+        /// The historian of the <see cref="Definition"/>, or <c>null</c> when it has none or the
+        /// manager is not defined yet.
+        /// </summary>
+        internal IHistorianProvider? DefinedHistorian => Volatile.Read(ref m_definition)?.Historian;
+
+        /// <summary>
+        /// The historian of a node of this manager: the one the manager selects, or else the one
+        /// of the historian registry of the server.
+        /// </summary>
+        internal IHistorianProvider? ResolveHistorianProvider(NodeState node)
         {
             return HistorianDispatcher.ResolveProvider(Server, node, GetHistorianProvider(node));
         }
@@ -11208,6 +11218,7 @@ namespace Opc.Ua.Server
                 requestedPermission,
                 describeDenial,
                 validateAccessRestrictions: false,
+                requireNode: false,
                 cancellationToken);
         }
 
@@ -11216,6 +11227,10 @@ namespace Opc.Ua.Server
         /// AccessRestrictions, of a node of any node manager. A Browse hides the reference targets
         /// this check denies, so every node manager applies it to the references it returns.
         /// </summary>
+        /// <remarks>
+        /// An unknown node passes unless <paramref name="requireNode"/> is set: a Browse returns
+        /// references whose target is gone, and an event may name a source that is no node.
+        /// </remarks>
         internal static async ValueTask<ServiceResult> ValidateTargetPermissionsAsync(
             IServerInternal server,
             OperationContext operationContext,
@@ -11223,6 +11238,7 @@ namespace Opc.Ua.Server
             PermissionType requestedPermission,
             bool describeDenial,
             bool validateAccessRestrictions,
+            bool requireNode,
             CancellationToken cancellationToken)
         {
             if (requestedPermission == PermissionType.None)
@@ -11255,7 +11271,7 @@ namespace Opc.Ua.Server
             if (nodeHandle == null || nodeManager == null)
             {
                 // ignore unknown nodes.
-                return StatusCodes.Good;
+                return requireNode ? StatusCodes.BadNodeIdUnknown : StatusCodes.Good;
             }
 
             // Browse validates every reference target: read only the permission
@@ -11282,6 +11298,10 @@ namespace Opc.Ua.Server
                 nodeHandle,
                 BrowseResultMask.All,
                 cancellationToken).ConfigureAwait(false);
+            if (nodeMetadata == null && requireNode)
+            {
+                return StatusCodes.BadNodeIdUnknown;
+            }
 
             ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 server,

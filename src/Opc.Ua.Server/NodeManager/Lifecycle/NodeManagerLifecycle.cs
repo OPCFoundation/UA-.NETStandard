@@ -2948,7 +2948,10 @@ namespace Opc.Ua.Server
                             GetCurrentState(registration, allowPendingReadiness: true), false))
                         .Concat(readinessStates);
                 }
-                bool historianRegistrationsChanged = lifecycleCommit.HistorianRegistrationsChanged;
+                // at startup the server publishes the capabilities after every manager is activated.
+                bool historianRegistrationsChanged = lifecycleCommit.HistorianRegistrationsChanged ||
+                    (batch.Initial is null && batch.Entries.Any(entry =>
+                        HasDefinedHistorian(entry.Current) || HasDefinedHistorian(entry.Next)));
                 foreach ((RegistrationState state, bool recoverSources) in readinessStates)
                 {
                     NodeManagerGeneration generation = state.Registration.Identity;
@@ -3062,6 +3065,14 @@ namespace Opc.Ua.Server
                     ScheduleRetiredGenerationDrainCleanup();
                 }
             }
+        }
+
+        /// <summary>
+        /// Whether the manager of a registration brings a historian with its definition.
+        /// </summary>
+        private static bool HasDefinedHistorian(RegistrationState? state)
+        {
+            return state?.Registration.Identity.NodeManager is AsyncCustomNodeManager { DefinedHistorian: not null };
         }
 
         /// <summary>

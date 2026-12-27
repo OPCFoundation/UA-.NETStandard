@@ -484,6 +484,10 @@ namespace Opc.Ua.Server
         /// Uses <paramref name="historian"/> for the manager's historizing nodes, instead of the
         /// server's historian registry and of overriding <c>GetHistorianProvider</c>.
         /// </summary>
+        /// <remarks>
+        /// The historian counts for the HistoryServerCapabilities of the server while the manager
+        /// is part of it. It is not added to the historian registry.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="historian"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder UseHistorian(IHistorianProvider historian)
         {
@@ -500,7 +504,8 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// For a historian that is created after the definition, for example once the server has
         /// started, or that differs between nodes. While the result is <c>null</c> the server's
-        /// historian registry applies.
+        /// historian registry applies. The server does not count these historians for its
+        /// HistoryServerCapabilities; register them with the server for that.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="select"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder UseHistorian(Func<NodeState, IHistorianProvider?> select)

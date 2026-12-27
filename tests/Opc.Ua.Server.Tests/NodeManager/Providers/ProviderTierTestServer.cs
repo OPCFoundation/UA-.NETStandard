@@ -46,6 +46,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 (context, configuration) => ReadOnlyProvider =
                     new ReadOnlyNodeProvider(new DictionaryNodeProvider(ReadOnlyNamespaceUri)),
                 ReadOnlyNamespaceUri));
+
+            AddNodeManager(NodeProviders.CreateFactory(
+                (context, configuration) => PushingProvider,
+                PushingNodeProvider.NamespaceUri));
         }
 
         /// <summary>The calls of the Reset method.</summary>
@@ -59,6 +63,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>The historian of the in-memory manager.</summary>
         public InMemoryHistorianProvider Historian { get; } = new();
+
+        /// <summary>The raw provider that reports values to its monitored items.</summary>
+        public PushingNodeProvider PushingProvider { get; } = new();
 
         /// <summary>The raw provider without any capability.</summary>
         public ReadOnlyNodeProvider ReadOnlyProvider { get; private set; } = null!;
@@ -378,6 +385,18 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Changes to the metadata of a node, by path.</summary>
         public ConcurrentDictionary<string, Action<NodeMetadata>> Overlays { get; } = new();
 
+        /// <summary>
+        /// Changes to the metadata of a node for the user of a request, by path.
+        /// </summary>
+        public ConcurrentDictionary<string, Action<NodeMetadata>> UserOverlays { get; } = new();
+
+        /// <summary>Removes the changes to the metadata.</summary>
+        public void ClearOverlays()
+        {
+            Overlays.Clear();
+            UserOverlays.Clear();
+        }
+
         /// <summary>The operations the host passed on, as "service path".</summary>
         public ConcurrentQueue<string> Received { get; } = new();
 
@@ -504,6 +523,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Overlays.TryGetValue(path, out Action<NodeMetadata>? overlay))
             {
                 overlay(metadata);
+            }
+            if (context != null && path != null &&
+                UserOverlays.TryGetValue(path, out Action<NodeMetadata>? userOverlay))
+            {
+                userOverlay(metadata);
             }
             return new ValueTask<NodeMetadata?>(metadata);
         }
@@ -670,12 +694,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     }
 
     /// <summary>
-    /// Replaces the node Speed of the raw provider while it is published.
+    /// Replaces a node of the raw provider while it is published, by default with a variable.
     /// </summary>
     internal sealed class ReplacingNodeManager(
         INodeProviderContext context,
         ApplicationConfiguration configuration,
-        NodeId replaced)
+        NodeId replaced,
+        Func<NodeId, NodeState>? replacement)
         : AsyncCustomNodeManager(context, configuration, ProviderTierTestServer.RawNamespaceUri), INodeManagerNodeOverrides
     {
         public ArrayOf<NodeId> OverriddenNodeIds { get; } = [replaced];
@@ -684,7 +709,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             definition.AddNodes(_ =>
             [
-                new BaseDataVariableState(null)
+                replacement?.Invoke(OverriddenNodeIds[0]) ?? new BaseDataVariableState(null)
                 {
                     NodeId = OverriddenNodeIds[0],
                     BrowseName = new QualifiedName("Replaced", OverriddenNodeIds[0].NamespaceIndex),

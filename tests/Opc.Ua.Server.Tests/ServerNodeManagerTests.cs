@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.Historian;
+using Opc.Ua.Server.Historian.InMemory;
 using Opc.Ua.Tests;
 using Opc.Ua.Server.TestFramework;
 
@@ -26,7 +28,7 @@ namespace Opc.Ua.Server.Tests
         private Mock<IServerInternal> m_serverMock = null!;
         private Mock<ISubscriptionManager> m_subscriptionManagerMock = null!;
 
-        private void SetupServerMock()
+        private void SetupServerMock(IHistorianProviderRegistry? historians = null)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
@@ -47,6 +49,10 @@ namespace Opc.Ua.Server.Tests
                 .Returns(new ValueTask());
 
             m_serverMock = new Mock<IServerInternal>();
+            if (historians != null)
+            {
+                m_serverMock.As<IHistorianRegistryProvider>().SetupGet(s => s.HistorianRegistry).Returns(historians);
+            }
             m_serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             m_serverMock.Setup(s => s.NamespaceUris).Returns(namespaces);
             m_serverMock.Setup(s => s.ServerUris).Returns(serverUris);
@@ -381,6 +387,37 @@ namespace Opc.Ua.Server.Tests
             HistoryServerCapabilitiesState historyCapabilities =
                 manager.FindPredefinedNode<HistoryServerCapabilitiesState>(ObjectIds.HistoryServerCapabilities);
             Assert.That(historyCapabilities, Is.Not.Null, "HistoryServerCapabilities should be present.");
+        }
+
+        /// <summary>
+        /// The capabilities a historian brought are withdrawn with it, also when it was the last.
+        /// </summary>
+        [Test]
+        public async Task HistoryCapabilitiesFollowTheLastHistorianAsync()
+        {
+            NodeId nodeId = new("History", 2);
+            using var historian = new InMemoryHistorianProvider();
+            historian.TryRegister(nodeId);
+            using var registry = new HistorianProviderRegistry(new NamespaceTable());
+            SetupServerMock(registry);
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            HistoryServerCapabilitiesState capabilities = await manager.Capabilities
+                .GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+
+            // a value the server configures itself stays while there never was a historian.
+            capabilities.AccessHistoryDataCapability!.Value = true;
+            await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            Assert.That(capabilities.AccessHistoryDataCapability.Value, Is.True);
+
+            registry.RegisterForNode(nodeId, historian);
+            await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            Assert.That(capabilities.AccessHistoryDataCapability.Value, Is.True);
+
+            Assert.That(registry.UnregisterForNode(nodeId), Is.True);
+            await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            Assert.That(capabilities.AccessHistoryDataCapability.Value, Is.False);
         }
 
         [Test]
