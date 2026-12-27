@@ -3,8 +3,10 @@
 
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Tests;
 
 #pragma warning disable CA1861 // literal arrays in assertions are clearer than shared fields
 
@@ -205,6 +207,71 @@ namespace Opc.Ua.Server.Tests.Compliance
             Assert.That(definition.WrappedValue.TryGetValue(out ExtensionObject extension), Is.True);
             Assert.That(extension.TryGetValue(out StructureDefinition? structure, m_server.MessageContext), Is.True);
             Assert.That(structure!.Fields.ToArray()!.Select(f => f.Name), Is.EqualTo(new[] { "Low", "High" }));
+        }
+
+        /// <summary>
+        /// Without a DataEncoding the Value of a structure Variable has the encoding of the
+        /// message it is sent in, and asking for that encoding gives the same bytes.
+        /// </summary>
+        /// <remarks>
+        /// OPC 10000-4 §7.28 (1.05.07): the dataEncoding parameter is no longer used and the
+        /// Server shall ignore it. The step of the case that expects another encoding on
+        /// request is therefore not tested.
+        /// </remarks>
+        [Test]
+        [Property("Compliance", "Attribute Read Complex | 002")]
+        public async Task ReadStructureInTheDefaultEncodingAsync()
+        {
+            ExtensionObject byDefault = await ReadEncodedAsync(default).ConfigureAwait(false);
+            ExtensionObject emptyName = await ReadEncodedAsync(new QualifiedName(string.Empty)).ConfigureAwait(false);
+            ExtensionObject binary = await ReadEncodedAsync(new QualifiedName(BrowseNames.DefaultBinary))
+                .ConfigureAwait(false);
+
+            Assert.That(byDefault.TypeId, Is.EqualTo((ExpandedNodeId)ObjectIds.Range_Encoding_DefaultBinary));
+            Assert.That(byDefault.TryGetAsBinary(out ByteString body), Is.True);
+            Assert.That(body.Length, Is.EqualTo(2 * sizeof(double)));
+
+            foreach (ExtensionObject other in new[] { emptyName, binary })
+            {
+                Assert.That(other.TypeId, Is.EqualTo(byDefault.TypeId));
+                Assert.That(other.TryGetAsBinary(out ByteString otherBody), Is.True);
+                Assert.That(otherBody.ToArray(), Is.EqualTo(body.ToArray()));
+            }
+
+            // sends the request as a binary message and keeps the structure as it was received
+            async Task<ExtensionObject> ReadEncodedAsync(QualifiedName dataEncoding)
+            {
+                InvokeServiceResponseMessage message = await new SessionEndpoint(m_server).InvokeServiceAsync(
+                    new InvokeServiceMessage
+                    {
+                        InvokeServiceRequest = BinaryEncoder.EncodeMessage(
+                            new ReadRequest
+                            {
+                                RequestHeader = m_session.H(),
+                                NodesToRead =
+                                [
+                                    new ReadValueId
+                                    {
+                                        NodeId = EuRange,
+                                        AttributeId = Attributes.Value,
+                                        DataEncoding = dataEncoding
+                                    }
+                                ]
+                            },
+                            m_server.MessageContext)
+                    },
+                    m_session.Channel,
+                    CancellationToken.None).ConfigureAwait(false);
+
+                // a context that does not know Range leaves the body encoded
+                var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+                context.Factory.Builder.AddEncodeableType(typeof(ReadResponse)).Commit();
+                ReadResponse response = BinaryDecoder.DecodeMessage<ReadResponse>(
+                    message.InvokeServiceResponse!, context);
+                Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(response.Results[0].WrappedValue.TryGetValue(out ExtensionObject value), Is.True);
+                return value;
+            }
         }
 
         /// <summary>

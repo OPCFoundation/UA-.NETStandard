@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -88,6 +89,94 @@ namespace Opc.Ua.Gds.Tests
                 Is.EqualTo(before.ToArray()),
                 "the new certificate must not be used until ApplyChanges is called");
             await CancelChangesAsync(session).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// OPC 10000-12 §7.10.2, §7.10.5, §7.10.9: the certificate issued for a signing request
+        /// with default arguments is used for new connections once the Session that updated it
+        /// calls ApplyChanges, and not before. Another Session cannot apply it.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 005")]
+        public async Task UpdatedCertificateIsUsedAfterApplyChangesOfItsSessionAsync()
+        {
+            ISession owner = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate ca = CreateCa("CN=Push Apply CA");
+            await TrustChainAsync(owner, ca, null).ConfigureAwait(false);
+            X509CRL crl = DefaultCertificateIssuer.Instance.RevokeCertificates(ca, null!, null!);
+            CertificateStoreIdentifier clientStore = m_pushClient.Config.SecurityConfiguration.TrustedPeerCertificates;
+            using (ICertificateStore store = clientStore.OpenStore(m_telemetry))
+            {
+                await store.AddAsync(ca).ConfigureAwait(false);
+                await store.AddCRLAsync(crl).ConfigureAwait(false);
+            }
+
+            using Certificate original = await ReadServerCertificateAsync().ConfigureAwait(false);
+            try
+            {
+                owner = await OpenAdminSessionAsync().ConfigureAwait(false);
+                ByteString csr = await ServerConfiguration(owner).CreateSigningRequestAsync(
+                    default, RsaType(owner), null!, false, default).ConfigureAwait(false);
+                var request = new Pkcs10CertificationRequest(csr.ToArray());
+                Assert.That(request.Verify(), Is.True);
+                using Certificate issued = CertificateBuilder.Create(request.Subject)
+                    .AddExtension(new X509SubjectAltNameExtension(
+                        m_server.Config.ApplicationUri!,
+                        X509Utils.GetDomainsFromCertificate(original).ToArray()!))
+                    .SetNotBefore(DateTime.UtcNow.AddDays(-1))
+                    .SetLifeTime(12)
+                    .SetIssuer(ca)
+                    .SetRSAPublicKey(request.SubjectPublicKeyInfo)
+                    .CreateForRSA();
+                Assert.That(issued.Thumbprint, Is.Not.EqualTo(original.Thumbprint));
+
+                bool applyChangesRequired = await ServerConfiguration(owner).UpdateCertificateAsync(
+                    default,
+                    RsaType(owner),
+                    issued.RawData.ToByteString(),
+                    new[] { ca.RawData.ToByteString() },
+                    null!,
+                    default).ConfigureAwait(false);
+                Assert.That(applyChangesRequired, Is.True);
+
+                using (Certificate pending = await ReadServerCertificateAsync().ConfigureAwait(false))
+                {
+                    Assert.That(pending.Thumbprint, Is.EqualTo(original.Thumbprint), "used before ApplyChanges");
+                }
+                ISession other = await OpenAdminSessionAsync().ConfigureAwait(false);
+                await AssertStatusAsync(() => ApplyChangesAsync(other), StatusCodes.BadSessionIdInvalid)
+                    .ConfigureAwait(false);
+                using (Certificate pending = await ReadServerCertificateAsync().ConfigureAwait(false))
+                {
+                    Assert.That(pending.Thumbprint, Is.EqualTo(original.Thumbprint), "applied by another Session");
+                }
+
+                await ApplyChangesAsync(owner).ConfigureAwait(false);
+                await WaitForServerCertificateAsync(issued).ConfigureAwait(false);
+            }
+            finally
+            {
+                // the other cases of the fixture use the original certificate, which has the same key
+                using (Certificate current = await ReadServerCertificateAsync().ConfigureAwait(false))
+                {
+                    if (current.Thumbprint != original.Thumbprint)
+                    {
+                        ISession restore = await OpenAdminSessionAsync().ConfigureAwait(false);
+                        await ServerConfiguration(restore).UpdateCertificateAsync(
+                            default,
+                            RsaType(restore),
+                            original.RawData.ToByteString(),
+                            default,
+                            null!,
+                            default).ConfigureAwait(false);
+                        await ApplyChangesAsync(restore).ConfigureAwait(false);
+                        await WaitForServerCertificateAsync(original).ConfigureAwait(false);
+                    }
+                }
+                using ICertificateStore store = clientStore.OpenStore(m_telemetry);
+                await store.DeleteCRLAsync(crl).ConfigureAwait(false);
+                await store.DeleteAsync(ca.Thumbprint).ConfigureAwait(false);
+            }
         }
 
         [Test]
@@ -196,6 +285,46 @@ namespace Opc.Ua.Gds.Tests
             Assert.That(
                 other.ConfiguredEndpoint.Description.ServerCertificate.ToArray(),
                 Is.EqualTo(session.ConfiguredEndpoint.Description.ServerCertificate.ToArray()));
+        }
+
+        /// <summary>
+        /// Gets the certificate the server advertises now and uses it for the next connections.
+        /// </summary>
+        private async Task<Certificate> ReadServerCertificateAsync()
+        {
+            ConfiguredEndpoint endpoint = m_pushClient.PushClient.Endpoint!;
+            await endpoint.UpdateFromServerAsync(m_telemetry).ConfigureAwait(false);
+            return Utils.ParseCertificateBlob(endpoint.Description.ServerCertificate, m_telemetry);
+        }
+
+        /// <summary>
+        /// Waits until a new secure channel and Session use the certificate. The server applies
+        /// it after the response of ApplyChanges and may interrupt connections meanwhile.
+        /// </summary>
+        private async Task WaitForServerCertificateAsync(Certificate expected)
+        {
+            var timeout = Stopwatch.StartNew();
+            string? last = null;
+            while (timeout.Elapsed < TimeSpan.FromSeconds(60))
+            {
+                try
+                {
+                    using Certificate current = await ReadServerCertificateAsync().ConfigureAwait(false);
+                    last = current.Thumbprint;
+                    if (last == expected.Thumbprint)
+                    {
+                        // CreateSession fails unless the server presents the same certificate
+                        await OpenAdminSessionAsync().ConfigureAwait(false);
+                        return;
+                    }
+                }
+                catch (ServiceResultException ex)
+                {
+                    last = ex.Message;
+                }
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+            Assert.Fail($"The server does not use the certificate {expected.Thumbprint}: {last}");
         }
     }
 }
