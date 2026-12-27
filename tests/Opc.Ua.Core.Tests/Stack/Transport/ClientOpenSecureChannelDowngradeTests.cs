@@ -400,9 +400,15 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     await server.ConnectAsync(IPAddress.Loopback, m_serverPort).ConfigureAwait(false);
                     NetworkStream fromClient = client.GetStream();
                     NetworkStream toServer = server.GetStream();
-                    await Task.WhenAny(
-                        fromClient.CopyToAsync(toServer, 81920, m_cts.Token),
-                        toServer.CopyToAsync(fromClient, 81920, m_cts.Token)).ConfigureAwait(false);
+                    Task request = fromClient.CopyToAsync(toServer, 81920, m_cts.Token);
+                    Task response = toServer.CopyToAsync(fromClient, 81920, m_cts.Token);
+                    await Task.WhenAny(request, response).ConfigureAwait(false);
+
+                    // Ends the other direction, whose failure is observed here. Otherwise it
+                    // surfaces as an unobserved exception in whichever test runs next.
+                    client.Dispose();
+                    server.Dispose();
+                    await Task.WhenAll(request, response).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
