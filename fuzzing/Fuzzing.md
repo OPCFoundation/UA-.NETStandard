@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Fuzz testing for UA.NET Standard
 
 This project provides integration of [SharpFuzz](https://github.com/Metalnem/sharpfuzz) with the
@@ -135,9 +138,11 @@ also has an explicit fuzz replay matrix, including changes only to seeds, dictio
 scripts. `Scripts/test-fuzzing.ps1` runs the applicable projects and rejects empty or skipped
 test runs. `fuzz-parity.runsettings` includes generated protocol methods in fuzz-only production
 coverage; it does not change the repository-wide coverage policy.
-Fuzz scripts pass `-p:FuzzCoverage=true` so generated protocol data types omit their
-`ExcludeFromCodeCoverage` attributes in that build only. A runsettings include filter
-cannot override those compiled attributes. Ordinary builds retain the exclusions.
+Fuzz scripts pass `-p:FuzzCoverage=true` so the generated activators of protocol data types omit
+their `ExcludeFromCodeCoverage` attributes in that build only. A runsettings include filter
+cannot override those compiled attributes. Ordinary builds retain the exclusions. The generated
+partial types themselves carry no such attribute in any build of this repository; ordinary
+coverage excludes them by file name (`*.g.cs`), which `fuzz-parity.runsettings` does not.
 
 ## Resource oracles
 
