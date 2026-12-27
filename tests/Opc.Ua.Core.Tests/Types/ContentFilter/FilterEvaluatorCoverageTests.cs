@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -16,6 +17,7 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
     public class FilterEvaluatorCoverageTests
     {
         private static readonly int[] s_twoIntegers = [1, 2];
+        private static readonly DateTime s_date = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         private IFilterContext m_context;
         private CoverageFilterTarget m_target;
 
@@ -702,6 +704,377 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
                     equals)
                     .Evaluate(m_context, m_target),
                 Is.True);
+        }
+
+        /// <summary>
+        /// OPC 10000-4 7.7.3 Tables 121 and 122: operands of different types are
+        /// implicitly converted to the type with the higher precedence.
+        /// </summary>
+        [Test]
+        public void ComparisonImplicitlyConvertsOperandsToCommonType()
+        {
+            var guid = new Uuid("72962b91-fa75-4ae6-8d28-b404dc7daf63");
+            var nodeId = new NodeId("Name", 2);
+            (Variant Lhs, Variant Rhs, bool IsEqual)[] cases =
+            [
+                (Variant.From("12"), Variant.From(12), true),
+                (Variant.From("1.5"), Variant.From(1.5), true),
+                (Variant.From("13"), Variant.From(12), false),
+                (Variant.From("abc"), Variant.From(12), false),
+                (Variant.From("300"), Variant.From((byte)44), false),
+                (Variant.From(true), Variant.From(1u), true),
+                (Variant.From(true), Variant.From(2u), false),
+                (Variant.From("TRUE"), Variant.From(true), true),
+                (Variant.From("0"), Variant.From(false), true),
+                (Variant.From("yes"), Variant.From(true), false),
+                (Variant.From(guid.ToString()), Variant.From(guid), true),
+                (Variant.From(nodeId), Variant.From(nodeId.ToString()), true),
+                (Variant.From(nodeId), Variant.From(new ExpandedNodeId(nodeId)), true),
+                (Variant.From(new QualifiedName("Name", 2)), Variant.From("Name"), true),
+                (Variant.From(new QualifiedName("Name", 2)), Variant.From(new LocalizedText("Name")), true),
+                (Variant.From(new LocalizedText("en", "Name")), Variant.From("Name"), true),
+                (Variant.From((ushort)0x8001), Variant.From(new StatusCode(0x80010000)), true),
+                // only an explicit conversion, or none.
+                (Variant.From(0x80010000u), Variant.From(new StatusCode(0x80010000)), false),
+                (Variant.From("2026-01-01T00:00:00Z"), Variant.From((DateTimeUtc)s_date), false),
+                (Variant.From(guid.ToByteString()), Variant.From(guid), false)
+            ];
+            foreach ((Variant lhs, Variant rhs, bool isEqual) in cases)
+            {
+                foreach (FilterOperator op in new[] { FilterOperator.Equals, FilterOperator.InList })
+                {
+                    Assert.That(Evaluate(op, lhs, rhs), Is.EqualTo(isEqual), $"{op} {lhs} {rhs}");
+                    Assert.That(Evaluate(op, rhs, lhs), Is.EqualTo(isEqual), $"{op} {rhs} {lhs}");
+                }
+            }
+
+            bool Evaluate(FilterOperator op, Variant lhs, Variant rhs)
+            {
+                return Filter(Element(op, new LiteralOperand(lhs), new LiteralOperand(rhs)))
+                    .Evaluate(m_context, m_target);
+            }
+        }
+
+        /// <summary>
+        /// OPC 10000-4 7.7.3: the ordering operators convert a Boolean and a String to the
+        /// type of the number they are compared with; a failing conversion is FALSE.
+        /// </summary>
+        [TestCase(FilterOperator.GreaterThan, "10", 9, true)]
+        [TestCase(FilterOperator.GreaterThan, "10", 10, false)]
+        [TestCase(FilterOperator.GreaterThanOrEqual, "10", 10, true)]
+        [TestCase(FilterOperator.LessThan, "9", 10, true)]
+        [TestCase(FilterOperator.LessThanOrEqual, "10", 10, true)]
+        [TestCase(FilterOperator.LessThanOrEqual, "abc", 10, false)]
+        [TestCase(FilterOperator.GreaterThanOrEqual, "abc", 10, false)]
+        [TestCase(FilterOperator.GreaterThan, true, 0, true)]
+        [TestCase(FilterOperator.LessThan, true, 0, false)]
+        public void OrderingImplicitlyConvertsOperandToNumber(
+            FilterOperator op,
+            object lhs,
+            int rhs,
+            bool expected)
+        {
+            Variant value = lhs is bool b ? Variant.From(b) : Variant.From((string)lhs);
+            Assert.That(
+                Filter(Element(op, new LiteralOperand(value), new LiteralOperand(Variant.From(rhs))))
+                    .Evaluate(m_context, m_target),
+                Is.EqualTo(expected));
+        }
+
+        [TestCase("10", true)]
+        [TestCase("12", false)]
+        [TestCase("abc", false)]
+        public void BetweenImplicitlyConvertsStringToNumber(string value, bool expected)
+        {
+            Assert.That(
+                Filter(Element(
+                    FilterOperator.Between,
+                    new LiteralOperand(Variant.From(value)),
+                    new LiteralOperand(Variant.From(9)),
+                    new LiteralOperand(Variant.From(11.0))))
+                    .Evaluate(m_context, m_target),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// OPC 10000-4 7.7.3: the three operands of Between are converted to one common type,
+        /// the one with the highest precedence, whichever operand has it.
+        /// </summary>
+        [Test]
+        public void BetweenConvertsAllOperandsToOneCommonType()
+        {
+            (Variant Value, Variant Min, Variant Max, bool Expected)[] cases =
+            [
+                (Variant.From("9.5"), Variant.From(9), Variant.From(11.0), true),
+                (Variant.From("9.5"), Variant.From(9.0), Variant.From(11), true),
+                (Variant.From("9.5"), Variant.From(9), Variant.From(11), false),
+                (Variant.From("8.5"), Variant.From(9), Variant.From(11.0), false),
+                (Variant.From("9.5"), Variant.From(9f), Variant.From((byte)11), true),
+                (Variant.From("10"), Variant.From("9"), Variant.From(11), true),
+                (Variant.From(10.0), Variant.From("9.5"), Variant.From("10.5"), true),
+                (Variant.From(10), Variant.From("9"), Variant.From("text"), false),
+                (Variant.From("300"), Variant.From((byte)1), Variant.From((ushort)400), true),
+                (Variant.From("-5"), Variant.From((sbyte)-10), Variant.From((short)5), true),
+                (Variant.From("70000"), Variant.From((ushort)1), Variant.From(80000u), true),
+                (Variant.From("5000000000"), Variant.From(1u), Variant.From(6000000000UL), true),
+                (Variant.From("-5"), Variant.From(-10L), Variant.From(5UL), true),
+                (Variant.From(true), Variant.From(0), Variant.From("1.5"), false),
+                (Variant.From(true), Variant.From(0), Variant.From(1.5), true),
+                (Variant.From("b"), Variant.From("a"), Variant.From("c"), true)
+            ];
+            foreach ((Variant value, Variant min, Variant max, bool expected) in cases)
+            {
+                Assert.That(
+                    Filter(Element(
+                        FilterOperator.Between,
+                        new LiteralOperand(value),
+                        new LiteralOperand(min),
+                        new LiteralOperand(max)))
+                        .Evaluate(m_context, m_target),
+                    Is.EqualTo(expected),
+                    $"{value} between {min} ({min.TypeInfo}) and {max} ({max.TypeInfo})");
+            }
+        }
+
+        /// <summary>
+        /// OPC 10000-4 7.7.3: a String is converted to every number type, and the comparison
+        /// is FALSE if the text is not a value of the type.
+        /// </summary>
+        [Test]
+        public void StringIsConvertedToTheTypeOfTheOtherOperand()
+        {
+            (string Text, Variant Value, bool IsEqual)[] cases =
+            [
+                (" -5 ", Variant.From((sbyte)-5), true),
+                ("128", Variant.From(sbyte.MinValue), false),
+                ("5", Variant.From((byte)5), true),
+                ("-1", Variant.From(byte.MaxValue), false),
+                ("-5", Variant.From((short)-5), true),
+                ("5", Variant.From((ushort)5), true),
+                ("65536", Variant.From((ushort)0), false),
+                ("5", Variant.From(5u), true),
+                ("-1", Variant.From(uint.MaxValue), false),
+                ("-5", Variant.From(-5L), true),
+                ("18446744073709551615", Variant.From(ulong.MaxValue), true),
+                ("18446744073709551616", Variant.From(0UL), false),
+                ("1.5e1", Variant.From(15f), true),
+                ("INF", Variant.From(float.PositiveInfinity), true),
+                (" -INF ", Variant.From(double.NegativeInfinity), true),
+                ("1,5", Variant.From(15.0), false),
+                (" false ", Variant.From(false), true),
+                ("no guid", Variant.From(Uuid.Empty), false),
+                (string.Empty, Variant.From(0), false)
+            ];
+            foreach ((string text, Variant value, bool isEqual) in cases)
+            {
+                Assert.That(
+                    Filter(Element(
+                        FilterOperator.Equals,
+                        new LiteralOperand(Variant.From(text)),
+                        new LiteralOperand(value)))
+                        .Evaluate(m_context, m_target),
+                    Is.EqualTo(isEqual),
+                    $"'{text}' = {value} ({value.TypeInfo})");
+            }
+        }
+
+        /// <summary>
+        /// OPC 10000-4 7.7.3: an array is converted element by element for Equals and InList,
+        /// and a conversion error of one element fails the whole conversion.
+        /// </summary>
+        [Test]
+        public void EqualsAndInListConvertArraysByElement()
+        {
+            Variant strings = Variant.From(Of("12", " 13 "));
+            Variant integers = Variant.From(Of(12, 13));
+            Variant integerMatrix = Variant.From(Of(1, 2, 3, 4).ToMatrix(2, 2));
+            (Variant Lhs, Variant Rhs, bool Expected)[] cases =
+            [
+                (strings, integers, true),
+                (strings, Variant.From(Of(12, 14)), false),
+                (strings, Variant.From(Of(12)), false),
+                (strings, Variant.From(12), false),
+                (Variant.From(Of("12", "x")), integers, false),
+                (Variant.From(Of("12", null!)), Variant.From(Of(12, 0)), false),
+                (Variant.From(Of("TRUE", "0")), Variant.From(Of(true, false)), true),
+                (Variant.From(Of(true, false)), Variant.From(Of(1.0, 0.0)), true),
+                (integers, Variant.From(Of(12.0, 13.0)), true),
+                (integers, Variant.From(Of(12.0, 13.5)), false),
+                (integers, Variant.From(Of(12.0)), false),
+                (Variant.From(Of<sbyte>(-1)), Variant.From(Of(ulong.MaxValue)), false),
+                (Variant.From(Of(new QualifiedName("Name", 2))), Variant.From(Of("Name")), true),
+                (Variant.From(Of(new NodeId(85))), Variant.From(Of("i=85")), true),
+                (Variant.From(Of("1", "2", "3", "4").ToMatrix(2, 2)), integerMatrix, true),
+                (Variant.From(Of("1", "2", "3", "4").ToMatrix(4, 1)), integerMatrix, false),
+                (Variant.From(Of("1", "2", "3", "4")), integerMatrix, false),
+                (Variant.From(Of(1.0, 2.0, 3.0, 4.0).ToMatrix(2, 2)), integerMatrix, true),
+                (Variant.From(Of(1.0, 2.0, 3.0, 4.0).ToMatrix(4, 1)), integerMatrix, false),
+                (Variant.From(Of(1.0, 2.0, 3.0, 4.0)), integerMatrix, false)
+            ];
+            foreach ((Variant lhs, Variant rhs, bool expected) in cases)
+            {
+                string message = $"{lhs} ({lhs.TypeInfo}) = {rhs} ({rhs.TypeInfo})";
+                Assert.That(Evaluate(FilterOperator.Equals, lhs, rhs), Is.EqualTo(expected), message);
+                Assert.That(Evaluate(FilterOperator.Equals, rhs, lhs), Is.EqualTo(expected), message);
+                // the second operand of the type uses the value converted for the first one.
+                Variant other = Variant.From(Of(99, 98));
+                Assert.That(Evaluate(FilterOperator.InList, lhs, other, rhs), Is.EqualTo(expected), message);
+                Assert.That(Evaluate(FilterOperator.InList, rhs, other, lhs), Is.EqualTo(expected), message);
+            }
+
+            bool Evaluate(FilterOperator op, params Variant[] operands)
+            {
+                return Filter(Element(op, [.. operands.Select(o => (FilterOperand)new LiteralOperand(o))]))
+                    .Evaluate(m_context, m_target);
+            }
+        }
+
+        /// <summary>
+        /// OPC 10000-4 7.7.3: Cast converts each element by the rules for scalars and keeps
+        /// the shape; the result is NULL if one element cannot be converted.
+        /// </summary>
+        [Test]
+        public void CastConvertsArraysByElement()
+        {
+            (Variant Value, NodeId Type, Variant Expected)[] cases =
+            [
+                (Variant.From(Of("TRUE", "0")), DataTypeIds.Boolean, Variant.From(Of(true, false))),
+                (Variant.From(Of("TRUE")), DataTypeIds.Boolean, Variant.From(Of(true))),
+                (Variant.From(Of("TRUE", "x")), DataTypeIds.Boolean, Variant.Null),
+                (Variant.From(Of(new QualifiedName("Name", 2))), DataTypeIds.String,
+                    Variant.From(Of("Name"))),
+                (Variant.From(Of("INF", "1.5")), DataTypeIds.Double,
+                    Variant.From(Of(double.PositiveInfinity, 1.5))),
+                (Variant.From(Of(1, -1)), DataTypeIds.UInt32, Variant.Null),
+                (Variant.From(Of(Variant.From("1"), Variant.From(true))), DataTypeIds.Int32,
+                    Variant.From(Of(1, 1))),
+                (Variant.From(Of(Variant.From("1"), new Variant(new StatusCode(1u)))), DataTypeIds.String,
+                    Variant.Null)
+            ];
+            foreach ((Variant value, NodeId type, Variant expected) in cases)
+            {
+                AssertCast(value, type, expected);
+            }
+
+            Variant text = Variant.From(Of("1", "0", "1", "0").ToMatrix(2, 2));
+            AssertMatrix(DataTypeIds.Boolean, Variant.From(Of(true, false, true, false).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.SByte, Variant.From(Of<sbyte>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Byte, Variant.From(Of<byte>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Int16, Variant.From(Of<short>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.UInt16, Variant.From(Of<ushort>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Int32, Variant.From(Of(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.UInt32, Variant.From(Of<uint>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Int64, Variant.From(Of<long>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.UInt64, Variant.From(Of<ulong>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Float, Variant.From(Of<float>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.Double, Variant.From(Of<double>(1, 0, 1, 0).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.QualifiedName, Variant.From(
+                Of(
+                    new QualifiedName("1"),
+                    new QualifiedName("0"),
+                    new QualifiedName("1"),
+                    new QualifiedName("0")).ToMatrix(2, 2)));
+            AssertMatrix(DataTypeIds.LocalizedText, Variant.From(
+                Of(
+                    new LocalizedText(string.Empty, "1"),
+                    new LocalizedText(string.Empty, "0"),
+                    new LocalizedText(string.Empty, "1"),
+                    new LocalizedText(string.Empty, "0")).ToMatrix(2, 2)));
+
+            void AssertMatrix(NodeId type, Variant expected)
+            {
+                AssertCast(text, type, expected);
+            }
+
+            void AssertCast(Variant value, NodeId type, Variant expected)
+            {
+                ContentFilterElement cast = Element(
+                    FilterOperator.Cast,
+                    new LiteralOperand(value),
+                    new LiteralOperand(Variant.From(type)));
+                ContentFilterElement check = expected.IsNull
+                    ? Element(FilterOperator.IsNull, new ElementOperand(1))
+                    : Element(FilterOperator.Equals, new ElementOperand(1), new LiteralOperand(expected));
+                Assert.That(
+                    Filter(check, cast).Evaluate(m_context, m_target),
+                    Is.True,
+                    $"{value} ({value.TypeInfo}) cast to {type}");
+            }
+        }
+
+        private static ArrayOf<T> Of<T>(params T[] values)
+        {
+            return values.ToArrayOf();
+        }
+
+        /// <summary>
+        /// The value of an InList is converted separately for each type in the list.
+        /// </summary>
+        [TestCase("12", true)]
+        [TestCase("7", true)]
+        [TestCase("7.5", true)]
+        [TestCase("8", false)]
+        [TestCase("abc", false)]
+        [TestCase("text", true)]
+        public void InListConvertsTheValueForEachTypeInTheList(string value, bool expected)
+        {
+            Assert.That(
+                Filter(Element(
+                    FilterOperator.InList,
+                    new LiteralOperand(Variant.From(value)),
+                    new LiteralOperand(Variant.From(1)),
+                    new LiteralOperand(Variant.From(7.5)),
+                    new LiteralOperand(Variant.From(12)),
+                    new LiteralOperand(Variant.From(7.0)),
+                    new LiteralOperand(Variant.From("text"))))
+                    .Evaluate(m_context, m_target),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// OPC 10000-4 Table 121: a String converts implicitly to a Boolean, and an operand
+        /// that cannot be resolved to a Boolean is NULL.
+        /// </summary>
+        [Test]
+        public void LogicalOperatorsImplicitlyConvertStringToBoolean()
+        {
+            Assert.That(Evaluate(FilterOperator.And, "true", "1"), Is.True);
+            Assert.That(Evaluate(FilterOperator.And, "true", "False"), Is.False);
+            Assert.That(Evaluate(FilterOperator.And, "true", "abc"), Is.False);
+            Assert.That(Evaluate(FilterOperator.Or, "false", "TRUE"), Is.True);
+            Assert.That(Evaluate(FilterOperator.Or, "abc", "false"), Is.False);
+            Assert.That(Evaluate(FilterOperator.Not, "0"), Is.True);
+            Assert.That(Evaluate(FilterOperator.Not, "abc"), Is.False);
+
+            bool Evaluate(FilterOperator op, params string[] operands)
+            {
+                return Filter(Element(
+                    op,
+                    [.. operands.Select(o => (FilterOperand)new LiteralOperand(Variant.From(o)))]))
+                    .Evaluate(m_context, m_target);
+            }
+        }
+
+        /// <summary>
+        /// OPC 10000-4 Table 121: these types convert implicitly to a String, a number does not.
+        /// </summary>
+        [Test]
+        public void LikeImplicitlyConvertsOperandToString()
+        {
+            Assert.That(Like(Variant.From(new QualifiedName("Name", 2)), "Na%"), Is.True);
+            Assert.That(Like(Variant.From(new NodeId(85)), "i=8_"), Is.True);
+            Assert.That(Like(Variant.From(new ExpandedNodeId(85u)), "i=8_"), Is.True);
+            Assert.That(Like(Variant.From(new LocalizedText("en", "Name")), "Na%"), Is.True);
+            Assert.That(Like(Variant.From(85), "8_"), Is.False);
+
+            bool Like(Variant value, string pattern)
+            {
+                return Filter(Element(
+                    FilterOperator.Like,
+                    new LiteralOperand(value),
+                    new LiteralOperand(Variant.From(pattern))))
+                    .Evaluate(m_context, m_target);
+            }
         }
 
         /// <summary>
