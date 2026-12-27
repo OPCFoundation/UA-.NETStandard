@@ -74,6 +74,8 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 .ReturnsAsync(configuration);
             ConfiguredEndpoint endpoint = CreateEndpoint();
             endpoint.UpdateBeforeConnect = false;
+            endpoint.Description.SecurityMode = MessageSecurityMode.None;
+            endpoint.Description.SecurityPolicyUri = SecurityPolicies.None;
             var channel = new Mock<IManagedTransportChannel>();
             channel.SetupGet(value => value.EndpointDescription).Returns(endpoint.Description);
             channel.SetupGet(value => value.MessageContext)

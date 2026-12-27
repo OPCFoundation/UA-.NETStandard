@@ -73,11 +73,13 @@ namespace Opc.Ua.Bindings
         /// <param name="context">The message context.</param>
         /// <param name="localeIds">The locales for the response, most preferred first. They
         /// are untrusted input.</param>
+        /// <param name="options">The decoder options; <c>null</c> for the defaults.</param>
         /// <exception cref="ServiceResultException">The message is not such an envelope.</exception>
         public static T Decode<T>(
             byte[] message,
             IServiceMessageContext context,
-            out ArrayOf<string?> localeIds)
+            out ArrayOf<string?> localeIds,
+            JsonDecoderOptions? options = null)
             where T : IEncodeable
         {
             // check that the max message size was not exceeded.
@@ -90,7 +92,7 @@ namespace Opc.Ua.Bindings
                     message.Length);
             }
 
-            using var decoder = new JsonDecoder(new ReadOnlySequence<byte>(message), context);
+            using var decoder = new JsonDecoder(new ReadOnlySequence<byte>(message), context, options);
             NodeId serviceId = decoder.ReadNodeId("ServiceId");
             localeIds = decoder.ReadStringArray("LocaleIds");
             if (decoder.GetPropertyElement("Body").ValueKind != JsonValueKind.Object)

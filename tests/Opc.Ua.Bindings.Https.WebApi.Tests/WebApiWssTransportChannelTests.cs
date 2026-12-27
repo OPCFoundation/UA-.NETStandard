@@ -834,9 +834,185 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             }
         }
 
+        /// <summary>
+        /// The client sends the form it is configured for, and understands both forms in
+        /// responses.
+        /// </summary>
+        [Test]
+        public async Task RequestsHaveTheConfiguredFormAsync(
+            [Values(null, WebApiWssMessageFormat.JsonMessage, WebApiWssMessageFormat.OpenApiEnvelope)]
+            WebApiWssMessageFormat? format,
+            [Values] bool envelopeInResponse)
+        {
+            byte[]? received = null;
+            m_socketScript = async (socket, ct) =>
+            {
+                received = await ReceiveMessageAsync(socket, ct).ConfigureAwait(false);
+                JsonObject request = JsonNode.Parse(received)!.AsObject();
+                uint handle = (request["Body"] ?? request)["RequestHeader"]!["RequestHandle"]!.GetValue<uint>();
+                byte[] response = EncodeResponse(new ReadResponse
+                {
+                    ResponseHeader = new ResponseHeader { RequestHandle = handle },
+                    Results = [new DataValue(new Variant(42))]
+                });
+                await SendResponseBytesAsync(
+                    socket, envelopeInResponse ? ToOpenApiEnvelope(response) : response, ct).ConfigureAwait(false);
+                await ReceiveMessageAsync(socket, ct).ConfigureAwait(false);
+            };
+            WebApiClientOptions? options = format == null
+                ? null
+                : new WebApiClientOptions { WssMessageFormat = format.Value, WssLocaleIds = ["de-DE", "en"] };
+            using WebApiWssTransportChannel channel = await OpenChannelAsync(options).ConfigureAwait(false);
+
+            IServiceResponse response = await channel.SendRequestAsync(
+                new ReadRequest
+                {
+                    RequestHeader = new RequestHeader { RequestHandle = 7 },
+                    NodesToRead =
+                    [
+                        new ReadValueId { NodeId = VariableIds.Server_ServerArray, AttributeId = Attributes.Value }
+                    ]
+                }).AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            AssertReadResponse(response, 7, 42);
+            JsonObject message = JsonNode.Parse(received!)!.AsObject();
+            JsonNode body = message;
+            if (format == WebApiWssMessageFormat.OpenApiEnvelope)
+            {
+                Assert.That(FieldNames(message), Is.EqualTo("ServiceId LocaleIds Body"));
+                Assert.That(message["ServiceId"]!.GetValue<string>(), Is.EqualTo("i=629"));
+                Assert.That(message["LocaleIds"]!.ToJsonString(), Is.EqualTo("[\"de-DE\",\"en\"]"));
+                body = message["Body"]!;
+            }
+            else
+            {
+                Assert.That(message["UaTypeId"]!.GetValue<string>(), Is.EqualTo("i=629"));
+                Assert.That(FieldNames(message), Does.StartWith("UaTypeId RequestHeader "));
+                Assert.That(FieldNames(message), Does.Not.Contain("ServiceId").And.Not.Contain("LocaleIds"));
+            }
+            Assert.That(body["NodesToRead"]!.AsArray(), Has.Count.EqualTo(1));
+            await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Without locales the envelope has no LocaleIds.
+        /// </summary>
+        [Test]
+        public async Task LocaleIdsAreOptionalAsync()
+        {
+            byte[]? received = null;
+            m_socketScript = async (socket, ct) =>
+            {
+                received = await ReceiveMessageAsync(socket, ct).ConfigureAwait(false);
+                JsonNode body = JsonNode.Parse(received)!["Body"]!;
+                await SendResponseBytesAsync(socket, ToOpenApiEnvelope(EncodeResponse(new ReadResponse
+                {
+                    ResponseHeader = new ResponseHeader
+                    {
+                        RequestHandle = body["RequestHeader"]!["RequestHandle"]!.GetValue<uint>()
+                    },
+                    Results = [new DataValue(new Variant(42))]
+                })), ct).ConfigureAwait(false);
+                await ReceiveMessageAsync(socket, ct).ConfigureAwait(false);
+            };
+            using WebApiWssTransportChannel channel = await OpenChannelAsync(
+                new WebApiClientOptions { WssMessageFormat = WebApiWssMessageFormat.OpenApiEnvelope })
+                .ConfigureAwait(false);
+
+            await channel.SendRequestAsync(new ReadRequest { RequestHeader = new RequestHeader() })
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            Assert.That(FieldNames(JsonNode.Parse(received!)!.AsObject()), Is.EqualTo("ServiceId Body"));
+            await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A ServiceFault in an envelope answers the request with its handle.
+        /// </summary>
+        [Test]
+        public async Task AServiceFaultInAnEnvelopeIsReturnedAsync()
+        {
+            m_socketScript = async (socket, ct) =>
+            {
+                IServiceRequest request = await ReceiveServiceRequestAsync(socket, ct).ConfigureAwait(false);
+                await SendResponseBytesAsync(socket, ToOpenApiEnvelope(EncodeResponse(new ServiceFault
+                {
+                    ResponseHeader = new ResponseHeader
+                    {
+                        RequestHandle = request.RequestHeader.RequestHandle,
+                        ServiceResult = StatusCodes.BadServiceUnsupported
+                    }
+                })), ct).ConfigureAwait(false);
+                await ReceiveMessageAsync(socket, ct).ConfigureAwait(false);
+            };
+            using WebApiWssTransportChannel channel = await OpenChannelAsync().ConfigureAwait(false);
+
+            IServiceResponse response = await channel.SendRequestAsync(
+                new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 9 } })
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            Assert.That(response, Is.TypeOf<ServiceFault>());
+            Assert.That(response.ResponseHeader.RequestHandle, Is.EqualTo(9u));
+            Assert.That(
+                response.ResponseHeader.ServiceResult, Is.EqualTo(StatusCodes.BadServiceUnsupported));
+            await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A response in an envelope that cannot be decoded fails only its own request.
+        /// </summary>
+        [TestCase("unknown-type")]
+        [TestCase("limit")]
+        [TestCase("body-first")]
+        public async Task AnInvalidEnvelopeFailsOnlyItsRequestAsync(string invalid)
+        {
+            m_socketScript = async (socket, ct) =>
+            {
+                IServiceRequest rejected = await ReceiveServiceRequestAsync(socket, ct).ConfigureAwait(false);
+                byte[] bytes = ToOpenApiEnvelope(EncodeInvalidReadResponse(
+                    rejected.RequestHeader.RequestHandle, unknownType: invalid != "limit"));
+                if (invalid == "body-first")
+                {
+                    JsonObject envelope = JsonNode.Parse(bytes)!.AsObject();
+                    JsonNode serviceId = envelope["ServiceId"]!;
+                    envelope.Remove("ServiceId");
+                    envelope["ServiceId"] = serviceId;
+                    bytes = Encoding.UTF8.GetBytes(envelope.ToJsonString());
+                }
+                await SendResponseBytesAsync(socket, bytes, ct).ConfigureAwait(false);
+                IServiceRequest next = await ReceiveServiceRequestAsync(socket, ct).ConfigureAwait(false);
+                await SendResponseBytesAsync(socket, ToOpenApiEnvelope(EncodeResponse(new ReadResponse
+                {
+                    ResponseHeader = new ResponseHeader { RequestHandle = next.RequestHeader.RequestHandle },
+                    Results = [new DataValue(new Variant(303))]
+                })), ct).ConfigureAwait(false);
+                await ReceiveMessageAsync(socket, ct).ConfigureAwait(false);
+            };
+            var configuration = EndpointConfiguration.Create();
+            configuration.MaxArrayLength = 1;
+            using WebApiWssTransportChannel channel = await OpenChannelAsync(configuration: configuration)
+                .ConfigureAwait(false);
+
+            ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await channel.SendRequestAsync(
+                    new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 202 } })
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false)))!;
+            IServiceResponse response = await channel.SendRequestAsync(
+                new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 303 } })
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            Assert.That(failure.StatusCode, Is.EqualTo(invalid == "limit"
+                ? StatusCodes.BadEncodingLimitsExceeded
+                : StatusCodes.BadDecodingError));
+            AssertReadResponse(response, 303, 303);
+            await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
         [TestCase("framing")]
         [TestCase("missing-handle")]
         [TestCase("never-issued-handle")]
+        [TestCase("envelope-framing")]
+        [TestCase("envelope-without-body")]
         public async Task UnattributableMalformedResponseClosesAllPendingRequestsAsync(string malformed)
         {
             var releaseServer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -848,6 +1024,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 if (malformed == "framing")
                 {
                     bytes = "{\"UaTypeId\":\"i=632\",\"ResponseHeader\":"u8.ToArray();
+                }
+                else if (malformed == "envelope-framing")
+                {
+                    bytes = "{\"ServiceId\":\"i=632\",\"LocaleIds\":["u8.ToArray();
+                }
+                else if (malformed == "envelope-without-body")
+                {
+                    bytes = "{\"ServiceId\":\"i=632\",\"Body\":null}"u8.ToArray();
                 }
                 else
                 {
@@ -1569,6 +1753,23 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 bytes = Encoding.UTF8.GetBytes(envelope.ToJsonString());
             }
             return bytes;
+        }
+
+        private static string FieldNames(JsonObject message)
+        {
+            return string.Join(" ", message.Select(field => field.Key));
+        }
+
+        /// <summary>
+        /// Moves a JSON message into the envelope of OPC 10000-6 G.3.
+        /// </summary>
+        private static byte[] ToOpenApiEnvelope(byte[] message)
+        {
+            JsonObject body = JsonNode.Parse(message)!.AsObject();
+            string serviceId = body["UaTypeId"]!.GetValue<string>();
+            body.Remove("UaTypeId");
+            return Encoding.UTF8.GetBytes(
+                new JsonObject { ["ServiceId"] = serviceId, ["Body"] = body }.ToJsonString());
         }
 
         private byte[] EncodeResponse(IServiceResponse response)

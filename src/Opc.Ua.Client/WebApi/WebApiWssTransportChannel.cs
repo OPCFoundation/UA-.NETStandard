@@ -9,6 +9,7 @@ using System.Net.Security;
 #endif
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -24,10 +25,12 @@ namespace Opc.Ua.Client.WebApi
     /// <see cref="Profiles.OpcUaWsSubProtocolOpenApi"/> or the
     /// bearer-token variant
     /// <c>opcua+openapi+&lt;accesstoken&gt;</c>. Each request/response
-    /// round-trip writes / reads a single WebSocket text frame whose body
-    /// is the standard <c>{TypeId, Body}</c> OPC UA JSON envelope
-    /// (matches the server-side
-    /// <c>HttpsTransportListener.AcceptWebSocketOpenApiAsync</c>).
+    /// round-trip writes / reads a single WebSocket text frame with a
+    /// JSON message. <see cref="WebApiClientOptions.WssMessageFormat"/>
+    /// selects its form: the message of Part 6 §5.4.9 or the envelope of
+    /// Part 6 G.3. The channel reads responses in both forms (the
+    /// server-side <c>HttpsTransportListener.AcceptWebSocketOpenApiAsync</c>
+    /// answers in the form of the request).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -453,15 +456,7 @@ namespace Opc.Ua.Client.WebApi
             PendingRequest pending = connection.Register(wireRequest);
             try
             {
-                byte[] requestBytes;
-                using (var memory = new MemoryStream())
-                {
-                    using (var encoder = new JsonEncoder(memory, quotas.MessageContext, JsonEncoderOptions.Compact))
-                    {
-                        encoder.EncodeMessage(wireRequest, wireRequest.TypeId);
-                    }
-                    requestBytes = memory.ToArray();
-                }
+                byte[] requestBytes = EncodeServiceRequest(wireRequest, quotas.MessageContext);
 
                 using CancellationTokenSource timeout = m_timeProvider.CreateCancellationTokenSource(
                     OperationTimeout > 0 ? TimeSpan.FromMilliseconds(OperationTimeout) : Timeout.InfiniteTimeSpan);
@@ -517,20 +512,87 @@ namespace Opc.Ua.Client.WebApi
             UpdateNamespaceTable = true
         };
 
+        /// <summary>
+        /// Encodes a request in the form of <see cref="WebApiClientOptions.WssMessageFormat"/>.
+        /// </summary>
+        private byte[] EncodeServiceRequest(IServiceRequest request, IServiceMessageContext context)
+        {
+            if (m_userOptions.WssMessageFormat == WebApiWssMessageFormat.OpenApiEnvelope)
+            {
+                ArrayOf<string?> localeIds = m_userOptions.WssLocaleIds!;
+                return OpenApiMessageEnvelope.Encode(request, localeIds.Count > 0 ? localeIds : default, context);
+            }
+
+            using var memory = new MemoryStream();
+            using (var encoder = new JsonEncoder(memory, context, JsonEncoderOptions.Compact))
+            {
+                encoder.EncodeMessage(request, request.TypeId);
+            }
+            return memory.ToArray();
+        }
+
+        /// <summary>
+        /// Decodes a response in either form, whatever the form of the request was.
+        /// </summary>
         private static IServiceResponse DecodeServiceResponse(
             byte[] payload,
             IServiceMessageContext context)
         {
-            using var decoder = new JsonDecoder(
-                new System.Buffers.ReadOnlySequence<byte>(payload),
-                context,
-                s_decoderOptions);
-            IServiceResponse response = decoder.DecodeMessage<IServiceResponse>();
+            IServiceResponse response;
+            if (OpenApiMessageEnvelope.IsEnvelope(payload))
+            {
+                response = OpenApiMessageEnvelope.Decode<IServiceResponse>(
+                    payload, context, out _, s_decoderOptions);
+            }
+            else
+            {
+                using var decoder = new JsonDecoder(
+                    new System.Buffers.ReadOnlySequence<byte>(payload),
+                    context,
+                    s_decoderOptions);
+                response = decoder.DecodeMessage<IServiceResponse>();
+            }
             if (response?.ResponseHeader == null)
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "The response header is missing.");
             }
             return response;
+        }
+
+        /// <summary>
+        /// Reads the RequestHandle of a response that could not be decoded; 0 if it has none.
+        /// </summary>
+        private static uint ReadRequestHandle(ReadOnlySpan<byte> payload)
+        {
+            if (!OpenApiMessageEnvelope.IsEnvelope(payload))
+            {
+                return RequestHandleReader.FromJsonResponse(payload);
+            }
+            try
+            {
+                var reader = new Utf8JsonReader(payload, new JsonReaderOptions
+                {
+                    AllowTrailingCommas = true,
+                    CommentHandling = JsonCommentHandling.Skip
+                });
+                reader.Read();
+                while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    bool isBody = reader.ValueTextEquals("Body");
+                    reader.Read();
+                    if (isBody)
+                    {
+                        // the response starts here; what follows it is ignored
+                        return RequestHandleReader.FromJsonResponse(payload[(int)reader.TokenStartIndex..]);
+                    }
+                    reader.Skip();
+                }
+            }
+            catch (JsonException)
+            {
+                // malformed before the response
+            }
+            return 0;
         }
 
         /// <inheritdoc/>
@@ -880,7 +942,7 @@ namespace Opc.Ua.Client.WebApi
                             exception is ServiceResultException or FormatException or InvalidOperationException or
                                 System.Text.Json.JsonException)
                         {
-                            if (!TryFailResponse(RequestHandleReader.FromJsonResponse(bytes), exception))
+                            if (!TryFailResponse(ReadRequestHandle(bytes), exception))
                             {
                                 throw;
                             }

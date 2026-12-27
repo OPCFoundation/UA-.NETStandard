@@ -10,6 +10,9 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+#if NET8_0_OR_GREATER
+using Opc.Ua.Client.WebApi;
+#endif
 using Opc.Ua.Identity;
 using Opc.Ua.Server;
 using Opc.Ua.Server.TestFramework;
@@ -271,6 +274,63 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(response.ResponseHeader.StringTable[diagnostics.LocalizedText], Is.EqualTo(text));
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// On an OpenAPI WebSocket the envelope of OPC 10000-6 G.3 names the locales of a
+        /// request without a Session. The other form of the message has no field for them.
+        /// </summary>
+        [TestCase(WebApiWssMessageFormat.OpenApiEnvelope, "Unbekannter Knoten")]
+        [TestCase(WebApiWssMessageFormat.JsonMessage, "Unknown node")]
+        public async Task TheOpenApiEnvelopeNamesTheLocalesAsync(WebApiWssMessageFormat format, string text)
+        {
+            if (m_profile != Profiles.UaWssTransport)
+            {
+                Assert.Ignore("Needs a WebSocket.");
+            }
+            m_server.CurrentInstance.ResourceManager.Add(StatusCodes.BadNodeIdUnknown, "en-US", "Unknown node");
+            m_server.CurrentInstance.ResourceManager.Add(
+                StatusCodes.BadNodeIdUnknown, "de-DE", "Unbekannter Knoten");
+            ConfiguredEndpoint endpoint = Endpoint(MessageSecurityMode.None);
+            endpoint.Description.TransportProfileUri = Profiles.WssOpenApiTransport;
+            using var channel = new WebApiWssTransportChannel(
+                m_telemetry,
+                new WebApiClientOptions { WssMessageFormat = format, WssLocaleIds = ["tlh", "de-DE"] });
+            await channel.OpenAsync(
+                new Uri(endpoint.Description.EndpointUrl!),
+                new TransportChannelSettings
+                {
+                    Description = endpoint.Description,
+                    Configuration = endpoint.Configuration,
+                    Factory = EncodeableFactory.Create(),
+                    NamespaceUris = new NamespaceTable(),
+                    CertificateValidator = m_clientFixture.Config.CertificateManager
+                },
+                CancellationToken.None).ConfigureAwait(false);
+
+            var response = (ReadResponse)await channel.SendRequestAsync(
+                new ReadRequest
+                {
+                    RequestHeader = new RequestHeader
+                    {
+                        AuthenticationToken = new NodeId(kAccessToken, 0),
+                        Timestamp = DateTime.UtcNow,
+                        RequestHandle = 7,
+                        ReturnDiagnostics = (uint)DiagnosticsMasks.OperationLocalizedText
+                    },
+                    TimestampsToReturn = TimestampsToReturn.Neither,
+                    NodesToRead = [new ReadValueId { NodeId = new NodeId("missing", 1), AttributeId = Attributes.Value }]
+                },
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(response.ResponseHeader.ServiceResult, Is.EqualTo(StatusCodes.Good));
+            Assert.That(response.ResponseHeader.RequestHandle, Is.EqualTo(7u));
+            Assert.That(
+                response.ResponseHeader.StringTable[response.DiagnosticInfos[0]!.LocalizedText],
+                Is.EqualTo(text));
+            await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+#endif
         /// <summary>
         /// The access token identifies the user. It can be changed at any time.
         /// </summary>
