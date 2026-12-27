@@ -318,7 +318,10 @@ namespace Opc.Ua.Sessions.Tests
                         ReturnDiagnostics = (uint)DiagnosticsMasks.OperationLocalizedText
                     },
                     TimestampsToReturn = TimestampsToReturn.Neither,
-                    NodesToRead = [new ReadValueId { NodeId = new NodeId("missing", 1), AttributeId = Attributes.Value }]
+                    NodesToRead =
+                    [
+                        new ReadValueId { NodeId = new NodeId("missing", 1), AttributeId = Attributes.Value }
+                    ]
                 },
                 CancellationToken.None).ConfigureAwait(false);
 
