@@ -364,10 +364,10 @@ namespace Opc.Ua.Server
                 {
                     throw new ServiceResultException(StatusCodes.BadViewIdUnknown);
                 }
-                IReadOnlyList<NodeReference> all = await GetReferencesAsync(
+                IReadOnlyList<ProviderReference> all = await GetReferencesAsync(
                     context, continuationPoint.NodeToBrowse, cancellationToken).ConfigureAwait(false);
                 pending = new List<ReferenceDescription>(all.Count);
-                foreach (NodeReference reference in all)
+                foreach (ProviderReference reference in all)
                 {
                     if (!Matches(
                         reference,
@@ -449,10 +449,10 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(targetIds));
             }
 
-            IReadOnlyList<NodeReference> references = await GetReferencesAsync(
+            IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
                 context, sourceHandle, cancellationToken).ConfigureAwait(false);
             BrowseDirection direction = relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward;
-            foreach (NodeReference reference in references)
+            foreach (ProviderReference reference in references)
             {
                 if (!Matches(reference, direction, relativePath.ReferenceTypeId, relativePath.IncludeSubtypes))
                 {
@@ -811,9 +811,9 @@ namespace Opc.Ua.Server
             MethodState declaration,
             CancellationToken cancellationToken)
         {
-            IReadOnlyList<NodeReference> references = await GetReferencesAsync(
+            IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
                 context, objectHandle, cancellationToken).ConfigureAwait(false);
-            foreach (NodeReference reference in references)
+            foreach (ProviderReference reference in references)
             {
                 if (reference.TargetId.IsAbsolute ||
                     !Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true))
@@ -870,7 +870,7 @@ namespace Opc.Ua.Server
         /// The references of a node. A target of this server that is named with its namespace URI
         /// is returned with the namespace index, so it is not taken for a node of another server.
         /// </summary>
-        private async ValueTask<IReadOnlyList<NodeReference>> GetReferencesAsync(
+        private async ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
@@ -882,10 +882,10 @@ namespace Opc.Ua.Server
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }
-            IReadOnlyList<NodeReference> references = await m_provider
+            IReadOnlyList<ProviderReference> references = await m_provider
                 .GetReferencesAsync(context, handle, cancellationToken)
                 .ConfigureAwait(false) ?? [];
-            NodeReference[]? normalized = null;
+            ProviderReference[]? normalized = null;
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ExpandedNodeId targetId = references[ii].TargetId;
@@ -936,7 +936,7 @@ namespace Opc.Ua.Server
         }
 
         private bool Matches(
-            NodeReference reference,
+            ProviderReference reference,
             BrowseDirection direction,
             NodeId referenceTypeId,
             bool includeSubtypes)

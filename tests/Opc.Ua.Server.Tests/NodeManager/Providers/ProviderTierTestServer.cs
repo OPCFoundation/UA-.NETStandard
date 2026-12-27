@@ -363,7 +363,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(
-                new NodeReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
+                new ProviderReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
             references.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, Id("Plant"));
             return default;
         }
@@ -390,10 +390,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Adds a reference to a node of the provider.</summary>
         public void Refer(string source, NodeId referenceTypeId, ExpandedNodeId targetId)
         {
-            List<NodeReference> references = m_nodes[source].References;
+            List<ProviderReference> references = m_nodes[source].References;
             lock (references)
             {
-                references.Add(new NodeReference(referenceTypeId, false, targetId));
+                references.Add(new ProviderReference(referenceTypeId, false, targetId));
             }
         }
 
@@ -435,23 +435,23 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return new ValueTask<NodeMetadata?>(metadata);
         }
 
-        public ValueTask<IReadOnlyList<NodeReference>> GetReferencesAsync(
+        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
             if (!TryGet(handle, out Node? node))
             {
-                return new ValueTask<IReadOnlyList<NodeReference>>([]);
+                return new ValueTask<IReadOnlyList<ProviderReference>>([]);
             }
             lock (node.References)
             {
-                var references = new List<NodeReference>(node.References.Count + 1)
+                var references = new List<ProviderReference>(node.References.Count + 1)
                 {
                     new(ReferenceTypeIds.HasTypeDefinition, false, node.TypeDefinition)
                 };
                 references.AddRange(node.References);
-                return new ValueTask<IReadOnlyList<NodeReference>>(references);
+                return new ValueTask<IReadOnlyList<ProviderReference>>(references);
             }
         }
 
@@ -549,7 +549,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     lock (node.References)
                     {
-                        var added = new NodeReference(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
+                        var added = new ProviderReference(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
                         if (!node.References.Contains(added))
                         {
                             node.References.Add(added);
@@ -574,7 +574,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             lock (node.References)
             {
                 return new ValueTask<bool>(
-                    node.References.Remove(new NodeReference(referenceTypeId, isInverse, targetId)));
+                    node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId)));
             }
         }
 
@@ -586,8 +586,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private void Link(string source, NodeId referenceTypeId, string target)
         {
-            m_nodes[source].References.Add(new NodeReference(referenceTypeId, false, Id(target)));
-            m_nodes[target].References.Add(new NodeReference(referenceTypeId, true, Id(source)));
+            m_nodes[source].References.Add(new ProviderReference(referenceTypeId, false, Id(target)));
+            m_nodes[target].References.Add(new ProviderReference(referenceTypeId, true, Id(source)));
         }
 
         private bool TryGet(NodeHandle? handle, out Node node)
@@ -608,7 +608,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             public NodeClass NodeClass { get; } = nodeClass;
             public NodeId TypeDefinition { get; } = typeDefinition;
             public Variant Value { get; set; }
-            public List<NodeReference> References { get; } = [];
+            public List<ProviderReference> References { get; } = [];
         }
 
         private readonly string m_namespaceUri;
@@ -678,7 +678,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return inner.GetMetadataAsync(context, handle, cancellationToken);
         }
 
-        public ValueTask<IReadOnlyList<NodeReference>> GetReferencesAsync(
+        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
             OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
         {
             return inner.GetReferencesAsync(context, handle, cancellationToken);

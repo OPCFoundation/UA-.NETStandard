@@ -14,7 +14,7 @@ namespace Opc.Ua.Server
     /// <param name="ReferenceTypeId">The reference type.</param>
     /// <param name="IsInverse">Whether the reference is inverse as seen from the node.</param>
     /// <param name="TargetId">The target; a node of this provider, of another provider, or of another server.</param>
-    public readonly record struct NodeReference(
+    public readonly record struct ProviderReference(
         NodeId ReferenceTypeId,
         bool IsInverse,
         ExpandedNodeId TargetId);
@@ -120,7 +120,7 @@ namespace Opc.Ua.Server
         /// direction, reference type and view, pages the result and fills the target
         /// attributes.
         /// </summary>
-        ValueTask<IReadOnlyList<NodeReference>> GetReferencesAsync(
+        ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken);

@@ -242,8 +242,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task TranslateLeavesNodesOfOtherProvidersToTheDispatcherAsync()
         {
             Mock<INodeProvider> provider = CreateProvider(
-                new NodeReference(ReferenceTypeIds.Organizes, false, s_foreignId),
-                new NodeReference(ReferenceTypeIds.Organizes, true, s_nodeId));
+                new ProviderReference(ReferenceTypeIds.Organizes, false, s_foreignId),
+                new ProviderReference(ReferenceTypeIds.Organizes, true, s_nodeId));
             IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
             var targets = new List<ExpandedNodeId>();
             var unresolved = new List<NodeId>();
@@ -315,7 +315,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>
         /// A provider that knows the node Speed only, with a reference to a node of another server.
         /// </summary>
-        private static Mock<INodeProvider> CreateProvider(params NodeReference[] references)
+        private static Mock<INodeProvider> CreateProvider(params ProviderReference[] references)
         {
             var provider = new Mock<INodeProvider>();
             provider.SetupGet(p => p.NamespaceUris).Returns(["urn:opcfoundation.org:tests:host"]);
@@ -328,8 +328,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }));
             provider.Setup(p => p.GetReferencesAsync(
                 It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<IReadOnlyList<NodeReference>>(
-                    [new NodeReference(ReferenceTypeIds.Organizes, false, s_remoteId), .. references]));
+                .Returns(new ValueTask<IReadOnlyList<ProviderReference>>(
+                    [new ProviderReference(ReferenceTypeIds.Organizes, false, s_remoteId), .. references]));
             return provider;
         }
 

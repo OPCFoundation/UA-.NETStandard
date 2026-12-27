@@ -306,7 +306,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task BrowseHidesTargetsTheUserMayNotBrowseAsync()
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
-            IReadOnlyList<NodeReference> references = await raw
+            IReadOnlyList<ProviderReference> references = await raw
                 .GetReferencesAsync(null, new NodeHandle { NodeId = raw.Id("Plant.Line") }, default)
                 .ConfigureAwait(false);
             Assert.That(
