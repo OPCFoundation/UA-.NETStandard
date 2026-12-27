@@ -120,6 +120,43 @@ namespace Opc.Ua
         /// and cannot be replaced after the upgrade.
         /// </summary>
         internal IUserIdentity? WssBearerIdentity { get; init; }
+
+        /// <summary>
+        /// The locales the transport received with the request, most preferred first: the
+        /// Accept-Language header (OPC 10000-6 §7.4.2) or the LocaleIds of an OpenAPI message
+        /// (G.3). They are untrusted input and apply to requests without a Session; the
+        /// locales of a Session are those of ActivateSession.
+        /// </summary>
+        internal ArrayOf<string?> LocaleIds { get; init; }
+
+        /// <summary>
+        /// The user name and password the transport received with the request, the Basic
+        /// scheme of the Authorization header (OPC 10000-6 §7.4.2). They are not checked yet
+        /// and apply to requests without a Session.
+        /// </summary>
+        internal UserNameIdentityTokenHandler? BasicCredentials { get; init; }
+
+        /// <summary>
+        /// Returns the context of one request of a channel that carries many.
+        /// </summary>
+        /// <param name="localeIds">The locales of the request.</param>
+        internal SecureChannelContext ForRequest(ArrayOf<string?> localeIds)
+        {
+            return new SecureChannelContext(this) { LocaleIds = localeIds };
+        }
+
+        private SecureChannelContext(SecureChannelContext channel)
+        {
+            SecureChannelId = channel.SecureChannelId;
+            EndpointDescription = channel.EndpointDescription;
+            MessageEncoding = channel.MessageEncoding;
+            ClientChannelCertificate = channel.ClientChannelCertificate;
+            ServerChannelCertificate = channel.ServerChannelCertificate;
+            ChannelThumbprint = channel.ChannelThumbprint;
+            PeerAddress = channel.PeerAddress;
+            UpstreamIdentity = channel.UpstreamIdentity;
+            WssBearerIdentity = channel.WssBearerIdentity;
+        }
     }
 
     /// <summary>

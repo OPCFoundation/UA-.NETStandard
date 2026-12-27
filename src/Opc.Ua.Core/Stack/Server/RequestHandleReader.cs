@@ -91,6 +91,17 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Reads the RequestHandle from a JSON encoded request in the envelope of the OpenAPI
+        /// mapping, which has the request in its Body field (OPC 10000-6 G.3).
+        /// </summary>
+        /// <param name="message">The UTF-8 encoded message.</param>
+        /// <returns>The RequestHandle, or 0 if it cannot be read.</returns>
+        public static uint FromOpenApiEnvelope(ReadOnlySpan<byte> message)
+        {
+            return FromJson(message, "RequestHeader", _ => true, isEnvelope: true);
+        }
+
+        /// <summary>
         /// Reads the RequestHandle from the ResponseHeader of a JSON response.
         /// </summary>
         public static uint FromJsonResponse(ReadOnlySpan<byte> message)
@@ -101,11 +112,11 @@ namespace Opc.Ua
         private static uint FromJson(
             ReadOnlySpan<byte> message,
             string headerName,
-            Func<NodeId, bool> isEnvelopeType)
+            Func<NodeId, bool> isEnvelopeType,
+            bool? isEnvelope = null)
         {
             // The fields are in any order: the handles are kept until the type is known. A
             // message whose type cannot be read is not taken for an envelope.
-            bool? isEnvelope = null;
             uint? handle = null;
             uint? bodyHandle = null;
 

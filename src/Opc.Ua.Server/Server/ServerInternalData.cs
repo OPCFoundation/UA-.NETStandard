@@ -862,6 +862,21 @@ namespace Opc.Ua.Server
         public IAuditEventSink AuditEventSink => m_auditEventSink ??= new AddressSpaceAuditEventSink(this);
 
         /// <summary>
+        /// Keeps the UrisVersion while the server is not running, or <see langword="null"/>.
+        /// </summary>
+        internal IUrisVersionStore? UrisVersionStore { get; private set; }
+
+        /// <summary>
+        /// Sets the store for the UrisVersion, before the Server object is created.
+        /// </summary>
+        /// <param name="urisVersionStore">The store, or <see langword="null"/>.</param>
+        internal void SetUrisVersionStore(IUrisVersionStore? urisVersionStore)
+        {
+            ThrowIfBindPhaseComplete();
+            UrisVersionStore = urisVersionStore;
+        }
+
+        /// <summary>
         /// Sets the sink that receives the audit events of the server.
         /// </summary>
         /// <param name="auditEventSink">The sink.</param>

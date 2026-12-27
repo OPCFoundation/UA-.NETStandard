@@ -9,6 +9,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -355,6 +358,84 @@ namespace Opc.Ua.Sessions.Tests
             {
                 sessionManager.SessionlessInvocation = null;
                 m_server.CurrentInstance.IdentityRegistry.Unregister(authenticator);
+            }
+        }
+
+        /// <summary>
+        /// OPC 10000-6 §7.4.2: the Basic scheme of the Authorization header signs the user of
+        /// a request without a Session in, if the server is configured for it.
+        /// </summary>
+        [Test]
+        public async Task BasicCredentialsSignTheUserOfAPostInAsync()
+        {
+            var sessionManager = (Server.SessionManager)m_server.CurrentInstance.SessionManager;
+            var options = new Server.SessionlessInvocationOptions { AcceptBasicAuthentication = true };
+            sessionManager.SessionlessInvocation = options;
+            try
+            {
+                using var handler = new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = static (_, _, _, _) => true
+                };
+                using var client = new HttpClient(handler)
+                {
+                    Timeout = TimeSpan.FromMilliseconds(kMaxTimeout)
+                };
+
+                using (JsonDocument accepted = await PostAsync(client, "password").ConfigureAwait(false))
+                {
+                    JsonElement response = accepted.RootElement;
+                    Assert.That(
+                        response.GetProperty("UaTypeId").GetString(),
+                        Does.EndWith("i=632"),
+                        response.GetRawText());
+                    Assert.That(response.GetProperty("Results").GetArrayLength(), Is.EqualTo(1));
+                    Assert.That(response.GetProperty("Results")[0].TryGetProperty("Status", out _), Is.False);
+                }
+
+                using (JsonDocument refused = await PostAsync(client, "wrong").ConfigureAwait(false))
+                {
+                    AssertServiceResult(refused, StatusCodes.BadUserAccessDenied);
+                }
+
+                options.AcceptBasicAuthentication = false;
+                using (JsonDocument disabled = await PostAsync(client, "password").ConfigureAwait(false))
+                {
+                    AssertServiceResult(disabled, StatusCodes.BadIdentityTokenRejected);
+                }
+            }
+            finally
+            {
+                sessionManager.SessionlessInvocation = null;
+            }
+
+            async Task<JsonDocument> PostAsync(HttpClient client, string password)
+            {
+                using var request = new HttpRequestMessage(
+                    HttpMethod.Post,
+                    new UriBuilder(m_baseAddress) { Scheme = Uri.UriSchemeHttps, Path = nameof(ReferenceServer) }.Uri);
+                request.Headers.Authorization = new AuthenticationHeaderValue(
+                    "Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes("user1:" + password)));
+                request.Headers.AcceptLanguage.ParseAdd("de, en;q=0.5");
+                request.Content = new StringContent(
+                    """
+                    {"UaTypeId":"i=629","RequestHeader":{"RequestHandle":7},
+                    "NodesToRead":[{"NodeId":"i=2259","AttributeId":13}]}
+                    """,
+                    Encoding.UTF8,
+                    Profiles.OpcUaJsonContentType);
+                using HttpResponseMessage response = await client.SendAsync(request).ConfigureAwait(false);
+                return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
+            }
+
+            static void AssertServiceResult(JsonDocument response, StatusCode expected)
+            {
+                JsonElement header = response.RootElement.GetProperty("ResponseHeader");
+                Assert.That(
+                    header.GetProperty("ServiceResult").GetProperty("Code").GetUInt32(),
+                    Is.EqualTo(expected.Code),
+                    response.RootElement.GetRawText());
+                Assert.That(header.GetProperty("RequestHandle").GetUInt32(), Is.EqualTo(7));
             }
         }
 

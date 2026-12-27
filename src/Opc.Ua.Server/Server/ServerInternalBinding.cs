@@ -63,6 +63,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The store for the UrisVersion, or <see langword="null"/> when the server has none.
+        /// </summary>
+        public static IUrisVersionStore? TryGetUrisVersionStore(this IServerInternal server)
+        {
+            return (Serving(server) as ServerInternalData)?.UrisVersionStore;
+        }
+
+        /// <summary>
         /// The master node manager, or <see langword="null"/> when it is not bound.
         /// </summary>
         public static IMasterNodeManager? TryGetNodeManager(this IServerInternal server)

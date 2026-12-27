@@ -313,38 +313,6 @@ namespace Opc.Ua.Server.Tests
                 StatusCodes.BadDecodingError);
         }
 
-        /// <summary>
-        /// The parameters of a SessionlessInvoke envelope do not hide the park sink, whichever
-        /// of the two is set first.
-        /// </summary>
-        [Test]
-        public void SessionlessInvokeKeepsTheParkSink()
-        {
-            using var lifetime = new RequestLifetime();
-            Assert.That(lifetime.SessionlessInvoke, Is.Null);
-            Assert.That(lifetime.ParkSink, Is.Null);
-
-            var first = new RequestParkSink();
-            var envelope = new SessionlessInvokeParameters(1, default);
-            lifetime.ParkSink = first;
-            lifetime.SessionlessInvoke = envelope;
-            Assert.That(lifetime.SessionlessInvoke, Is.SameAs(envelope));
-            Assert.That(lifetime.ParkSink, Is.SameAs(first));
-
-            var second = new RequestParkSink();
-            lifetime.ParkSink = second;
-            Assert.That(lifetime.SessionlessInvoke, Is.SameAs(envelope));
-            Assert.That(lifetime.ParkSink, Is.SameAs(second));
-
-            envelope.NotifyParked();
-            Assert.That(second.ParkedTask.IsCompleted, Is.True);
-            Assert.That(first.ParkedTask.IsCompleted, Is.False);
-
-            lifetime.SessionlessInvoke = null;
-            Assert.That(lifetime.SessionlessInvoke, Is.Null);
-            Assert.That(lifetime.ParkSink, Is.SameAs(second));
-        }
-
         [Test]
         public void ClonesAreEqualAndIndependent()
         {

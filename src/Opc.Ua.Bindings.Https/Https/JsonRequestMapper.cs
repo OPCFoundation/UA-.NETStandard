@@ -91,6 +91,31 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// Creates the ServiceFault for a message of the <c>opcua+openapi</c> sub-protocol
+        /// that could not be decoded or processed, like
+        /// <see cref="CreateFault(ILogger, byte[], Exception)"/>.
+        /// </summary>
+        /// <param name="logger">The logger for the fault.</param>
+        /// <param name="payload">The UTF-8 encoded request.</param>
+        /// <param name="hasEnvelope">Whether the request has the envelope of OPC 10000-6 G.3.</param>
+        /// <param name="exception">The error to report.</param>
+        /// <returns>The fault response.</returns>
+        internal static ServiceFault CreateOpenApiFault(
+            ILogger logger,
+            byte[] payload,
+            bool hasEnvelope,
+            Exception exception)
+        {
+            return hasEnvelope
+                ? EndpointBase.CreateFault(
+                    logger,
+                    null,
+                    exception,
+                    RequestHandleReader.FromOpenApiEnvelope(payload))
+                : CreateFault(logger, payload, exception);
+        }
+
+        /// <summary>
         /// Decodes a single OPC UA service request from a JSON message payload.
         /// </summary>
         /// <param name="payload">The UTF-8 encoded message.</param>
@@ -229,10 +254,15 @@ namespace Opc.Ua.Bindings
         /// <param name="context">
         /// The encoding context (namespace / server tables, quotas).
         /// </param>
+        /// <param name="openApiEnvelope">
+        /// Whether to use the envelope of the OpenAPI mapping (OPC 10000-6 G.3) instead of
+        /// the <c>UaTypeId</c>.
+        /// </param>
         /// <exception cref="ArgumentNullException"><paramref name="response"/> is <c>null</c>.</exception>
         public static byte[] EncodeResponse(
             IServiceResponse response,
-            IServiceMessageContext context)
+            IServiceMessageContext context,
+            bool openApiEnvelope = false)
         {
             if (response == null)
             {
@@ -245,7 +275,7 @@ namespace Opc.Ua.Bindings
 
             try
             {
-                return Encode(response, context);
+                return Encode(response, context, openApiEnvelope);
             }
             catch (ServiceResultException ex) when (
                 ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded &&
@@ -258,12 +288,19 @@ namespace Opc.Ua.Bindings
                 fault.ResponseHeader.Timestamp = DateTime.UtcNow;
                 fault.ResponseHeader.RequestHandle = response.ResponseHeader?.RequestHandle ?? 0;
                 fault.ResponseHeader.ServiceResult = StatusCodes.BadResponseTooLarge;
-                return Encode(fault, context);
+                return Encode(fault, context, openApiEnvelope);
             }
         }
 
-        private static byte[] Encode(IServiceResponse response, IServiceMessageContext context)
+        private static byte[] Encode(
+            IServiceResponse response,
+            IServiceMessageContext context,
+            bool openApiEnvelope)
         {
+            if (openApiEnvelope)
+            {
+                return OpenApiMessageEnvelope.Encode(response, default, context);
+            }
             using var memory = new MemoryStream();
             using (var encoder = new JsonEncoder(memory, context, JsonEncoderOptions.Compact))
             {

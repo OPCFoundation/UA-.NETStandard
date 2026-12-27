@@ -60,6 +60,8 @@ namespace Opc.Ua
             /// <summary>
             /// Initialize the Object with a Request
             /// </summary>
+            /// <exception cref="ServiceResultException">The request was sent in a
+            /// SessionlessInvoke envelope that is not accepted.</exception>
             public EndpointIncomingRequest(
                 EndpointBase endpoint,
                 SecureChannelContext context,
@@ -67,11 +69,10 @@ namespace Opc.Ua
             {
                 m_endpoint = endpoint;
                 SecureChannelContext = context;
-                Request = request;
-                // the policy selects by the Service, also when it was sent in an envelope
-                IServiceRequest service = (request as SessionlessInvokeRequest)?.Request ?? request;
-                m_parkSink = service is PublishRequest || endpoint.RequestParkingPolicy?.CanPark(service) == true
-                    ? new RequestParkSink(service)
+                // everything from here on sees the Service, also when it was sent in an envelope
+                Request = endpoint.OpenEnvelope(request, context, out m_envelope);
+                m_parkSink = Request is PublishRequest || endpoint.RequestParkingPolicy?.CanPark(Request) == true
+                    ? new RequestParkSink(Request)
                     : null;
                 m_vts = ServiceResponsePooledValueTaskSource.Create();
                 m_lease = m_vts.Lease;
@@ -129,7 +130,10 @@ namespace Opc.Ua
                 using var requestLifetime = new RequestLifetime(
                     timeout,
                     cancellationToken,
-                    m_transportCancellationToken);
+                    m_transportCancellationToken)
+                {
+                    SessionlessInvoke = m_envelope
+                };
 
                 // Flow the park sink so a handler that parks (e.g. a held Publish
                 // waiting for notifications) can release the processing worker.
@@ -176,7 +180,7 @@ namespace Opc.Ua
                                 .ConfigureAwait(false);
                         }
 
-                        m_vts.TrySetResult(m_lease, response);
+                        m_vts.TrySetResult(m_lease, CloseEnvelope(response, m_envelope));
                     }
                 }
                 catch (Exception e)
@@ -199,7 +203,7 @@ namespace Opc.Ua
                 }
                 else
                 {
-                    m_vts.TrySetResult(m_lease, response!);
+                    m_vts.TrySetResult(m_lease, CloseEnvelope(response!, m_envelope));
                 }
             }
 
@@ -256,6 +260,11 @@ namespace Opc.Ua
             /// </summary>
             private readonly int m_lease;
             private readonly RequestParkSink? m_parkSink;
+
+            /// <summary>
+            /// What the SessionlessInvoke envelope of the request says, <c>null</c> without one.
+            /// </summary>
+            private readonly SessionlessInvokeParameters? m_envelope;
 
             /// <summary>
             /// The <see cref="Stopwatch"/> timestamp of receipt, before queueing.

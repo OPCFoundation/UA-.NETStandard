@@ -209,6 +209,8 @@ namespace Opc.Ua.Server
                     m_components.CreateAuditEventSink(
                         m_host.ServerInternal,
                         m_host.ServerInternal.AuditEventSink));
+                m_host.ServerInternal.SetUrisVersionStore(
+                    m_components.CreateUrisVersionStore(m_host.ServerInternal, configuration));
 
                 if (m_host.ServerInternal.Factory is not EncodeableFactory)
                 {
