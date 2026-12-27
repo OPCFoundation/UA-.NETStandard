@@ -172,8 +172,12 @@ namespace Opc.Ua.Server.Tests.Hosting
                 Is.EqualTo("certificates start stop dispose"));
         }
 
-        [Test]
-        public async Task FailedLdsStartupStopsPruningTheRegistrationsAsync()
+        [TestCase("nobody", 1)]
+        [TestCase("application", 0)]
+        [TestCase("otherhost", 0)]
+        public async Task FailedLdsStartupStopsPruningUnlessSomeoneElseNeedsItAsync(
+            string otherUser,
+            int expectedAfterFailure)
         {
             var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
             using var store = new RegisteredServerStore(logger: null, time);
@@ -182,11 +186,26 @@ namespace Opc.Ua.Server.Tests.Hosting
                 ServerUri = "urn:localhost:registered",
                 IsOnline = true
             };
+            var otherFactory = new TestApplicationFactory();
+            await using ServiceProvider otherProvider = CreateProvider(
+                HostKind.Lds,
+                otherFactory,
+                configure: UseSharedStore);
+            BackgroundService otherService = GetService(otherProvider);
             int whileRunning = -1;
             var factory = new TestApplicationFactory
             {
                 OnStart = async ct =>
                 {
+                    if (otherUser == "application")
+                    {
+                        store.StartPruneTimer();
+                    }
+                    else if (otherUser == "otherhost")
+                    {
+                        await otherService.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                        await WaitForServingAsync(otherFactory, otherService).ConfigureAwait(false);
+                    }
                     await store.RegisterAsync(registration, null, ct).ConfigureAwait(false);
                     time.Advance(store.RegistrationLifetime + TimeSpan.FromMinutes(1));
                     whileRunning = store.Snapshot().Count;
@@ -197,18 +216,23 @@ namespace Opc.Ua.Server.Tests.Hosting
             await using ServiceProvider provider = CreateProvider(
                 HostKind.Lds,
                 factory,
-                configure: services => services.Replace(
-                    ServiceDescriptor.Singleton<IRegisteredServerStore>(store)));
+                configure: UseSharedStore);
             BackgroundService service = GetService(provider);
 
             Exception? failure = await StartAndGetFailureAsync(service).ConfigureAwait(false);
             time.Advance(store.RegistrationLifetime + TimeSpan.FromMinutes(1));
             int afterFailure = store.Snapshot().Count;
             await StopAsync(service).ConfigureAwait(false);
+            await StopAsync(otherService).ConfigureAwait(false);
 
             Assert.That(failure, Is.TypeOf<NotSupportedException>());
             Assert.That(whileRunning, Is.Zero, "the timer runs until the startup fails");
-            Assert.That(afterFailure, Is.EqualTo(1));
+            Assert.That(afterFailure, Is.EqualTo(expectedAfterFailure));
+
+            void UseSharedStore(IServiceCollection services)
+            {
+                services.Replace(ServiceDescriptor.Singleton<IRegisteredServerStore>(store));
+            }
         }
 
         [Test]

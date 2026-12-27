@@ -125,6 +125,26 @@ namespace Opc.Ua.Configuration
             return StopCoreAsync(disposeServer: null, cancellationToken);
         }
 
+        /// <summary>
+        /// Leaves the disposal of the server to the shutdown that is still in progress,
+        /// because that shutdown uses the server.
+        /// </summary>
+        /// <param name="disposeServer">Disposes the server that the host created, if any.</param>
+        /// <returns><c>false</c> when no shutdown is in progress and the caller has to
+        /// dispose the server itself.</returns>
+        public bool TryDeferServerDisposal(Action disposeServer)
+        {
+            lock (m_shutdownLock)
+            {
+                if (m_shutdown is { IsCompleted: false })
+                {
+                    m_disposeServer = disposeServer;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private async ValueTask StopCoreAsync(Action? disposeServer, CancellationToken cancellationToken)
         {
             IApplicationInstance? application;
@@ -138,6 +158,7 @@ namespace Opc.Ua.Configuration
                 if (application != null)
                 {
                     m_shutdown = shutdown.Task;
+                    m_disposeServer = disposeServer;
                 }
             }
             if (application == null)
@@ -155,14 +176,37 @@ namespace Opc.Ua.Configuration
             }
             finally
             {
+                CompleteShutdown(shutdown);
+            }
+        }
+
+        /// <summary>
+        /// Disposes the server if that was requested and ends the shutdown. A request that
+        /// arrives meanwhile is served here too, so the server is never disposed concurrently.
+        /// </summary>
+        private void CompleteShutdown(TaskCompletionSource<bool> shutdown)
+        {
+            while (true)
+            {
+                Action? disposeServer;
+                lock (m_shutdownLock)
+                {
+                    disposeServer = m_disposeServer;
+                    m_disposeServer = null;
+                    if (disposeServer == null)
+                    {
+                        shutdown.SetResult(true);
+                        return;
+                    }
+                }
+
                 try
                 {
-                    disposeServer?.Invoke();
+                    disposeServer();
                 }
-                finally
+                catch (Exception ex)
                 {
-                    // A failure is reported to the caller that ran the shutdown.
-                    shutdown.SetResult(true);
+                    m_host.LogStopFailed(ex);
                 }
             }
         }
@@ -206,5 +250,6 @@ namespace Opc.Ua.Configuration
         private readonly IServerStartupHost m_host;
         private IApplicationInstance? m_application;
         private Task? m_shutdown;
+        private Action? m_disposeServer;
     }
 }

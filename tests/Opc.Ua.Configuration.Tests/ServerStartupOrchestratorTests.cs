@@ -282,6 +282,56 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(() => run, Throws.TypeOf<NotSupportedException>());
         }
 
+        [Test]
+        public async Task DisposalWaitsForTheShutdownInProgressAsync(
+            [Values] bool failedStartup,
+            [Values] bool disposalFails)
+        {
+            using var host = new TestHost { FailAt = "started:False" };
+            var stopping = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.Application.Setup(a => a.StopAsync(It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask(stopping.Task));
+            var orchestrator = new ServerStartupOrchestrator(host);
+            Task run = failedStartup
+                ? orchestrator.RunWithFailureCleanupAsync(DisposeServer, CancellationToken.None)
+                : orchestrator.RunAsync(CancellationToken.None);
+            Task shutdown = failedStartup ? run : orchestrator.StopAsync(CancellationToken.None).AsTask();
+
+            Assert.That(orchestrator.TryDeferServerDisposal(DisposeServer), Is.True);
+            Assert.That(shutdown.IsCompleted, Is.False);
+            Assert.That(host.Steps, Has.No.Member("serverdisposed"));
+
+            stopping.SetResult(true);
+            await orchestrator.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            Assert.That(host.Sequence, Does.EndWith(
+                "stopping dispose serverdisposed" + (disposalFails ? " stopfailed" : string.Empty)));
+            Assert.That(orchestrator.TryDeferServerDisposal(DisposeServer), Is.False);
+            Assert.That(() => run, Throws.TypeOf<NotSupportedException>());
+            if (!failedStartup)
+            {
+                await shutdown.ConfigureAwait(false);
+            }
+
+            void DisposeServer()
+            {
+                host.Steps.Add("serverdisposed");
+                if (disposalFails)
+                {
+                    throw new InvalidOperationException("dispose failed");
+                }
+            }
+        }
+
+        [Test]
+        public void DisposalWithoutShutdownIsLeftToTheCaller()
+        {
+            using var host = new TestHost();
+            bool deferred = new ServerStartupOrchestrator(host)
+                .TryDeferServerDisposal(() => host.Steps.Add("serverdisposed"));
+            Assert.That(deferred, Is.False);
+            Assert.That(host.Steps, Is.Empty);
+        }
+
         /// <summary>
         /// Records each step and fails or cancels at a selected one.
         /// </summary>

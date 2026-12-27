@@ -649,7 +649,10 @@ namespace Opc.Ua.Gds.Server.Hosting
 
         public override void Dispose()
         {
-            DisposeServer();
+            if (!m_orchestrator.TryDeferServerDisposal(DisposeServer))
+            {
+                DisposeServer();
+            }
             base.Dispose();
         }
 

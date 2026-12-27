@@ -36,6 +36,7 @@ namespace Opc.Ua.Lds.Server.Hosting
         private readonly ILogger<LdsServerHostedService> m_logger;
         private readonly ServerStartupOrchestrator m_orchestrator;
         private LdsServer? m_server;
+        private IDisposable? m_pruneTimer;
 
         public LdsServerHostedService(
             IOptions<LdsServerOptions> options,
@@ -155,7 +156,14 @@ namespace Opc.Ua.Lds.Server.Hosting
                 m_server.MulticastFactory = factory.Create;
             }
 
-            m_server.RegistrationStore.StartPruneTimer();
+            if (m_store is RegisteredServerStore store)
+            {
+                m_pruneTimer = store.AcquirePruneTimer();
+            }
+            else
+            {
+                m_store.StartPruneTimer();
+            }
             return m_server;
         }
 
@@ -219,7 +227,10 @@ namespace Opc.Ua.Lds.Server.Hosting
 
         public override void Dispose()
         {
-            DisposeServer();
+            if (!m_orchestrator.TryDeferServerDisposal(DisposeServer))
+            {
+                DisposeServer();
+            }
             base.Dispose();
         }
 
@@ -228,12 +239,10 @@ namespace Opc.Ua.Lds.Server.Hosting
         /// </summary>
         private void DisposeServer()
         {
-            // The container owns the store, so only the timer started here is stopped.
+            // The container owns the store, so only the use of its timer ends here.
             // A custom store has no way to stop it before the container disposes the store.
-            if (m_server != null && m_store is RegisteredServerStore store)
-            {
-                store.StopPruneTimer();
-            }
+            m_pruneTimer?.Dispose();
+            m_pruneTimer = null;
             m_server?.Dispose();
             m_server = null;
         }
