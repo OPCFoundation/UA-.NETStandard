@@ -232,7 +232,7 @@ namespace Opc.Ua.SourceGeneration
                 /// <inheritdoc/>
                 public override void Decode(global::Opc.Ua.IDecoder decoder)
                 {
-                    base.Decode(decoder);
+                    {{Tokens.DecodeBase}}
                     decoder.PushNamespace({{Tokens.XmlNamespaceUri}});
                     {{Tokens.ListOfDecodedFields}}
                     decoder.PopNamespace();
@@ -399,7 +399,7 @@ namespace Opc.Ua.SourceGeneration
                 /// <inheritdoc/>
                 public override void Decode(global::Opc.Ua.IDecoder decoder)
                 {
-                    base.Decode(decoder);
+                    {{Tokens.DecodeBase}}
                     decoder.PushNamespace({{Tokens.XmlNamespaceUri}});
                     {{Tokens.ListOfDecodedFields}}
                     decoder.PopNamespace();

@@ -105,12 +105,7 @@ namespace Opc.Ua.SourceGeneration
             else
             {
                 TypeSourceModel type = model with { Fields = validFields };
-                template.AddReplacement(
-                    Tokens.ListOfTypes,
-                    [type],
-                    LoadTemplate_ListOfPartialClasses,
-                    WriteTemplate_ListOfPartialClasses);
-                AddEncodeableValueContainers(template, [type], IndexVisitorTypes([type]));
+                AddSourceTypes(template, [type], IndexVisitorTypes([type]));
 
                 template.AddReplacement(
                     Tokens.ListOfTypeActivators,
@@ -160,12 +155,7 @@ namespace Opc.Ua.SourceGeneration
             template.AddReplacement(Tokens.DataTypeDefinitionsClass,
                 DataTypeDefinitionsClassName(nsSymbol));
 
-            template.AddReplacement(
-                Tokens.ListOfTypes,
-                allTypes,
-                LoadTemplate_ListOfPartialClasses,
-                WriteTemplate_ListOfPartialClasses);
-            AddEncodeableValueContainers(template, allTypes, visitorTypes ?? IndexVisitorTypes(allTypes));
+            AddSourceTypes(template, allTypes, visitorTypes ?? IndexVisitorTypes(allTypes));
             template.AddReplacement(
                 Tokens.ListOfTypeActivators,
                 allActivators,
@@ -200,10 +190,6 @@ namespace Opc.Ua.SourceGeneration
                     index[VisitorTypeReference(type)] = type.EncodeableValueVisitorName ??
                         DataTypeGenerator.GetEncodeableValueVisitorName(
                             type.ClassName!, name => type.Fields.Any(field => field.PropertyName == name));
-                    if (type.BaseEncodeableValueVisitorName != null && type.BaseTypeReference != null)
-                    {
-                        index[type.BaseTypeReference] = type.BaseEncodeableValueVisitorName;
-                    }
                 }
             }
             return index;
@@ -212,6 +198,29 @@ namespace Opc.Ua.SourceGeneration
         private static string VisitorTypeReference(TypeSourceModel model)
         {
             return model.TypeReference ?? $"global::{model.Namespace}.{model.ClassName}";
+        }
+
+        private static void AddSourceTypes(
+            Template template,
+            IReadOnlyList<TypeSourceModel> types,
+            IReadOnlyDictionary<string, string> visitorTypes)
+        {
+            // Resolve the base helper once for both Decode and VisitFields, including bases generated
+            // in a different namespace of this compilation that Roslyn cannot see yet.
+            TypeSourceModel[] resolved = [.. types.Select(type =>
+            {
+                string? reference = type.BaseTypeReference ??
+                    (type.BaseClassName == null ? null : $"global::{type.Namespace}.{type.BaseClassName}");
+                return type.IsDerived && reference != null && visitorTypes.TryGetValue(reference, out string? name)
+                    ? type with { BaseEncodeableValueVisitorName = name }
+                    : type;
+            })];
+            template.AddReplacement(
+                Tokens.ListOfTypes,
+                resolved,
+                LoadTemplate_ListOfPartialClasses,
+                WriteTemplate_ListOfPartialClasses);
+            AddEncodeableValueContainers(template, resolved, visitorTypes);
         }
 
         private static TemplateString? LoadTemplate_ListOfPartialClasses(ILoadContext context)
@@ -293,6 +302,10 @@ namespace Opc.Ua.SourceGeneration
             context.Template.AddReplacement(Tokens.AccessModifier,
                 model.AccessModifier ?? (model.IsInternal ? "internal" : "public"));
 
+            context.Template.AddReplacement(Tokens.DecodeBase,
+                model.BaseEncodeableValueVisitorName == null
+                    ? "global::Opc.Ua.EncodeableTraversal.DecodeBaseWithoutVisitor(decoder, base.Decode);"
+                    : "base.Decode(decoder);");
             context.Template.AddReplacement(
                 Tokens.ListOfEncodedFields,
                 model.Fields,
@@ -1145,12 +1158,9 @@ namespace Opc.Ua.SourceGeneration
                     return context.Template.Render();
                 }
 
-                string? baseReference = model.BaseTypeReference ??
-                    (model.BaseClassName == null ? null : $"global::{model.Namespace}.{model.BaseClassName}");
                 context.Template.AddReplacement(
                     Tokens.BaseClassName,
-                    model.IsDerived && baseReference != null &&
-                        visitorTypes.TryGetValue(baseReference, out string? name)
+                    model.IsDerived && model.BaseEncodeableValueVisitorName is string name
                         ? $"base.{name}(visitor);"
                         : null);
                 context.Template.AddReplacement(

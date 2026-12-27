@@ -638,7 +638,7 @@ namespace Opc.Ua.SourceGeneration
                 BaseClassName = symbol.BaseType?.Name == "Object"
                     ? null : symbol.BaseType?.Name,
                 EncodeableValueVisitorName = DataTypeGenerator.GetEncodeableValueVisitorName(
-                    symbol.Name, name => !symbol.GetMembers(name).IsEmpty),
+                    symbol.Name, name => HasMemberInHierarchy(symbol, name)),
                 BaseEncodeableValueVisitorName = baseTypeIsEncodeable
                     ? ResolveBaseEncodeableValueVisitor(compilation, symbol)
                     : null,
@@ -1005,6 +1005,18 @@ namespace Opc.Ua.SourceGeneration
         internal static string FormatNodeIdLiteral(uint identifier)
         {
             return $"new global::Opc.Ua.NodeId({identifier}u)";
+        }
+
+        private static bool HasMemberInHierarchy(INamedTypeSymbol symbol, string name)
+        {
+            for (INamedTypeSymbol type = symbol; type != null; type = type.BaseType)
+            {
+                if (!type.GetMembers(name).IsEmpty)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static string ResolveBaseEncodeableValueVisitor(Compilation compilation, INamedTypeSymbol derived)

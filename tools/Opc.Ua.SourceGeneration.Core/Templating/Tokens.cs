@@ -13,6 +13,7 @@ namespace Opc.Ua.SourceGeneration
         public static string BaseTypeNamespacePrefix => nameof(BaseTypeNamespacePrefix);
         public static string BaseTypeNamespaceUri => nameof(BaseTypeNamespaceUri);
         public static string BinaryEncodingId => nameof(BinaryEncodingId);
+        public static string DecodeBase => nameof(DecodeBase);
         public static string EncodeableValueContainers => nameof(EncodeableValueContainers);
         public static string EncodeableValueFields => nameof(EncodeableValueFields);
         public static string EncodeableValueVisitor => nameof(EncodeableValueVisitor);

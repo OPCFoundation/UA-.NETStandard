@@ -513,10 +513,14 @@ raw body has no session from which to discover its definition. A stale body cann
 Register application codecs before opening the session when possible. If a companion client registers codecs
 later, the next lookup rebuilds the private cache from the new registrations. A model change also clears cached
 definitions without invalidating open file handles. Discovery never publishes types to the shared channel
-factory. Materialized decodes even registered application
-bodies after receipt, so a codec failure cannot hide a completed service response. Handwritten codecs that
+factory. Materialized decodes even registered application bodies after receipt, so a codec failure cannot
+hide a completed service response. Handwritten codecs that
 contain nested application bodies must implement `IVisitableEncodeable` or `IStructure`. Otherwise a nested
 capture fails resolution with `BadNotSupported` rather than returning a partially resolved object.
+The same applies when a generated `[DataType]` derives from an older assembly without a traversal helper.
+If decoding the base captures a nested body, regenerate the base assembly and rebuild the derived type.
+An inherited scalar or a nested body declared only by the derived type does not require that helper.
+
 In Explicit mode, generated proxies reject calls with typed structure outputs before sending the request.
 Use `CallAsync` with `Variant` arguments and resolve only the outputs you need. Typed helpers such as
 `ListUsersAsync` and `DiTransferClient.StreamAsync` reject captured results with `BadNotSupported` instead

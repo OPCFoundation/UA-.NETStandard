@@ -57,7 +57,7 @@ namespace Opc.Ua.SourceGeneration
         public string? BaseTypeReference { get; set; }
 
         /// <summary>
-        /// Name allocated for the traversal helper against all members of the annotated type.
+        /// Name allocated for the traversal helper against declared and inherited members.
         /// </summary>
         public string? EncodeableValueVisitorName { get; set; }
 

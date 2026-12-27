@@ -309,6 +309,12 @@ object — carrying the inherited fields — and then deep copies the derived
 class's own reference-typed fields, the same shape the model-based generator
 emits.
 
+For [lazy complex type delivery](ComplexTypes.md#lazy-complex-types-in-the-client), the generated visitor
+calls the base type's traversal helper before it visits the derived fields. The generator picks helper
+names that do not hide inherited members. If an older base assembly has no accessible helper and its
+decoder captures a nested body, replay returns `BadNotSupported` instead of a partially resolved value.
+Regenerate the base assembly and rebuild the derived type to enable traversal. Ordinary decoding is unaffected.
+
 ### Internal Class
 
 Classes declared as `internal` produce `internal` generated members.

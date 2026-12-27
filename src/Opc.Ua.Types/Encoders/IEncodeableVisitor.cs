@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using Opc.Ua.Types;
 
 namespace Opc.Ua
 {
@@ -85,6 +86,39 @@ namespace Opc.Ua
     /// </summary>
     public static class EncodeableTraversal
     {
+        /// <summary>
+        /// Decodes the inherited fields of a generated type whose base has no callable traversal helper.
+        /// </summary>
+        /// <param name="decoder">The decoder positioned at the start of the inherited fields.</param>
+        /// <param name="decodeBase">The base implementation of <see cref="IEncodeable.Decode"/>.</param>
+        /// <exception cref="ServiceResultException">
+        /// Retained decoding captured a body the derived visitor cannot reach.
+        /// </exception>
+        public static void DecodeBaseWithoutVisitor(IDecoder decoder, Action<IDecoder> decodeBase)
+        {
+            if (decoder == null)
+            {
+                throw new ArgumentNullException(nameof(decoder));
+            }
+            if (decodeBase == null)
+            {
+                throw new ArgumentNullException(nameof(decodeBase));
+            }
+            if (decoder.Context is not ServiceMessageContext { IsRetainedDecode: true } context)
+            {
+                decodeBase(decoder);
+                return;
+            }
+            // A derived visitor does not prove that its base can expose a captured field.
+            int before = context.CapturedNestedBodies;
+            decodeBase(decoder);
+            if (context.CapturedNestedBodies != before)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "The base codec captured a field without a traversal helper. Regenerate the base type.");
+            }
+        }
+
         /// <summary>
         /// Visits a child, retaining the same box for the call and the write-back.
         /// </summary>

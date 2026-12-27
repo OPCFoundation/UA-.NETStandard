@@ -13,6 +13,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 using NUnit.Framework;
+using Opc.Ua.Types;
 
 namespace Opc.Ua.SourceGeneration
 {
@@ -796,7 +797,51 @@ namespace TestApp.Incremental
         public void DerivedVisitorIncludesFieldsFromAnotherNamespace()
         {
             RunGenerator(kVisitorParent + "\n" + kVisitorChild, out Compilation compilation);
-            AssertVisitedFields(Emit(compilation), visitParent: true);
+            Type type = Assembly.Load(Emit(compilation)).GetType("ChildModel.Child", throwOnError: true)!;
+            AssertVisitedFields(type, visitParent: true);
+            AssertInheritedReplay(type, "Inherited", legacy: false);
+        }
+
+        /// <summary>
+        /// A generated helper must not hide a property on the parent or a method on an earlier ancestor.
+        /// </summary>
+        [Test]
+        public void DerivedVisitorAvoidsInheritedMemberNames()
+        {
+            const string source = """
+                using Opc.Ua;
+
+                namespace TestModel
+                {
+                    [DataType]
+                    public partial class Ancestor
+                    {
+                        public Variant VisitChildFields { get; set; }
+                    }
+
+                    [DataType]
+                    public partial class Parent : Ancestor
+                    {
+                        protected void VisitChildFields_(IEncodeableVisitor visitor) { }
+                    }
+
+                    [DataType]
+                    public sealed partial class Child : Parent
+                    {
+                        public Variant Declared { get; set; }
+                    }
+                }
+                """;
+            RunGenerator(source, out Compilation compilation);
+            Assert.That(compilation.GetDiagnostics().Where(d => d.Id == "CS0108"), Is.Empty);
+            Type type = Assembly.Load(Emit(compilation)).GetType("TestModel.Child", throwOnError: true)!;
+            var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
+            var visitor = new FieldNumberVisitor();
+            instance.VisitFields(visitor);
+            string[] expected = ["VisitChildFields", "Declared"];
+            Assert.That(visitor.Fields, Is.EqualTo(expected));
+            Assert.That(type.GetProperty("VisitChildFields")!.GetValue(instance), Is.EqualTo(Variant.From(1)));
+            Assert.That(type.GetProperty("Declared")!.GetValue(instance), Is.EqualTo(Variant.From(2)));
         }
 
         /// <summary>
@@ -804,8 +849,8 @@ namespace TestApp.Incremental
         /// </summary>
         [TestCase(false, false, TestName = "DerivedVisitorIncludesFieldsFromReferencedDataType")]
         [TestCase(true, false, TestName = "DerivedVisitorIncludesFieldsFromReferencedModel")]
-        [TestCase(false, true, TestName = "DerivedVisitorSkipsInaccessibleLegacyTraversal")]
-        [TestCase(true, true, TestName = "DerivedVisitorHandlesReferencedModelWithoutTraversal")]
+        [TestCase(false, true, TestName = "DerivedVisitorRejectsInheritedCaptureWithoutAccessibleHelper")]
+        [TestCase(true, true, TestName = "DerivedVisitorRejectsInheritedCaptureFromLegacyModel")]
         public void DerivedVisitorUsesReferencedBase(bool model, bool legacy)
         {
             var options = new CSharpParseOptions(LanguageVersion.Preview);
@@ -862,7 +907,10 @@ namespace TestApp.Incremental
             AppDomain.CurrentDomain.AssemblyResolve += ResolveParent;
             try
             {
-                AssertVisitedFields(Emit(child), visitParent: !legacy, model ? "VisitParentFields" : "Inherited");
+                Type childType = Assembly.Load(Emit(child)).GetType("ChildModel.Child", throwOnError: true)!;
+                string inherited = model ? "VisitParentFields" : "Inherited";
+                AssertVisitedFields(childType, visitParent: !legacy, inherited);
+                AssertInheritedReplay(childType, inherited, legacy);
             }
             finally
             {
@@ -1398,11 +1446,83 @@ namespace TestApp.InitDefaults
         }
 
         /// <summary>
+        /// Replay cannot expose a typed child while its inherited Variant still contains an unvisited body.
+        /// Ordinary decoding and replay with captures only in declared fields must continue to work.
+        /// </summary>
+        private static void AssertInheritedReplay(Type type, string inherited, bool legacy)
+        {
+            var instance = (IEncodeable)Activator.CreateInstance(type)!;
+            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(new LoggerUtils.NullTelemetryContext());
+            context.NamespaceUris.GetIndexOrAppend("urn:parent");
+            context.NamespaceUris.GetIndexOrAppend("urn:child");
+            context.Factory.Builder.AddEncodeableType(type).AddEncodeableType<Argument>().Commit();
+            var nested = new ExtensionObject(new Argument { Name = "inherited" });
+            PropertyInfo property = type.GetProperty(inherited)!;
+            property.SetValue(instance, Variant.From(nested));
+            type.GetProperty("VisitChildFields")!.SetValue(instance, Variant.From(nested));
+            ExtensionObject raw = Capture();
+
+            if (legacy)
+            {
+                Assert.That(() => raw.TryDecodeRetained(context, out _),
+                    Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadNotSupported));
+                Assert.That(raw.TryGetAsBinary(out _), Is.True);
+                property.SetValue(instance, Variant.From(42));
+                raw = Capture();
+            }
+
+            Assert.That(raw.TryDecodeRetained(context, out IEncodeable? decoded), Is.True);
+            var visitor = new FieldNumberVisitor();
+            ((IVisitableEncodeable)decoded!).VisitFields(visitor);
+            Assert.That(property.GetValue(decoded), Is.EqualTo(Variant.From(legacy ? 42 : 1)));
+            Assert.That(type.GetProperty("VisitChildFields")!.GetValue(decoded),
+                Is.EqualTo(Variant.From(legacy ? 1 : 2)));
+
+            ExtensionObject Capture()
+            {
+                using var encoder = new BinaryEncoder(context);
+                encoder.WriteExtensionObject(null, new ExtensionObject(instance));
+                byte[] bytes = encoder.CloseAndReturnBuffer()!;
+                using var eager = new BinaryDecoder(bytes, context);
+                Assert.That(eager.ReadExtensionObject(null).TryGetValue(out IEncodeable? value), Is.True);
+                Assert.That(property.GetValue(value), Is.EqualTo(property.GetValue(instance)));
+
+                var capture = new ServiceMessageContext(context, context.Telemetry)
+                {
+                    ExtensionObjectCapturePolicy = new CapturePolicy()
+                };
+                using var decoder = new BinaryDecoder(bytes, capture);
+                return decoder.ReadExtensionObject(null);
+            }
+        }
+
+        /// <summary>
+        /// Retain the outer object and the nested values encountered during replay.
+        /// </summary>
+        private sealed class CapturePolicy : IExtensionObjectCapturePolicy
+        {
+            /// <inheritdoc/>
+            public bool TrySelect(IServiceMessageContext context, ExpandedNodeId typeId, string? fieldName,
+                bool inVariant, out IExtensionObjectCapturePolicy selected)
+            {
+                selected = this;
+                return true;
+            }
+
+            /// <inheritdoc/>
+            public void ValidateForwarding(
+                ExpandedNodeId typeId, ExtensionObjectEncoding bodyEncoding, IEncoder encoder)
+            {
+                throw new NotSupportedException();
+            }
+        }
+
+        /// <summary>
         /// Checks that traversal visits the accessible parent field first and always updates the child's field.
         /// </summary>
-        private static void AssertVisitedFields(byte[] image, bool visitParent, string parentProperty = "Inherited")
+        private static void AssertVisitedFields(Type type, bool visitParent, string parentProperty = "Inherited")
         {
-            Type type = Assembly.Load(image).GetType("ChildModel.Child", throwOnError: true)!;
             var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
             var visitor = new FieldNumberVisitor();
             instance.VisitFields(visitor);
@@ -1497,7 +1617,7 @@ namespace TestApp.InitDefaults
             {
                 using Opc.Ua;
 
-                [DataType(Namespace = "urn:child", DataTypeId = "i=1001")]
+                [DataType(Namespace = "urn:child", DataTypeId = "i=1001", BinaryEncodingId = "i=5001")]
                 public sealed partial class Child : ParentModel.Parent
                 {
                     [DataTypeField(Name = "wire-name")]
