@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ReadOnlyMemory<MonitoredItemModifyOperation> modify = ModifyItem(out _);
             ReadOnlyMemory<MonitoredItemOperation> items = Items(out _);
             provider.Setup(p => p.CreateMonitoredItemsAsync(
-                m_operationContext, 7, 250, TimestampsToReturn.Server, create, true, ids, ct)).Returns(default(ValueTask));
+                m_operationContext, 7, 250, TimestampsToReturn.Server, create, false, ids, ct)).Returns(default(ValueTask));
             provider.Setup(p => p.ModifyMonitoredItemsAsync(
                 m_operationContext, TimestampsToReturn.Source, modify, ct)).Returns(default(ValueTask));
             provider.Setup(p => p.SetMonitoringModeAsync(
@@ -71,7 +71,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 m_operationContext, items, ct)).Returns(default(ValueTask));
 
             await host.CreateMonitoredItemsAsync(
-                m_operationContext, 7, 250, TimestampsToReturn.Server, create, true, ids, ct).ConfigureAwait(false);
+                m_operationContext, 7, 250, TimestampsToReturn.Server, create, false, ids, ct).ConfigureAwait(false);
             await host.ModifyMonitoredItemsAsync(
                 m_operationContext, TimestampsToReturn.Source, modify, ct).ConfigureAwait(false);
             await host.SetMonitoringModeAsync(
@@ -82,6 +82,52 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             provider.VerifyAll();
             provider.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// A provider has no way to adopt an item after a restart, so a durable one is refused.
+        /// </summary>
+        [Test]
+        public async Task DurableMonitoredItemsDoNotReachTheProviderAsync()
+        {
+            var provider = new Mock<IMonitoringNodeProvider>(MockBehavior.Strict);
+            IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
+            MonitoredItemCreateOperation[] create = CreateItem(out ServiceResult[] errors);
+
+            await host.CreateMonitoredItemsAsync(
+                m_operationContext, 7, 250, TimestampsToReturn.Server, create, true, new MonitoredItemIdFactory())
+                .ConfigureAwait(false);
+
+            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+            provider.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// A cleanup may remove a reference that is already gone, but not hide a failure.
+        /// </summary>
+        [Test]
+        public async Task RemovingAReferenceThatIsGoneSucceedsAsync()
+        {
+            Mock<INodeProvider> provider = CreateProvider();
+            Mock<IExternalReferenceTarget> target = provider.As<IExternalReferenceTarget>();
+            target.SetupSequence(t => t.RemoveReferenceAsync(
+                s_nodeId, ReferenceTypeIds.Organizes, false, s_foreignId, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<bool>(true))
+                .Returns(new ValueTask<bool>(false))
+                .Throws(new ServiceResultException(StatusCodes.BadNoCommunication));
+            IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
+            var handle = new NodeHandle { NodeId = s_nodeId };
+
+            for (int ii = 0; ii < 2; ii++)
+            {
+                ServiceResult deleted = await host.DeleteReferenceAsync(
+                    handle, ReferenceTypeIds.Organizes, false, s_foreignId, false).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsGood(deleted), Is.True);
+            }
+            Assert.That(
+                async () => await host.DeleteReferenceAsync(
+                    handle, ReferenceTypeIds.Organizes, false, s_foreignId, false).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>());
         }
 
         [Test]

@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
@@ -26,6 +27,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     {
         private static readonly string[] s_paths =
             ["Plant", "Plant.Line", "Plant.Line.Station", "Plant.Line.Station.Speed"];
+
+        private static readonly string[] s_allowedReads = ["Read Plant.Line.Station", "Read Plant.Line.Station.Speed"];
+        private static readonly string[] s_allowedWrites = ["Write Plant.Line.Station.Speed"];
 
         private string m_pkiRoot = null!;
         private ServerFixture<ProviderTierTestServer> m_fixture = null!;
@@ -427,6 +431,344 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 m_secureChannelContext, m_requestHeader, [subscriptionId], RequestLifetime.None).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// The dispatcher checks the permissions of the user only, so the host has to enforce the
+        /// AccessLevel and the WriteMask of the metadata.
+        /// </summary>
+        [Test]
+        public async Task HostEnforcesTheAccessLevelAndTheWriteMaskAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id("Plant.Line.Station.Speed");
+            NodeId station = raw.Id("Plant.Line.Station");
+            try
+            {
+                raw.Overlays["Plant.Line.Station.Speed"] = metadata => metadata.AccessLevel = AccessLevels.CurrentWrite;
+                raw.Received.Clear();
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                ReadResponse read = await m_server.ReadAsync(
+                    m_secureChannelContext,
+                    m_requestHeader,
+                    0,
+                    TimestampsToReturn.Both,
+                    [
+                        new ReadValueId { NodeId = station, AttributeId = Attributes.BrowseName },
+                        new ReadValueId { NodeId = speed, AttributeId = Attributes.Value },
+                        new ReadValueId { NodeId = speed, AttributeId = Attributes.DisplayName }
+                    ],
+                    RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(read.Results[0].WrappedValue.TryGetValue(out QualifiedName name), Is.True);
+                Assert.That(name.Name, Is.EqualTo("Station"));
+                Assert.That(read.Results[1].StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
+                Assert.That(read.Results[2].WrappedValue.TryGetValue(out LocalizedText text), Is.True);
+                Assert.That(text.Text, Is.EqualTo("Speed"));
+                Assert.That(raw.Received, Is.EqualTo(s_allowedReads));
+
+                raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
+                {
+                    metadata.AccessLevel = AccessLevels.CurrentRead;
+                    metadata.WriteMask = AttributeWriteMask.DisplayName;
+                };
+                raw.Received.Clear();
+                Assert.That(
+                    await WriteValueAsync(speed, Variant.From(1.0)).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadNotWritable));
+                Assert.That(
+                    await WriteAsync(speed, Attributes.Description, Variant.From(LocalizedText.From("x")))
+                        .ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadNotWritable));
+                Assert.That(raw.Received, Is.Empty);
+                await WriteAsync(speed, Attributes.DisplayName, Variant.From(LocalizedText.From("x")))
+                    .ConfigureAwait(false);
+                Assert.That(raw.Received, Is.EqualTo(s_allowedWrites));
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        [Test]
+        public async Task HostRefusesCallsOnNodesThatCannotBeCalledAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId echo = raw.Id("Tools.Echo");
+            raw.Received.Clear();
+            try
+            {
+                CallMethodResult variable = await CallAsync(raw.Id("Plant.Line.Station.Speed"), echo).ConfigureAwait(false);
+                Assert.That(variable.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+                CallMethodResult unknownObject = await CallAsync(raw.Id("Remote.Gone"), echo).ConfigureAwait(false);
+                Assert.That(unknownObject.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+                CallMethodResult unknownMethod = await CallAsync(raw.Id("Tools"), raw.Id("Remote.Gone"))
+                    .ConfigureAwait(false);
+                Assert.That(unknownMethod.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+
+                raw.Overlays["Tools.Echo"] = metadata => metadata.Executable = false;
+                CallMethodResult disabled = await CallAsync(raw.Id("Tools"), echo).ConfigureAwait(false);
+                Assert.That(disabled.StatusCode, Is.EqualTo(StatusCodes.BadNotExecutable));
+
+                // an instance declaration cannot be called on the type that declares it.
+                raw.Overlays["Tools"] = metadata => metadata.NodeClass = NodeClass.ObjectType;
+                raw.Overlays["Tools.Echo"] = metadata => metadata.ModellingRule = ObjectIds.ModellingRule_Mandatory;
+                CallMethodResult declaration = await CallAsync(raw.Id("Tools"), echo).ConfigureAwait(false);
+                Assert.That(declaration.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+                Assert.That(raw.Received, Is.Empty);
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A client may name the declaration of a method, which can be a node of another provider.
+        /// The access of the method of the object counts, not the one of the declaration.
+        /// </summary>
+        [Test]
+        public async Task CallOfADeclarationOfAnotherProviderUsesTheMethodOfTheObjectAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            NodeId declaration = CallbackId("Add");
+            var name = new QualifiedName("Add", declaration.NamespaceIndex);
+            raw.Received.Clear();
+            try
+            {
+                // the object has no such method: the provider decides.
+                CallMethodResult unrelated = await CallAsync(tools, declaration).ConfigureAwait(false);
+                Assert.That(unrelated.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+                Assert.That(raw.Received, Has.Count.EqualTo(1));
+
+                raw.Overlays["Tools.Echo"] = metadata => metadata.BrowseName = name;
+                CallMethodResult called = await CallAsync(tools, declaration, Variant.From(7)).ConfigureAwait(false);
+                Assert.That(called.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(raw.Received.Last(), Is.EqualTo("Call Tools.Echo"));
+
+                raw.Received.Clear();
+                raw.Overlays["Tools.Echo"] = metadata =>
+                {
+                    metadata.BrowseName = name;
+                    metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+                };
+                CallMethodResult denied = await CallAsync(tools, declaration, Variant.From(7)).ConfigureAwait(false);
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(raw.Received, Is.Empty);
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        [Test]
+        public async Task BrowseHidesTargetsWhoseRestrictionsApplyToBrowseAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            try
+            {
+                raw.Overlays["Plant.Line.Station"] = metadata =>
+                    metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+                ArrayOf<ReferenceDescription> visible = await BrowseAsync(raw.Id("Plant.Line"), BrowseDirection.Forward)
+                    .ConfigureAwait(false);
+                Assert.That(visible.ToList().Any(r => r.BrowseName.Name == "Station"), Is.True);
+
+                raw.Overlays["Plant.Line.Station"] = metadata => metadata.AccessRestrictions =
+                    AccessRestrictionType.EncryptionRequired | AccessRestrictionType.ApplyRestrictionsToBrowse;
+                ArrayOf<ReferenceDescription> hidden = await BrowseAsync(raw.Id("Plant.Line"), BrowseDirection.Forward)
+                    .ConfigureAwait(false);
+                Assert.That(
+                    hidden.ToList().Any(r => r.NodeId == raw.Id("Plant.Line.Station")), Is.False);
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        [Test]
+        public async Task DefaultsOfTheNamespaceApplyToTheNodesOfARawProviderAsync()
+        {
+            NodeId speed = m_server.RawProvider.Id("Plant.Line.Station.Speed");
+            IServerInternal server = m_server.CurrentInstance;
+            NamespaceMetadataState? defaults = await server.NamespaceMetadata!
+                .CreateNamespaceMetadataStateAsync(ProviderTierTestServer.RawNamespaceUri).ConfigureAwait(false);
+            Assert.That(defaults, Is.Not.Null);
+            defaults!.AddDefaultAccessRestrictions(server.DefaultSystemContext);
+            try
+            {
+                SetRestrictions(AccessRestrictionType.EncryptionRequired);
+                Assert.That(
+                    await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
+
+                // the restrictions of the node replace the default.
+                m_server.RawProvider.Overlays["Plant.Line.Station.Speed"] = metadata =>
+                    metadata.AccessRestrictions = AccessRestrictionType.SessionRequired;
+                Assert.That(
+                    await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                m_server.RawProvider.Overlays.Clear();
+                SetRestrictions(AccessRestrictionType.None);
+            }
+            Assert.That(
+                await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.Good));
+
+            void SetRestrictions(AccessRestrictionType restrictions)
+            {
+                defaults.DefaultAccessRestrictions!.Value = (ushort)restrictions;
+                defaults.ClearChangeMasks(server.DefaultSystemContext, true);
+            }
+        }
+
+        /// <summary>
+        /// A target of this server that a provider names with its namespace URI is a local node.
+        /// </summary>
+        [Test]
+        public async Task TargetsNamedWithANamespaceUriAreLocalNodesAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            NodeId speed = raw.Id("Plant.Line.Station.Speed");
+            var target = new ExpandedNodeId(
+                "Plant.Line.Station.Speed", 0, ProviderTierTestServer.RawNamespaceUri, 0);
+            raw.Refer("Tools", ReferenceTypeIds.Organizes, target);
+            try
+            {
+                ReferenceDescription? found = (await BrowseAsync(tools, BrowseDirection.Forward).ConfigureAwait(false))
+                    .ToList().FirstOrDefault(r => r.ReferenceTypeId == ReferenceTypeIds.Organizes);
+                Assert.That(found, Is.Not.Null);
+                Assert.That(found!.NodeId, Is.EqualTo((ExpandedNodeId)speed));
+                Assert.That(found.BrowseName.Name, Is.EqualTo("Speed"));
+
+                BrowsePathResult translated = await TranslateAsync(
+                    tools, Element(ReferenceTypeIds.Organizes, "Speed", raw.NamespaceIndex)).ConfigureAwait(false);
+                Assert.That(translated.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(translated.Targets[0].TargetId, Is.EqualTo((ExpandedNodeId)speed));
+            }
+            finally
+            {
+                await raw.RemoveReferenceAsync(tools, ReferenceTypeIds.Organizes, false, target, default)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A node manager that replaces a node of a raw provider can only be published when the
+        /// host supports it; Browse and TranslateBrowsePath then show the replacement.
+        /// </summary>
+        [Test]
+        public async Task BrowseAndTranslateShowTheReplacementOfARawNodeAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId station = raw.Id("Plant.Line.Station");
+            NodeId speed = raw.Id("Plant.Line.Station.Speed");
+            var factory = new ReplacingFactory(speed);
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Add(factory)], timeout.Token).ConfigureAwait(false);
+            try
+            {
+                Assert.That(await NamesAsync().ConfigureAwait(false), Does.Contain("Replaced").And.Not.Contain("Speed"));
+                BrowsePathResult replacement = await TranslateAsync(
+                    station, Element(ReferenceTypeIds.HasComponent, "Replaced", raw.NamespaceIndex))
+                    .ConfigureAwait(false);
+                Assert.That(replacement.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(replacement.Targets[0].TargetId, Is.EqualTo((ExpandedNodeId)speed));
+                BrowsePathResult replaced = await TranslateAsync(
+                    station, Element(ReferenceTypeIds.HasComponent, "Speed", raw.NamespaceIndex))
+                    .ConfigureAwait(false);
+                Assert.That(replaced.StatusCode, Is.EqualTo(StatusCodes.BadNoMatch));
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+            Assert.That(await NamesAsync().ConfigureAwait(false), Does.Contain("Speed").And.Not.Contain("Replaced"));
+
+            async Task<string[]> NamesAsync()
+            {
+                ArrayOf<ReferenceDescription> references = await BrowseAsync(station, BrowseDirection.Forward)
+                    .ConfigureAwait(false);
+                return [.. references.ToList().Select(r => r.BrowseName.Name!)];
+            }
+        }
+
+        /// <summary>
+        /// Sampled monitored items ask the node manager whether the user may still read a node.
+        /// </summary>
+        [Test]
+        public async Task HostValidatesThePermissionsOfItsNodesAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
+            IAsyncNodeManager host = master.AsyncNodeManagers
+                .First(manager => manager.NamespaceUris.Contains(ProviderTierTestServer.RawNamespaceUri));
+            ISession session = m_server.CurrentInstance.SessionManager
+                .GetSession(m_requestHeader.AuthenticationToken)!;
+            using var context = new OperationContext(
+                m_requestHeader, m_secureChannelContext, RequestType.Read, RequestLifetime.None, session);
+            NodeId speed = raw.Id("Plant.Line.Station.Speed");
+            try
+            {
+                Assert.That(await ValidateAsync(speed).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+                Assert.That(
+                    await ValidateAsync(raw.Id("Plant.Line.Secret")).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
+                    metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+                Assert.That(
+                    await ValidateAsync(speed).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
+                raw.Overlays["Plant.Line.Station.Speed"] = _ =>
+                    throw new ServiceResultException(StatusCodes.BadNoCommunication);
+                Assert.That(
+                    await ValidateAsync(speed).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadNoCommunication));
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+
+            async Task<StatusCode> ValidateAsync(NodeId nodeId)
+            {
+                ServiceResult result = await host
+                    .ValidateRolePermissionsAsync(context, nodeId, PermissionType.Read).ConfigureAwait(false);
+                return result.StatusCode;
+            }
+        }
+
+        private sealed class ReplacingFactory(NodeId replaced) : IAsyncNodeManagerFactory
+        {
+            public ArrayOf<string> NamespacesUris => [ProviderTierTestServer.RawNamespaceUri];
+
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<IAsyncNodeManager>(new ReplacingNodeManager(server, configuration, replaced));
+            }
+        }
+
+        private async Task<BrowsePathResult> TranslateAsync(NodeId start, RelativePathElement element)
+        {
+            m_requestHeader.Timestamp = DateTimeUtc.Now;
+            TranslateBrowsePathsToNodeIdsResponse response = await m_server.TranslateBrowsePathsToNodeIdsAsync(
+                m_secureChannelContext,
+                m_requestHeader,
+                [new BrowsePath { StartingNode = start, RelativePath = new RelativePath { Elements = [element] } }],
+                RequestLifetime.None).ConfigureAwait(false);
+            return response.Results[0];
+        }
+
         private async Task<uint> CreateSubscriptionAsync(SecureChannelContext channel, RequestHeader header)
         {
             header.Timestamp = DateTimeUtc.Now;
@@ -516,13 +858,18 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return response.Results[0];
         }
 
-        private async Task<StatusCode> WriteValueAsync(NodeId nodeId, Variant value)
+        private Task<StatusCode> WriteValueAsync(NodeId nodeId, Variant value)
+        {
+            return WriteAsync(nodeId, Attributes.Value, value);
+        }
+
+        private async Task<StatusCode> WriteAsync(NodeId nodeId, uint attributeId, Variant value)
         {
             m_requestHeader.Timestamp = DateTimeUtc.Now;
             WriteResponse response = await m_server.WriteAsync(
                 m_secureChannelContext,
                 m_requestHeader,
-                [new WriteValue { NodeId = nodeId, AttributeId = Attributes.Value, Value = new DataValue(value) }],
+                [new WriteValue { NodeId = nodeId, AttributeId = attributeId, Value = new DataValue(value) }],
                 RequestLifetime.None).ConfigureAwait(false);
             return response.Results[0];
         }

@@ -328,6 +328,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Whether <see cref="StopAsync"/> ran.</summary>
         public bool Stopped { get; private set; }
 
+        /// <summary>Changes to the metadata of a node, by path.</summary>
+        public ConcurrentDictionary<string, Action<NodeMetadata>> Overlays { get; } = new();
+
+        /// <summary>The operations the host passed on, as "service path".</summary>
+        public ConcurrentQueue<string> Received { get; } = new();
+
         public NodeId Id(string path)
         {
             return new NodeId(path, NamespaceIndex);
@@ -370,13 +376,25 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         public ValueTask<NodeHandle?> ResolveAsync(NodeId nodeId, CancellationToken cancellationToken)
         {
-            if (nodeId.NamespaceIndex != NamespaceIndex ||
-                !nodeId.TryGetValue(out string path) ||
-                !m_nodes.ContainsKey(path))
+            if (nodeId.NamespaceIndex != NamespaceIndex || !nodeId.TryGetValue(out string path))
             {
                 return new ValueTask<NodeHandle?>((NodeHandle?)null);
             }
-            return new ValueTask<NodeHandle?>(new NodeHandle { NodeId = nodeId, Validated = true });
+            bool exists = m_nodes.ContainsKey(path);
+            // the form of the id says that it is a node of this provider, not that it exists.
+            return new ValueTask<NodeHandle?>(exists || path.StartsWith("Remote.", StringComparison.Ordinal)
+                ? new NodeHandle { NodeId = nodeId, Validated = exists }
+                : null);
+        }
+
+        /// <summary>Adds a reference to a node of the provider.</summary>
+        public void Refer(string source, NodeId referenceTypeId, ExpandedNodeId targetId)
+        {
+            List<NodeReference> references = m_nodes[source].References;
+            lock (references)
+            {
+                references.Add(new NodeReference(referenceTypeId, false, targetId));
+            }
         }
 
         public ValueTask<NodeMetadata?> GetMetadataAsync(
@@ -409,6 +427,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 metadata.ValueRank = ValueRanks.Scalar;
                 metadata.AccessLevel = AccessLevels.CurrentReadOrWrite;
             }
+            if (handle.NodeId.TryGetValue(out string path) &&
+                Overlays.TryGetValue(path, out Action<NodeMetadata>? overlay))
+            {
+                overlay(metadata);
+            }
             return new ValueTask<NodeMetadata?>(metadata);
         }
 
@@ -440,6 +463,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             foreach (ReadOperation operation in operations.Span)
             {
+                Received.Enqueue("Read " + operation.Handle!.NodeId.IdentifierAsString);
                 if (!TryGet(operation.Handle, out Node? node))
                 {
                     operation.SetError(StatusCodes.BadNodeIdUnknown);
@@ -479,6 +503,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             foreach (WriteOperation operation in operations.Span)
             {
+                Received.Enqueue("Write " + operation.Handle!.NodeId.IdentifierAsString);
                 if (!TryGet(operation.Handle, out Node? node) ||
                     node.NodeClass != NodeClass.Variable ||
                     operation.Request.AttributeId != Attributes.Value)
@@ -499,6 +524,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             foreach (CallOperation operation in operations.Span)
             {
+                Received.Enqueue("Call " + operation.Method!.NodeId.IdentifierAsString);
+                if (operation.Method.NodeId != Id("Tools.Echo"))
+                {
+                    operation.SetError(StatusCodes.BadMethodInvalid);
+                    continue;
+                }
                 operation.SetResult(new CallMethodResult
                 {
                     StatusCode = StatusCodes.Good,
@@ -582,6 +613,35 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private readonly string m_namespaceUri;
         private readonly ConcurrentDictionary<string, Node> m_nodes = new();
+    }
+
+    /// <summary>
+    /// Replaces the node Speed of the raw provider while it is published.
+    /// </summary>
+    internal sealed class ReplacingNodeManager(
+        INodeProviderContext context,
+        ApplicationConfiguration configuration,
+        NodeId replaced)
+        : AsyncCustomNodeManager(context, configuration, ProviderTierTestServer.RawNamespaceUri), INodeManagerNodeOverrides
+    {
+        public ArrayOf<NodeId> OverriddenNodeIds { get; } = [replaced];
+
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            definition.AddNodes(_ =>
+            [
+                new BaseDataVariableState(null)
+                {
+                    NodeId = OverriddenNodeIds[0],
+                    BrowseName = new QualifiedName("Replaced", OverriddenNodeIds[0].NamespaceIndex),
+                    DisplayName = LocalizedText.From("Replaced"),
+                    TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                    DataType = DataTypeIds.Double,
+                    ValueRank = ValueRanks.Scalar,
+                    Value = Variant.From(1.0)
+                }
+            ]);
+        }
     }
 
     /// <summary>

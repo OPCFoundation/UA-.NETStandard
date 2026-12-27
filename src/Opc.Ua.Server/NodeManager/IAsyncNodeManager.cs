@@ -970,5 +970,33 @@ namespace Opc.Ua.Server
         /// role permission validation.
         /// </summary>
         public bool IsPartOfTypeHierarchy { get; set; }
+
+        /// <summary>
+        /// Returns the metadata with the defaults the namespace of the node configures; this
+        /// object, which its node manager may share between requests, is not changed.
+        /// </summary>
+        internal NodeMetadata WithNamespaceDefaults(in NamespaceDefaultPermissions defaults)
+        {
+            if (!defaults.HasDefaultAccessRestrictions &&
+                !defaults.HasDefaultRolePermissions &&
+                !defaults.HasDefaultUserRolePermissions)
+            {
+                return this;
+            }
+            var copy = (NodeMetadata)MemberwiseClone();
+            if (defaults.HasDefaultAccessRestrictions)
+            {
+                copy.DefaultAccessRestrictions = defaults.DefaultAccessRestrictions;
+            }
+            if (defaults.HasDefaultRolePermissions)
+            {
+                copy.DefaultRolePermissions = defaults.DefaultRolePermissions;
+            }
+            if (defaults.HasDefaultUserRolePermissions)
+            {
+                copy.DefaultUserRolePermissions = defaults.DefaultUserRolePermissions;
+            }
+            return copy;
+        }
     }
 }

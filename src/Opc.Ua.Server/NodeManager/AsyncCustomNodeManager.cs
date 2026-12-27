@@ -11174,20 +11174,28 @@ namespace Opc.Ua.Server
             bool describeDenial,
             CancellationToken cancellationToken)
         {
-            return ValidateTargetRolePermissionsAsync(
-                Server, operationContext, nodeId, requestedPermission, describeDenial, cancellationToken);
+            return ValidateTargetPermissionsAsync(
+                Server,
+                operationContext,
+                nodeId,
+                requestedPermission,
+                describeDenial,
+                validateAccessRestrictions: false,
+                cancellationToken);
         }
 
         /// <summary>
-        /// Checks the permissions of a node of any node manager. A Browse hides the reference targets
+        /// Checks the role permissions, and with <paramref name="validateAccessRestrictions"/> the
+        /// AccessRestrictions, of a node of any node manager. A Browse hides the reference targets
         /// this check denies, so every node manager applies it to the references it returns.
         /// </summary>
-        internal static async ValueTask<ServiceResult> ValidateTargetRolePermissionsAsync(
+        internal static async ValueTask<ServiceResult> ValidateTargetPermissionsAsync(
             IServerInternal server,
             OperationContext operationContext,
             NodeId nodeId,
             PermissionType requestedPermission,
             bool describeDenial,
+            bool validateAccessRestrictions,
             CancellationToken cancellationToken)
         {
             if (requestedPermission == PermissionType.None)
@@ -11211,7 +11219,7 @@ namespace Opc.Ua.Server
                     null,
                     permissionsOnly: true,
                     logger: null,
-                    validateAccessRestrictions: false,
+                    validateAccessRestrictions,
                     validateRolePermissions: true,
                     cancellationToken,
                     describeDenial).ConfigureAwait(false);
@@ -11234,7 +11242,7 @@ namespace Opc.Ua.Server
                     null,
                     permissionsOnly: true,
                     logger: null,
-                    validateAccessRestrictions: false,
+                    validateAccessRestrictions,
                     cancellationToken).ConfigureAwait(false);
                 if (handled)
                 {
@@ -11248,11 +11256,15 @@ namespace Opc.Ua.Server
                 BrowseResultMask.All,
                 cancellationToken).ConfigureAwait(false);
 
-            return NodeManagerRequestValidation.ValidateRolePermissions(
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 server,
                 operationContext,
                 nodeMetadata,
                 requestedPermission);
+            return validateAccessRestrictions && nodeMetadata != null && ServiceResult.IsGood(result)
+                ? NodeManagerRequestValidation.ValidateAccessRestrictions(
+                    operationContext, nodeMetadata, requestedPermission)
+                : result;
         }
 
         /// <summary>

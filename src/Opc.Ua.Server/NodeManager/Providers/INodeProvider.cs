@@ -45,8 +45,8 @@ namespace Opc.Ua.Server
     /// <para>
     /// The read and write members receive the routed operation slices of the request
     /// (<see cref="ReadOperation"/>, <see cref="WriteOperation"/>); each operation is
-    /// one of the provider's own nodes, whose permissions the host has checked. The
-    /// provider sets a result or an error on every operation.
+    /// one of the provider's own nodes, whose permissions, AccessLevel and WriteMask the
+    /// host has checked. The provider sets a result or an error on every operation.
     /// </para>
     /// </remarks>
     public interface INodeProvider
@@ -78,16 +78,38 @@ namespace Opc.Ua.Server
         /// Returns a handle when the NodeId is one of the provider's nodes, or null.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// Must not block on I/O for well-formed ids the provider cannot answer
         /// cheaply: return an unvalidated handle (<see cref="NodeHandle.Validated"/> false)
-        /// and let <see cref="GetMetadataAsync"/> fail for nodes that do not exist.
+        /// and let <see cref="GetMetadataAsync"/> return null for nodes that do not exist.
+        /// </para>
+        /// <para>
+        /// A handle claims the node: when several node managers share a namespace, the server
+        /// asks no other one after the first handle. Return an unvalidated handle only for an id
+        /// that can be no node of another node manager, and null for every id outside the
+        /// provider's part of the namespace.
+        /// </para>
         /// </remarks>
         ValueTask<NodeHandle?> ResolveAsync(NodeId nodeId, CancellationToken cancellationToken);
 
         /// <summary>
-        /// The attributes the host needs to route, check permissions and describe the
+        /// The attributes the host needs to route, check the access and describe the
         /// node in Browse results, or null when the node does not exist.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The host enforces what the metadata says, so an attribute that is not set denies the
+        /// access: <see cref="NodeMetadata.AccessLevel"/> for the Value of a Variable,
+        /// <see cref="NodeMetadata.WriteMask"/> for writes of other attributes and
+        /// <see cref="NodeMetadata.Executable"/> for a Method. The default permissions the
+        /// namespace configures in the server apply to a node without permissions of its own;
+        /// the provider does not have to set them.
+        /// </para>
+        /// <para>
+        /// The host asks more than once per operation, so keep the metadata of a remote backend
+        /// in a cache.
+        /// </para>
+        /// </remarks>
         ValueTask<NodeMetadata?> GetMetadataAsync(
             OperationContext? context,
             NodeHandle handle,
@@ -132,10 +154,14 @@ namespace Opc.Ua.Server
     /// A raw provider whose methods can be called.
     /// </summary>
     /// <remarks>
-    /// The host resolves the method of each call to a proxy built from the method's
-    /// metadata, checks the Call permission on the object and the method, and passes
-    /// the calls to <see cref="CallAsync"/>. The provider validates that the method
-    /// belongs to the object and sets a result or an error on every operation.
+    /// The host checks that the object of each call is an Object or ObjectType and that the
+    /// method is an executable Method, checks the Call permission on both, and passes the
+    /// calls to <see cref="CallAsync"/>. A client can name the method of the object or its
+    /// declaration on the type, which can be a node of another provider;
+    /// <see cref="CallOperation.Method"/> is the component of the object with the name of the
+    /// declaration, or the declaration when the object has no such component. The provider
+    /// validates that the method belongs to the object, answers <c>Bad_MethodInvalid</c>
+    /// when it does not, and sets a result or an error on every operation.
     /// </remarks>
     public interface ICallableNodeProvider : INodeProvider
     {
@@ -152,9 +178,22 @@ namespace Opc.Ua.Server
     /// A raw provider that monitors its own nodes (data change monitored items).
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The members are the routed monitored-item slices of the node manager contract.
     /// Without this capability the host answers data change monitored items on the
     /// provider's nodes with <c>Bad_NotSupported</c>.
+    /// </para>
+    /// <para>
+    /// The provider reports the values, so it also enforces the AccessLevel: an item on a
+    /// Variable that is not readable is created and reports <c>Bad_NotReadable</c>
+    /// (OPC 10000-4 5.13.2).
+    /// </para>
+    /// <para>
+    /// The items cannot leave the provider that created them. The host refuses items of a
+    /// durable subscription with <c>Bad_NotSupported</c>, because they could not be restored
+    /// after a restart. The server refuses to reload or remove the provider at runtime with a
+    /// <see cref="NotSupportedException"/> while clients monitor its nodes.
+    /// </para>
     /// </remarks>
     public interface IMonitoringNodeProvider :
         INodeProvider,
@@ -179,7 +218,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Removes a reference another provider withdrew.
         /// </summary>
-        /// <returns>Whether the reference existed.</returns>
+        /// <returns>
+        /// Whether the reference existed. The host takes a reference that is already gone as
+        /// removed; throw when the reference exists and cannot be removed.
+        /// </returns>
         ValueTask<bool> RemoveReferenceAsync(
             NodeId sourceId,
             NodeId referenceTypeId,
