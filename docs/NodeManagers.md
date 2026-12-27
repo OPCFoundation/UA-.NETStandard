@@ -519,6 +519,9 @@ implementation, which calls the observers.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
+It is not added to the registry, but the server includes it in its
+`HistoryServerCapabilities` while the manager is part of the address space, and
+`new HistorianConformanceContributor(server)` claims its profiles.
 
 ### Raw provider contract
 
@@ -534,7 +537,13 @@ of the manager. It takes precedence over the historian registry of the server.
 - The host enforces the metadata, so an attribute that is not set denies the
   access. It answers `Bad_NotReadable` and `Bad_NotWritable` from the
   `AccessLevel` of a Variable, `Bad_NotWritable` for any other attribute whose
-  `WriteMask` bit is not set, and `Bad_NotExecutable` from `Executable`.
+  `WriteMask` bit is not set, and `Bad_NotExecutable` from `Executable`. A write
+  that sets a StatusCode or SourceTimestamp without the `StatusWrite` or
+  `TimestampWrite` bit answers `Bad_WriteNotSupported`.
+- `AccessLevel`, `WriteMask` and `Executable` can depend on the user. With a
+  context, return what its user may do (UserAccessLevel, UserWriteMask,
+  UserExecutable); with a null context, what the node allows. The host answers
+  `Bad_UserAccessDenied` when only the user is denied.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes.
@@ -549,15 +558,26 @@ of the manager. It takes precedence over the historian registry of the server.
   routed operation slices of the request; set a result or an error on every
   operation. Permissions are checked before the provider is called, and a call
   whose method is unknown or no method answers `Bad_MethodInvalid`.
+- The host reports an `AuditWriteUpdateEventType` event for every write, refused
+  or not, when auditing is on. The event has no old value, because only the
+  provider could read it.
+- The outputs of a call count towards the size limit of the response. When a
+  result exceeds it, `CallOperation.Error` is `Bad_ResponseTooLarge` and the whole
+  Call fails, so stop running the remaining methods.
 - A client may call the method of an object by the declaration on its type, also
   when another node manager owns the type. `CallOperation.Method` is then the
   component of the object with the name of the declaration, and its permissions
   count. The provider validates that the method belongs to the object.
-- `IMonitoringNodeProvider` reports the values, so it also reports
-  `Bad_NotReadable` for a Variable that is not readable. Its monitored items
-  cannot move to another provider: items of a durable subscription answer
-  `Bad_NotSupported`, and a runtime reload or removal of the provider fails with
-  a `NotSupportedException` while clients monitor its nodes.
+- An `IMonitoringNodeProvider` creates its items with `MonitoredItem.Create` and
+  reports values with `QueueValue`. The host checks the permissions and the
+  `AccessLevel` for the current user of the subscription before every value, and
+  reports `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the
+  access is denied. It refuses items of another class with `Bad_NotSupported`,
+  because it cannot check them.
+- The items of an `IMonitoringNodeProvider` cannot move to another provider: items
+  of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
+  removal of the provider fails with a `NotSupportedException` while clients
+  monitor its nodes.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
   existed. The host treats a reference that is already gone as removed; throw when
   it exists and cannot be removed.

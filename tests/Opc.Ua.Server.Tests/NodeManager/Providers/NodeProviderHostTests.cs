@@ -103,6 +103,126 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The host can check the values of the items of the server only.
+        /// </summary>
+        [Test]
+        public async Task ItemsOfAnotherClassAreRefusedAndDeletedAsync()
+        {
+            IMonitoredItem item = Mock.Of<IMonitoredItem>();
+            var deleted = new List<IMonitoredItem>();
+            var provider = new Mock<IMonitoringNodeProvider>();
+            provider.Setup(p => p.CreateMonitoredItemsAsync(
+                It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<double>(), It.IsAny<TimestampsToReturn>(),
+                It.IsAny<ReadOnlyMemory<MonitoredItemCreateOperation>>(), It.IsAny<bool>(),
+                It.IsAny<MonitoredItemIdFactory>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext _, uint _, double _, TimestampsToReturn _,
+                    ReadOnlyMemory<MonitoredItemCreateOperation> operations, bool _, MonitoredItemIdFactory _,
+                    CancellationToken _) =>
+                {
+                    operations.Span[0].SetResult(item);
+                    return default;
+                });
+            provider.Setup(p => p.DeleteMonitoredItemsAsync(
+                It.IsAny<OperationContext>(), It.IsAny<ReadOnlyMemory<MonitoredItemOperation>>(),
+                It.IsAny<CancellationToken>()))
+                .Returns((OperationContext _, ReadOnlyMemory<MonitoredItemOperation> operations, CancellationToken _) =>
+                {
+                    deleted.Add(operations.Span[0].MonitoredItem);
+                    return default;
+                });
+            IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
+            MonitoredItemCreateOperation[] create = CreateItem(out ServiceResult[] errors);
+
+            await host.CreateMonitoredItemsAsync(
+                m_operationContext, 7, 250, TimestampsToReturn.Server, create, false, new MonitoredItemIdFactory())
+                .ConfigureAwait(false);
+
+            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+            Assert.That(create[0].MonitoredItem, Is.Null);
+            Assert.That(deleted, Is.EqualTo(new[] { item }));
+        }
+
+        /// <summary>
+        /// The host audits the writes it refuses and those the provider handled. The dispatcher
+        /// audits a write the provider left alone.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task HostAuditsTheWritesAsync(bool auditing)
+        {
+            var events = new List<AuditWriteUpdateEventState>();
+            var systemContext = new ServerSystemContext(Mock.Of<IServerInternal>(
+                server => server.NamespaceUris == new NamespaceTable() && server.ServerUris == new StringTable()));
+            m_context.SetupGet(c => c.Auditing).Returns(auditing);
+            m_context.SetupGet(c => c.DefaultSystemContext).Returns(systemContext);
+            m_context.SetupGet(c => c.DefaultAuditContext).Returns(systemContext);
+            m_context.Setup(c => c.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
+                .Callback((ISystemContext _, AuditEventState e) => events.Add((AuditWriteUpdateEventState)e));
+            var session = new Mock<ISession>();
+            session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
+            using var context = new OperationContext(
+                new RequestHeader(), null!, RequestType.Write, RequestLifetime.None, session.Object);
+            NodeId[] nodeIds = [new("ReadOnly", 2), new("Written", 2), new("Failed", 2), new("LeftAlone", 2)];
+            var provider = new Mock<IWritableNodeProvider>();
+            provider.Setup(p => p.GetMetadataAsync(
+                It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext? _, NodeHandle handle, CancellationToken _) =>
+                    new ValueTask<NodeMetadata?>(new NodeMetadata(handle, handle.NodeId)
+                    {
+                        NodeClass = NodeClass.Variable,
+                        AccessLevel = handle.NodeId == nodeIds[0]
+                            ? AccessLevels.CurrentRead
+                            : AccessLevels.CurrentReadOrWrite
+                    }));
+            provider.Setup(p => p.WriteAsync(
+                It.IsAny<OperationContext>(), It.IsAny<ReadOnlyMemory<WriteOperation>>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext _, ReadOnlyMemory<WriteOperation> operations, CancellationToken _) =>
+                {
+                    operations.Span[0].SetError(null);
+                    operations.Span[1].SetError(StatusCodes.BadNoCommunication);
+                    return default;
+                });
+            IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
+            WriteOperation[] writes = NodeManagerOperations.CreateWrite(
+                Array.ConvertAll(nodeIds, nodeId => new WriteValue
+                {
+                    NodeId = nodeId,
+                    AttributeId = Attributes.Value,
+                    Value = new DataValue(Variant.From(1.0))
+                }),
+                Array.ConvertAll(nodeIds, nodeId => new NodeHandle { NodeId = nodeId }),
+                out _);
+
+            await host.WriteAsync(context, writes).ConfigureAwait(false);
+
+            if (!auditing)
+            {
+                Assert.That(events, Is.Empty);
+                return;
+            }
+            Assert.That(events, Has.Count.EqualTo(3));
+            Assert.That(events[0].Status!.Value, Is.False);
+            Assert.That(events[1].Status!.Value, Is.True);
+            Assert.That(events[2].Status!.Value, Is.False);
+            Assert.That(events[1].NewValue!.Value, Is.EqualTo(Variant.From(1.0)));
+
+            // a failure of the provider is the outcome of the writes it has not answered.
+            events.Clear();
+            provider.Setup(p => p.WriteAsync(
+                It.IsAny<OperationContext>(), It.IsAny<ReadOnlyMemory<WriteOperation>>(), It.IsAny<CancellationToken>()))
+                .Throws(new ServiceResultException(StatusCodes.BadNoCommunication));
+            WriteOperation[] failing = NodeManagerOperations.CreateWrite(
+                [new WriteValue { NodeId = nodeIds[1], AttributeId = Attributes.Value, Value = new DataValue(Variant.From(1.0)) }],
+                [new NodeHandle { NodeId = nodeIds[1] }],
+                out _);
+            Assert.That(
+                async () => await host.WriteAsync(context, failing).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>());
+            Assert.That(events, Has.Count.EqualTo(1));
+            Assert.That(events[0].Status!.Value, Is.False);
+        }
+
+        /// <summary>
         /// A cleanup may remove a reference that is already gone, but not hide a failure.
         /// </summary>
         [Test]

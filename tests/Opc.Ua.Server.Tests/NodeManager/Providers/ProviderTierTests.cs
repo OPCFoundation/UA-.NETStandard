@@ -23,7 +23,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [NonParallelizable]
-    public sealed class ProviderTierTests
+    public sealed partial class ProviderTierTests
     {
         private static readonly string[] s_paths =
             ["Plant", "Plant.Line", "Plant.Line.Station", "Plant.Line.Station.Speed"];
@@ -707,13 +707,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task HostValidatesThePermissionsOfItsNodesAsync()
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
-            var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
-            IAsyncNodeManager host = master.AsyncNodeManagers
-                .First(manager => manager.NamespaceUris.Contains(ProviderTierTestServer.RawNamespaceUri));
-            ISession session = m_server.CurrentInstance.SessionManager
-                .GetSession(m_requestHeader.AuthenticationToken)!;
-            using var context = new OperationContext(
-                m_requestHeader, m_secureChannelContext, RequestType.Read, RequestLifetime.None, session);
+            IAsyncNodeManager host = RawHost();
+            using OperationContext context = CreateContext(RequestType.Read);
             NodeId speed = raw.Id("Plant.Line.Station.Speed");
             try
             {
@@ -721,6 +716,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(
                     await ValidateAsync(raw.Id("Plant.Line.Secret")).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                // nothing allows the access to a node that is gone.
+                foreach (string gone in new[] { "Remote.Gone", "Gone" })
+                {
+                    Assert.That(
+                        await ValidateAsync(raw.Id(gone)).ConfigureAwait(false),
+                        Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+                }
                 raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
                     metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
                 Assert.That(
@@ -745,7 +747,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
-        private sealed class ReplacingFactory(NodeId replaced) : IAsyncNodeManagerFactory
+        private sealed class ReplacingFactory(NodeId replaced, Func<NodeId, NodeState>? replacement = null)
+            : IAsyncNodeManagerFactory
         {
             public ArrayOf<string> NamespacesUris => [ProviderTierTestServer.RawNamespaceUri];
 
@@ -754,7 +757,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                return new ValueTask<IAsyncNodeManager>(new ReplacingNodeManager(server, configuration, replaced));
+                return new ValueTask<IAsyncNodeManager>(
+                    new ReplacingNodeManager(server, configuration, replaced, replacement));
             }
         }
 

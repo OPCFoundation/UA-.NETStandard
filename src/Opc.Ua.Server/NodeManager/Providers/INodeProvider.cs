@@ -106,6 +106,13 @@ namespace Opc.Ua.Server
         /// the provider does not have to set them.
         /// </para>
         /// <para>
+        /// These three attributes can depend on the user: with a <paramref name="context"/> they
+        /// are the UserAccessLevel, UserWriteMask and UserExecutable of its user, and with a null
+        /// context those of the node. A provider that does not distinguish users returns the same
+        /// for both. When the access is denied, the host asks again with a null context and
+        /// answers <c>Bad_UserAccessDenied</c> if the node itself allows it.
+        /// </para>
+        /// <para>
         /// The host asks more than once per operation, so keep the metadata of a remote backend
         /// in a cache.
         /// </para>
@@ -144,6 +151,10 @@ namespace Opc.Ua.Server
         /// Writes attributes of the provider's nodes; sets an error on every operation
         /// (null or <c>Good</c> for success).
         /// </summary>
+        /// <remarks>
+        /// The host refuses a write of a StatusCode or SourceTimestamp the AccessLevel does not
+        /// allow, and reports the audit event of every write; the event has no old value.
+        /// </remarks>
         ValueTask WriteAsync(
             OperationContext context,
             ReadOnlyMemory<WriteOperation> operations,
@@ -161,7 +172,10 @@ namespace Opc.Ua.Server
     /// <see cref="CallOperation.Method"/> is the component of the object with the name of the
     /// declaration, or the declaration when the object has no such component. The provider
     /// validates that the method belongs to the object, answers <c>Bad_MethodInvalid</c>
-    /// when it does not, and sets a result or an error on every operation.
+    /// when it does not, and sets a result or an error on every operation. The outputs count
+    /// towards the size limit of the response: <see cref="CallOperation.Error"/> is
+    /// <c>Bad_ResponseTooLarge</c> after a result that exceeds it. The whole Call then fails, so
+    /// the provider should not run the remaining methods.
     /// </remarks>
     public interface ICallableNodeProvider : INodeProvider
     {
@@ -184,9 +198,14 @@ namespace Opc.Ua.Server
     /// provider's nodes with <c>Bad_NotSupported</c>.
     /// </para>
     /// <para>
-    /// The provider reports the values, so it also enforces the AccessLevel: an item on a
-    /// Variable that is not readable is created and reports <c>Bad_NotReadable</c>
-    /// (OPC 10000-4 5.13.2).
+    /// The provider creates its items with
+    /// <see cref="MonitoredItem.Create(IServerInternal, IAsyncNodeManager, NodeHandle, uint, uint, ReadValueId, DiagnosticsMasks, TimestampsToReturn, MonitoringMode, uint, MonitoringFilter, MonitoringFilter, Range, double, uint, bool, double, bool, TimeProvider)"/>
+    /// and reports values with <see cref="ISampledDataChangeMonitoredItem"/>. The host checks the
+    /// permissions and the AccessLevel for the current user of the subscription before it
+    /// queues a value. A denied item reports the status only: an item on a Variable that is not
+    /// readable is created and reports <c>Bad_NotReadable</c> (OPC 10000-4 5.13.2.1). The host
+    /// cannot check items of another class, so it refuses them with <c>Bad_NotSupported</c> and
+    /// has the provider delete them.
     /// </para>
     /// <para>
     /// The items cannot leave the provider that created them. The host refuses items of a

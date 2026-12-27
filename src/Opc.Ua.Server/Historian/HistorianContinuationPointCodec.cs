@@ -129,8 +129,7 @@ namespace Opc.Ua.Server.Historian
                 envelope.Id == Guid.Empty ||
                 envelope.OwnerSessionId.IsNull ||
                 envelope.Payload.IsEmpty ||
-                envelope.Payload.Length > kMaxPayloadSize ||
-                m_server is not IHistorianRegistryProvider registry)
+                envelope.Payload.Length > kMaxPayloadSize)
             {
                 return null;
             }
@@ -189,8 +188,11 @@ namespace Opc.Ua.Server.Historian
                     return null;
                 }
 
-                IHistorianProvider? provider =
-                    registry.HistorianRegistry.Resolve(providerNodeId);
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.HistoryRead, RequestLifetime.None);
+                IHistorianProvider? provider = await ServerHistorians
+                    .ResolveAsync(m_server, context, providerNodeId, cancellationToken)
+                    .ConfigureAwait(false);
                 if (provider is not IHistorianProviderIdentity identity ||
                     !string.Equals(identity.ProviderId, providerId, StringComparison.Ordinal))
                 {
@@ -230,8 +232,6 @@ namespace Opc.Ua.Server.Historian
                     }
                     if (m_server.TryGetHistoryContinuationAdmission() is { } historyAdmission)
                     {
-                        using var context = new OperationContext(
-                            new RequestHeader(), null, RequestType.HistoryRead, RequestLifetime.None);
                         ServiceResult admission = await historyAdmission.CaptureHistoryContinuationAsync(
                             context, state, validateSource: true, cancellationToken).ConfigureAwait(false);
                         if (ServiceResult.IsBad(admission))

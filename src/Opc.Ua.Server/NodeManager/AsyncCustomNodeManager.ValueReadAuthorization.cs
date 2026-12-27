@@ -378,7 +378,21 @@ namespace Opc.Ua.Server
             IMonitoredItem item,
             DiagnosticsMasks diagnostics = DiagnosticsMasks.SymbolicId)
         {
-            ISession? session = item.Session;
+            return GetSubscriberContext(item, item.Session, diagnostics);
+        }
+
+        /// <summary>
+        /// Gets the subscriber context of a monitored item for the session it belongs to. An
+        /// item that is not part of its subscription yet does not know its session.
+        /// </summary>
+        /// <param name="item">The monitored item.</param>
+        /// <param name="session">The session of the item.</param>
+        /// <param name="diagnostics">The requested operation diagnostics mask.</param>
+        public static OperationContext GetSubscriberContext(
+            IMonitoredItem item,
+            ISession? session,
+            DiagnosticsMasks diagnostics)
+        {
             if (session == null)
             {
                 IUserIdentity? identity = item.EffectiveIdentity;

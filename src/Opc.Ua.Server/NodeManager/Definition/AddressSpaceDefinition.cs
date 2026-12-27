@@ -444,6 +444,10 @@ namespace Opc.Ua.Server
         /// Uses <paramref name="historian"/> for the manager's historizing nodes, instead of the
         /// server's historian registry and of overriding <c>GetHistorianProvider</c>.
         /// </summary>
+        /// <remarks>
+        /// The historian counts for the HistoryServerCapabilities of the server while the manager
+        /// is part of it. It is not added to the historian registry.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="historian"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder UseHistorian(IHistorianProvider historian)
         {
