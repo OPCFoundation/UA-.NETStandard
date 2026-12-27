@@ -776,6 +776,10 @@ keep their `IServerInternal` constructors and an obsolete `Server` property.
   do not depend on each other are passed together. The inverse references of a
   batch are therefore added after all of its source references, not directly
   after each. The results are the same as for one item after the other.
+- AddNodes nests nodes at most 256 levels deep within a node manager and answers
+  deeper ones with `Bad_ReferenceNotAllowed`. Set `MaxAddNodesDepth` to change
+  the limit, or to 0 to remove it (see
+  [NodeManagement](../../NodeManagement.md#nesting-depth-of-added-nodes)).
 - A variable has exactly one value source. Code that set a read slot and
   relied on a second, async slot taking precedence must pick one source.
 - The InstrumentRange check also applies to writes of nodes that a manager

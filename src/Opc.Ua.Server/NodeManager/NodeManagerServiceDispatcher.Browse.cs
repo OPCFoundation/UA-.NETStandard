@@ -237,9 +237,7 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            if (!nodeToBrowse.ReferenceTypeId.IsNull &&
-                (!Server.TypeTree.IsKnown(nodeToBrowse.ReferenceTypeId) ||
-                    !Server.TypeTree.IsTypeOf(nodeToBrowse.ReferenceTypeId, ReferenceTypeIds.References)))
+            if (!IsValidReferenceType(nodeToBrowse.ReferenceTypeId))
             {
                 page.Fail(StatusCodes.BadReferenceTypeIdInvalid);
                 return;
@@ -285,6 +283,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether a Browse can use the ReferenceType: it exists in the address space, or it is
+        /// null or the base type to browse all References.
+        /// </summary>
+        private bool IsValidReferenceType(NodeId referenceTypeId)
+        {
+            return referenceTypeId.IsNull ||
+                referenceTypeId == ReferenceTypeIds.References ||
+                (Server.TypeTree.IsKnown(referenceTypeId) &&
+                    Server.TypeTree.IsTypeOf(referenceTypeId, ReferenceTypeIds.References));
+        }
+
+        /// <summary>
         /// Validates one restored continuation point of a BrowseNext and routes it to its
         /// owner, or releases it.
         /// </summary>
@@ -300,6 +310,11 @@ namespace Opc.Ua.Server
                 error = await ValidatePermissionsAsync(
                     context, point.Manager, point.NodeToBrowse, PermissionType.Browse,
                     null, true, cancellationToken).ConfigureAwait(false);
+                // the ReferenceType can be deleted between the Browse and the BrowseNext.
+                if (!release && ServiceResult.IsGood(error) && !IsValidReferenceType(point.ReferenceTypeId))
+                {
+                    error = StatusCodes.BadReferenceTypeIdInvalid;
+                }
                 if (!release && ServiceResult.IsGood(error))
                 {
                     // the restored page keeps the limit of its Browse.
