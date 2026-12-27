@@ -39,7 +39,7 @@ namespace Opc.Ua.Core.Security.Tests
 
             m_ca = CreateCa("CA");
             Revoked = CreateLeaf("Revoked", m_ca);
-            BrokenSignature = CreateBrokenSignature(CreateLeaf("BrokenSignature", m_ca));
+            BrokenSignature = CreateBrokenSignature("BrokenSignature", m_ca);
 
             m_issuerOnlyCa = CreateCa("IssuerOnlyCA");
             UntrustedIssuer = CreateLeaf("UntrustedIssuer", m_issuerOnlyCa);
@@ -207,11 +207,22 @@ namespace Opc.Ua.Core.Security.Tests
             return Own(TestCertificateFactory.CreateCaIssuedAppInstanceCert(Name(name), Uri(name), issuer));
         }
 
-        private Certificate CreateBrokenSignature(Certificate certificate)
+        /// <summary>
+        /// Creates a certificate with a changed signature. Only the changed certificate gets
+        /// the private key: macOS keeps a certificate in the keychain of its private key, and
+        /// a keychain cannot hold two certificates with the same issuer and serial number.
+        /// </summary>
+        private Certificate CreateBrokenSignature(string name, Certificate issuer)
         {
-            using Certificate broken = TestCertificateFactory.CorruptCertSignature(certificate);
+            using var privateKey = RSA.Create(TestCertificateFactory.DefaultRsaKeySize);
+            using Certificate valid = CertificateBuilder.Create(Name(name))
+                .SetLifeTime(TestCertificateFactory.DefaultLifetime)
+                .AddExtension(new X509SubjectAltNameExtension(Uri(name), ["localhost"]))
+                .SetIssuer(issuer)
+                .SetRSAPublicKey(privateKey)
+                .CreateForRSA();
+            using Certificate broken = TestCertificateFactory.CorruptCertSignature(valid);
             using X509Certificate2 publicKey = broken.AsX509Certificate2();
-            using RSA privateKey = certificate.GetRSAPrivateKey()!;
             return Own(Certificate.From(publicKey.CopyWithPrivateKey(privateKey)));
         }
 

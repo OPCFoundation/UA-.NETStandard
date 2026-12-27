@@ -719,6 +719,10 @@ keep their `IServerInternal` constructors and an obsolete `Server` property.
 - A Browse operation a manager leaves alone fails with `Bad_NodeIdUnknown`.
   In 2.0 a manager that returned `null` without adding references answered
   with an empty result; call `operation.Complete()` for that.
+- AddNodes nests nodes at most 256 levels deep within a node manager and answers
+  deeper ones with `Bad_ReferenceNotAllowed`. Set `MaxAddNodesDepth` to change
+  the limit, or to 0 to remove it (see
+  [NodeManagement](../../NodeManagement.md#nesting-depth-of-added-nodes)).
 - A variable has exactly one value source. Code that set a read slot and
   relied on a second, async slot taking precedence must pick one source.
 - The InstrumentRange check also applies to writes of nodes that a manager
