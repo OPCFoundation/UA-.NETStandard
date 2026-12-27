@@ -68,12 +68,12 @@ namespace Boiler
             string name = Utils.Format("Boiler #{0}", unitNumber);
 
             // The new nodes get counter identifiers in the boiler instance namespace,
-            // which is the second one this manager owns.
+            // which is the second one this manager owns. Deriving the factory from the one
+            // of the manager keeps the NodeId policy the server was configured with.
             ushort instanceNamespaceIndex = activation.NamespaceIndexes[1];
-            ServerSystemContext context = activation.SystemContext.Copy();
-            context.NodeIdFactory = new DefaultNodeIdFactory(
-                NodeIdAssignmentMode.Counter,
-                instanceNamespaceIndex);
+            activation.NodeManager.NodeIdFactory = activation.NodeManager.NodeIdFactory
+                .WithMode(NodeIdAssignmentMode.Counter)
+                .WithDefaultNamespaceIndex(instanceNamespaceIndex);
 
             // A generated state object is born carrying its own type's NodeId,
             // and Create only replaces that when handed one. Passing the null
@@ -81,7 +81,7 @@ namespace Boiler
             // second boiler would overwrite the ObjectType in the index.
             // CreateInstance builds the subtree and then rebases the root and
             // its children onto fresh instance identifiers.
-            context.CreateInstance(
+            activation.SystemContext.CreateInstance(
                 boiler,
                 new QualifiedName(name, instanceNamespaceIndex),
                 new LocalizedText(name));

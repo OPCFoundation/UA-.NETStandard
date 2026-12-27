@@ -189,8 +189,10 @@ namespace NodeProviderServer
                     }
                 }
 
+                // only the value has a source timestamp.
                 DateTimeUtc now = m_context!.TimeProvider.GetUtcNow().UtcDateTime;
-                operation.SetResult(new DataValue(value, StatusCodes.Good, now, now));
+                DateTimeUtc sourceTimestamp = request.AttributeId == Attributes.Value ? now : DateTimeUtc.MinValue;
+                operation.SetResult(new DataValue(value, StatusCodes.Good, sourceTimestamp, now));
             }
             return default;
         }
@@ -362,6 +364,9 @@ namespace NodeProviderServer
                     Variant.From(metadata.Executable),
                 (NodeClass.Variable, Attributes.DataType) => Variant.From(metadata.DataType),
                 (NodeClass.Variable, Attributes.ValueRank) => Variant.From(metadata.ValueRank),
+                // required for arrays; both argument properties have one element.
+                (NodeClass.Variable, Attributes.ArrayDimensions) when metadata.ValueRank > 0 =>
+                    Variant.From(s_argumentDimensions),
                 (NodeClass.Variable, Attributes.AccessLevel or Attributes.UserAccessLevel) =>
                     Variant.From(metadata.AccessLevel),
                 (NodeClass.Variable, Attributes.Historizing) => Variant.From(false),
@@ -475,6 +480,8 @@ namespace NodeProviderServer
         [
             new Argument("Remaining", DataTypeIds.UInt32, ValueRanks.Scalar, "The number of pieces left in stock.")
         ];
+
+        private static readonly ArrayOf<uint> s_argumentDimensions = [1];
 
         private readonly WarehouseStore m_store;
         private INodeProviderContext? m_context;
