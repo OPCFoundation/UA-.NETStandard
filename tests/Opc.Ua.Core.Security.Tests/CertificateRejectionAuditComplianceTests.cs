@@ -231,7 +231,7 @@ namespace Opc.Ua.Core.Security.Tests
         public Task CreateSessionWithEmptySubjectAndSubjectAltNameIsAuditedAsync()
         {
             return AssertCreateSessionRejectedAsync(
-                m_pki.EmptyNames,
+                GetEmptyNamesOrIgnore(),
                 CertificateAuditPki.Uri("EmptyNames"),
                 ObjectTypeIds.AuditCertificateInvalidEventType,
                 StatusCodes.BadCertificateInvalid);
@@ -243,7 +243,7 @@ namespace Opc.Ua.Core.Security.Tests
         public Task OpenSecureChannelWithEmptySubjectAndSubjectAltNameIsAuditedAsync()
         {
             return AssertOpenSecureChannelRejectedAsync(
-                m_pki.EmptyNames,
+                GetEmptyNamesOrIgnore(),
                 ObjectTypeIds.AuditCertificateInvalidEventType,
                 StatusCodes.BadCertificateInvalid);
         }
@@ -311,6 +311,15 @@ namespace Opc.Ua.Core.Security.Tests
             Assert.That(
                 ev.Field(BrowseNames.InvalidHostname).TryGetValue(out string? host) ? host : null,
                 Is.Null);
+        }
+
+        private Certificate GetEmptyNamesOrIgnore()
+        {
+            if (m_pki.EmptyNames == null)
+            {
+                Assert.Ignore("macOS cannot load a certificate with an empty Subject and SubjectAltName.");
+            }
+            return m_pki.EmptyNames!;
         }
 
         /// <summary>
