@@ -2863,37 +2863,36 @@ namespace Opc.Ua.Server
             int count = methodsToCall.Count;
             bool diagnosticsExist = false;
             var results = new CallMethodResult[count];
-            var diagnosticInfos = new List<DiagnosticInfo>(count);
-            var errors = new ServiceResult[count];
-            var handles = new NodeHandle?[count];
-            var nodes = new NodeState?[count];
-            var methods = new MethodState?[count];
-
-            PrepareValidationCache(
-                methodsToCall,
-                out Dictionary<NodeId, Variant[]> uniqueNodesReadAttributes);
-
+            DiagnosticInfo[]? diagnosticInfos = null;
             ServerSystemContext? callAuditContext = null;
+
+            // several calls mostly name the same object: they share its permission attributes. A
+            // single call checks the permissions without a cache, as a Read of one node does.
+            Dictionary<NodeId, Variant[]>? uniqueNodesReadAttributes = null;
+            if (count > 1)
+            {
+                PrepareValidationCache(methodsToCall, out uniqueNodesReadAttributes);
+            }
+
+            NodeHandle?[] handles = ArrayPool<NodeHandle?>.Shared.Rent(count);
+            NodeState?[] nodes = ArrayPool<NodeState?>.Shared.Rent(count);
+            MethodState?[] methods = ArrayPool<MethodState?>.Shared.Rent(count);
+            ServiceResult[] errors = ArrayPool<ServiceResult>.Shared.Rent(count);
             var partition = OwnerPartition.Create(count);
             CallOperation[]? operations = null;
+            OperationBatch<CallMethodRequest, CallMethodResult>? batch = null;
             try
             {
                 for (int ii = 0; ii < count; ii++)
                 {
-                    if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                    {
-                        diagnosticInfos.Add(null!);
-                    }
-
                     // validate and route the request: the object is resolved once and the
                     // permissions are checked on what was resolved.
                     (ServiceResult error, IAsyncNodeManager? owner, NodeHandle? handle, NodeState? node, MethodState? method) = await RouteCallAsync(
                         context,
                         methodsToCall[ii],
                         uniqueNodesReadAttributes,
-                        // With resolver-based method lookup and an attribute cache, GetPermissionMetadataAsync
-                        // reads and caches the required permission attributes without the permissionsOnly shortcut.
-                        false,
+                        // without a cache the permission attributes are only read with permissionsOnly.
+                        permissionsOnly: uniqueNodesReadAttributes == null,
                         cancellationToken).ConfigureAwait(false);
 
                     if (error.StatusCode == StatusCodes.BadNodeIdUnknown)
@@ -2937,11 +2936,8 @@ namespace Opc.Ua.Server
                         // add diagnostics if requested.
                         if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                         {
-                            diagnosticInfos[ii] = ServerUtils.CreateDiagnosticInfo(
-                                Server,
-                                context,
-                                errors[ii],
-                                m_logger)!;
+                            (diagnosticInfos ??= new DiagnosticInfo[count])[ii] =
+                                ServerUtils.CreateDiagnosticInfo(Server, context, errors[ii], m_logger)!;
                             diagnosticsExist = true;
                         }
 
@@ -2957,11 +2953,8 @@ namespace Opc.Ua.Server
                 // call each owner with the calls routed to it.
                 if (partition.RoutedCount != 0)
                 {
-                    var batch = new OperationBatch<CallMethodRequest, CallMethodResult>(
-                        methodsToCall, handles, nodes, results, errors)
-                    {
-                        Methods = methods
-                    };
+                    batch = OperationBatch<CallMethodRequest, CallMethodResult>.Rent(
+                        methodsToCall, handles, nodes, results, errors, indexRanges: null, methods);
                     operations = partition.RentOperations<CallOperation>();
                     partition.BeginPlacement();
                     for (int ii = 0; ii < count; ii++)
@@ -2983,52 +2976,60 @@ namespace Opc.Ua.Server
                                 : owner.CallAsync(state.context, slice, state.cancellationToken))
                         .ConfigureAwait(false);
                 }
+
+                // a response that exceeds the response byte budget cannot be sent.
+                if (context.Execution.ResponseBudgetExceeded)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadResponseTooLarge,
+                        "The results of the Call exceed the response size limit.");
+                }
+
+                for (int ii = 0; ii < count; ii++)
+                {
+                    // set an error code for calls that were not handled by their owner.
+                    if (ReferenceEquals(errors[ii], s_nodeIdUnknown))
+                    {
+                        results[ii] = new CallMethodResult();
+                        errors[ii] = StatusCodes.BadNodeIdUnknown;
+                    }
+
+                    // update the diagnostic info and ensure the status code in the result is the same as the error code.
+                    if (errors[ii] != null && errors[ii].Code != StatusCodes.Good.Code)
+                    {
+                        results[ii] ??= new CallMethodResult();
+                        results[ii].StatusCode = errors[ii].Code;
+                    }
+                    if (MethodCallResultBuilder.HasDiagnosticDetails(errors[ii]) &&
+                        (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
+                    {
+                        (diagnosticInfos ??= new DiagnosticInfo[count])[ii] =
+                            ServerUtils.CreateDiagnosticInfo(Server, context, errors[ii], m_logger)!;
+                        diagnosticsExist = true;
+                    }
+                }
             }
             finally
             {
+                // every node manager call has completed: none of them uses the batch any more.
+                batch?.Return();
                 OwnerPartition.ReturnOperations(operations);
                 partition.Return();
-            }
-
-            // a response that exceeds the response byte budget cannot be sent.
-            if (context.Execution.ResponseBudgetExceeded)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadResponseTooLarge,
-                    "The results of the Call exceed the response size limit.");
-            }
-
-            for (int ii = 0; ii < count; ii++)
-            {
-                // set an error code for calls that were not handled by their owner.
-                if (ReferenceEquals(errors[ii], s_nodeIdUnknown))
-                {
-                    results[ii] = new CallMethodResult();
-                    errors[ii] = StatusCodes.BadNodeIdUnknown;
-                }
-
-                // update the diagnostic info and ensure the status code in the result is the same as the error code.
-                if (errors[ii] != null && errors[ii].Code != StatusCodes.Good.Code)
-                {
-                    results[ii] ??= new CallMethodResult();
-                    results[ii].StatusCode = errors[ii].Code;
-                }
-                if (MethodCallResultBuilder.HasDiagnosticDetails(errors[ii]) &&
-                    (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                {
-                    diagnosticInfos[ii] = ServerUtils.CreateDiagnosticInfo(
-                        Server,
-                        context,
-                        errors[ii],
-                        m_logger)!;
-                    diagnosticsExist = true;
-                }
+                ArrayPool<NodeHandle?>.Shared.Return(handles, clearArray: true);
+                ArrayPool<NodeState?>.Shared.Return(nodes, clearArray: true);
+                ArrayPool<MethodState?>.Shared.Return(methods, clearArray: true);
+                ArrayPool<ServiceResult>.Shared.Return(errors, clearArray: true);
             }
 
             // Clear the array only when no requested diagnostic information remains.
             UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
 
-            return (results, diagnosticInfos);
+            ArrayOf<DiagnosticInfo> diagnostics = default;
+            if (diagnosticInfos != null)
+            {
+                diagnostics = diagnosticInfos;
+            }
+            return (results, diagnostics);
         }
 
         /// <summary>
