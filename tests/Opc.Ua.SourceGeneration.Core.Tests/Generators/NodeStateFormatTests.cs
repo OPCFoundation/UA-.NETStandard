@@ -68,6 +68,7 @@ namespace Opc.Ua.SourceGeneration
         [TestCase("DemoModel.xml")]
         [TestCase("TestModel.xml")]
         [TestCase("OpcUaSchedulerModel.xml")]
+        [TestCase("AccessAttributes.ModelDesign.xml")]
         [TestCase("InlineMethods.ModelDesign.xml")]
         [TestCase("MethodTypeOverride.ModelDesign.xml")]
         [TestCase("StructurePropertyOverride.ModelDesign.xml")]
@@ -95,6 +96,65 @@ namespace Opc.Ua.SourceGeneration
         public void NodeSetHasSameNodesInBothFormats(bool nodeSetNodesOnly, params string[] nodeSets)
         {
             CompareFormats(format => GenerateFromNodeSets(nodeSets, nodeSetNodesOnly, format));
+        }
+
+        [Test]
+        public void TableHasAccessAttributesOfDesign()
+        {
+            const AccessRestrictionType signing = AccessRestrictionType.SigningRequired;
+            const AccessRestrictionType encryption = AccessRestrictionType.EncryptionRequired;
+            const AccessRestrictionType session = AccessRestrictionType.SessionRequired;
+            const AccessRestrictionType browse = AccessRestrictionType.ApplyRestrictionsToBrowse;
+            Model model = Compile(
+                GenerateFromDesign("AccessAttributes.ModelDesign.xml", NodeStateFormat.Table),
+                m_stackTable);
+            ISystemContext context = CreateContext(model);
+            List<NodeState> nodes = GetPredefinedNodes(model, context);
+
+            var restrictions = nodes
+                .Where(n => n.SymbolicName.StartsWith("Restriction", StringComparison.Ordinal))
+                .ToDictionary(n => n.SymbolicName["Restriction".Length..], n => n.AccessRestrictions);
+            Assert.That(restrictions, Is.EquivalentTo(new Dictionary<string, AccessRestrictionType?>
+            {
+                ["None"] = AccessRestrictionType.None,
+                ["ApplyToBrowse"] = browse,
+                ["SigningRequired"] = signing,
+                ["EncryptionRequired"] = encryption,
+                ["SessionRequired"] = session,
+                ["SessionWithSigningRequired"] = session | signing,
+                ["SessionWithEncryptionRequired"] = session | encryption,
+                ["SigningAndApplyToBrowseRequired"] = signing | browse,
+                ["EncryptionAndApplyToBrowseRequired"] = encryption | browse,
+                ["SessionAndApplyToBrowseRequired"] = session | browse,
+                ["SessionWithSigningAndApplyToBrowseRequired"] = session | signing | browse,
+                ["SessionWithEncryptionAndApplyToBrowseRequired"] = session | encryption | browse
+            }));
+
+            var children = new List<BaseInstanceState>();
+            nodes.Single(n => n.SymbolicName == "Levels").GetChildren(context, children);
+            var levels = children
+                .Cast<BaseVariableState>()
+                .ToDictionary(v => v.SymbolicName["Level".Length..], v => v.AccessLevel);
+            Assert.That(levels, Is.EquivalentTo(new Dictionary<string, byte>
+            {
+                ["None"] = AccessLevels.None,
+                ["Read"] = AccessLevels.CurrentRead,
+                ["Write"] = AccessLevels.CurrentWrite,
+                ["ReadWrite"] = AccessLevels.CurrentReadOrWrite,
+                ["HistoryRead"] = AccessLevels.HistoryRead,
+                ["HistoryWrite"] = AccessLevels.HistoryWrite,
+                ["HistoryReadWrite"] = AccessLevels.HistoryReadOrWrite
+            }));
+
+            Assert.That(
+                nodes.OfType<ViewState>().Select(
+                    v => (v.SymbolicName, v.EventNotifier, v.ContainsNoLoops)),
+                Is.EquivalentTo(new[]
+                {
+                    ("PlainView", EventNotifiers.None, false),
+                    ("EventView", EventNotifiers.SubscribeToEvents, false),
+                    ("TreeView", EventNotifiers.None, true)
+                }));
         }
 
         [Test]
