@@ -277,7 +277,9 @@ namespace Opc.Ua.SourceGeneration
                 new Dictionary<string, string>
                 {
                     ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
-                    ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
+                    ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true",
+                    // The test checks the text of the generated code.
+                    ["build_property.ModelSourceGeneratorNodeStateFormat"] = "Code"
                 });
             var parseOptions = new CSharpParseOptions()
                 .WithKind(SourceCodeKind.Regular)

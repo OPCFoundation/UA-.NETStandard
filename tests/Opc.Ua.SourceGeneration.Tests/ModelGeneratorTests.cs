@@ -70,7 +70,7 @@ namespace Opc.Ua.SourceGeneration
                 .WithUpdatedAnalyzerConfigOptions(options)
                 ;
             GeneratorRunResult generatorResult = GenerateAndCompile(driver, compilation);
-            Assert.That(generatorResult.GeneratedSources, Has.Length.EqualTo(9));
+            Assert.That(generatorResult.GeneratedSources, Has.Length.EqualTo(8));
         }
 
         [Theory]
@@ -106,13 +106,17 @@ namespace Opc.Ua.SourceGeneration
                 .WithUpdatedAnalyzerConfigOptions(options)
                 ;
             GeneratorRunResult generatorResult = GenerateAndCompile(driver, compilation);
-            // 19 generated files: 9 per model (Constants, DataTypes,
+            // 18 generated files: 8 per model (Constants, DataTypes,
             // Identifiers, ModelDependencies, NodeStates, NodeStates.ex,
-            // NodeStates.i, TypeProxies, XmlSchemas) for DemoModel + 9
-            // for DI, plus 1 DI.StateMachineIds.g.cs (DI declares Part
-            // 16 FSM subtypes for the software-update facet; DemoModel
-            // declares none, so it gets no StateMachineIds output).
-            Assert.That(generatorResult.GeneratedSources, Has.Length.EqualTo(19));
+            // TypeProxies, XmlSchemas), plus 1 DI.StateMachineIds.g.cs
+            // (DI declares Part 16 FSM subtypes for the software-update
+            // facet; DemoModel declares none, so it gets no
+            // StateMachineIds output) and 1 DI.NodeStates.i.g.cs with the
+            // values that the node table does not store.
+            Assert.That(
+                generatorResult.GeneratedSources,
+                Has.Length.EqualTo(18),
+                string.Join(", ", generatorResult.GeneratedSources.Select(s => s.HintName)));
         }
 
         [Test]
@@ -558,7 +562,7 @@ namespace Opc.Ua.SourceGeneration
             Assert.That(
                 diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error),
                 Is.Empty);
-            Assert.That(runResult.Results[0].GeneratedSources, Has.Length.EqualTo(9));
+            Assert.That(runResult.Results[0].GeneratedSources, Has.Length.EqualTo(8));
         }
 
         /// <summary>
@@ -910,12 +914,7 @@ namespace Opc.Ua.SourceGeneration
 
             // There will be 120 errors due to missing Opc.Ua dll reference
             GeneratorRunResult generatorResult = GenerateAndCompile(driver, compilation);
-            // Adding the HeaterStatus enum (used by HeaterStatusMatrix in
-            // MatrixValueDataType to exercise the typed-enum matrix codegen
-            // path) caused the generator to emit one additional output file
-            // for TestDataDesign, bringing the total from 8 to 9 (the same
-            // per-model count that DemoModel produces above).
-            Assert.That(generatorResult.GeneratedSources, Has.Length.EqualTo(9));
+            Assert.That(generatorResult.GeneratedSources, Has.Length.EqualTo(8));
 
             string testDataXmlSchema = ValidateXmlSchema(languageVersion, generatorResult);
             Assert.That(testDataXmlSchema,

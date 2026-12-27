@@ -1,0 +1,492 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using NUnit.Framework;
+using Opc.Ua.Schema.Model;
+using Opc.Ua.Tests;
+
+namespace Opc.Ua.SourceGeneration
+{
+    /// <summary>
+    /// The nodes of a model must be the same in both formats of
+    /// <see cref="NodeStateFormat"/>. The tests generate and compile a model in
+    /// both, then compare the predefined nodes and the result of every factory.
+    /// </summary>
+    [TestFixture]
+    [Category("SourceGeneration")]
+    public sealed class NodeStateFormatTests
+    {
+        [OneTimeSetUp]
+        public void OneTimeSetUp()
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += ResolveAssembly;
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            Task<Model>[] tasks =
+            [
+                .. new[] { NodeStateFormat.Table, NodeStateFormat.Code }.Select(
+                    format => Task.Run(() => Compile(
+                        GenerateStack(format, telemetry)
+                            .WithOpcUaCoreStubs()
+                            .Append(new KeyValuePair<string, string>("Stubs.cs", kStateMachineStub)),
+                        null)))
+            ];
+            Task.WaitAll(tasks);
+            m_stackTable = tasks[0].Result;
+            m_stackCode = tasks[1].Result;
+        }
+
+        [OneTimeTearDown]
+        public void OneTimeTearDown()
+        {
+            AppDomain.CurrentDomain.AssemblyResolve -= ResolveAssembly;
+        }
+
+        [Test]
+        public void StandardModelHasSameNodesInBothFormats()
+        {
+            // The factories of children are internal, and the table of the
+            // standard model has only those the generated classes call.
+            Compare(m_stackCode, m_stackTable, allFactories: false);
+        }
+
+        [Test]
+        public void StandardModelHasSamePublicApiInBothFormats()
+        {
+            Assert.That(GetPublicApi(m_stackTable), Is.EqualTo(GetPublicApi(m_stackCode)));
+        }
+
+        [TestCase("TestDataDesign.xml")]
+        [TestCase("DemoModel.xml")]
+        [TestCase("TestModel.xml")]
+        [TestCase("OpcUaSchedulerModel.xml")]
+        [TestCase("InlineMethods.ModelDesign.xml")]
+        [TestCase("MethodTypeOverride.ModelDesign.xml")]
+        [TestCase("StructurePropertyOverride.ModelDesign.xml")]
+        [TestCase("TypeGeneratesEvent.ModelDesign.xml")]
+        public void ModelDesignHasSameNodesInBothFormats(string design)
+        {
+            CompareFormats(format => GenerateFromDesign(design, format));
+        }
+
+        [TestCase(false, "Opc.Ua.Di.NodeSet2.xml", "DeviceSetPump.NodeSet2.xml")]
+        [TestCase(true, "Opc.Ua.Di.NodeSet2.xml", "DeviceSetPump.NodeSet2.xml")]
+        [TestCase(false, "Opc.Ua.Di.NodeSet2.xml", "ExternalTargetCollisions.NodeSet2.xml")]
+        [TestCase(false, "Opc.Ua.Di.NodeSet2.xml", "ExternalTargetNamespaceUriOnly.NodeSet2.xml")]
+        [TestCase(false, "Opc.Ua.Di.NodeSet2.xml", "InheritedValueAbsent.NodeSet2.xml")]
+        [TestCase(false, "SecurityAttributes.NodeSet2.xml")]
+        [TestCase(false, "AnalogInstance.NodeSet2.xml")]
+        [TestCase(false, "AttributeNamedChildren.NodeSet2.xml")]
+        [TestCase(false, "DeclarationBackedMethod.NodeSet2.xml")]
+        [TestCase(false, "DuplicateMethodNames.NodeSet2.xml")]
+        [TestCase(false, "MethodArgumentNamespace.NodeSet2.xml")]
+        [TestCase(false, "QuotedCategory.NodeSet2.xml")]
+        [TestCase(false, "TypedMethodArguments.NodeSet2.xml")]
+        [TestCase(false, "TypeRolePermissions.NodeSet2.xml")]
+        [TestCase(false, "VariableTypeRenamedField.NodeSet2.xml")]
+        public void NodeSetHasSameNodesInBothFormats(bool nodeSetNodesOnly, params string[] nodeSets)
+        {
+            CompareFormats(format => GenerateFromNodeSets(nodeSets, nodeSetNodesOnly, format));
+        }
+
+        [Test]
+        public void TableIsTheDefaultFormat()
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(new GeneratorOptions().NodeStateFormat, Is.EqualTo(NodeStateFormat.Table));
+                Assert.That(((string?)null).ParseNodeStateFormat(), Is.EqualTo(NodeStateFormat.Table));
+                Assert.That("table".ParseNodeStateFormat(), Is.EqualTo(NodeStateFormat.Table));
+                Assert.That(" code ".ParseNodeStateFormat(), Is.EqualTo(NodeStateFormat.Code));
+            });
+        }
+
+        [Test]
+        public void TableIsWrittenWithoutUtf8LiteralsForOlderLanguageVersions()
+        {
+            Dictionary<string, string> files = GenerateFromDesign(
+                "TestModel.xml", NodeStateFormat.Table, useUtf8StringLiterals: false);
+            string code = files.Single(file =>
+                file.Key.EndsWith(".NodeStates.ex.g.cs", StringComparison.Ordinal)).Value;
+
+            Assert.That(code, Does.Contain("ReadOnlySpan<byte> Data =>"));
+            Assert.That(code, Does.Contain("new byte[] {"));
+            Assert.That(code, Does.Not.Contain("\"u8"));
+        }
+
+        private void CompareFormats(Func<NodeStateFormat, Dictionary<string, string>> generate)
+        {
+            Task<Model> code = Task.Run(() => Compile(generate(NodeStateFormat.Code), m_stackTable));
+            Task<Model> table = Task.Run(() => Compile(generate(NodeStateFormat.Table), m_stackTable));
+            Task.WaitAll(code, table);
+
+            Compare(code.Result, table.Result, allFactories: true);
+            Assert.That(GetPublicApi(table.Result), Is.EqualTo(GetPublicApi(code.Result)));
+        }
+
+        private static void Compare(Model code, Model table, bool allFactories)
+        {
+            Assert.That(HasTable(code), Is.False);
+            Assert.That(HasTable(table), Is.True);
+
+            ISystemContext codeContext = CreateContext(code);
+            ISystemContext tableContext = CreateContext(table);
+
+            List<NodeState> expectedNodes = GetPredefinedNodes(code, codeContext);
+            List<NodeState> actualNodes = GetPredefinedNodes(table, tableContext);
+            Assert.That(
+                actualNodes.Select(n => n.NodeId),
+                Is.EqualTo(expectedNodes.Select(n => n.NodeId)));
+            for (int ii = 0; ii < expectedNodes.Count; ii++)
+            {
+                AssertEqual(
+                    $"predefined {expectedNodes[ii].NodeId} {expectedNodes[ii].SymbolicName}",
+                    NodeGraphDump.Dump(codeContext, expectedNodes[ii]),
+                    NodeGraphDump.Dump(tableContext, actualNodes[ii]));
+            }
+
+            Dictionary<string, MethodInfo> expected = GetFactories(code.Assembly);
+            Dictionary<string, MethodInfo> actual = GetFactories(table.Assembly);
+            Assert.That(actual, Is.Not.Empty);
+            Assert.That(actual.Keys, Is.SubsetOf(expected.Keys));
+            Assert.That(
+                expected.Where(f => allFactories || f.Value.IsPublic).Select(f => f.Key),
+                Is.SubsetOf(actual.Keys));
+            foreach (KeyValuePair<string, MethodInfo> factory in actual)
+            {
+                for (int variant = 0; variant < 4; variant++)
+                {
+                    bool forInstance = (variant & 1) != 0;
+                    bool withParent = (variant & 2) != 0;
+                    if (forInstance && !Array.Exists(
+                        factory.Value.GetParameters(), p => p.ParameterType == typeof(bool)))
+                    {
+                        continue;
+                    }
+                    AssertEqual(
+                        $"{factory.Key} forInstance={forInstance} withParent={withParent}",
+                        Invoke(expected[factory.Key], CreateContext(code), forInstance, withParent),
+                        Invoke(factory.Value, CreateContext(table), forInstance, withParent));
+                }
+            }
+            TestContext.Out.WriteLine(
+                "Compared {0} predefined nodes and {1} factories.",
+                expectedNodes.Count,
+                actual.Count);
+        }
+
+        private static void AssertEqual(string name, List<string> expected, List<string> actual)
+        {
+            if (expected.SequenceEqual(actual))
+            {
+                return;
+            }
+            int line = 0;
+            while (line < expected.Count && line < actual.Count && expected[line] == actual[line])
+            {
+                line++;
+            }
+            Assert.Fail(
+                $"{name}, line {line}:\n" +
+                $"node:  {expected.Take(line + 1).LastOrDefault(l => l.Contains(" parent=", StringComparison.Ordinal))}\n" +
+                $"code:  {expected.ElementAtOrDefault(line)}\n" +
+                $"table: {actual.ElementAtOrDefault(line)}");
+        }
+
+        private static List<string> Invoke(
+            MethodInfo factory,
+            ISystemContext context,
+            bool forInstance,
+            bool withParent)
+        {
+            BaseObjectState? parent = withParent
+                ? new BaseObjectState(null)
+                {
+                    NodeId = new NodeId("Parent", 1),
+                    BrowseName = new QualifiedName("Parent", 1)
+                }
+                : null;
+            object?[] arguments =
+            [
+                .. factory.GetParameters().Select(object? (parameter) =>
+                    parameter.ParameterType == typeof(ISystemContext) ? context :
+                    parameter.ParameterType == typeof(NodeState) ? parent :
+                    parameter.ParameterType == typeof(bool) ? forInstance :
+                    withParent ? new QualifiedName("Custom", 1) : QualifiedName.Null)
+            ];
+            try
+            {
+                return NodeGraphDump.Dump(context, (NodeState)factory.Invoke(null, arguments)!);
+            }
+            catch (TargetInvocationException e)
+            {
+                return [e.InnerException!.GetType().ToString()];
+            }
+        }
+
+        private static Dictionary<string, MethodInfo> GetFactories(Assembly assembly)
+        {
+            return GetExtensionMethods(assembly, typeof(ISystemContext))
+                .Where(m => m.Name.StartsWith("Create", StringComparison.Ordinal) &&
+                    typeof(NodeState).IsAssignableFrom(m.ReturnType))
+                .ToDictionary(m => $"{m.DeclaringType}.{m.Name}");
+        }
+
+        private static List<NodeState> GetPredefinedNodes(Model model, ISystemContext context)
+        {
+            var nodes = new NodeStateCollection();
+            foreach (MethodInfo method in GetExtensionMethods(
+                model.Assembly, typeof(NodeStateCollection)))
+            {
+                method.Invoke(null, [nodes, context]);
+            }
+            Assert.That(nodes, Is.Not.Empty);
+            return [.. nodes];
+        }
+
+        private static IEnumerable<MethodInfo> GetExtensionMethods(Assembly assembly, Type type)
+        {
+            return assembly.GetTypes()
+                .Where(t => t.IsAbstract && t.IsSealed)
+                .SelectMany(t => t.GetMethods(
+                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                .Where(m => m.GetParameters().FirstOrDefault()?.ParameterType == type &&
+                    m.IsDefined(typeof(System.Runtime.CompilerServices.ExtensionAttribute), false));
+        }
+
+        private static bool HasTable(Model model)
+        {
+            return model.Assembly.GetTypes().Any(typeof(NodeStateTable).IsAssignableFrom);
+        }
+
+        private static List<string> GetPublicApi(Model model)
+        {
+            return
+            [
+                .. model.Assembly.GetExportedTypes()
+                    .SelectMany(type => type
+                        .GetMembers(
+                            BindingFlags.Public | BindingFlags.NonPublic |
+                            BindingFlags.Static | BindingFlags.Instance |
+                            BindingFlags.DeclaredOnly)
+                        .Where(member => member switch
+                        {
+                            MethodBase m => m.IsPublic || m.IsFamily || m.IsFamilyOrAssembly,
+                            FieldInfo f => f.IsPublic || f.IsFamily || f.IsFamilyOrAssembly,
+                            _ => false
+                        })
+                        .Select(member => $"{type}: {member}"))
+                    .OrderBy(member => member, StringComparer.Ordinal)
+            ];
+        }
+
+        /// <summary>
+        /// Creates a context whose NodeId factory starts from the beginning,
+        /// so that both formats must ask for the same ids in the same order.
+        /// </summary>
+        private static SystemContext CreateContext(Model model)
+        {
+            (IEncodeableFactory factory, NamespaceTable namespaces) = model.Tables.Value;
+            return new SystemContext(NUnitTelemetryContext.Create())
+            {
+                NamespaceUris = namespaces,
+                ServerUris = new StringTable(),
+                EncodeableFactory = factory,
+                NodeIdFactory = new CountingNodeIdFactory()
+            };
+        }
+
+        private static (IEncodeableFactory, NamespaceTable) CreateTables(Model model)
+        {
+            var factory = new EncodeableFactory();
+            IEncodeableFactoryBuilder builder = factory.Builder;
+            var namespaces = new NamespaceTable();
+            namespaces.Append("urn:test");
+            foreach (Assembly assembly in new[] { model.Stack?.Assembly, model.Assembly }.OfType<Assembly>())
+            {
+                foreach (MethodInfo method in GetExtensionMethods(
+                    assembly, typeof(IEncodeableFactoryBuilder)))
+                {
+                    method.Invoke(null, [builder]);
+                }
+                foreach (FieldInfo field in assembly.GetTypes()
+                    .Where(t => t.Name == "Namespaces")
+                    .SelectMany(t => t.GetFields(BindingFlags.Static | BindingFlags.Public))
+                    .Where(f => f.IsLiteral && f.FieldType == typeof(string)))
+                {
+                    namespaces.GetIndexOrAppend((string)field.GetRawConstantValue()!);
+                }
+            }
+            builder.Commit();
+            return (factory, namespaces);
+        }
+
+        private Model Compile(IEnumerable<KeyValuePair<string, string>> code, Model? stack)
+        {
+            using var image = new MemoryStream();
+            string name = "NodeStateFormat" + Guid.NewGuid().ToString("N");
+            CSharpCompilation compilation = OptimizationLevel.Release.CreateCompilation(name);
+            if (stack != null)
+            {
+                compilation = compilation.AddReferences(MetadataReference.CreateFromImage(stack.Image));
+            }
+            Microsoft.CodeAnalysis.Emit.EmitResult result = compilation
+                .AddCode(code, LanguageVersion.Latest)
+                .Emit(image);
+            Assert.That(
+                result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Take(20),
+                Is.Empty);
+            var model = new Model(name, image.ToArray(), stack);
+            lock (m_models)
+            {
+                m_models.Add(model);
+            }
+            return model;
+        }
+
+        private Assembly? ResolveAssembly(object? sender, ResolveEventArgs args)
+        {
+            lock (m_models)
+            {
+                return m_models
+                    .Find(model => new AssemblyName(args.Name).Name == model.Name)?.Assembly;
+            }
+        }
+
+        private static Dictionary<string, string> GenerateStack(
+            NodeStateFormat format,
+            ITelemetryContext telemetry)
+        {
+            using var fileSystem = new VirtualFileSystem();
+            Generators.GenerateStack(
+                StackGenerationType.Models,
+                fileSystem,
+                string.Empty,
+                telemetry,
+                CreateOptions(format));
+            return GetCode(fileSystem);
+        }
+
+        private static Dictionary<string, string> GenerateFromDesign(
+            string design,
+            NodeStateFormat format,
+            bool useUtf8StringLiterals = true)
+        {
+            using var fileSystem = new VirtualFileSystem();
+            GeneratorOptions options = CreateOptions(format);
+            options.UseUtf8StringLiterals = useUtf8StringLiterals;
+            string identifiers = GetResourcePath(Path.ChangeExtension(design, ".csv"));
+            Generators.GenerateCode(
+                new DesignFileCollection
+                {
+                    Targets = [GetResourcePath(design)],
+                    IdentifierFilePath = File.Exists(identifiers) ? identifiers : null,
+                    Options = new DesignFileOptions()
+                },
+                fileSystem,
+                string.Empty,
+                NUnitTelemetryContext.Create(),
+                options);
+            return GetCode(fileSystem);
+        }
+
+        private static Dictionary<string, string> GenerateFromNodeSets(
+            string[] nodeSets,
+            bool nodeSetNodesOnly,
+            NodeStateFormat format)
+        {
+            using var fileSystem = new VirtualFileSystem();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var collection = new NodesetFileCollection(
+                [.. nodeSets.Select(file => (GetResourcePath(file), new NodesetFileOptions()))],
+                [],
+                fileSystem,
+                telemetry);
+            GeneratorOptions options = CreateOptions(format);
+            options.EmitNodeSetNodesOnly = nodeSetNodesOnly;
+            collection.GenerateCode(fileSystem, string.Empty, telemetry, options);
+            return GetCode(fileSystem);
+        }
+
+        private static GeneratorOptions CreateOptions(NodeStateFormat format)
+        {
+            return new GeneratorOptions
+            {
+                NodeStateFormat = format,
+                OmitFluentApi = true,
+                OmitObjectTypeProxies = true,
+                OmitEventRecords = true
+            };
+        }
+
+        private static string GetResourcePath(string file)
+        {
+            return Path.Combine(TestContext.CurrentContext.TestDirectory, "Resources", file);
+        }
+
+        private static Dictionary<string, string> GetCode(VirtualFileSystem fileSystem)
+        {
+            return fileSystem.CreatedFiles
+                .Where(file => Path.GetExtension(file) == ".cs")
+                .ToDictionary(file => file, file => Encoding.UTF8.GetString(fileSystem.Get(file)));
+        }
+
+        private sealed class CountingNodeIdFactory : INodeIdFactory
+        {
+            public NodeId New(ISystemContext context, NodeState node)
+            {
+                return new NodeId(++m_lastId, 1);
+            }
+
+            private uint m_lastId;
+        }
+
+        private sealed class Model
+        {
+            public Model(string name, byte[] image, Model? stack)
+            {
+                Name = name;
+                Image = image;
+                Assembly = Assembly.Load(image);
+                Stack = stack;
+                Tables = new Lazy<(IEncodeableFactory, NamespaceTable)>(() => CreateTables(this));
+            }
+
+            public string Name { get; }
+
+            public byte[] Image { get; }
+
+            public Assembly Assembly { get; }
+
+            public Model? Stack { get; }
+
+            public Lazy<(IEncodeableFactory, NamespaceTable)> Tables { get; }
+        }
+
+        /// <summary>
+        /// The hand-written member that the state machines of a model override.
+        /// </summary>
+        private const string kStateMachineStub =
+            """
+            namespace Opc.Ua
+            {
+                public partial class FiniteStateMachineState
+                {
+                    protected virtual string ElementNamespaceUri => Namespaces.OpcUa;
+                }
+            }
+            """;
+
+        private readonly List<Model> m_models = [];
+        private Model m_stackTable = null!;
+        private Model m_stackCode = null!;
+    }
+}

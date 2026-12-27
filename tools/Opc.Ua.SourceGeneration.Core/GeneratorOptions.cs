@@ -158,6 +158,12 @@ namespace Opc.Ua.SourceGeneration
         public bool EmitNodeSetNodesOnly { get; set; }
 
         /// <summary>
+        /// How the nodes of the model are written. Both formats create the
+        /// same nodes.
+        /// </summary>
+        public NodeStateFormat NodeStateFormat { get; set; }
+
+        /// <summary>
         /// Maps an OPC UA namespace URI (key) to the C# namespace (value)
         /// in which the corresponding source-generated <c>*TypeClient</c>
         /// proxies live. Used by the

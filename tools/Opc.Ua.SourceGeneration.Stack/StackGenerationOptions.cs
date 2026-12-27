@@ -29,6 +29,12 @@ namespace Opc.Ua.SourceGeneration
         public string Mode { get; set; }
 
         /// <summary>
+        /// How the nodes of the standard model are written: <c>Table</c>
+        /// (default) or <c>Code</c>.
+        /// </summary>
+        public NodeStateFormat NodeStateFormat { get; set; }
+
+        /// <summary>
         /// Get options from options provider
         /// </summary>
         /// <param name="provider"></param>
@@ -38,7 +44,9 @@ namespace Opc.Ua.SourceGeneration
             return new StackGenerationOptions
             {
                 Exclude = provider.GlobalOptions.GetStrings(nameof(Exclude)),
-                Mode = provider.GlobalOptions.GetString(nameof(Mode))
+                Mode = provider.GlobalOptions.GetString(nameof(Mode)),
+                NodeStateFormat = provider.GlobalOptions.GetString(
+                    nameof(NodeStateFormat)).ParseNodeStateFormat()
             };
         }
     }

@@ -183,7 +183,11 @@ namespace Opc.Ua.Schema.Model.Tests
                 fileSystem,
                 string.Empty,
                 telemetry,
-                new GeneratorOptions { OmitFluentApi = true });
+                new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                });
             return string.Join(
                 Environment.NewLine,
                 fileSystem.CreatedFiles

@@ -269,15 +269,10 @@ namespace Opc.Ua.SourceGeneration
                 context.Template.AddReplacement(
                     Tokens.IsOptionSet,
                     dataType.IsOptionSet);
-                // The fields of an OptionSet are its bits (OPC 10000-3 8.52):
-                // a zero ("no bits set") value names no bit and is left out.
                 context.Template.AddReplacement(
                     Tokens.ListOfFields,
                     DataTypeTemplates.EnumField,
-                    dataType.IsOptionSet
-                        ? (dataType.Fields ?? []).Where(
-                            f => f.TryGetOptionSetBit(out _)).ToArray()
-                        : dataType.Fields ?? [],
+                    GetEnumDefinitionFields(dataType),
                     WriteTemplate_ListOfEnumDefinitionFields);
             }
             else
@@ -289,31 +284,13 @@ namespace Opc.Ua.SourceGeneration
                     dataType.BaseTypeNode.GetNodeIdAsCode(
                         m_context.ModelDesign.Namespaces,
                         kNamespaceTableContextVariable));
+                StructureType structureType = GetStructureDefinition(
+                    dataType,
+                    fields,
+                    out int firstExplicitFieldIndex);
                 context.Template.AddReplacement(
                     Tokens.FirstExplicitFieldIndex,
-                    CollectStructureDefinitionFields(dataType, fields));
-
-                // The kind is a property of the whole encoding, inherited
-                // fields included: the base Encode writes an inherited
-                // AllowSubTypes field as an ExtensionObject and an inherited
-                // optional field under the encoding mask. No StructureType
-                // expresses optional and subtyped fields together, the
-                // validator rejects that (OPC 10000-6 F.13). IsOptional is
-                // ignored for a union (OPC 10000-3 8.51), which is encoded
-                // with a switch field, never an encoding mask.
-                StructureType structureType = dataType.IsUnion
-                    ? StructureType.Union
-                    : StructureType.Structure;
-                if (!dataType.IsUnion && fields.Any(f => f.IsOptional))
-                {
-                    structureType = StructureType.StructureWithOptionalFields;
-                }
-                else if (fields.Any(f => f.AllowSubTypes))
-                {
-                    structureType = dataType.IsUnion
-                        ? StructureType.UnionWithSubtypedValues
-                        : StructureType.StructureWithSubtypedValues;
-                }
+                    firstExplicitFieldIndex);
                 context.Template.AddReplacement(
                     Tokens.StructureType,
                     structureType);
@@ -322,30 +299,130 @@ namespace Opc.Ua.SourceGeneration
                     DataTypeTemplates.StructureField,
                     fields.ToDictionary(f => f, _ => structureType),
                     WriteTemplate_ListOfStructureDefinitionFields);
-
-                static int CollectStructureDefinitionFields(
-                    DataTypeDesign dataType,
-                    List<Parameter> fields)
-                {
-                    if (dataType == null)
-                    {
-                        return fields.Count;
-                    }
-
-                    // Always walk the base chain first: a type in the chain
-                    // without own fields still inherits (and encodes) all
-                    // fields of its ancestors.
-                    if (dataType.BaseTypeNode is DataTypeDesign baseType)
-                    {
-                        CollectStructureDefinitionFields(baseType, fields);
-                    }
-
-                    int start = fields.Count;
-                    fields.AddRange(dataType.Fields ?? []);
-                    return start;
-                }
             }
             return context.Template.Render();
+        }
+
+        /// <summary>
+        /// Gets the fields of the definition of an enumeration. The fields of
+        /// an OptionSet are its bits (OPC 10000-3 8.52): a zero ("no bits set")
+        /// value names no bit and is left out.
+        /// </summary>
+        internal static Parameter[] GetEnumDefinitionFields(DataTypeDesign dataType)
+        {
+            return dataType.IsOptionSet
+                ? [.. (dataType.Fields ?? []).Where(f => f.TryGetOptionSetBit(out _))]
+                : dataType.Fields ?? [];
+        }
+
+        /// <summary>
+        /// Gets the value of a field of the definition of an enumeration.
+        /// </summary>
+        internal static long GetEnumDefinitionValue(DataTypeDesign dataType, Parameter field)
+        {
+            if (!dataType.IsOptionSet)
+            {
+                return (long)field.Identifier;
+            }
+
+            // The EnumField value of an OptionSet is the bit position
+            // (OPC 10000-3 8.52). The identifier is the single-bit mask
+            // (the validator rejects others) which, for a UInt64 based
+            // OptionSet, can use bit 63 and, for a subtype of the
+            // OptionSet structure, any bit (kept as the explicit bit
+            // position beyond what the decimal mask holds) - so the
+            // position is never derived through a long.
+            field.TryGetOptionSetBit(out int bit);
+            return bit;
+        }
+
+        /// <summary>
+        /// Collects the fields of the definition of a structure, inherited
+        /// ones first, and gets its kind.
+        /// </summary>
+        internal static StructureType GetStructureDefinition(
+            DataTypeDesign dataType,
+            List<Parameter> fields,
+            out int firstExplicitFieldIndex)
+        {
+            firstExplicitFieldIndex = CollectStructureDefinitionFields(dataType, fields);
+
+            // The kind is a property of the whole encoding, inherited
+            // fields included: the base Encode writes an inherited
+            // AllowSubTypes field as an ExtensionObject and an inherited
+            // optional field under the encoding mask. No StructureType
+            // expresses optional and subtyped fields together, the
+            // validator rejects that (OPC 10000-6 F.13). IsOptional is
+            // ignored for a union (OPC 10000-3 8.51), which is encoded
+            // with a switch field, never an encoding mask.
+            StructureType structureType = dataType.IsUnion
+                ? StructureType.Union
+                : StructureType.Structure;
+            if (!dataType.IsUnion && fields.Any(f => f.IsOptional))
+            {
+                structureType = StructureType.StructureWithOptionalFields;
+            }
+            else if (fields.Any(f => f.AllowSubTypes))
+            {
+                structureType = dataType.IsUnion
+                    ? StructureType.UnionWithSubtypedValues
+                    : StructureType.StructureWithSubtypedValues;
+            }
+            return structureType;
+
+            static int CollectStructureDefinitionFields(
+                DataTypeDesign dataType,
+                List<Parameter> fields)
+            {
+                if (dataType == null)
+                {
+                    return fields.Count;
+                }
+
+                // Always walk the base chain first: a type in the chain
+                // without own fields still inherits (and encodes) all
+                // fields of its ancestors.
+                if (dataType.BaseTypeNode is DataTypeDesign baseType)
+                {
+                    CollectStructureDefinitionFields(baseType, fields);
+                }
+
+                int start = fields.Count;
+                fields.AddRange(dataType.Fields ?? []);
+                return start;
+            }
+        }
+
+        /// <summary>
+        /// Gets the value of the IsOptional field of a structure field, which
+        /// depends on the kind of the structure.
+        /// </summary>
+        internal static bool IsOptionalInDefinition(Parameter field, StructureType structureType)
+        {
+            return structureType switch
+            {
+                StructureType.StructureWithOptionalFields => field.IsOptional,
+                StructureType.StructureWithSubtypedValues or
+                StructureType.UnionWithSubtypedValues => field.AllowSubTypes,
+                _ => false
+            };
+        }
+
+        /// <summary>
+        /// Gets the data type of a structure field in the definition.
+        /// </summary>
+        internal static DataTypeDesign? GetDefinitionDataType(IModelDesign modelDesign, Parameter field)
+        {
+            if (IsEncodedAsVariant(field))
+            {
+                return modelDesign.FindNode<DataTypeDesign>(
+                    new XmlQualifiedName("BaseDataType", Namespaces.OpcUa),
+                    field.Name,
+                    "DataType");
+            }
+            return modelDesign.UseAllowSubtypes
+                ? field.DataTypeNode
+                : modelDesign.FindNode<DataTypeDesign>(field.DataType, field.Name, "DataType");
         }
 
         private bool WriteTemplate_ListOfEnumDefinitionFields(IWriteContext context)
@@ -356,27 +433,9 @@ namespace Opc.Ua.SourceGeneration
                 return false;
             }
 
-            if (dataType.IsOptionSet)
-            {
-                // The EnumField value of an OptionSet is the bit position
-                // (OPC 10000-3 8.52). The identifier is the single-bit mask
-                // (the validator rejects others) which, for a UInt64 based
-                // OptionSet, can use bit 63 and, for a subtype of the
-                // OptionSet structure, any bit (kept as the explicit bit
-                // position beyond what the decimal mask holds) - so the
-                // position is never derived through a long.
-                field.TryGetOptionSetBit(out int value);
-                context.Template.AddReplacement(
-                    Tokens.ValueCode,
-                    value);
-            }
-            else
-            {
-                context.Template.AddReplacement(
-                    Tokens.ValueCode,
-                    (long)field.Identifier);
-            }
-
+            context.Template.AddReplacement(
+                Tokens.ValueCode,
+                GetEnumDefinitionValue(dataType, field));
             context.Template.AddReplacement(
                 Tokens.FieldName,
                 field.Name.AsStringLiteral());
@@ -401,20 +460,17 @@ namespace Opc.Ua.SourceGeneration
             context.Template.AddReplacement(
                 Tokens.FieldName,
                 field.Name.AsStringLiteral());
+            context.Template.AddReplacement(
+                Tokens.DataType,
+                GetDefinitionDataType(m_context.ModelDesign, field).GetNodeIdAsCode(
+                    m_context.ModelDesign.Namespaces,
+                    kNamespaceTableContextVariable));
             if (IsEncodedAsVariant(field))
             {
                 // Encode writes the field as a Variant (and the dictionary
                 // declares ua:Variant). A StructureField ValueRank is -1 or
                 // >= 1 (OPC 10000-3 8.51), so -2/-3 cannot be published:
                 // describe the field as it is written, a scalar Variant.
-                context.Template.AddReplacement(
-                    Tokens.DataType,
-                    m_context.ModelDesign.FindNode<DataTypeDesign>(
-                        new XmlQualifiedName("BaseDataType", Namespaces.OpcUa),
-                        field.Name,
-                        "DataType").GetNodeIdAsCode(
-                            m_context.ModelDesign.Namespaces,
-                            kNamespaceTableContextVariable));
                 context.Template.AddReplacement(
                     Tokens.ValueRank,
                     "global::Opc.Ua.ValueRanks.Scalar");
@@ -424,9 +480,6 @@ namespace Opc.Ua.SourceGeneration
             }
             else
             {
-                context.Template.AddReplacement(
-                    Tokens.DataType,
-                    GetNodeIdConstantForDataType(field, m_context.ModelDesign.Namespaces));
                 // Never ValueRank 0 (OneOrMoreDimensions) for a StructureField
                 // (OPC 10000-3 8.51).
                 string arrayDimensions = field.GetStructureFieldArrayDimensions();
@@ -437,20 +490,9 @@ namespace Opc.Ua.SourceGeneration
                     Tokens.ArrayDimensions,
                     field.ValueRank.GetArrayDimensionsAsCode(arrayDimensions) ?? "default");
             }
-            if (structureType == StructureType.StructureWithOptionalFields)
-            {
-                context.Template.AddReplacement(Tokens.IsOptional, field.IsOptional);
-            }
-            else if (structureType is
-                StructureType.StructureWithSubtypedValues or
-                StructureType.UnionWithSubtypedValues)
-            {
-                context.Template.AddReplacement(Tokens.IsOptional, field.AllowSubTypes);
-            }
-            else
-            {
-                context.Template.AddReplacement(Tokens.IsOptional, false);
-            }
+            context.Template.AddReplacement(
+                Tokens.IsOptional,
+                IsOptionalInDefinition(field, structureType));
             context.Template.AddReplacement(
                 Tokens.Description,
                 field.Description.GetLocalizedTextAsCode(true));
@@ -2005,21 +2047,6 @@ namespace Opc.Ua.SourceGeneration
                 }
             }
             return datatypes;
-        }
-
-        private string GetNodeIdConstantForDataType(
-            Parameter field,
-            Namespace[] namespaceUris)
-        {
-            if (!m_context.ModelDesign.UseAllowSubtypes)
-            {
-                DataTypeDesign? dataType = m_context.ModelDesign.FindNode<DataTypeDesign>(
-                    field.DataType,
-                    field.Name,
-                    "DataType");
-                return dataType.GetNodeIdAsCode(namespaceUris, kNamespaceTableContextVariable);
-            }
-            return field.DataTypeNode.GetNodeIdAsCode(namespaceUris, kNamespaceTableContextVariable);
         }
 
         private string? AddXmlInitializerForComplexValue(

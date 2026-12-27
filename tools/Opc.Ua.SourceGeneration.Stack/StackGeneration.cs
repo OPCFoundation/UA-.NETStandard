@@ -48,6 +48,7 @@ namespace Opc.Ua.SourceGeneration
                     m_telemetry,
                     new GeneratorOptions
                     {
+                        NodeStateFormat = m_options.NodeStateFormat,
                         Cancellation = cancellationToken,
                         Exclusions = m_options.Exclude,
                         OptimizeForCompileSpeed =

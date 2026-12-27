@@ -35,7 +35,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             var nodesets = new NodesetFileCollection(
                 [(path, new NodesetFileOptions())], [], files, telemetry);
             nodesets.GenerateCode(
-                files, string.Empty, telemetry, new GeneratorOptions { OmitFluentApi = true });
+                files, string.Empty, telemetry, new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                });
             string code = Encoding.UTF8.GetString(files.Get(files.CreatedFiles.Single(
                 file => file.EndsWith(".NodeStates.ex.g.cs", StringComparison.Ordinal))));
             MethodDeclarationSyntax[] methods = CSharpSyntaxTree.ParseText(code).GetRoot()
