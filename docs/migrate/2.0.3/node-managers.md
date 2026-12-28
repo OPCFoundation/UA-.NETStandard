@@ -260,9 +260,8 @@ device scan) do not need to replace the stack's pipeline any more:
 - Feed values with `QueueValue` on the item.
 
 The MemoryBuffer sample (`samples/Quickstarts.Servers/MemoryBuffer`) was ported
-this way in 2.1. It also shows virtual nodes resolved per operation by
-overriding `GetManagerHandleAsync(ServerSystemContext, NodeId, ...)`. The
-sample's `SampleNodeManager`, `DataChangeMonitoredItem` and `MonitoredNode`
+this way in 2.1. It derives from `FluentNodeManagerBase` and resolves its tags,
+which are virtual nodes, per operation with `ResolveNodes`. The sample's `SampleNodeManager`, `DataChangeMonitoredItem` and `MonitoredNode`
 classes were removed with the port.
 
 ## Registration

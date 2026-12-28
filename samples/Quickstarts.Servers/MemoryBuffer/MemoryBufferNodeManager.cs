@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Fluent;
 
 namespace MemoryBuffer
 {
@@ -44,7 +45,7 @@ namespace MemoryBuffer
     /// the buffer feeds from its own scan, so the server never samples the
     /// short-lived tag objects.
     /// </remarks>
-    public class MemoryBufferNodeManager : AsyncCustomNodeManager
+    public class MemoryBufferNodeManager : FluentNodeManagerBase
     {
         /// <summary>
         /// Initializes the node manager.
@@ -71,6 +72,9 @@ namespace MemoryBuffer
             base.DefineAddressSpace(definition);
             definition.AddNodes(CreatePredefinedNodes);
             definition.Configure(ConfigureAddressSpaceAsync);
+            definition.ConfigureFluent(builder => builder
+                .ResolveNodes(IsTag, ResolveTagAsync)
+                .OnCreateMonitoredItem(CreateTagItemAsync));
             definition.ValidateMonitoringFilter(RefuseTagFilterAsync);
             definition.Observe(new MemoryBufferMonitoringObserver());
         }
@@ -192,36 +196,19 @@ namespace MemoryBuffer
         }
 
         /// <summary>
-        /// Returns a unique handle for the node.
+        /// Whether the id names a tag of a buffer.
         /// </summary>
         /// <remarks>
-        /// Tag ids have the syntax <c>&lt;bufferName&gt;[&lt;address&gt;]</c>
-        /// and resolve to a tag created for the operation. An id in any other
-        /// shape is an ordinary registered node - the buffer and its own
-        /// properties - so it falls through to the base lookup.
+        /// An id in any other shape is an ordinary registered node - the buffer
+        /// and its own properties - or unknown.
         /// </remarks>
-        protected override ValueTask<NodeHandle> GetManagerHandleAsync(
-            ServerSystemContext context,
-            NodeId nodeId,
-            IDictionary<NodeId, NodeState> cache,
-            CancellationToken cancellationToken = default)
+        private bool IsTag(NodeId nodeId)
         {
-            if (IsNodeIdInNamespace(nodeId) &&
-                nodeId.TryGetValue(out string? id) &&
-                ResolveVirtualTag(id!) is MemoryTagState tag)
-            {
-                return new ValueTask<NodeHandle>(new NodeHandle(nodeId, tag)
-                {
-                    Validated = true
-                });
-            }
-
-            return base.GetManagerHandleAsync(context, nodeId, cache, cancellationToken);
+            return TryParseTag(nodeId, out _, out _);
         }
 
         /// <summary>
-        /// Resolves an identifier of the form <c>&lt;bufferName&gt;[&lt;address&gt;]</c>
-        /// to a tag inside that buffer.
+        /// Creates the tag for one operation.
         /// </summary>
         /// <remarks>
         /// The tags carry all the metadata the UA operations need plus
@@ -229,53 +216,53 @@ namespace MemoryBuffer
         /// operation completes. That is what lets the server expose millions
         /// of nodes without holding millions of objects in memory.
         /// </remarks>
-        /// <param name="id">The string identifier to parse.</param>
-        /// <returns>The tag, or <c>null</c> when the id is not a tag id.</returns>
-        private MemoryTagState? ResolveVirtualTag(string id)
+        private ValueTask<NodeState?> ResolveTagAsync(
+            ISystemContext context,
+            NodeId nodeId,
+            CancellationToken cancellationToken)
         {
-            if (id.Length == 0 || id[^1] != ']')
+            return new ValueTask<NodeState?>(
+                TryParseTag(nodeId, out MemoryBufferState? buffer, out uint offset)
+                    ? new MemoryTagState(buffer!, offset)
+                    : null);
+        }
+
+        /// <summary>
+        /// Parses an identifier of the form <c>&lt;bufferName&gt;[&lt;offset&gt;]</c>.
+        /// </summary>
+        /// <param name="nodeId">The identifier to parse.</param>
+        /// <param name="buffer">The buffer that holds the tag.</param>
+        /// <param name="offset">The offset of the tag in the buffer.</param>
+        /// <returns>
+        /// <c>true</c> when the whole tag lies inside the buffer and the id is the one the tag has;
+        /// an offset with leading zeros is not.
+        /// </returns>
+        private bool TryParseTag(NodeId nodeId, out MemoryBufferState? buffer, out uint offset)
+        {
+            buffer = null;
+            offset = 0;
+
+            if (!nodeId.TryGetValue(out string? id) || id!.Length == 0 || id[^1] != ']')
             {
-                return null;
+                return false;
             }
 
             int index = id.IndexOf('[', StringComparison.Ordinal);
-
-            if (index == -1)
+            if (index == -1 ||
+                !m_buffers.TryGetValue(id[..index], out buffer) ||
+                nodeId.NamespaceIndex != buffer.NodeId.NamespaceIndex)
             {
-                return null;
-            }
-
-            if (!m_buffers.TryGetValue(id[..index], out MemoryBufferState? buffer))
-            {
-                return null;
+                return false;
             }
 
             string offsetText = id.Substring(index + 1, id.Length - index - 2);
-
-            if (offsetText.Length == 0)
-            {
-                return null;
-            }
-
-            for (int ii = 0; ii < offsetText.Length; ii++)
-            {
-                if (!char.IsDigit(offsetText[ii]))
-                {
-                    return null;
-                }
-            }
-
-            if (!uint.TryParse(
+            return (offsetText.Length <= 1 || offsetText[0] != '0') &&
+                uint.TryParse(
                     offsetText,
                     NumberStyles.None,
                     CultureInfo.InvariantCulture,
-                    out uint offset) ||
-                (ulong)offset + buffer.ElementSize > buffer.SizeInBytes!.Value)
-            {
-                return null;
-            }
-
-            return new MemoryTagState(buffer, offset);
+                    out offset) &&
+                (ulong)offset + buffer.ElementSize <= buffer.SizeInBytes!.Value;
         }
 
         /// <summary>
@@ -287,15 +274,10 @@ namespace MemoryBuffer
         /// item. Index ranges and data encodings are not supported on tags;
         /// <see cref="RefuseTagFilterAsync"/> refuses filters.
         /// </remarks>
-        protected override ValueTask<MonitoredItemCreateDecision> OnCreatingMonitoredItemAsync(
+        private static ValueTask<MonitoredItemCreateDecision> CreateTagItemAsync(
             MonitoredItemCreateContext context,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
-            if (context.Source is not MemoryTagState)
-            {
-                return base.OnCreatingMonitoredItemAsync(context, cancellationToken);
-            }
-
             ReadValueId itemToMonitor = context.Request.ItemToMonitor;
 
             if (!string.IsNullOrEmpty(itemToMonitor.IndexRange))

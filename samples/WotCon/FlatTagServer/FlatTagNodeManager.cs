@@ -61,53 +61,10 @@ namespace FlatTagServer
             : base(server, options.SourceNamespaceUri)
         {
             m_options = options ?? throw new ArgumentNullException(nameof(options));
-        }
 
-        /// <summary>
-        /// Mints the dotted tag paths this sample is addressed by.
-        /// </summary>
-        /// <remarks>
-        /// The identifiers are part of the sample's contract rather than an
-        /// implementation detail: the aggregating client's Thing Descriptions
-        /// spell out <c>s=Pump1.Identification.Manufacturer</c>, so a staged
-        /// node keeps its browse path as its identifier instead of taking the
-        /// hashed one the default factory would mint.
-        /// </remarks>
-        public override NodeId New(ISystemContext context, NodeState node)
-        {
-            ushort namespaceIndex = NamespaceIndexes[0];
-
-            // An identifier the caller has already chosen here is kept, on the
-            // same terms as the default factory: the supervision signals name
-            // their tag and their condition explicitly, and NodeState.Create
-            // runs its assignment pass over a subtree that already carries
-            // them. A staged node arrives with its NodeId cleared, so it falls
-            // through to the browse path below.
-            if (node is not null &&
-                !node.NodeId.IsNull &&
-                (node.NodeId.NamespaceIndex == namespaceIndex ||
-                    node is not BaseInstanceState { Parent: not null }))
-            {
-                return node.NodeId;
-            }
-
-            string? browseName = node?.BrowseName.Name;
-            if (string.IsNullOrEmpty(browseName))
-            {
-                return base.New(context, node!);
-            }
-
-            if (node is BaseInstanceState instance &&
-                instance.Parent is NodeState parent &&
-                parent.NodeId.NamespaceIndex == namespaceIndex &&
-                parent.NodeId.IdType == IdType.String)
-            {
-                return new NodeId(
-                    parent.NodeId.IdentifierAsString + "." + browseName,
-                    namespaceIndex);
-            }
-
-            return new NodeId(browseName!, namespaceIndex);
+            // The identifiers are part of the sample's contract, so the nodes keep
+            // their tag path as identifier.
+            NodeIdFactory = new TagPathNodeIdFactory(NodeIdFactory);
         }
 
         /// <inheritdoc/>
@@ -299,7 +256,7 @@ namespace FlatTagServer
         /// <remarks>
         /// Only the display name is set here: the staged node already carries
         /// the browse name, the type definition and - through
-        /// <see cref="New"/> - the dotted NodeId this sample publishes. The
+        /// <see cref="TagPathNodeIdFactory"/> - the dotted NodeId this sample publishes. The
         /// sample tags its display names with a locale, which the fluent
         /// default does not.
         /// </remarks>

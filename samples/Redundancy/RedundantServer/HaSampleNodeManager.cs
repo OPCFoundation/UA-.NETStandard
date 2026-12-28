@@ -134,7 +134,6 @@ namespace RedundantServer
         private readonly Lock m_updateLock = new();
         private static readonly TimeSpan s_valueFreshness = TimeSpan.FromSeconds(10);
         private const string kSampleFolderName = "HighAvailability";
-        private FolderState? m_folder;
         private BaseVariableState? m_counter;
         private BaseVariableState? m_activeReplica;
         private BaseObjectState? m_historyEvents;
@@ -170,66 +169,6 @@ namespace RedundantServer
             m_historian = historian;
         }
 
-        /// <summary>
-        /// Mints the browse name as the identifier, for the handful of nodes
-        /// this sample publishes by name.
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// Those identifiers are part of the sample's contract - the redundant
-        /// client addresses <c>ns=N;s=Counter</c> directly - so they cannot be
-        /// left to the derived form the default factory mints.
-        /// </para>
-        /// <para>
-        /// Every other node keeps that derived form, and the narrowness
-        /// matters: a browse name is only unique among its siblings, and the
-        /// historian hangs an <c>HA Configuration</c> object off each node it
-        /// historizes, so a blanket rule would hand the Counter's and the
-        /// HistoryEvents' one the same identifier. An identifier a caller
-        /// already chose here is kept, on the default factory's own terms.
-        /// </para>
-        /// </remarks>
-        public override NodeId New(ISystemContext context, NodeState node)
-        {
-            if (node == null)
-            {
-                return base.New(context, node!);
-            }
-
-            ushort namespaceIndex = NamespaceIndexes[0];
-            if (!node.NodeId.IsNull &&
-                (node.NodeId.NamespaceIndex == namespaceIndex ||
-                    node is not BaseInstanceState { Parent: not null }))
-            {
-                return node.NodeId;
-            }
-
-            return IsPublishedByName(node)
-                ? new NodeId(node.BrowseName.Name!, namespaceIndex)
-                : base.New(context, node);
-        }
-
-        /// <summary>
-        /// Whether <paramref name="node"/> is the sample folder or one of the
-        /// nodes directly beneath it - the ones a client spells out.
-        /// </summary>
-        /// <remarks>
-        /// The folder reaches this before it has been staged, so it has no
-        /// parent yet and is recognised by its browse name instead.
-        /// </remarks>
-        private bool IsPublishedByName(NodeState node)
-        {
-            if (string.IsNullOrEmpty(node.BrowseName.Name))
-            {
-                return false;
-            }
-
-            NodeState? parent = (node as BaseInstanceState)?.Parent;
-            return parent == null
-                ? node.BrowseName.Name == kSampleFolderName
-                : ReferenceEquals(parent, m_folder);
-        }
-
         /// <inheritdoc/>
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
@@ -245,17 +184,20 @@ namespace RedundantServer
             INodeManagerBuilder builder,
             CancellationToken cancellationToken)
         {
-
             // Unparented, so the staged folder organises itself under the
             // Objects folder; the manager used to add that reference and its
             // externalReferences counterpart by hand.
-            INodeBuilder<FolderState> folder = builder.AddFolder(kSampleFolderName);
-            folder.Node.DisplayName = new LocalizedText("en", "High Availability");
+            ushort namespaceIndex = NamespaceIndexes[0];
+            INodeBuilder<FolderState> folder = builder.Add(new FolderState(null)
+            {
+                SymbolicName = kSampleFolderName,
+                NodeId = NamedNodeId(kSampleFolderName, namespaceIndex),
+                BrowseName = new QualifiedName(kSampleFolderName, namespaceIndex),
+                DisplayName = new LocalizedText("en", "High Availability"),
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                TypeDefinitionId = ObjectTypeIds.FolderType
+            });
             NodeId folderId = folder.Node.NodeId;
-
-            // New() names the folder's direct children after their browse
-            // name, so it has to know which node the folder is.
-            m_folder = folder.Node;
 
             m_counter = AddSampleVariable<int>(builder, folderId, "Counter", Variant.From(0));
             if (m_valueCache != null)
@@ -279,18 +221,23 @@ namespace RedundantServer
                 "ActiveReplica",
                 Variant.From("unknown"));
 
-            m_historyEvents = builder.AddObject("HistoryEvents", folderId).Node;
-            m_historyEvents.ReferenceTypeId = ReferenceTypeIds.Organizes;
-            m_historyEvents.DisplayName = new LocalizedText("en", "History Events");
+            m_historyEvents = builder.Add(
+                new BaseObjectState(null)
+                {
+                    SymbolicName = "HistoryEvents",
+                    NodeId = NamedNodeId("HistoryEvents", namespaceIndex),
+                    BrowseName = new QualifiedName("HistoryEvents", namespaceIndex),
+                    DisplayName = new LocalizedText("en", "History Events"),
+                    ReferenceTypeId = ReferenceTypeIds.Organizes,
+                    TypeDefinitionId = ObjectTypeIds.BaseObjectType
+                },
+                folderId).Node;
             m_historyEvents.EventNotifier = EventNotifiers.SubscribeToEvents;
 
-            // Deliberately not staged: this subtree exists to show what a
-            // factory-assigned identity looks like next to the named ones
-            // above, so it keeps minting through the NodeIdFactory itself
-            // rather than through New. Attaching it once the folder has been
-            // staged leaves those identifiers untouched, and the subtree is
-            // still registered as part of the folder's.
-            AddFactoryAssignedNodes(folder.Node, NamespaceIndexes[0]);
+            // This subtree shows what a factory-assigned identity looks like
+            // next to the named ones above, so its nodes take their identifiers
+            // from the NodeIdFactory.
+            AddFactoryAssignedNodes(folder.Node, namespaceIndex);
 
             if (m_historian != null)
             {
@@ -390,25 +337,45 @@ namespace RedundantServer
         /// <param name="name">Browse name of the variable.</param>
         /// <param name="initialValue">The value a client reads before the
         /// simulation has produced one.</param>
-        private static BaseVariableState AddSampleVariable<TValue>(
+        private static BaseDataVariableState AddSampleVariable<TValue>(
             INodeManagerBuilder builder,
             NodeId parentId,
             string name,
             Variant initialValue)
         {
-            BaseVariableState variable = builder
-                .AddVariable<TValue>(name, parentId)
-                .Writable()
-                .Node;
-
             // The sample organises its variables rather than componentising
             // them, which is the shape the redundant client browses.
-            variable.ReferenceTypeId = ReferenceTypeIds.Organizes;
-            variable.DisplayName = new LocalizedText("en", name);
-            variable.Value = initialValue;
+            ushort namespaceIndex = parentId.NamespaceIndex;
+            var variable = new BaseDataVariableState(null)
+            {
+                SymbolicName = name,
+                NodeId = NamedNodeId(name, namespaceIndex),
+                BrowseName = new QualifiedName(name, namespaceIndex),
+                DisplayName = new LocalizedText("en", name),
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                DataType = TypeInfo.GetDataTypeId(typeof(TValue)),
+                ValueRank = TypeInfo.GetValueRank(typeof(TValue)),
+                AccessLevel = AccessLevels.CurrentReadOrWrite,
+                UserAccessLevel = AccessLevels.CurrentReadOrWrite,
+                Value = initialValue
+            };
             variable.StatusCode = StatusCodes.Good;
             variable.Timestamp = DateTime.UtcNow;
-            return variable;
+            return builder.Add(variable, parentId).Node;
+        }
+
+        /// <summary>
+        /// The identifier of a node this sample publishes by name.
+        /// </summary>
+        /// <remarks>
+        /// These identifiers are part of the sample's contract: the redundant
+        /// client addresses <c>ns=N;s=Counter</c> directly. Every other node
+        /// takes its identifier from the NodeIdFactory of the server.
+        /// </remarks>
+        private static NodeId NamedNodeId(string name, ushort namespaceIndex)
+        {
+            return new NodeId(name, namespaceIndex);
         }
 
         /// <summary>

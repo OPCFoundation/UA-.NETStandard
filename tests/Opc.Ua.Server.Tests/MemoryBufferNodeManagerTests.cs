@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MemoryBuffer;
@@ -375,6 +376,42 @@ namespace Opc.Ua.Server.Tests
             Assert.That(item.Invocations, Has.Count.EqualTo(queuedAtDetach));
 
             await manager.DisposeAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A tag has one id: other spellings of its offset and other namespaces are unknown.
+        /// </summary>
+        [Test]
+        public async Task OtherSpellingsOfTagIdAreUnknownAsync()
+        {
+            ushort modelNamespaceIndex = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(
+                global::MemoryBuffer.Namespaces.MemoryBuffer);
+            NodeId[] unknown =
+            [
+                new NodeId("UInt32[04]", m_instanceNamespaceIndex),
+                new NodeId("UInt32[]", m_instanceNamespaceIndex),
+                new NodeId("UInt32[x]", m_instanceNamespaceIndex),
+                new NodeId("UInt32[4]", modelNamespaceIndex)
+            ];
+
+            m_requestHeader.Timestamp = DateTimeUtc.Now;
+            ReadResponse read = await m_server.ReadAsync(
+                m_secureChannelContext,
+                m_requestHeader,
+                0,
+                TimestampsToReturn.Both,
+                [
+                    new ReadValueId { NodeId = TagId(4), AttributeId = Attributes.Value },
+                    .. unknown.Select(id => new ReadValueId { NodeId = id, AttributeId = Attributes.Value })
+                ],
+                RequestLifetime.None).ConfigureAwait(false);
+
+            Assert.That(read.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            for (int ii = 0; ii < unknown.Length; ii++)
+            {
+                Assert.That(
+                    read.Results[ii + 1].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown), unknown[ii].ToString());
+            }
         }
 
         /// <summary>

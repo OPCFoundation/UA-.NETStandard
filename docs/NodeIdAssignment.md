@@ -74,6 +74,8 @@ serve managers that own different namespaces.
 decorate `DefaultNodeIdFactory` with a custom rule—for example, claim one
 subtree and delegate other nodes—instead of overriding `New` on the
 NodeManager and scattering the rule across it.
+[`TagPathNodeIdFactory`](../samples/WotCon/FlatTagServer/TagPathNodeIdFactory.cs)
+of the FlatTagServer sample is such a decorator.
 
 The property is nullable; a null factory disables automatic assignment.
 Code that requires a factory should call `ISystemContext.RequireNodeIdFactory()`
