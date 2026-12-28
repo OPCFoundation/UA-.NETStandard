@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -28,6 +32,11 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
+  </ItemGroup>
+  <!-- the sample refuses its historian setting, so its node manager is tested here -->
+  <ItemGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">
+    <Compile Include="..\..\samples\Redundancy\RedundantServer\EventIds.cs" Link="Samples\EventIds.cs" />
+    <Compile Include="..\..\samples\Redundancy\RedundantServer\HaSampleNodeManager.cs" Link="Samples\HaSampleNodeManager.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\samples\Quickstarts.Servers\Quickstarts.Servers.csproj" />
