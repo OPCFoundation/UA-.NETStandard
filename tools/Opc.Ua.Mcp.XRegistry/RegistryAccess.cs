@@ -119,7 +119,10 @@ namespace Opc.Ua.Mcp
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch, "The node is not a registry entity.");
             }
             var budget = new CollectionScanBudget();
-            NodeId parent = await RequireCollectionParentAsync(session, node, budget, ct).ConfigureAwait(false);
+            // A direct Group is a competing legacy ownership claim, never a valid collection by itself.
+            NodeId parent = await RequireCollectionParentAsync(session, node,
+                [RegistryTypes.ResourceCollectionType, RegistryTypes.ResourceVersionsType, RegistryTypes.GroupType],
+                budget, ct).ConfigureAwait(false);
             NodeId parentType = await McpModelAccess.TypeDefinitionAsync(session, parent, ct).ConfigureAwait(false);
             if (await IsTypeAsync(session, parentType, RegistryTypes.ResourceVersionsType, ct).ConfigureAwait(false))
             {
@@ -156,7 +159,8 @@ namespace Opc.Ua.Mcp
                 throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
                     "The resource is not organized by a typed Resource or Versions collection.");
             }
-            NodeId group = await RequireCollectionParentAsync(session, parent, budget, ct).ConfigureAwait(false);
+            NodeId group = await RequireCollectionParentAsync(session, parent, [RegistryTypes.GroupType], budget, ct)
+                .ConfigureAwait(false);
             await McpModelAccess.RequireTypeAsync(session, group, RegistryTypes.GroupType, ct).ConfigureAwait(false);
             NodeId versions = await ChildAsync(session, node, "Versions", ct).ConfigureAwait(false);
             if (!versions.IsNull)
@@ -315,21 +319,37 @@ namespace Opc.Ua.Mcp
         }
 
         /// <summary>
-        /// Requires a unique local parent through a collection membership reference.
+        /// Requires one registry owner, ignoring presentation links such as a stage's Assets folder.
         /// </summary>
         private static async ValueTask<NodeId> RequireCollectionParentAsync(
-            ISession session, NodeId node, CollectionScanBudget budget, CancellationToken ct)
+            ISession session,
+            NodeId node,
+            ArrayOf<ExpandedNodeId> ownerTypes,
+            CollectionScanBudget budget,
+            CancellationToken ct)
         {
             NodeId parent = default;
             await foreach (ReferenceDescription reference in CollectionReferencesAsync(
                 session, node, BrowseDirection.Inverse, budget, ct).ConfigureAwait(false))
             {
-                if (!parent.IsNull)
+                NodeId type = reference.TypeDefinition.IsNull
+                    ? await McpModelAccess.TypeDefinitionAsync(session,
+                        McpModelAccess.ModelNode(session, reference.NodeId), ct).ConfigureAwait(false)
+                    : McpModelAccess.ModelNode(session, reference.TypeDefinition);
+                for (int i = 0; i < ownerTypes.Count; i++)
                 {
-                    throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
-                        "The registry entity has ambiguous organizing parents.");
+                    if (!await IsTypeAsync(session, type, ownerTypes[i], ct).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
+                    if (!parent.IsNull)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
+                            "The registry entity has ambiguous organizing parents.");
+                    }
+                    parent = McpModelAccess.ModelNode(session, reference.NodeId);
+                    break;
                 }
-                parent = McpModelAccess.ModelNode(session, reference.NodeId);
             }
             return !parent.IsNull ? parent : throw new ServiceResultException(
                 StatusCodes.BadTypeDefinitionInvalid, "The registry entity has no organizing parent.");
