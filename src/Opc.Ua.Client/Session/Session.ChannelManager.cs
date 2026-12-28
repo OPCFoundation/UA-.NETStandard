@@ -395,7 +395,7 @@ namespace Opc.Ua.Client
                     Volatile.Write(ref m_channelReactivationSkipped, true);
                     return ParticipantReconnectResult.Reactivated;
                 }
-                if (ownsLease && ManagedChannel is { } current && !ReferenceEquals(current, channel))
+                if (ownsLease && !ReferenceEquals(ManagedChannel, channel))
                 {
                     return ParticipantReconnectResult.Reactivated;
                 }
@@ -437,11 +437,18 @@ namespace Opc.Ua.Client
         /// Records that the session is active on the channel it is bound to now. Callbacks of
         /// the channel it left are recognized by their lease from here on.
         /// </summary>
-        private void CompleteChannelSwitch()
+        /// <param name="endsAbandonment">
+        /// Whether the caller abandoned the recovery of the previous channel. A recovery that is
+        /// itself being abandoned must keep out the callbacks the switch waiting for it keeps out.
+        /// </param>
+        private void CompleteChannelSwitch(bool endsAbandonment)
         {
             lock (m_channelRecoveryCallbacks)
             {
-                m_abandonedRecoveryChannel = null;
+                if (endsAbandonment)
+                {
+                    m_abandonedRecoveryChannel = null;
+                }
                 Volatile.Write(ref m_channelReactivationSkipped, false);
             }
         }
@@ -532,10 +539,6 @@ namespace Opc.Ua.Client
                     },
                     ownsLease: true,
                     ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await CompleteAsync(ct).ConfigureAwait(false);
             }
             Interlocked.CompareExchange(ref m_channelRecoveryOwner, null, recovery);
 

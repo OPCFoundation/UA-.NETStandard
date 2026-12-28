@@ -2805,6 +2805,7 @@ namespace Opc.Ua.Client.Tests
             Mock<IManagedTransportChannel> lease = CreateReconnectChannelMock(sut, endpoint)
                 .As<IManagedTransportChannel>();
             lease.SetupGet(c => c.ClientChannelCertificate).Returns([1]);
+            sut.BindManagedChannel(Mock.Of<IClientChannelManager>(), lease.Object);
             Mock<ITransportChannel> recovery = CreateReconnectChannelMock(sut, endpoint);
             recovery.SetupGet(c => c.ClientChannelCertificate).Returns([2]);
             NodeId newToken = NodeId.Parse("s=new-auth");
@@ -2821,6 +2822,75 @@ namespace Opc.Ua.Client.Tests
             recovery.Verify(c => c.SendRequestAsync(
                 It.Is<ActivateSessionRequest>(request => request.RequestHeader.AuthenticationToken != newToken),
                 It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A callback for a lease the session left for a channel without a channel manager
+        /// does not move the session back.
+        /// </summary>
+        [Test]
+        public async Task ChannelRecoveryOfFormerLeaseIsIgnoredOnUnmanagedChannelAsync()
+        {
+            using var sut = SessionMock.Create();
+            sut.SetConnected();
+            SetServerNonce(sut, [1, 2, 3, 4]);
+            EndpointDescription endpoint = sut.ConfiguredEndpoint.Description;
+            Mock<IManagedTransportChannel> lease = CreateReconnectChannelMock(sut, endpoint)
+                .As<IManagedTransportChannel>();
+            Mock<ITransportChannel> recovery = CreateReconnectChannelMock(sut, endpoint);
+            ITransportChannel current = sut.TransportChannel;
+            Assert.That(sut.ManagedChannel, Is.Null);
+            IChannelRecoveryParticipant participant = sut;
+
+            ParticipantReconnectResult result = await participant
+                .OnReconnectAsync(lease.Object, recovery.Object, 0, default).ConfigureAwait(false);
+            await participant.RecreateAsync(lease.Object, recovery.Object, default).ConfigureAwait(false);
+
+            Assert.That(result, Is.EqualTo(ParticipantReconnectResult.Reactivated));
+            Assert.That(sut.TransportChannel, Is.SameAs(current));
+            recovery.Verify(c => c.SendRequestAsync(
+                It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A recreation by the channel manager that still completes while a switch to another
+        /// Server abandons it leaves further callbacks shut out until the switch ends.
+        /// </summary>
+        [Test]
+        public async Task RecreationCompletingWhileAbandonedKeepsCallbacksOutAsync()
+        {
+            using var sut = SessionMock.Create();
+            sut.SetConnected();
+            SetServerNonce(sut, [1, 2, 3, 4]);
+            EndpointDescription endpoint = sut.ConfiguredEndpoint.Description;
+            Mock<IManagedTransportChannel> lease = CreateReconnectChannelMock(sut, endpoint)
+                .As<IManagedTransportChannel>();
+            sut.BindManagedChannel(Mock.Of<IClientChannelManager>(), lease.Object);
+            Mock<ITransportChannel> recovery = CreateReconnectChannelMock(sut, endpoint);
+            ConfigureSuccessfulOpenResponses(recovery, [endpoint], [5, 6, 7, 8], NodeId.Parse("s=new-auth"));
+            Mock<ITransportChannel> late = CreateReconnectChannelMock(sut, endpoint);
+            IChannelRecoveryParticipant participant = sut;
+
+            // Raised after the last request of the recreation, so cancelling no longer stops it.
+            Task<IDisposable>? abandoning = null;
+            sut.SessionConfigurationChanged += (_, _) => abandoning ??= (Task<IDisposable>)typeof(Session)
+                .GetMethod("AbandonChannelRecoveryAsync", PrivateInstance)!
+                .Invoke(sut, [lease.Object, CancellationToken.None])!;
+
+            await participant.RecreateAsync(lease.Object, recovery.Object, default).ConfigureAwait(false);
+            Assert.That(abandoning, Is.Not.Null);
+            NodeId sessionId = sut.SessionId;
+            Assert.That(sessionId.IsNull, Is.False, "The recreation completed.");
+            using (await abandoning!.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false))
+            {
+                ParticipantReconnectResult result = await participant
+                    .OnReconnectAsync(lease.Object, late.Object, 0, default).ConfigureAwait(false);
+
+                Assert.That(result, Is.EqualTo(ParticipantReconnectResult.Reactivated));
+                Assert.That(sut.ChannelReactivationSkipped, Is.True);
+                late.Verify(c => c.SendRequestAsync(
+                    It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
         }
 
         [Test]

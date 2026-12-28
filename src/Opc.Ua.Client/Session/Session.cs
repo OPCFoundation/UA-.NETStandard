@@ -4233,7 +4233,7 @@ namespace Opc.Ua.Client
                 }
 
                 managedLeaseActivated = true;
-                CompleteChannelSwitch();
+                CompleteChannelSwitch(endsAbandonment: abandonedRecovery != null);
                 if (newManagedLease != null &&
                     oldManagedLease != null &&
                     !ReferenceEquals(oldManagedLease, newManagedLease) &&
