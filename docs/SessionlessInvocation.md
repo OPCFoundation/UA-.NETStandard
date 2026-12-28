@@ -354,6 +354,11 @@ can have URIs that the client does not know.
 Undecoded bodies are only equal if their indexes mean the same as well. So a body from
 the server differs from one the caller created, and from the same body in a response from
 before the server got another namespace. Decode bodies to compare their values.
+A server built with this stack refuses a structure of a type that it does not know with
+`Bad_DataTypeIdUnknown` if the request lists the URIs, because it cannot translate the
+indexes in it. Write such a structure with `UseUrisVersion`: the client translates the
+indexes then. That needs a type the client knows. With the JSON encoding such a structure
+has URIs and no indexes, so the server accepts it either way.
 
 **A series of calls.** By default every request and response lists the URIs, which
 is right for a single call. If the client knows more than 1024 namespaces or
@@ -456,9 +461,13 @@ sent without an envelope.
 - An index that the envelope does not define, or whose URI the server does not
   know, never addresses another namespace: the operations that use it fail, for
   example with `Bad_NodeIdUnknown`, and the others run. In the value of a Write,
-  such an index is stored as 65535. The indexes in a structure of a DataType the
-  server does not know are not translated, because its body stays encoded: use
-  the indexes of the server and the `urisVersion` to write such values.
+  such an index is stored as 65535.
+- The server cannot translate the indexes in a structure of a DataType it does not
+  know, because the body stays encoded. Unless the lists contain all URIs of the
+  server in the same order, a request with such a structure is refused with
+  `Bad_DataTypeIdUnknown`; a JSON body is accepted if it has no indexes, for
+  example because it uses URIs. Use the indexes of the server and the
+  `urisVersion` to write such values.
 - Read the `urisVersion` and the tables again after the connection to the server
   was lost. Without a [store](#keeping-the-urisversion-across-restarts) the value of
   the tables read before could be in use for others.

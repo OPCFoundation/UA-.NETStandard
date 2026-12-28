@@ -104,7 +104,9 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.ClassName}} ObjectType state.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public partial class {{Tokens.ClassName}}State :
                 {{Tokens.BaseClassName}}State{{Tokens.BaseT}}
             {
@@ -211,7 +213,9 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.ClassName}} MethodType.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public partial class {{Tokens.ClassName}} : global::Opc.Ua.MethodState
             {
                 /// <summary>
@@ -403,7 +407,9 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.ClassName}} VariableType state.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public partial class {{Tokens.ClassName}}State :
                 {{Tokens.BaseClassName}}State{{Tokens.BaseT}}
             {

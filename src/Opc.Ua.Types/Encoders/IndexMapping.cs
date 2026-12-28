@@ -4,6 +4,7 @@
 using System;
 using System.Text;
 using System.Text.Json;
+using Opc.Ua.Types;
 
 namespace Opc.Ua
 {
@@ -45,6 +46,33 @@ namespace Opc.Ua
                 return mapping[index];
             }
             return undefinedIsUnknown ? Unknown : index;
+        }
+
+        /// <summary>
+        /// Refuses the body of an ExtensionObject that stays encoded, if a mapping changes an
+        /// index: the indexes in the body would be those of other namespaces and servers.
+        /// </summary>
+        /// <param name="typeId">The type id of the ExtensionObject.</param>
+        /// <param name="context">The context with the tables the mappings are for.</param>
+        /// <param name="namespaceMappings">The new index for each namespace index.</param>
+        /// <param name="serverMappings">The new index for each server index.</param>
+        /// <exception cref="ServiceResultException"> with
+        /// <see cref="StatusCodes.BadDataTypeIdUnknown"/> if an index changes.</exception>
+        public static void CheckEncodedBody(
+            ExpandedNodeId typeId,
+            IServiceMessageContext context,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings)
+        {
+            if (ChangesIndexes(namespaceMappings, context.NamespaceUris.Count) ||
+                ChangesIndexes(serverMappings, context.ServerUris.Count))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDataTypeIdUnknown,
+                    "The namespace and server indexes in the body of the ExtensionObject '{0}' cannot be " +
+                    "translated, because the body cannot be decoded.",
+                    typeId);
+            }
         }
 
         /// <summary>

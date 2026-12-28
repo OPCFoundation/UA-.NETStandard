@@ -1217,17 +1217,10 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 await AssertCannotBeSentAsync(client, server, body).ConfigureAwait(false);
                 return;
             }
-            if (encoding == ExtensionObjectEncoding.Json)
-            {
-                server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
-                Structure received = await WriteStructureAsync(client, server, body).ConfigureAwait(false);
-                Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
-            }
-            else
-            {
-                // the server does not know the type either and gets the body as it is
-                Assert.That(await WriteAsync(client, server, body).ConfigureAwait(false), Is.EqualTo(body));
-            }
+            // the server translates the indexes, so it has to know the type
+            server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+            Structure received = await WriteStructureAsync(client, server, body).ConfigureAwait(false);
+            Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
             await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
 
             Assert.That(server.Requests[1].NamespaceUris[a - 1], Is.EqualTo(UriA));
@@ -1445,22 +1438,27 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             ushort serverIndex = server.NamespaceIndex(UriA);
             ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
             Assert.That(a, Is.Not.EqualTo(serverIndex), "the test needs different indexes");
+            List<ExtensionObjectEncoding> encodings = [ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml];
+            if (CanSend(ExtensionObjectEncoding.Json))
+            {
+                encodings.Add(ExtensionObjectEncoding.Json);
+            }
             server.Handler = _ => FakeServer.Response(
+            [
                 new Variant(new ExtensionObject(new Structure
                 {
                     Node = new NodeId("node", serverIndex),
                     Inner = new ExtensionObject(new Structure { Node = new NodeId("node", serverIndex) })
                 })),
-                new Variant(Structure.Encoded(
-                    ExtensionObjectEncoding.Binary, serverIndex, server.ServerContext)),
-                new Variant(Structure.Encoded(
-                    ExtensionObjectEncoding.Xml, serverIndex, server.ServerContext)));
+                .. encodings.Select(
+                    encoding => new Variant(Structure.Encoded(encoding, serverIndex, server.ServerContext)))
+            ]);
 
             ReadResponse response = await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
 
             ExtensionObject[] bodies = [.. response.Results.ToArray()!
                 .Select(r => r.WrappedValue.TryGetValue(out ExtensionObject value) ? value : default)];
-            Assert.That(bodies, Has.Length.EqualTo(3));
+            Assert.That(bodies, Has.Length.EqualTo(encodings.Count + 1));
             Assert.That(bodies.Select(b => b.IsNull), Is.All.False);
             Assert.That(
                 bodies.Select(b => b.TryGetValue(out IEncodeable? _, client.MessageContext)),
@@ -1468,10 +1466,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             server.Requests.Clear();
             foreach (ExtensionObject body in bodies)
             {
-                if (body.TryGetAsJson(out string? json))
+                if (body.TryGetAsJson(out string? json) &&
+                    json.Contains("nsu=" + UriA + ";s=node", StringComparison.Ordinal))
                 {
                     // the server writes the URIs in JSON, so there is no index to translate
-                    Assert.That(json, Does.Contain("nsu=" + UriA + ";s=node"));
+                    Assert.That(body, Is.EqualTo(bodies[0]));
                     continue;
                 }
                 ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(

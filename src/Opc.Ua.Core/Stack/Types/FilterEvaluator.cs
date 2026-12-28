@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua
@@ -74,7 +75,7 @@ namespace Opc.Ua
                     FilterOperand[] operands = operandsByIndex[index] ??= GetOperands(element, 0);
                     if (operandIndex == 1 &&
                         element.FilterOperator is FilterOperator.And or FilterOperator.Or &&
-                        GetLeftValue(operands[0]).TryGetValue(out bool left) &&
+                        TryGetBoolean(GetLeftValue(operands[0]), out bool left) &&
                         (element.FilterOperator == FilterOperator.And ? !left : left))
                     {
                         operandIndex = operands.Length;
@@ -324,13 +325,13 @@ namespace Opc.Ua
             FilterOperand[] operands = GetOperands(element, 2);
 
             // no need for further processing if first operand is false.
-            bool lhsNil = !GetLeftValue(operands[0]).TryGetValue(out bool lhs);
+            bool lhsNil = !TryGetBoolean(GetLeftValue(operands[0]), out bool lhs);
             if (!lhsNil && !lhs)
             {
                 return false;
             }
 
-            bool rhsNil = !GetValue(operands[1]).TryGetValue(out bool rhs);
+            bool rhsNil = !TryGetBoolean(GetValue(operands[1]), out bool rhs);
 
             if (lhsNil)
             {
@@ -361,7 +362,7 @@ namespace Opc.Ua
         {
             FilterOperand[] operands = GetOperands(element, 2);
 
-            bool lhsNil = !GetLeftValue(operands[0]).TryGetValue(out bool lhs);
+            bool lhsNil = !TryGetBoolean(GetLeftValue(operands[0]), out bool lhs);
 
             // no need for further processing if first operand is true.
             if (lhs)
@@ -369,7 +370,7 @@ namespace Opc.Ua
                 return true;
             }
 
-            bool rhsNil = !GetValue(operands[1]).TryGetValue(out bool rhs);
+            bool rhsNil = !TryGetBoolean(GetValue(operands[1]), out bool rhs);
 
             if (lhsNil)
             {
@@ -401,7 +402,7 @@ namespace Opc.Ua
         {
             FilterOperand[] operands = GetOperands(element, 1);
 
-            bool rhsNil = !GetValue(operands[0]).TryGetValue(out bool rhs);
+            bool rhsNil = !TryGetBoolean(GetValue(operands[0]), out bool rhs);
 
             if (rhsNil)
             {
@@ -563,6 +564,178 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Resolves an operand to a Boolean; a String has an implicit
+        /// conversion (OPC 10000-4 Table 121).
+        /// </summary>
+        private bool TryGetBoolean(Variant value, out bool result)
+        {
+            return value.TryGetValue(out result) ||
+                (value.TypeInfo.IsScalar &&
+                    value.TypeInfo.BuiltInType == BuiltInType.String &&
+                    !IsNullValue(value) &&
+                    ConvertValue(value, BuiltInType.Boolean).TryGetValue(out result));
+        }
+
+        /// <summary>
+        /// Resolves a Like operand to a string, or returns null if its type has
+        /// no implicit conversion to String (OPC 10000-4 Table 121).
+        /// </summary>
+        private string? GetLikeString(Variant value)
+        {
+            if (value.TryGetValue(out LocalizedText localizedText))
+            {
+                return localizedText.Text;
+            }
+            if (value.TypeInfo.IsScalar &&
+                value.TypeInfo.BuiltInType is not BuiltInType.String &&
+                IsImplicitConversion(value.TypeInfo.BuiltInType, BuiltInType.String))
+            {
+                value = ConvertValue(value, BuiltInType.String);
+            }
+            return value.GetString();
+        }
+
+        /// <summary>
+        /// Compares two operands that must resolve to ordered values. Returns
+        /// <see cref="int.MinValue"/> if they cannot be compared.
+        /// </summary>
+        private int CompareOrdered(Variant lhs, Variant rhs)
+        {
+            // only the conversions to a number have an ordered result.
+            if ((IsNumeric(lhs) || IsNumeric(rhs)) && !TryConvertToCommonType(ref lhs, ref rhs))
+            {
+                return int.MinValue;
+            }
+            return lhs.CompareTo(rhs);
+        }
+
+        /// <summary>
+        /// Implicitly converts one of two scalars, or of two arrays, of different types to the
+        /// type of the other one (OPC 10000-4 7.7.3 Tables 121 and 122). Numbers are left
+        /// as they are because Variant compares them without loss of precision, and
+        /// so are types without an implicit conversion, which never compare equal.
+        /// </summary>
+        /// <returns>False if the value of an operand cannot be converted.</returns>
+        private bool TryConvertToCommonType(ref Variant lhs, ref Variant rhs)
+        {
+            BuiltInType lhsType = lhs.TypeInfo.BuiltInType;
+            BuiltInType rhsType = rhs.TypeInfo.BuiltInType;
+            if (lhsType == rhsType || lhs.TypeInfo.IsScalar != rhs.TypeInfo.IsScalar)
+            {
+                return true;
+            }
+            if (IsImplicitConversion(lhsType, rhsType))
+            {
+                lhs = ConvertValue(lhs, rhsType == BuiltInType.Enumeration ? BuiltInType.Int32 : rhsType);
+                return !lhs.IsNull;
+            }
+            if (IsImplicitConversion(rhsType, lhsType))
+            {
+                rhs = ConvertValue(rhs, lhsType == BuiltInType.Enumeration ? BuiltInType.Int32 : lhsType);
+                return !rhs.IsNull;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Implicitly converts the operands that are not numbers to the number type with the
+        /// highest precedence of the three operands (OPC 10000-4 7.7.3 Tables 121 and 122),
+        /// so that both bounds are compared with the same value.
+        /// </summary>
+        /// <returns>False if the value of an operand cannot be converted.</returns>
+        private bool TryConvertToCommonNumber(ref Variant first, ref Variant second, ref Variant third)
+        {
+            BuiltInType commonType = HigherPrecedence(
+                HigherPrecedence(NumberType(first), NumberType(second)),
+                NumberType(third));
+            return commonType == BuiltInType.Null ||
+                (TryConvert(ref first) && TryConvert(ref second) && TryConvert(ref third));
+
+            bool TryConvert(ref Variant value)
+            {
+                if (!value.TypeInfo.IsScalar || !IsImplicitConversion(value.TypeInfo.BuiltInType, commonType))
+                {
+                    return true;
+                }
+                value = ConvertValue(value, commonType);
+                return !value.IsNull;
+            }
+
+            static BuiltInType NumberType(Variant value)
+            {
+                if (!IsNumeric(value))
+                {
+                    return BuiltInType.Null;
+                }
+                BuiltInType type = value.TypeInfo.BuiltInType;
+                return type == BuiltInType.Enumeration ? BuiltInType.Int32 : type;
+            }
+
+            static BuiltInType HigherPrecedence(BuiltInType lhs, BuiltInType rhs)
+            {
+                return NumberPrecedence(lhs) >= NumberPrecedence(rhs) ? lhs : rhs;
+            }
+        }
+
+        /// <summary>
+        /// The order of the number types in OPC 10000-4 Table 122; 0 for other types.
+        /// </summary>
+        private static int NumberPrecedence(BuiltInType type)
+        {
+            return type switch
+            {
+                BuiltInType.Double => 10,
+                BuiltInType.Float => 9,
+                BuiltInType.Int64 => 8,
+                BuiltInType.UInt64 => 7,
+                BuiltInType.Int32 => 6,
+                BuiltInType.UInt32 => 5,
+                BuiltInType.Int16 => 4,
+                BuiltInType.UInt16 => 3,
+                BuiltInType.SByte => 2,
+                BuiltInType.Byte => 1,
+                _ => 0
+            };
+        }
+
+        /// <summary>
+        /// Whether a type is implicitly converted to another type that has
+        /// precedence over it (OPC 10000-4 Tables 121 and 122). Conversions
+        /// between two numbers are not included.
+        /// </summary>
+        private static bool IsImplicitConversion(BuiltInType sourceType, BuiltInType targetType)
+        {
+            return targetType switch
+            {
+                BuiltInType.Boolean or BuiltInType.Guid => sourceType is BuiltInType.String,
+                BuiltInType.StatusCode => sourceType is BuiltInType.UInt16,
+                BuiltInType.String => sourceType is
+                    BuiltInType.NodeId or BuiltInType.ExpandedNodeId or
+                    BuiltInType.LocalizedText or BuiltInType.QualifiedName,
+                BuiltInType.ExpandedNodeId => sourceType is BuiltInType.NodeId,
+                BuiltInType.LocalizedText => sourceType is BuiltInType.QualifiedName,
+                _ => IsNumeric(targetType) &&
+                    sourceType is (BuiltInType.Boolean or BuiltInType.String)
+            };
+        }
+
+        private static bool IsNumeric(Variant value)
+        {
+            return value.TypeInfo.IsScalar && IsNumeric(value.TypeInfo.BuiltInType);
+        }
+
+        private static bool IsNumeric(BuiltInType type)
+        {
+            return type is
+                BuiltInType.SByte or BuiltInType.Byte or
+                BuiltInType.Int16 or BuiltInType.UInt16 or
+                BuiltInType.Int32 or BuiltInType.UInt32 or
+                BuiltInType.Int64 or BuiltInType.UInt64 or
+                BuiltInType.Float or BuiltInType.Double or
+                BuiltInType.Enumeration;
+        }
+
+        /// <summary>
         /// Equals FilterOperator
         /// </summary>
         private Variant Equals(ContentFilterElement element)
@@ -584,6 +757,20 @@ namespace Opc.Ua
                 return default;
             }
 
+            // FALSE if the implicit conversion fails (§7.7.3).
+            if (!CanBeEqual(lhs, rhs) || !TryConvertToCommonType(ref lhs, ref rhs))
+            {
+                return false;
+            }
+
+            return AreEqual(lhs, rhs);
+        }
+
+        /// <summary>
+        /// Whether two operands are equal after their implicit conversion.
+        /// </summary>
+        private static bool AreEqual(Variant lhs, Variant rhs)
+        {
             if (lhs.TryGetValue(out string lhsString) && rhs.TryGetValue(out string rhsString))
             {
                 return string.Equals(
@@ -592,7 +779,52 @@ namespace Opc.Ua
                     ContentFilter.EqualsOperatorDefaultStringComparison);
             }
 
-            return lhs.ValueEquals(rhs);
+            BuiltInType lhsType = lhs.TypeInfo.BuiltInType;
+            BuiltInType rhsType = rhs.TypeInfo.BuiltInType;
+            if (lhsType == rhsType ||
+                lhs.TypeInfo.IsScalar ||
+                rhs.TypeInfo.IsScalar ||
+                !IsNumeric(lhsType) ||
+                !IsNumeric(rhsType))
+            {
+                return lhs.ValueEquals(rhs);
+            }
+
+            // arrays of different number types are compared like scalars, without loss of
+            // precision.
+            ReadOnlySpan<Variant> lhsElements = lhs.Expand().Span;
+            ReadOnlySpan<Variant> rhsElements = rhs.Expand().Span;
+            for (int ii = 0; ii < lhsElements.Length; ii++)
+            {
+                if (!lhsElements[ii].ValueEquals(rhsElements[ii]))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Arrays of a different shape are never equal. This is checked before their
+        /// elements are converted: it is cheap, the conversion is not.
+        /// </summary>
+        private static bool CanBeEqual(Variant lhs, Variant rhs)
+        {
+            if (lhs.TypeInfo.IsScalar || rhs.TypeInfo.IsScalar)
+            {
+                return true;
+            }
+            if (lhs.Raw is not IElementContainer lhsContainer ||
+                rhs.Raw is not IElementContainer rhsContainer ||
+                lhsContainer.Count != rhsContainer.Count)
+            {
+                return false;
+            }
+            var lhsMatrix = lhsContainer as IMatrixOf;
+            var rhsMatrix = rhsContainer as IMatrixOf;
+            return lhsMatrix == null || rhsMatrix == null
+                ? lhsMatrix == rhsMatrix
+                : lhsMatrix.Dimensions.AsSpan().SequenceEqual(rhsMatrix.Dimensions);
         }
 
         /// <summary>
@@ -637,7 +869,7 @@ namespace Opc.Ua
             }
 
             // types that cannot be compared evaluate to FALSE.
-            int compareResult = lhs.CompareTo(rhs);
+            int compareResult = CompareOrdered(lhs, rhs);
             return compareResult is not int.MinValue and > 0;
         }
 
@@ -658,7 +890,7 @@ namespace Opc.Ua
             }
 
             // types that cannot be compared evaluate to FALSE.
-            int compareResult = lhs.CompareTo(rhs);
+            int compareResult = CompareOrdered(lhs, rhs);
             return compareResult is not int.MinValue and >= 0;
         }
 
@@ -679,7 +911,7 @@ namespace Opc.Ua
             }
 
             // types that cannot be compared evaluate to FALSE.
-            int compareResult = lhs.CompareTo(rhs);
+            int compareResult = CompareOrdered(lhs, rhs);
             return compareResult is not int.MinValue and < 0;
         }
 
@@ -700,7 +932,7 @@ namespace Opc.Ua
             }
 
             // types that cannot be compared evaluate to FALSE.
-            int compareResult = lhs.CompareTo(rhs);
+            int compareResult = CompareOrdered(lhs, rhs);
             return compareResult is not int.MinValue and <= 0;
         }
 
@@ -721,8 +953,14 @@ namespace Opc.Ua
                 return default;
             }
 
+            // FALSE if the implicit conversion of an operand fails (§7.7.3).
+            if (!TryConvertToCommonNumber(ref value, ref min, ref max))
+            {
+                return false;
+            }
+
             // check if never in range no matter what happens with the upper bound.
-            int minCompareResult = value.CompareTo(min);
+            int minCompareResult = CompareOrdered(value, min);
             if (minCompareResult == int.MinValue)
             {
                 // operands of types that cannot be compared evaluate to FALSE.
@@ -735,7 +973,7 @@ namespace Opc.Ua
             }
 
             // check if never in range no matter what happens with the lower bound.
-            int maxCompareResult = value.CompareTo(max);
+            int maxCompareResult = CompareOrdered(value, max);
             if (maxCompareResult == int.MinValue)
             {
                 // operands of types that cannot be compared evaluate to FALSE.
@@ -761,6 +999,7 @@ namespace Opc.Ua
             // InList is TRUE if any Equals is TRUE (§7.7.3). A null list operand
             // makes its Equals NULL, so without a match the element is NULL.
             bool nullOperand = false;
+            Dictionary<BuiltInType, Variant>? converted = null;
             for (int ii = 1; ii < operands.Length; ii++)
             {
                 Variant rhs = GetValue(operands[ii]);
@@ -775,21 +1014,38 @@ namespace Opc.Ua
                     continue;
                 }
 
-                if (value.TryGetValue(out string lhsString) && rhs.TryGetValue(out string rhsString))
+                if (!CanBeEqual(value, rhs))
                 {
-                    // a non-matching string operand only rules out this operand,
-                    // not the rest of the list.
-                    if (string.Equals(
-                        lhsString,
-                        rhsString,
-                        ContentFilter.EqualsOperatorDefaultStringComparison))
-                    {
-                        return true;
-                    }
                     continue;
                 }
 
-                if (value.ValueEquals(rhs))
+                Variant lhs = value;
+                BuiltInType rhsType = rhs.TypeInfo.BuiltInType;
+                if (value.TypeInfo.IsScalar == rhs.TypeInfo.IsScalar &&
+                    IsImplicitConversion(value.TypeInfo.BuiltInType, rhsType))
+                {
+                    // convert the value once per type, not once per operand of the list.
+                    converted ??= [];
+                    if (!converted.TryGetValue(rhsType, out lhs))
+                    {
+                        lhs = value;
+                        if (!TryConvertToCommonType(ref lhs, ref rhs))
+                        {
+                            lhs = default;
+                        }
+                        converted.Add(rhsType, lhs);
+                    }
+                    if (lhs.IsNull)
+                    {
+                        continue;
+                    }
+                }
+                else if (!TryConvertToCommonType(ref lhs, ref rhs))
+                {
+                    continue;
+                }
+
+                if (AreEqual(lhs, rhs))
                 {
                     return true;
                 }
@@ -831,25 +1087,8 @@ namespace Opc.Ua
                 return default;
             }
 
-            string? lhs;
-            if (firstOperand.TryGetValue(out LocalizedText firstOperandLocalizedText))
-            {
-                lhs = firstOperandLocalizedText.Text;
-            }
-            else
-            {
-                lhs = firstOperand.GetString();
-            }
-
-            string? rhs;
-            if (secondOperand.TryGetValue(out LocalizedText secondOperandLocalizedText))
-            {
-                rhs = secondOperandLocalizedText.Text;
-            }
-            else
-            {
-                rhs = secondOperand.GetString();
-            }
+            string? lhs = GetLikeString(firstOperand);
+            string? rhs = GetLikeString(secondOperand);
 
             // this operator requires strings.
             if (lhs == null || rhs == null)
@@ -963,11 +1202,37 @@ namespace Opc.Ua
             };
         }
 
+        /// <summary>
+        /// Converts a value by the rules of OPC 10000-4 7.7.3, or returns a null value
+        /// if the conversion fails.
+        /// </summary>
         private Variant ConvertValue(Variant value, BuiltInType targetType)
         {
+            if (value.TypeInfo.BuiltInType == targetType)
+            {
+                return value;
+            }
+
+            if (!value.TypeInfo.IsScalar && targetType != BuiltInType.Variant)
+            {
+                return ConvertElements(value, targetType);
+            }
+
+            if (value.TypeInfo.BuiltInType == BuiltInType.String &&
+                TryParse(value.GetString(), targetType, out Variant parsed))
+            {
+                return parsed;
+            }
+
             try
             {
-                return value.ConvertTo(targetType);
+                return (value.TypeInfo.BuiltInType, targetType) switch
+                {
+                    // the NamespaceIndex is dropped (OPC 10000-4 7.7.3).
+                    (BuiltInType.QualifiedName, BuiltInType.String) =>
+                        Variant.From(value.GetQualifiedName().Name!),
+                    _ => value.ConvertTo(targetType)
+                };
             }
             catch (Exception ex) when (
                 ex is InvalidCastException or
@@ -981,6 +1246,152 @@ namespace Opc.Ua
                 return default;
             }
         }
+
+        /// <summary>
+        /// Converts each element of an array or matrix. The conversion fails if it fails
+        /// for any element (OPC 10000-4 7.7.3).
+        /// </summary>
+        private Variant ConvertElements(Variant value, BuiltInType targetType)
+        {
+            ArrayOf<Variant> elements = value.Expand();
+            if (elements.IsEmpty)
+            {
+                return default;
+            }
+
+            var converted = new Variant[elements.Count];
+            for (int ii = 0; ii < converted.Length; ii++)
+            {
+                Variant element = elements[ii];
+                // the elements of a Variant array have their own types.
+                converted[ii] = IsTable121Conversion(element.TypeInfo.BuiltInType, targetType)
+                    ? ConvertValue(element, targetType)
+                    : default;
+                if (converted[ii].TypeInfo.IsUnknown)
+                {
+                    return default;
+                }
+            }
+
+            Variant array = Variant.Collapse(converted, BuiltInType.Variant);
+            return value.Raw is IMatrixOf matrix ? ToMatrix(array, matrix.Dimensions) : array;
+        }
+
+        /// <summary>
+        /// Gives an array the shape of a matrix.
+        /// </summary>
+        private static Variant ToMatrix(Variant array, int[] dimensions)
+        {
+            return array.TypeInfo.BuiltInType switch
+            {
+                BuiltInType.Boolean => Variant.From(array.GetBooleanArray().ToMatrix(dimensions)),
+                BuiltInType.SByte => Variant.From(array.GetSByteArray().ToMatrix(dimensions)),
+                BuiltInType.Byte => Variant.From(array.GetByteArray().ToMatrix(dimensions)),
+                BuiltInType.Int16 => Variant.From(array.GetInt16Array().ToMatrix(dimensions)),
+                BuiltInType.UInt16 => Variant.From(array.GetUInt16Array().ToMatrix(dimensions)),
+                BuiltInType.Int32 => Variant.From(array.GetInt32Array().ToMatrix(dimensions)),
+                BuiltInType.UInt32 => Variant.From(array.GetUInt32Array().ToMatrix(dimensions)),
+                BuiltInType.Int64 => Variant.From(array.GetInt64Array().ToMatrix(dimensions)),
+                BuiltInType.UInt64 => Variant.From(array.GetUInt64Array().ToMatrix(dimensions)),
+                BuiltInType.Float => Variant.From(array.GetFloatArray().ToMatrix(dimensions)),
+                BuiltInType.Double => Variant.From(array.GetDoubleArray().ToMatrix(dimensions)),
+                BuiltInType.String => Variant.From(array.GetStringArray().ToMatrix(dimensions)),
+                BuiltInType.DateTime => Variant.From(array.GetDateTimeArray().ToMatrix(dimensions)),
+                BuiltInType.Guid => Variant.From(array.GetGuidArray().ToMatrix(dimensions)),
+                BuiltInType.ByteString => Variant.From(array.GetByteStringArray().ToMatrix(dimensions)),
+                BuiltInType.NodeId => Variant.From(array.GetNodeIdArray().ToMatrix(dimensions)),
+                BuiltInType.ExpandedNodeId => Variant.From(array.GetExpandedNodeIdArray().ToMatrix(dimensions)),
+                BuiltInType.StatusCode => Variant.From(array.GetStatusCodeArray().ToMatrix(dimensions)),
+                BuiltInType.QualifiedName => Variant.From(array.GetQualifiedNameArray().ToMatrix(dimensions)),
+                BuiltInType.LocalizedText => Variant.From(array.GetLocalizedTextArray().ToMatrix(dimensions)),
+                BuiltInType.XmlElement => Variant.From(array.GetXmlElementArray().ToMatrix(dimensions)),
+                _ => Variant.From(array.Expand().ToMatrix(dimensions))
+            };
+        }
+
+        /// <summary>
+        /// Converts a String without an exception if the text is not valid: a client
+        /// chooses the operands, and they are converted again for every event.
+        /// </summary>
+        /// <returns>False if the target type is not handled here.</returns>
+        private static bool TryParse(string? text, BuiltInType targetType, out Variant result)
+        {
+            const NumberStyles integer = NumberStyles.Integer;
+            CultureInfo culture = CultureInfo.InvariantCulture;
+            result = default;
+            switch (targetType)
+            {
+                case BuiltInType.Boolean:
+                    ReadOnlySpan<char> boolean = text.AsSpan().Trim();
+                    if (boolean.Equals("true".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+                        boolean.Equals("1".AsSpan(), StringComparison.Ordinal))
+                    {
+                        result = Variant.From(true);
+                    }
+                    else if (boolean.Equals("false".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+                        boolean.Equals("0".AsSpan(), StringComparison.Ordinal))
+                    {
+                        result = Variant.From(false);
+                    }
+                    return true;
+                case BuiltInType.SByte:
+                    result = sbyte.TryParse(text, integer, culture, out sbyte int8) ? Variant.From(int8) : default;
+                    return true;
+                case BuiltInType.Byte:
+                    result = byte.TryParse(text, integer, culture, out byte uint8) ? Variant.From(uint8) : default;
+                    return true;
+                case BuiltInType.Int16:
+                    result = short.TryParse(text, integer, culture, out short int16) ? Variant.From(int16) : default;
+                    return true;
+                case BuiltInType.UInt16:
+                    result = ushort.TryParse(text, integer, culture, out ushort uint16) ? Variant.From(uint16) : default;
+                    return true;
+                case BuiltInType.Int32:
+                    result = int.TryParse(text, integer, culture, out int int32) ? Variant.From(int32) : default;
+                    return true;
+                case BuiltInType.UInt32:
+                    result = uint.TryParse(text, integer, culture, out uint uint32) ? Variant.From(uint32) : default;
+                    return true;
+                case BuiltInType.Int64:
+                    result = long.TryParse(text, integer, culture, out long int64) ? Variant.From(int64) : default;
+                    return true;
+                case BuiltInType.UInt64:
+                    result = ulong.TryParse(text, integer, culture, out ulong uint64) ? Variant.From(uint64) : default;
+                    return true;
+                case BuiltInType.Float:
+                    result = float.TryParse(NormalizeInfinity(text), kReal, culture, out float real)
+                        ? Variant.From(real)
+                        : default;
+                    return true;
+                case BuiltInType.Double:
+                    result = double.TryParse(NormalizeInfinity(text), kReal, culture, out double number)
+                        ? Variant.From(number)
+                        : default;
+                    return true;
+                case BuiltInType.Guid:
+                    result = Guid.TryParse(text, out Guid guid) ? Variant.From(new Uuid(guid)) : default;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Replaces the XML names of the infinities with those of the invariant culture.
+        /// </summary>
+        private static string? NormalizeInfinity(string? text)
+        {
+            ReadOnlySpan<char> trimmed = text.AsSpan().Trim();
+            if (trimmed.SequenceEqual("INF".AsSpan()))
+            {
+                return "Infinity";
+            }
+            return trimmed.SequenceEqual("-INF".AsSpan()) ? "-Infinity" : text;
+        }
+
+        private const NumberStyles kReal =
+            NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint |
+            NumberStyles.AllowExponent | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite;
 
         /// <summary>
         /// OfType FilterOperator

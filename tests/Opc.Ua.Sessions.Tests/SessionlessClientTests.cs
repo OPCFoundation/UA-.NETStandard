@@ -60,6 +60,8 @@ namespace Opc.Ua.Sessions.Tests
 
         private bool IsTcp => m_profile == Profiles.UaTcpTransport;
 
+        private bool IsJson => m_profile is Profiles.HttpsJsonTransport or Profiles.UaWssJsonTransport;
+
         [OneTimeSetUp]
         public async Task OneTimeSetUpAsync()
         {
@@ -264,9 +266,59 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(read.Results[0].WrappedValue.TryGetValue(out NodeId stored), Is.True);
             Assert.That(
                 stored,
-                Is.EqualTo(m_profile is Profiles.HttpsJsonTransport or Profiles.UaWssJsonTransport
+                Is.EqualTo(IsJson
                     ? new NodeId("nsu=" + uri + ";s=node", 0)
                     : new NodeId("node", ushort.MaxValue)));
+        }
+
+        /// <summary>
+        /// The server cannot translate the indexes in a structure of a type that it does not know.
+        /// It refuses them. The client translates them if it uses the version, and JSON has URIs.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AStructureTheServerDoesNotKnowHasTheRightIndexesAsync(bool useVersion)
+        {
+            using SessionlessClient client = await ConnectAsync(useVersion).ConfigureAwait(false);
+            client.MessageContext.Factory.AddEncodeableType(typeof(ClientStructure));
+            NodeId variable = Node(client, "Scalar_Static_Variant");
+            var structure = new ClientStructure { Node = Node(client, "node") };
+
+            async Task<StatusCode> WriteAsync()
+            {
+                WriteResponse write = await client.WriteAsync(
+                    null,
+                    [
+                        new WriteValue
+                        {
+                            NodeId = variable,
+                            AttributeId = Attributes.Value,
+                            Value = new DataValue(new Variant(new ExtensionObject(structure)))
+                        }
+                    ],
+                    CancellationToken.None).ConfigureAwait(false);
+                return write.Results[0];
+            }
+
+            if (!useVersion && !IsJson)
+            {
+                ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                    WriteAsync).ConfigureAwait(false))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadDataTypeIdUnknown));
+                return;
+            }
+            Assert.That(await WriteAsync().ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+
+            // another client has other indexes
+            using SessionlessClient other = await ConnectAsync(useVersion).ConfigureAwait(false);
+            other.MessageContext.Factory.AddEncodeableType(typeof(ClientStructure));
+            other.NamespaceUris.Append("urn:sessionless:other");
+            ReadResponse read = await ReadAsync(
+                other, (Node(other, "Scalar_Static_Variant"), Attributes.Value)).ConfigureAwait(false);
+            Assert.That(read.Results[0].WrappedValue.TryGetValue(out ExtensionObject value), Is.True);
+            Assert.That(value.TryGetValue(out ClientStructure? received, other.MessageContext), Is.True);
+            Assert.That(received!.Node, Is.EqualTo(Node(other, "node")));
+            Assert.That(received.Node, Is.Not.EqualTo(structure.Node), "the test needs different indexes");
         }
 
         /// <summary>
@@ -536,6 +588,44 @@ namespace Opc.Ua.Sessions.Tests
                 () => ReadAsync(client, (VariableIds.Server_ServerStatus_State, Attributes.Value)))
                 .ConfigureAwait(false))!;
             Assert.That(exception.StatusCode, Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A structure of a type that only the clients know it is added to.
+        /// </summary>
+        public sealed class ClientStructure : IEncodeable
+        {
+            public NodeId Node { get; set; }
+
+            public ExpandedNodeId TypeId => new(990001u, kNamespaceUri);
+
+            public ExpandedNodeId BinaryEncodingId => new(990002u, kNamespaceUri);
+
+            public ExpandedNodeId XmlEncodingId => new(990003u, kNamespaceUri);
+
+            public void Encode(IEncoder encoder)
+            {
+                encoder.PushNamespace(kNamespaceUri);
+                encoder.WriteNodeId("Node", Node);
+                encoder.PopNamespace();
+            }
+
+            public void Decode(IDecoder decoder)
+            {
+                decoder.PushNamespace(kNamespaceUri);
+                Node = decoder.ReadNodeId("Node");
+                decoder.PopNamespace();
+            }
+
+            public bool IsEqual(IEncodeable? encodeable)
+            {
+                return encodeable is ClientStructure other && other.Node == Node;
+            }
+
+            public object Clone()
+            {
+                return new ClientStructure { Node = Node };
+            }
         }
 
         /// <summary>

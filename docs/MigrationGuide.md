@@ -104,7 +104,7 @@ copilot plugin install opcua-v20-migration@opcua-dotnet
 ### Breaking changes at a glance
 
 Client-only applications are affected by the removal of the obsolete API, by
-the classic-subscription [behaviour changes](#behaviour-changes-in-21) and by
+the classic-subscription and event filter [behaviour changes](#behaviour-changes-in-21) and by
 the [value-type `ReadValueId` and `WriteValue`](#value-type-readvalueid-and-writevalue-in-21).
 Every other row concerns servers.
 
@@ -503,6 +503,12 @@ uses the replacements:
   alone must omit the companion. Use
   `WebApiClientOptions.OfferWssBearerAsCompanion` only with servers that
   validate the token when selecting plain `opcua+openapi`.
+- **Data encoding.** The server ignores the `dataEncoding` of Read, HistoryRead
+  and CreateMonitoredItems, as Part 4 5.11.3.2 and 7.28 (1.05.07) require. It
+  returns structures in the encoding of the message and no longer returns
+  `Bad_DataEncodingInvalid` or `Bad_DataEncodingUnsupported` for this parameter.
+  Node managers and value sources always receive a null data encoding from these
+  services. `ReadValueId.Validate` no longer checks it.
 - **Classic subscriptions.** `PublishStatusChanged` is also raised for
   publish responses that carry only a keep-alive. Code that copied
   `DefaultSubscription` now sets its own values; the samples use a 1000 ms
@@ -573,6 +579,22 @@ uses the replacements:
   and reported as an event queue overflow, even when a queue holds fewer events
   than its revised queue size. Durable subscriptions are not limited. See
   [Server scalability](ServerScalability.md#configuration).
+- **Event filters of monitored items.** CreateMonitoredItems and
+  ModifyMonitoredItems answer an invalid `EventFilter` with
+  `Bad_MonitoredItemFilterInvalid` instead of `Bad_EventFilterInvalid`
+  (Part 4 5.13.2.4 and 5.13.3.4). This covers a filter without a valid select
+  clause, with an invalid where clause or with too many select clauses, and a
+  modification that replaces the event filter with none or with another filter
+  type. A client that checks for `Bad_EventFilterInvalid` has to check for both
+  codes while it talks to older servers. `EventFilter.Validate`, HistoryRead and
+  HistoryUpdate keep `Bad_EventFilterInvalid`.
+- **Index ranges on scalar event fields.** The server rejects a select clause
+  with an `IndexRange` when the declared event field is never an array (Part 4
+  7.22.3), for example `Severity` with `0`, and reports `Bad_TypeMismatch` in
+  `EventFilterResult.SelectClauseResults`. Such a clause was accepted before and
+  always returned a null field. `String` and `ByteString` fields count as
+  arrays. A field that can hold an array, an unknown event type and an unknown
+  browse path are still accepted.
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
 - **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
   carry a `[JsonConstructor]`: it was on the removed `object` constructors.

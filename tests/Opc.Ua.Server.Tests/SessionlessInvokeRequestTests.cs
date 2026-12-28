@@ -82,6 +82,210 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A structure may arrive with a binary or an XML body in every message (OPC 10000-6
+        /// §5.2.2.15, §5.4.2.16). The server knows its type, so its indexes are mapped as well.
+        /// </summary>
+        [Test]
+        public void IndexesInEncodedBodiesAreMapped([Values] bool json, [Values] bool xml)
+        {
+            using var encoder = new BinaryEncoder(Context());
+            new ReadValueId
+            {
+                NodeId = new NodeId("nested", 1),
+                DataEncoding = new QualifiedName("name", 1)
+            }.Encode(encoder);
+            SessionlessInvokeRequest envelope = CreateWrite(xml
+                ? new ExtensionObject(
+                    ObjectIds.ReadValueId_Encoding_DefaultXml,
+                    XmlElement.From(
+                        "<ReadValueId xmlns=\"" + Ua.Namespaces.OpcUaXsd + "\">" +
+                        "<NodeId><Identifier>ns=1;s=nested</Identifier></NodeId>" +
+                        "<DataEncoding><NamespaceIndex>1</NamespaceIndex><Name>name</Name></DataEncoding>" +
+                        "</ReadValueId>"))
+                : new ExtensionObject(
+                    ObjectIds.ReadValueId_Encoding_DefaultBinary,
+                    encoder.CloseAndReturnBuffer()!.ToByteString()));
+            envelope.NamespaceUris = [Second];
+
+            ExtensionObject value = WrittenValue(Decode(envelope, json));
+
+            Assert.That(value.TryGetValue(out ReadValueId decoded, Context()), Is.True);
+            Assert.That(decoded.NodeId, Is.EqualTo(new NodeId("nested", 2)));
+            Assert.That(decoded.DataEncoding, Is.EqualTo(new QualifiedName("name", 2)));
+        }
+
+        /// <summary>
+        /// The indexes in a body of a type the server does not know cannot be mapped. It would
+        /// be stored with the indexes of the client, which are those of other namespaces.
+        /// </summary>
+        [TestCase(false, ExtensionObjectEncoding.Binary, false)]
+        [TestCase(false, ExtensionObjectEncoding.Xml, false)]
+        [TestCase(true, ExtensionObjectEncoding.Binary, false)]
+        [TestCase(true, ExtensionObjectEncoding.Xml, false)]
+        [TestCase(true, ExtensionObjectEncoding.Json, false)]
+        [TestCase(false, ExtensionObjectEncoding.Binary, true)]
+        [TestCase(false, ExtensionObjectEncoding.Xml, true)]
+        [TestCase(true, ExtensionObjectEncoding.Binary, true)]
+        [TestCase(true, ExtensionObjectEncoding.Xml, true)]
+        [TestCase(true, ExtensionObjectEncoding.Json, true)]
+        public void BodiesThatCannotBeMappedAreRefused(bool json, ExtensionObjectEncoding encoding, bool nested)
+        {
+            ExtensionObject body = UnknownBody(encoding);
+            if (nested)
+            {
+                body = new ExtensionObject(new WriteValue { Value = new DataValue(new Variant(body)) });
+            }
+
+            SessionlessInvokeRequest envelope = CreateWrite(body);
+            envelope.NamespaceUris = [Second];
+            AssertRefused(() => Decode(envelope, json), StatusCodes.BadDataTypeIdUnknown, "other index");
+
+            // the server does not know the URI
+            envelope.NamespaceUris = [First, "urn:unknown"];
+            AssertRefused(() => Decode(envelope, json), StatusCodes.BadDataTypeIdUnknown, "unknown URI");
+
+            envelope.NamespaceUris = [First, Second];
+            envelope.ServerUris = [Second, First];
+            AssertRefused(() => Decode(envelope, json), StatusCodes.BadDataTypeIdUnknown, "other server");
+
+            // the body can have an index the lists do not define, but the server does
+            envelope.NamespaceUris = [First];
+            envelope.ServerUris = [First, Second];
+            AssertRefused(() => Decode(envelope, json), StatusCodes.BadDataTypeIdUnknown, "undefined index");
+
+            envelope.NamespaceUris = [First, Second];
+            envelope.ServerUris = [First];
+            AssertRefused(() => Decode(envelope, json), StatusCodes.BadDataTypeIdUnknown, "undefined server");
+        }
+
+        /// <summary>
+        /// A body of a type the server does not know is kept as it is if its indexes are those
+        /// of the server, which is so with the version of the server and with the same tables.
+        /// </summary>
+        [TestCase(false, ExtensionObjectEncoding.Binary, 0u)]
+        [TestCase(false, ExtensionObjectEncoding.Xml, 0u)]
+        [TestCase(true, ExtensionObjectEncoding.Binary, 0u)]
+        [TestCase(true, ExtensionObjectEncoding.Xml, 0u)]
+        [TestCase(true, ExtensionObjectEncoding.Json, 0u)]
+        [TestCase(false, ExtensionObjectEncoding.Binary, 5u)]
+        [TestCase(false, ExtensionObjectEncoding.Xml, 5u)]
+        [TestCase(true, ExtensionObjectEncoding.Binary, 5u)]
+        [TestCase(true, ExtensionObjectEncoding.Xml, 5u)]
+        [TestCase(true, ExtensionObjectEncoding.Json, 5u)]
+        public void BodiesWithTheIndexesOfTheServerAreKept(
+            bool json,
+            ExtensionObjectEncoding encoding,
+            uint urisVersion)
+        {
+            ExtensionObject body = UnknownBody(encoding);
+            SessionlessInvokeRequest envelope = CreateWrite(body);
+            envelope.UrisVersion = urisVersion;
+            // the lists are ignored if the version is given
+            envelope.NamespaceUris = urisVersion == 0 ? [First, Second] : [Second, First];
+            envelope.ServerUris = urisVersion == 0 ? [First, Second] : [];
+
+            ExtensionObject value = WrittenValue(Decode(envelope, json));
+
+            Assert.That(value.TypeId, Is.EqualTo(body.TypeId));
+            Assert.That(value.Encoding, Is.EqualTo(encoding));
+        }
+
+        /// <summary>
+        /// A binary body in an XML body belongs to the same message.
+        /// </summary>
+        [Test]
+        public void IndexesInABinaryBodyInAnXmlBodyAreMapped([Values] bool json, [Values] bool knownType)
+        {
+            using var encoder = new BinaryEncoder(Context());
+            new ReadValueId { NodeId = new NodeId("nested", 1) }.Encode(encoder);
+            string body = Convert.ToBase64String(encoder.CloseAndReturnBuffer()!);
+            NodeId typeId = knownType ? ObjectIds.ReadValueId_Encoding_DefaultBinary : new NodeId(987654u);
+            SessionlessInvokeRequest envelope = CreateWrite(new ExtensionObject(
+                ObjectIds.WriteValue_Encoding_DefaultXml,
+                XmlElement.From(
+                    "<WriteValue xmlns=\"" + Ua.Namespaces.OpcUaXsd + "\"><AttributeId>13</AttributeId>" +
+                    "<Value><Value><Value><ExtensionObject>" +
+                    "<TypeId><Identifier>" + typeId + "</Identifier></TypeId>" +
+                    "<Body><ByteString>" + body + "</ByteString></Body>" +
+                    "</ExtensionObject></Value></Value></Value></WriteValue>")));
+            envelope.NamespaceUris = [Second];
+
+            if (!knownType)
+            {
+                AssertRefused(() => Decode(envelope, json), StatusCodes.BadDataTypeIdUnknown);
+                return;
+            }
+            Assert.That(WrittenValue(Decode(envelope, json)).TryGetValue(out WriteValue value), Is.True);
+            Assert.That(value.Value.WrappedValue.TryGetValue(out ExtensionObject inner), Is.True);
+            Assert.That(inner.TryGetValue(out ReadValueId nested), Is.True);
+            Assert.That(nested.NodeId, Is.EqualTo(new NodeId("nested", 2)));
+        }
+
+        /// <summary>
+        /// A JSON body of a type the server does not know is only refused if it can have an
+        /// index. JSON clients use URIs instead (OPC 10000-6 §5.4.2.10).
+        /// </summary>
+        [TestCase(/*lang=json,strict*/ "{\"Id\":\"nsu=urn:server:second;s=a\",\"Name\":\"x\",\"Count\":1}", true)]
+        [TestCase(/*lang=json,strict*/ "{\"Id\":\"i=85\",\"Text\":\"answers=1\"}", true)]
+        [TestCase(/*lang=json,strict*/ "{\"Ids\":[\"i=85\",\"ns=1;i=1\"]}", false)]
+        [TestCase(/*lang=json,strict*/ "{\"Id\":\"svr=1;i=85\"}", false)]
+        [TestCase(/*lang=json,strict*/ "{\"Id\":\"svu=urn:server;ns=1;i=85\"}", false)]
+        [TestCase(/*lang=json,strict*/ "{\"Name\":\"1:x\"}", false)]
+        [TestCase(/*lang=json,strict*/ "{\"Inner\":{\"UaTypeId\":\"i=1\",\"UaEncoding\":1,\"UaBody\":\"AQID\"}}", false)]
+        public void JsonBodiesWithoutIndexesAreKept(string body, bool accepted)
+        {
+            SessionlessInvokeRequest envelope = CreateWrite(new ExtensionObject(UnknownType, body));
+            envelope.NamespaceUris = [Second];
+
+            if (!accepted)
+            {
+                AssertRefused(() => Decode(envelope, json: true), StatusCodes.BadDataTypeIdUnknown);
+                return;
+            }
+            ExtensionObject value = WrittenValue(Decode(envelope, json: true));
+            Assert.That(value.TryGetAsJson(out string? kept), Is.True);
+            // the fields of the body follow the UaTypeId in the text that is kept
+            Assert.That(kept, Does.EndWith("," + body[1..]));
+        }
+
+        /// <summary>
+        /// A body without content has no indexes.
+        /// </summary>
+        [Test]
+        public void EmptyBodiesAreKept([Values] bool json)
+        {
+            SessionlessInvokeRequest envelope = CreateWrite(
+                new ExtensionObject(UnknownType, ByteString.Empty),
+                new ExtensionObject(UnknownType));
+            envelope.NamespaceUris = [Second];
+
+            var request = (WriteRequest)Decode(envelope, json).Request!;
+
+            Assert.That(request.NodesToWrite.Count, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// A body that is not the structure its type id names is not kept with the indexes of
+        /// the client either.
+        /// </summary>
+        [Test]
+        public void DamagedBodiesAreRefusedIfAnIndexChanges([Values] bool json, [Values] bool xml)
+        {
+            SessionlessInvokeRequest envelope = CreateWrite(xml
+                ? new ExtensionObject(
+                    ObjectIds.ReadValueId_Encoding_DefaultXml,
+                    XmlElement.From(
+                        "<ReadValueId xmlns=\"" + Ua.Namespaces.OpcUaXsd + "\">" +
+                        "<NodeId><Identifier>none</Identifier></NodeId></ReadValueId>"))
+                : new ExtensionObject(
+                    ObjectIds.ReadValueId_Encoding_DefaultBinary,
+                    new byte[] { 1, 2, 3 }.ToByteString()));
+            envelope.NamespaceUris = [Second];
+
+            Assert.That(() => Decode(envelope, json), Throws.InstanceOf<ServiceResultException>());
+        }
+
+        /// <summary>
         /// An index the envelope does not define, or whose URI is null, empty or not known,
         /// is no index of the server: it must not address another namespace, also not one the
         /// server adds later.
@@ -601,6 +805,47 @@ namespace Opc.Ua.Server.Tests
             envelope.LocaleIds = ["en"];
             return envelope;
         }
+
+        private static SessionlessInvokeRequest CreateWrite(params ExtensionObject[] values)
+        {
+            return Create(new WriteRequest
+            {
+                NodesToWrite =
+                [
+                    .. values.Select(value => new WriteValue
+                    {
+                        NodeId = new NodeId("a", 0),
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(value))
+                    })
+                ]
+            });
+        }
+
+        private static ExtensionObject WrittenValue(SessionlessInvokeRequest envelope)
+        {
+            DataValue value = ((WriteRequest)envelope.Request!).NodesToWrite[0].Value;
+            Assert.That(value.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+            return body;
+        }
+
+        /// <summary>
+        /// Creates a body of a type the server does not know.
+        /// </summary>
+        private static ExtensionObject UnknownBody(ExtensionObjectEncoding encoding)
+        {
+            return encoding switch
+            {
+                ExtensionObjectEncoding.Binary => new ExtensionObject(
+                    UnknownType, new byte[] { 1, 2, 3 }.ToByteString()),
+                ExtensionObjectEncoding.Xml => new ExtensionObject(
+                    UnknownType, XmlElement.From("<Unknown xmlns=\"urn:unknown\"><Id>ns=1;s=a</Id></Unknown>")),
+                _ => new ExtensionObject(
+                    UnknownType, /*lang=json,strict*/ "{\"Id\":\"ns=1;s=a\"}")
+            };
+        }
+
+        private static ExpandedNodeId UnknownType { get; } = new(987654u);
 
         private static SessionlessInvokeRequest Create(IServiceRequest request)
         {

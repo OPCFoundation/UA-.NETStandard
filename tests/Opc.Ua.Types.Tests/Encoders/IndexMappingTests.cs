@@ -131,23 +131,34 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         /// <summary>
         /// Only a decoder that was told to keeps the mappings. A Server stores what it receives and
-        /// has to be able to send it to others.
+        /// has to be able to send it to others, so its decoder refuses a body with other indexes.
         /// </summary>
-        [TestCase(EncodingType.Binary)]
-        [TestCase(EncodingType.Json)]
-        public void ABodyKeepsNoMappingsUnlessWanted(EncodingType message)
+        [Test]
+        public void ABodyIsRefusedUnlessTheMappingsAreKept(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body)
         {
             ServiceMessageContext context = CreateContext();
             var sent = new Sample
             {
                 Node = s_peerNode,
-                Inner = Encoded(ExtensionObjectEncoding.Binary, s_peerNode, context)
+                Inner = Encoded(body, s_peerNode, context)
             };
 
-            Sample received = Transfer(sent, message, context, keep: false);
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => Transfer(sent, message, context, keep: false))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadDataTypeIdUnknown));
 
+            // the type need not be known if the indexes are the same
+            Sample received = Transfer(
+                sent, message, context, keep: false, CreateContext(), s_sameNamespaces, s_noServers);
             Assert.That(received.Inner.HasOtherIndexesThan(context), Is.False);
             Assert.That(received.Inner, Is.EqualTo(sent.Inner));
+
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            received = Transfer(sent, message, context, keep: false);
+            Assert.That(received.Inner.TryGetValue(out InnerSample? inner), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(s_node));
         }
 
         /// <summary>
@@ -173,7 +184,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             context.NamespaceUris.Append("urn:indexmapping:new");
             Assert.That(received.Inner.HasOtherIndexesThan(context), Is.True);
-            Assert.That(received.Inner, Is.EqualTo(sent.Inner));
+            Assert.That(received.Inner, Is.Not.EqualTo(sent.Inner));
             ServiceResultException exception = Assert.Throws<ServiceResultException>(
                 () => Encode(received, message, context))!;
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));

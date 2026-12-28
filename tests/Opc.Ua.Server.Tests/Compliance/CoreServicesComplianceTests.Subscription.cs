@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -403,8 +404,17 @@ namespace Opc.Ua.Server.Tests.Compliance
                 SetPublishingModeResponse alive = await session.SetPublishingModeAsync(true, created.SubscriptionId)
                     .ConfigureAwait(false);
                 Assert.That(alive.Results[0], Is.EqualTo(StatusCodes.Good));
-                await ComplianceExtensions.DelayAsync((int)lifetime +
-                    (int)(created.RevisedPublishingInterval * created.RevisedMaxKeepAliveCount) + 500).ConfigureAwait(false);
+
+                // The publishing timer can run slower than its interval, so wait for the
+                // server to delete the subscription. A service call would restart the lifetime.
+                ISubscriptionManager subscriptions = m_server.CurrentInstance.SubscriptionManager;
+                var elapsed = Stopwatch.StartNew();
+                while (subscriptions.GetSubscriptions().Any(s => s.Id == created.SubscriptionId))
+                {
+                    Assert.That(elapsed.Elapsed.TotalMilliseconds, Is.LessThan(4 * lifetime),
+                        "the subscription did not expire");
+                    await ComplianceExtensions.DelayAsync(50).ConfigureAwait(false);
+                }
                 SetPublishingModeResponse expired = await session.SetPublishingModeAsync(true, created.SubscriptionId)
                     .ConfigureAwait(false);
                 Assert.That(expired.Results[0], Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
