@@ -937,6 +937,134 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// Without automatic reports a new branch does not share the EventId of the condition either, so the
+        /// methods and the lookup agree on what an EventId identifies.
+        /// </summary>
+        [Test]
+        public void BranchDoesNotShareTheCurrentEventIdWithoutAutomaticReports()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString current = Report(alarm);
+
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
+
+            Assert.That(branch.EventId!.Value, Is.Not.EqualTo(current));
+            Assert.That(alarm.GetReportedCondition(current), Is.SameAs(alarm));
+            Assert.That(
+                ServiceResult.IsGood(alarm.CallAddComment(m_context, current, LocalizedText.From("current"))), Is.True);
+            Assert.That(alarm.Comment!.Value.Text, Is.EqualTo("current"));
+            Assert.That(branch.Comment!.Value.Text, Is.Not.EqualTo("current"));
+            AssertAcknowledgesBranch(alarm, branch, branch.EventId.Value);
+            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, current)), Is.True);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.True);
+        }
+
+        /// <summary>
+        /// Branches that are created at the same time are all registered.
+        /// </summary>
+        [Test]
+        public async Task BranchesCreatedAtTheSameTimeAreAllRegisteredAsync()
+        {
+            const int threads = 4;
+            for (int round = 0; round < 200; round++)
+            {
+                TestAlarm alarm = CreateAlarm();
+                MonitorEvents(alarm);
+                alarm.SetAcknowledgedState(m_context, false);
+                Report(alarm);
+
+                using var barrier = new Barrier(threads);
+                var tasks = new Task[threads];
+                for (int ii = 0; ii < threads; ii++)
+                {
+                    var branchId = new NodeId((uint)(100 + ii));
+                    tasks[ii] = Task.Factory.StartNew(
+                        () =>
+                        {
+                            barrier.SignalAndWait();
+                            alarm.CreateBranch(m_context, branchId);
+                        },
+                        CancellationToken.None,
+                        TaskCreationOptions.LongRunning,
+                        TaskScheduler.Default);
+                }
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+
+                Assert.That(alarm.GetBranchCount(), Is.EqualTo(threads));
+            }
+        }
+
+        /// <summary>
+        /// A second snapshot of the condition with its unchanged EventId, taken after the branch was created,
+        /// identifies the branch as well when it is published much later.
+        /// </summary>
+        [Test]
+        public void EventCapturedAgainAfterCreateBranchIdentifiesTheBranch()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString ended = Report(alarm);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            var late = new InstanceStateSnapshot();
+            late.Initialize(m_context, alarm);
+            Assert.That(late.ConditionEventId, Is.EqualTo(ended));
+
+            Report(alarm);
+            for (int ii = 0; ii < 100; ii++)
+            {
+                Report(branch);
+            }
+            Assert.That(alarm.GetReportedCondition(ended), Is.Null, "The EventId is forgotten.");
+            alarm.ReportEvent(m_context, late);
+
+            AssertAcknowledgesBranch(alarm, branch, ended);
+        }
+
+        /// <summary>
+        /// The events of an inactive state do not identify the branch of the next active state, although the
+        /// alarm was not acknowledged in between. Setting the active state again changes nothing.
+        /// </summary>
+        [Test]
+        public async Task EventsOfTheInactiveStateDoNotIdentifyTheBranchOfTheNextActiveStateAsync(
+            [Values] bool setAsync)
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            ByteString firstActive = await ActivateAsync(true).ConfigureAwait(false);
+            ConditionState first = alarm.CreateBranch(m_context, new NodeId(42))!;
+            ByteString inactive = await ActivateAsync(false).ConfigureAwait(false);
+            ByteString secondActive = await ActivateAsync(true).ConfigureAwait(false);
+            ByteString stillActive = await ActivateAsync(true).ConfigureAwait(false);
+            ConditionState second = alarm.CreateBranch(m_context, new NodeId(43))!;
+            await ActivateAsync(false).ConfigureAwait(false);
+
+            Assert.That(alarm.GetReportedCondition(firstActive), Is.SameAs(first));
+            Assert.That(alarm.GetReportedCondition(inactive), Is.SameAs(alarm));
+            Assert.That(alarm.GetReportedCondition(secondActive), Is.SameAs(second));
+            Assert.That(alarm.GetReportedCondition(stillActive), Is.SameAs(second));
+
+            async Task<ByteString> ActivateAsync(bool active)
+            {
+                if (setAsync)
+                {
+                    await alarm.SetActiveStateAsync(m_context, active).ConfigureAwait(false);
+                }
+                else
+                {
+                    alarm.SetActiveState(m_context, active);
+                }
+                if (active)
+                {
+                    alarm.SetAcknowledgedState(m_context, false);
+                }
+                return Report(alarm);
+            }
+        }
+
+        /// <summary>
         /// An EventId that was reported as confirmed does not confirm the branch when the confirmation was reset
         /// without another event before the branch was created.
         /// </summary>

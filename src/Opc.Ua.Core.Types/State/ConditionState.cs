@@ -320,6 +320,10 @@ namespace Opc.Ua
         /// <param name="time">The Time of the event that reports the new branch, e.g. the time of the change
         /// that ended the state. A null time stands for the current time.</param>
         /// <returns>ConditionState newly created branch</returns>
+        /// <remarks>
+        /// The branch has its own EventId from the start. The current EventId of the condition identifies the
+        /// condition until the condition reports its next event, and the branch afterwards.
+        /// </remarks>
         public virtual ConditionState? CreateBranch(ISystemContext context, NodeId branchId, DateTimeUtc time)
         {
             ConditionState? state = null;
@@ -336,14 +340,16 @@ namespace Opc.Ua
                 // filtered retain would be silently off for every branch.
                 CopySupportsFilteredRetain(context, branchedAlarm);
 
+                // never share an EventId with the condition or with another branch of the same state.
+                ByteString eventId = Uuid.NewUuid().ToByteString();
+                branchedAlarm.EventId!.Value = eventId; // ConditionState.Initialize creates EventId
+
                 // register the branch first, so whoever handles its first event finds it by the EventId.
-                EnsureOwnEventId(branchedAlarm);
-                string eventId = branchedAlarm.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
                 lock (m_branchesLock)
                 {
-                    (m_branches ??= []).Add(eventId, branchedAlarm);
+                    (m_branches ??= []).Add(eventId.ToHexString(), branchedAlarm);
+                    TransferReportedEventIds(branchedAlarm);
                 }
-                TransferReportedEventIds(branchedAlarm);
                 TrimRemovedBranches();
                 branchedAlarm.ReportStateChange(context, false, time);
 
@@ -523,6 +529,20 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Starts a new occurrence of the condition: the EventIds reported so far do not identify the branch
+        /// that keeps the state from now on.
+        /// </summary>
+        /// <remarks>
+        /// This happens by itself when a branch is created, when an acknowledged condition becomes
+        /// unacknowledged and when an inactive alarm becomes active. Call it before the change for a condition
+        /// without an ActiveState that enters a new state while the previous one is still unacknowledged.
+        /// </remarks>
+        public void BeginOccurrence()
+        {
+            m_occurrence = new ConditionOccurrence();
+        }
+
+        /// <summary>
         /// Clear all branches for this event
         /// </summary>
         public void ClearBranches()
@@ -673,9 +693,9 @@ namespace Opc.Ua
 
                 // the superseded EventId keeps identifying the state it was reported for.
                 ConditionState root = GetRootCondition();
-                root.RecordEventId(this, eventId.Value);
+                root.RecordCurrentEventId(this);
                 eventId.Value = Uuid.NewUuid().ToByteString();
-                root.RecordEventId(this, eventId.Value);
+                root.RecordCurrentEventId(this);
 
                 // the branch table is keyed by EventId: keep the entry of a branch in step
                 // with its new EventId (e.g. after a comment on the branch).
@@ -726,7 +746,7 @@ namespace Opc.Ua
             LocalizedText comment)
         {
             // before OnAddComment, which may report a new event of the condition.
-            ConditionState? branch = GetBranch(eventId) ?? ResolveEventId(eventId)?.Owner;
+            ConditionState? branch = ResolveEventId(eventId)?.Owner;
             ServiceResult error = ProcessBeforeAddComment(context, eventId, comment);
 
             if (ServiceResult.IsGood(error))
@@ -1095,26 +1115,36 @@ namespace Opc.Ua
         /// The caller must serialize snapshot initialization with condition mutation.
         /// Publication may occur after releasing that serialization gate.
         /// </remarks>
-        /// <returns>The captured EventId and acknowledgement and confirmation state.</returns>
+        /// <returns>
+        /// The current EventId, and the acknowledgement and confirmation state it was captured with first.
+        /// </returns>
         internal (ByteString EventId, ReportedConditionEvent Event) CaptureReportedEvent()
         {
-            var acknowledgeable = this as AcknowledgeableConditionState;
             ByteString currentEventId = EventId is { } eventId ? eventId.Value : default;
-            var captured = new ReportedConditionEvent(
-                this, false, false, m_acknowledgeCount, m_confirmCount,
-                acknowledgeable?.AckedState?.Id?.Value == true,
-                acknowledgeable?.ConfirmedState?.Id?.Value == true,
-                m_occurrence);
+            ReportedConditionEvent state = CaptureMethodState();
             lock (GetRootCondition().m_reportedEventIdsLock)
             {
                 if (m_currentEvent == null || m_currentEventId != currentEventId)
                 {
                     // an EventId stands for the state it was captured with first, also until it is published.
                     m_currentEventId = currentEventId;
-                    m_currentEvent = captured;
+                    m_currentEvent = state;
                 }
+                return (currentEventId, m_currentEvent);
             }
-            return (currentEventId, captured);
+        }
+
+        /// <summary>
+        /// Gets the acknowledgement and confirmation state as it is now, whatever the current EventId stands for.
+        /// </summary>
+        private ReportedConditionEvent CaptureMethodState()
+        {
+            var acknowledgeable = this as AcknowledgeableConditionState;
+            return new ReportedConditionEvent(
+                this, false, false, m_acknowledgeCount, m_confirmCount,
+                acknowledgeable?.AckedState?.Id?.Value == true,
+                acknowledgeable?.ConfirmedState?.Id?.Value == true,
+                m_occurrence);
         }
 
         /// <summary>
@@ -1138,7 +1168,7 @@ namespace Opc.Ua
                 // remember the state as it is before the method changes it, so the
                 // EventId still refers to it once a later state change supersedes it.
                 // The EventId of a state that a branch keeps stays with the branch.
-                root.RecordEventId(current, eventId);
+                root.RecordCurrentEventId(current);
                 return new ReportedConditionEvent(current, true, true, 0, 0);
             }
 
@@ -1185,9 +1215,9 @@ namespace Opc.Ua
             {
                 GetRootCondition().RecordEventId(snapshot.ConditionEventId, captured);
             }
-            else if (ReferenceEquals(e, this) && EventId is { } eventId)
+            else if (ReferenceEquals(e, this))
             {
-                GetRootCondition().RecordEventId(this, eventId.Value);
+                GetRootCondition().RecordCurrentEventId(this);
             }
         }
 
@@ -1198,13 +1228,9 @@ namespace Opc.Ua
         /// </summary>
         private void TransferReportedEventIds(ConditionState branch)
         {
-            var (currentEventId, current) = CaptureReportedEvent();
-            if (branch.EventId!.Value == currentEventId)
-            {
-                // else the EventId belongs to an earlier occurrence, see EnsureOwnEventId.
-                RecordEventId(this, currentEventId);
-            }
-            var (_, branched) = branch.CaptureReportedEvent();
+            RecordCurrentEventId(this);
+            ReportedConditionEvent current = CaptureMethodState();
+            ReportedConditionEvent branched = branch.CaptureMethodState();
 
             lock (m_reportedEventIdsLock)
             {
@@ -1238,47 +1264,12 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Gives a new branch its own EventId if it copied the one of an earlier occurrence, because the
-        /// state that ends was not reported, or the one that another branch still uses.
+        /// Remembers the owner of its current EventId, together with the number of times the owner
+        /// was acknowledged and confirmed when the EventId was captured. Keeps the first record.
         /// </summary>
-        private void EnsureOwnEventId(ConditionState branch)
+        private void RecordCurrentEventId(ConditionState owner)
         {
-            ByteString eventId = branch.EventId!.Value; // ConditionState.Initialize creates EventId
-            bool isTaken = GetBranch(eventId) != null;
-            if (!isTaken)
-            {
-                lock (m_reportedEventIdsLock)
-                {
-                    // the EventId may have been captured with an event that is not published yet.
-                    ReportedConditionEvent? reported = null;
-                    if (m_reportedEventIds?.TryGetValue(eventId, out reported) != true &&
-                        m_currentEventId == eventId)
-                    {
-                        reported = m_currentEvent;
-                    }
-                    isTaken = reported != null && !ReferenceEquals(reported.Occurrence, m_occurrence);
-                }
-            }
-            if (isTaken)
-            {
-                branch.EventId.Value = Uuid.NewUuid().ToByteString();
-            }
-        }
-
-        /// <summary>
-        /// Remembers the owner of an EventId, together with the number of times the owner
-        /// was acknowledged and confirmed when the EventId was reported. Keeps the first record.
-        /// </summary>
-        private void RecordEventId(ConditionState owner, ByteString eventId)
-        {
-            var (_, reported) = owner.CaptureReportedEvent();
-            lock (m_reportedEventIdsLock)
-            {
-                if (owner.m_currentEventId == eventId)
-                {
-                    reported = owner.m_currentEvent!;
-                }
-            }
+            var (eventId, reported) = owner.CaptureReportedEvent();
             RecordEventId(eventId, reported);
         }
 
@@ -1289,7 +1280,7 @@ namespace Opc.Ua
         private protected void RecordMethodTarget(ByteString eventId)
         {
             ConditionState root = GetRootCondition();
-            var (_, changed) = CaptureReportedEvent();
+            ReportedConditionEvent changed = CaptureMethodState();
             lock (root.m_reportedEventIdsLock)
             {
                 if (root.m_reportedEventIds != null &&
@@ -1413,7 +1404,8 @@ namespace Opc.Ua
         /// <param name="removed">The branch removed last, which is forgotten last, or null.</param>
         private void TrimRemovedBranches(ConditionState? removed = null)
         {
-            // keep the branches lock, so a new branch does not count as removed. No other code holds both locks.
+            // keep the branches lock, so a new branch does not count as removed. Always take it before the
+            // EventId lock.
             lock (m_branchesLock)
             {
                 lock (m_reportedEventIdsLock)
@@ -1638,8 +1630,7 @@ namespace Opc.Ua
         private protected uint m_acknowledgeCount;
 
         /// <summary>
-        /// The current occurrence of this condition. A new one starts when an acknowledged condition becomes
-        /// unacknowledged, and when a branch keeps the current one.
+        /// The current occurrence of this condition, see <see cref="BeginOccurrence"/>.
         /// </summary>
         private protected ConditionOccurrence m_occurrence = new();
 

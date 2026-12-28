@@ -694,7 +694,7 @@ namespace Opc.Ua
         {
             if (AckedState!.Id!.Value) // ConditionState.Initialize creates AckedState/Id
             {
-                m_occurrence = new ConditionOccurrence();
+                BeginOccurrence();
             }
         }
 
@@ -708,7 +708,7 @@ namespace Opc.Ua
         private AcknowledgeableConditionState? GetAcknowledgeableBranch(ByteString eventId)
         {
             // the EventId may be a superseded EventId of the branch.
-            if ((GetBranch(eventId) ?? ResolveEventId(eventId)?.Owner) is AcknowledgeableConditionState branch &&
+            if (ResolveEventId(eventId)?.Owner is AcknowledgeableConditionState branch &&
                 !ReferenceEquals(branch, this))
             {
                 return branch;

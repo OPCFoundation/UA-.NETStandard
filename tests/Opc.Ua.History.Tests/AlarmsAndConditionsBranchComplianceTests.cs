@@ -401,6 +401,31 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// The EventId of the normal state between two active states does not acknowledge the branch of the
+        /// second active state.
+        /// </summary>
+        [TestCase(ConfirmAlarm)]
+        [TestCase(AcknowledgeOnlyCondition)]
+        public async Task EventIdOfTheNormalStateDoesNotAcknowledgeTheNextBranchAsync(string type)
+        {
+            NodeId condition = RequireCttAlarm(type);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            BranchedState state = await CreateBranchesAsync(probe, condition, 2).ConfigureAwait(false);
+            ConditionEvent normal = EventsOf(probe, condition, 0)
+                .First(e => e.BranchId.IsNull && e.Severity != state.Trunk.Severity);
+
+            Assert.That(
+                await AcknowledgeAsync(Session, condition, normal.EventId, LocalizedText.Null).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.BadEventIdUnknown));
+
+            ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
+            Assert.That(
+                refreshed.Where(e => !e.BranchId.IsNull).Select(e => e.BranchId),
+                Is.EquivalentTo(state.Branches.Select(e => e.BranchId)));
+            Assert.That(refreshed.Select(e => e.Acked), Is.All.False);
+        }
+
+        /// <summary>
         /// An EventId of a branch still identifies the branch after a comment caused a new event.
         /// </summary>
         [TestCase(ConfirmAlarm)]
@@ -716,14 +741,13 @@ namespace Opc.Ua.History.Tests
                     new Variant(s_resetComment));
                 Assert.That(entered.Wait(s_eventTimeout), Is.True, "AddComment runs.");
 
-                int mark = probe.Events(0).Count;
                 Task<ConditionEvent[]> refresh = RefreshAsync(probe, condition);
-                bool reported = await probe.WaitForAsync(
-                    p => EventsOf(p, condition, mark).Length > 0, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                await Task.WhenAny(refresh, Task.Delay(2000)).ConfigureAwait(false);
+                bool waited = !refresh.IsCompleted;
                 release.Set();
                 ConditionEvent[] refreshed = await refresh.ConfigureAwait(false);
 
-                Assert.That(reported, Is.False, "The refresh waits for AddComment.");
+                Assert.That(waited, Is.True, "The refresh waits for AddComment.");
                 Assert.That(refreshed, Has.Length.EqualTo(2), "The condition and its branch");
                 Assert.That(
                     (await call.ConfigureAwait(false)).StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));

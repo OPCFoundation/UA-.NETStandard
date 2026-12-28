@@ -184,6 +184,11 @@ namespace Opc.Ua
         {
             cancellationToken.ThrowIfCancellationRequested();
             ValidateActiveStateUpdate(active, clearChangeMasks);
+            if (active && !ActiveState!.Id!.Value) // ConditionState.Initialize creates ActiveState/Id
+            {
+                // the EventIds of the inactive state do not identify a branch of the active one.
+                BeginOccurrence();
+            }
 
             TranslationInfo state;
             if (active)
@@ -276,6 +281,11 @@ namespace Opc.Ua
             ISystemContext context, bool active, bool clearChangeMasks, bool updateRetainState)
         {
             ValidateActiveStateUpdate(active, clearChangeMasks);
+            if (active && !ActiveState!.Id!.Value) // ConditionState.Initialize creates ActiveState/Id
+            {
+                // the EventIds of the inactive state do not identify a branch of the active one.
+                BeginOccurrence();
+            }
             TranslationInfo state;
             if (active)
             {
