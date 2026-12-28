@@ -3293,8 +3293,10 @@ namespace Opc.Ua
         /// </summary>
         private bool IsAuthenticationTokenBody()
         {
+            // the position is zero until the type id was read, which can be opaque too.
             // the encoding byte and the namespace index were read.
-            return Position == m_tokenPosition + sizeof(byte) + sizeof(ushort);
+            return m_tokenPosition > 0 &&
+                Position == m_tokenPosition + sizeof(byte) + sizeof(ushort);
         }
 
         /// <summary>
@@ -3302,11 +3304,16 @@ namespace Opc.Ua
         /// any other ByteString, and reuses the last token of the channel if the bytes
         /// are the same.
         /// </summary>
+        /// <remarks>
+        /// A token that spans buffers is not looked up: comparing it would need a copy in
+        /// the pooled straddle buffer, which is returned without being cleared.
+        /// </remarks>
         /// <exception cref="ServiceResultException"></exception>
         private NodeId ReadAuthenticationTokenBody(AuthenticationTokenCache cache, ushort namespaceIndex)
         {
             int length = ReadByteStringLength(Context.MaxByteStringLength);
-            if (length is <= 0 or > AuthenticationTokenCache.MaxTokenLength)
+            if (length is <= 0 or > AuthenticationTokenCache.MaxTokenLength ||
+                length > GetSegmentAvailable())
             {
                 return new NodeId(length < 0 ? default : ReadByteStringBytes(length), namespaceIndex);
             }

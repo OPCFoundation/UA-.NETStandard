@@ -31,7 +31,7 @@ namespace Opc.Ua.Core.Encoders.Tests
         private const int kTokenLengthOffset = kTokenOffset + 3;
 
         [Test]
-        public void SameTokenIsDecodedOnce([Values(1, 7, 4096)] int chunkSize)
+        public void SameTokenIsDecodedOnce([Values(64, 4096)] int chunkSize)
         {
             ServiceMessageContext context = CreateContext();
             var cache = new AuthenticationTokenCache();
@@ -44,6 +44,45 @@ namespace Opc.Ua.Core.Encoders.Tests
             Assert.That(second, Is.EqualTo(token));
             Assert.That(second.GetHashCode(), Is.EqualTo(token.GetHashCode()));
             Assert.That(GetArray(second), Is.SameAs(GetArray(first)));
+        }
+
+        [Test]
+        public void TokenThatSpansChunksIsDecodedWithoutTheCache([Values(1, 7, 20)] int chunkSize)
+        {
+            ServiceMessageContext context = CreateContext();
+            var cache = new AuthenticationTokenCache();
+            NodeId token = CreateToken(1, 32);
+            NodeId cached = Decode(Encode(context, token), context, cache);
+
+            NodeId split = Decode(Encode(context, token), context, cache, chunkSize);
+
+            Assert.That(split, Is.EqualTo(token));
+            Assert.That(GetArray(split), Is.Not.SameAs(GetArray(cached)));
+            Assert.That(
+                GetArray(Decode(Encode(context, token), context, cache)),
+                Is.SameAs(GetArray(cached)));
+        }
+
+        [Test]
+        public void OpaqueTypeIdDoesNotReplaceTheToken()
+        {
+            ServiceMessageContext context = CreateContext();
+            var cache = new AuthenticationTokenCache();
+            NodeId token = CreateToken(1, 32);
+            NodeId first = Decode(Encode(context, token), context, cache);
+            using var stream = new MemoryStream();
+            using (var encoder = new BinaryEncoder(stream, context, true))
+            {
+                encoder.WriteNodeId(null, CreateToken(2, 32));
+            }
+
+            Assert.That(
+                () => Decode(stream.ToArray(), context, cache),
+                Throws.TypeOf<ServiceResultException>());
+
+            Assert.That(
+                GetArray(Decode(Encode(context, token), context, cache)),
+                Is.SameAs(GetArray(first)));
         }
 
         [Test]
