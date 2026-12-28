@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Opc.Ua.AI.Inference;
@@ -32,10 +31,7 @@ namespace Opc.Ua.AI.Server
     /// not be able to tell where it ran.
     /// </para>
     /// </remarks>
-    public sealed partial class AINodeManager :
-        AsyncCustomNodeManager,
-        IRetainedInferenceModelSource,
-        INodeManagerShutdown
+    public sealed partial class AINodeManager : AsyncCustomNodeManager, IRetainedInferenceModelSource
     {
         private readonly AIOptions m_options;
         private readonly AIServiceDefinition m_definition;
@@ -117,11 +113,6 @@ namespace Opc.Ua.AI.Server
         {
             if (disposing)
             {
-                if (Server.TryGetNodeManager() is MasterNodeManager master)
-                {
-                    master.CloseRetainedNodeDependencyAdmission(this);
-                }
-
                 EndLocalDatasetBinding();
                 lock (m_sync)
                 {
@@ -158,18 +149,6 @@ namespace Opc.Ua.AI.Server
         /// NodeId of the learning job that accounts for submitted ground-truth samples.
         /// </summary>
         public NodeId LearningJobId => m_learningJob?.NodeId ?? NodeId.Null;
-
-        /// <inheritdoc/>
-        public ValueTask PrepareForShutdownAsync()
-        {
-            if (Server.TryGetNodeManager() is not MasterNodeManager master ||
-                !master.TryGetCurrentGeneration(this, out NodeManagerGeneration? generation) ||
-                generation is null)
-            {
-                return default;
-            }
-            return m_definition.RetainedModelConsumer?.RetireRetainedInferenceModelsAsync() ?? default;
-        }
 
         /// <inheritdoc/>
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)

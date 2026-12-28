@@ -6,7 +6,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Opc.Ua.AI;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.AI.Server.Hosting;
@@ -74,12 +73,7 @@ namespace Microsoft.Extensions.DependencyInjection
             InferenceBackendOptions fallback = monitor.Get(AINodeManagerFactory.FallbackOptionsName);
             if (services.GetService<InferenceBackends>() is { } applicationProviders)
             {
-                return new AIServiceDefinition(
-                    applicationProviders,
-                    settings,
-                    primary,
-                    fallback,
-                    services.GetService<IRetainedInferenceModelConsumer>());
+                return new AIServiceDefinition(applicationProviders, settings, primary, fallback);
             }
 
             return new AIServiceDefinition(
@@ -90,8 +84,7 @@ namespace Microsoft.Extensions.DependencyInjection
                     services,
                     isFallback ? AINodeManagerFactory.FallbackOptionsName : string.Empty,
                     options),
-                ownsProviders: true,
-                retainedModelConsumer: services.GetService<IRetainedInferenceModelConsumer>());
+                ownsProviders: true);
         }
 
         private static IInferenceBackend CreateBackend(

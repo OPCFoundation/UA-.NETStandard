@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using Opc.Ua.Server.TestFramework;
@@ -22,7 +21,7 @@ namespace Opc.Ua.Server.Tests
     }
 
     /// <summary>
-    /// Measures managed NodeSet indexing and a budgeted Read with no retained or optional values.
+    /// Measures a budgeted Read with no optional values.
     /// </summary>
     [MemoryDiagnoser]
     public class ManagedNodeBenchmarks : IAsyncDisposable
@@ -30,67 +29,19 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Builds the ordinary routed manager and its input nodes outside the measured operations.
         /// </summary>
-        [GlobalSetup(Targets = [nameof(IndexNodeSet), nameof(ReadValuesAsync)])]
+        [GlobalSetup]
         public async Task SetupAsync()
         {
             m_fixture.SetUp();
             (ITestNodeManager manager, m_dispatcher, m_session) = m_fixture.CreateBenchmarkHost();
-            m_manager = manager;
             var requests = new ReadValueId[NodeCount];
             for (int i = 0; i < NodeCount; i++)
             {
                 BaseDataVariableState node = CreateVariable(manager, i);
-                m_nodes[i] = node;
                 await manager.AddPredefinedNodeAsync(manager.SystemContext, node).ConfigureAwait(false);
                 requests[i] = new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value };
             }
             m_requests = requests;
-            m_namespaces = manager.SystemContext.NamespaceUris;
-        }
-
-        /// <summary>
-        /// Measures a complete in-memory load including manager setup, node creation, activation and teardown.
-        /// </summary>
-        [Benchmark]
-        public async Task<int> LoadAddressSpaceAsync()
-        {
-            var fixture = new AsyncCustomNodeManagerTests(
-                AsyncCustomNodeManagerTests.AsyncCustomNodeManagerType.MonitoredNodeMonitoredItemManager);
-            fixture.SetUp();
-            try
-            {
-                (ITestNodeManager manager, MasterNodeManager dispatcher, _) = fixture.CreateBenchmarkHost();
-                await using (dispatcher.ConfigureAwait(false))
-                {
-                    var nodes = new NodeStateCollection();
-                    for (int i = 0; i < NodeCount; i++)
-                    {
-                        nodes.Add(CreateVariable(manager, i));
-                    }
-                    manager.NodesToLoad = nodes;
-                    await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
-                        .ConfigureAwait(false);
-                    return manager.PredefinedNodes.Count;
-                }
-            }
-            finally
-            {
-                fixture.TearDown();
-            }
-        }
-
-        /// <summary>
-        /// Indexes the same materialized NodeSet in a fresh dictionary on every invocation.
-        /// </summary>
-        [Benchmark]
-        public int IndexNodeSet()
-        {
-            var dictionary = new PredefinedNodeDictionary();
-            foreach (NodeState node in m_nodes)
-            {
-                m_dispatcher.IndexManagedNode(m_manager, m_namespaces, dictionary, node);
-            }
-            return dictionary.Count;
         }
 
         /// <summary>
@@ -109,7 +60,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Releases the manager and its server fixture.
         /// </summary>
-        [GlobalCleanup(Targets = [nameof(IndexNodeSet), nameof(ReadValuesAsync)])]
+        [GlobalCleanup]
         public async ValueTask DisposeAsync()
         {
             await m_dispatcher.DisposeAsync().ConfigureAwait(false);
@@ -135,11 +86,8 @@ namespace Opc.Ua.Server.Tests
         private const int NodeCount = 10000;
         private readonly AsyncCustomNodeManagerTests m_fixture =
             new(AsyncCustomNodeManagerTests.AsyncCustomNodeManagerType.MonitoredNodeMonitoredItemManager);
-        private readonly NodeState[] m_nodes = new NodeState[NodeCount];
-        private IAsyncNodeManager m_manager = null!;
         private MasterNodeManager m_dispatcher = null!;
         private ISession m_session = null!;
-        private NamespaceTable m_namespaces = null!;
         private ArrayOf<ReadValueId> m_requests;
     }
 }

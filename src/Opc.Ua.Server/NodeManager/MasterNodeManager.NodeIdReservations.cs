@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,7 +29,7 @@ namespace Opc.Ua.Server
                 ? generation.Slot.Current
                 : null;
             NodeIdReservations.Reservation reservation =
-                m_nodeManagers.NodeIds.Reserve(generation, namespaces, nodeIds, nodes);
+                m_nodeIdReservations.Reserve(generation, namespaces, nodeIds, nodes);
             bool accepted = false;
             try
             {
@@ -95,80 +94,7 @@ namespace Opc.Ua.Server
             NodeState node,
             NodeId serviceReservation = default)
         {
-            return m_nodeManagers.NodeIds.Index(owner, namespaces, dictionary, node, serviceReservation);
-        }
-
-        /// <summary>
-        /// Replaces a managed node only while no accepted dependent retains its exact NodeId.
-        /// </summary>
-        internal NodeState? ReplaceManagedNode(
-            IAsyncNodeManager owner,
-            PredefinedNodeDictionary dictionary,
-            NodeId nodeId,
-            NodeState node)
-        {
-            if (nodeId != node.NodeId)
-            {
-                throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);
-            }
-            return m_nodeManagers.NodeIds.Mutate(
-                owner, dictionary, node, static (index, value) => index.AddOrReplace(value.NodeId, value));
-        }
-
-        /// <summary>
-        /// Removes a managed node only while no accepted dependent retains its exact NodeId.
-        /// </summary>
-        internal bool TryRemoveManagedNode(
-            IAsyncNodeManager owner,
-            PredefinedNodeDictionary dictionary,
-            NodeState node)
-        {
-            return m_nodeManagers.NodeIds.Mutate(
-                owner, dictionary, node, static (index, value) => index.TryRemove(value.NodeId, value));
-        }
-
-        /// <summary>
-        /// Acquires a hold from a producer that owns the exact node in the current routing view.
-        /// </summary>
-        internal IDisposable? TryAcquireRetainedNodeDependency(
-            AsyncCustomNodeManager owner,
-            NodeState node)
-        {
-            if (owner is null)
-            {
-                throw new ArgumentNullException(nameof(owner));
-            }
-            if (node is null)
-            {
-                throw new ArgumentNullException(nameof(node));
-            }
-
-            return m_nodeManagers.TryAcquireRetainedNodeDependency(
-                owner,
-                node,
-                () => owner.FindPredefinedNode<NodeState>(node.NodeId));
-        }
-
-        /// <summary>
-        /// Reserves a complete local node set against dependency acquisition until asynchronous mutation ends.
-        /// </summary>
-        internal IDisposable? BeginManagedNodeMutation(
-            IAsyncNodeManager owner,
-            ArrayOf<NodeId> nodeIds)
-        {
-            if (owner is null)
-            {
-                throw new ArgumentNullException(nameof(owner));
-            }
-            return m_nodeManagers.BeginOwnedNodeMutation(owner, nodeIds);
-        }
-
-        /// <summary>
-        /// Prevents a directly disposed serving producer from admitting dependencies after its admission check.
-        /// </summary>
-        internal void CloseRetainedNodeDependencyAdmission(IAsyncNodeManager owner)
-        {
-            m_nodeManagers.CloseRetainedNodeDependencyAdmission(owner);
+            return m_nodeIdReservations.Index(owner, namespaces, dictionary, node, serviceReservation);
         }
 
         /// <summary>
@@ -182,8 +108,11 @@ namespace Opc.Ua.Server
         {
             foreach (NodeState node in nodes)
             {
-                m_nodeManagers.NodeIds.ReleaseDeletedNode(owner, namespaces, dictionary, node);
+                m_nodeIdReservations.ReleaseDeletedNode(owner, namespaces, dictionary, node);
             }
         }
+
+        /// <summary>The shared claim table for this server's managed composition paths.</summary>
+        private readonly NodeIdReservations m_nodeIdReservations = new();
     }
 }
