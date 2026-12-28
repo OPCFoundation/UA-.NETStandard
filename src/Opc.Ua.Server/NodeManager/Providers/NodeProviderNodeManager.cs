@@ -164,8 +164,12 @@ namespace Opc.Ua.Server
                     continue;
                 }
                 ServiceResult access = await ValidateAccessAsync(
-                    context, operation.Handle, Attributes.Value, AccessLevels.CurrentRead, cancellationToken)
-                    .ConfigureAwait(false);
+                    context,
+                    operation.Handle,
+                    Attributes.Value,
+                    AccessLevels.CurrentRead,
+                    writeDetails: 0,
+                    cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(access))
                 {
                     operation.SetError(access);
@@ -189,8 +193,14 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
+                // these tell what the node allows; the user has attributes of its own.
+                bool ofNode = operation.Request.AttributeId is
+                    Attributes.AccessLevel or
+                    Attributes.AccessLevelEx or
+                    Attributes.WriteMask or
+                    Attributes.Executable;
                 (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
-                    context, operation.Handle, cancellationToken).ConfigureAwait(false);
+                    ofNode ? null : context, operation.Handle, cancellationToken).ConfigureAwait(false);
                 if (metadata == null)
                 {
                     operation.SetError(error);
@@ -211,12 +221,62 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// The dispatcher checks the permissions of the user, but neither the AccessLevel nor the
-        /// WriteMask: an attribute that is not writable does not reach the provider.
+        /// WriteMask: an attribute that is not writable does not reach the provider. The host
+        /// audits the writes. It does not know the old value, which only the provider could read.
         /// </remarks>
         public async ValueTask WriteAsync(
             OperationContext context,
             ReadOnlyMemory<WriteOperation> operations,
             CancellationToken cancellationToken = default)
+        {
+            if (!m_context.Auditing)
+            {
+                await WriteAllowedAsync(context, operations, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            // the dispatcher audits an operation that keeps the result it had before.
+            var unhandled = new ServiceResult?[operations.Length];
+            for (int ii = 0; ii < unhandled.Length; ii++)
+            {
+                unhandled[ii] = operations.Span[ii].Error;
+            }
+            ServiceResult? failure = null;
+            try
+            {
+                await WriteAllowedAsync(context, operations, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                failure = ServiceResult.Create(
+                    exception, StatusCodes.BadUnexpectedError, "The provider failed to write.");
+                throw;
+            }
+            finally
+            {
+                ServerSystemContext systemContext = m_context.DefaultSystemContext.Copy(context);
+                for (int ii = 0; ii < unhandled.Length; ii++)
+                {
+                    WriteOperation operation = operations.Span[ii];
+                    ServiceResult? result = ReferenceEquals(operation.Error, unhandled[ii])
+                        ? failure
+                        : operation.Error ?? ServiceResult.Good;
+                    if (result != null)
+                    {
+                        m_context.ReportAuditWriteUpdateEvent(
+                            systemContext, operation.Request, default, result.StatusCode, m_logger);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Passes the writes the metadata allows on to the provider and refuses the others.
+        /// </summary>
+        private async ValueTask WriteAllowedAsync(
+            OperationContext context,
+            ReadOnlyMemory<WriteOperation> operations,
+            CancellationToken cancellationToken)
         {
             var writable = m_provider as IWritableNodeProvider;
             List<WriteOperation>? allowed = null;
@@ -225,12 +285,7 @@ namespace Opc.Ua.Server
                 WriteOperation operation = operations.Span[ii];
                 ServiceResult access = writable == null
                     ? StatusCodes.BadNotWritable
-                    : await ValidateAccessAsync(
-                        context,
-                        operation.Handle,
-                        operation.Request.AttributeId,
-                        AccessLevels.CurrentWrite,
-                        cancellationToken).ConfigureAwait(false);
+                    : await ValidateWriteAsync(context, operation, cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(access))
                 {
                     operation.SetError(access);
@@ -284,22 +339,8 @@ namespace Opc.Ua.Server
                 return null;
             }
 
-            (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await m_context.GetServer().NodeManager
-                .ResolveNodeAsync(context, methodToCall.MethodId, cancellationToken)
-                .ConfigureAwait(false);
-            var method = (node ?? handle?.Node) as MethodState;
-            NodeId modellingRule = method?.ModellingRuleId ?? default;
-            if (method == null && handle != null && owner != null)
-            {
-                NodeMetadata? metadata = await owner
-                    .GetNodeMetadataAsync(context, handle, BrowseResultMask.All, cancellationToken)
-                    .ConfigureAwait(false);
-                if (metadata?.NodeClass == NodeClass.Method)
-                {
-                    modellingRule = metadata.ModellingRule;
-                    method = CreateMethod(methodToCall.MethodId, metadata);
-                }
-            }
+            (MethodState? method, NodeId modellingRule, IAsyncNodeManager? owner) = await ResolveMethodAsync(
+                context, methodToCall.MethodId, cancellationToken).ConfigureAwait(false);
             // OPC 10000-4 Table 59: an instance declaration cannot be called on its ObjectType.
             // The dispatcher checks no permissions for a method it does not know, so this throws.
             if (method == null || (target.NodeClass == NodeClass.ObjectType && !modellingRule.IsNull))
@@ -308,47 +349,44 @@ namespace Opc.Ua.Server
             }
             if (target.NodeClass == NodeClass.Object && (!ReferenceEquals(owner, this) || !modellingRule.IsNull))
             {
-                (NodeHandle? own, NodeMetadata? metadata) = await FindChildAsync(
-                    context,
-                    objectHandle!,
-                    ReferenceTypeIds.HasComponent,
-                    method.BrowseName,
-                    NodeClass.Method,
-                    cancellationToken).ConfigureAwait(false);
-                if (own != null && metadata != null && own.NodeId != method.NodeId)
-                {
-                    method = CreateMethod(own.NodeId, metadata);
-                }
+                method = await FindInstanceMethodAsync(context, objectHandle!, method, cancellationToken)
+                    .ConfigureAwait(false) ?? method;
             }
             return method;
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// The method can be a node of another node manager, so its attributes are read, handlers
+        /// included, as the in-memory tier does before it runs a method.
+        /// </remarks>
         public async ValueTask CallAsync(
             OperationContext context,
             ReadOnlyMemory<CallOperation> operations,
             CancellationToken cancellationToken = default)
         {
             var callable = m_provider as ICallableNodeProvider;
-            List<CallOperation>? allowed = null;
+            var allowed = new List<CallOperation>(operations.Length);
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 CallOperation operation = operations.Span[ii];
-                if (callable != null && operation.Method is { Executable: true })
-                {
-                    allowed?.Add(operation);
-                    continue;
-                }
-                operation.SetError(callable == null
+                ServiceResult access = callable == null
                     ? StatusCodes.BadNotImplemented
-                    : operation.Method == null ? StatusCodes.BadMethodInvalid : StatusCodes.BadNotExecutable);
-                allowed ??= Take(operations, ii);
+                    : operation.Method == null
+                        ? StatusCodes.BadMethodInvalid
+                        : ValidateExecutable(context, operation.Method);
+                if (ServiceResult.IsBad(access))
+                {
+                    operation.SetError(access);
+                }
+                else
+                {
+                    allowed.Add(new CallOperation(operation, context));
+                }
             }
-            if (callable != null && allowed is not { Count: 0 })
+            if (callable != null && allowed.Count > 0)
             {
-                await callable
-                    .CallAsync(context, allowed?.ToArray() ?? operations, cancellationToken)
-                    .ConfigureAwait(false);
+                await callable.CallAsync(context, allowed.ToArray(), cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -518,18 +556,29 @@ namespace Opc.Ua.Server
                     unresolvedTargetIds?.Add(targetId);
                     continue;
                 }
-                NodeHandle? targetHandle = await m_provider
-                    .ResolveAsync(targetId, cancellationToken)
-                    .ConfigureAwait(false);
-                if (targetHandle == null)
+                NodeMetadata? target;
+                try
                 {
-                    // a node of another provider: the dispatcher checks its browse name.
-                    unresolvedTargetIds?.Add(targetId);
+                    NodeHandle? targetHandle = await m_provider
+                        .ResolveAsync(targetId, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (targetHandle == null)
+                    {
+                        // a node of another provider: the dispatcher checks its browse name.
+                        unresolvedTargetIds?.Add(targetId);
+                        continue;
+                    }
+                    target = await m_provider
+                        .GetMetadataAsync(context, targetHandle, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception)
+                {
+                    // one target that fails does not hide the others, as in Browse.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    m_logger.ReferenceTargetResolutionFailed(exception, targetId);
                     continue;
                 }
-                NodeMetadata? target = await m_provider
-                    .GetMetadataAsync(context, targetHandle, cancellationToken)
-                    .ConfigureAwait(false);
                 if (target != null &&
                     target.BrowseName == relativePath.TargetName &&
                     !targetIds.Contains(reference.TargetId))
@@ -540,7 +589,11 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public virtual ValueTask CreateMonitoredItemsAsync(
+        /// <remarks>
+        /// The provider reports the values of its items at any time, so the host binds a check of
+        /// the subscriber's current access to every item before the client gets it.
+        /// </remarks>
+        public virtual async ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
             uint subscriptionId,
             double publishingInterval,
@@ -551,9 +604,17 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // a restart could not restore a durable item: the provider has no way to adopt it.
-            if (!createDurable && m_provider is IMonitoringNodeProvider monitoring)
+            if (createDurable || m_provider is not IMonitoringNodeProvider monitoring)
             {
-                return monitoring.CreateMonitoredItemsAsync(
+                foreach (MonitoredItemCreateOperation operation in operations.Span)
+                {
+                    operation.SetError(StatusCodes.BadNotSupported);
+                }
+                return;
+            }
+            try
+            {
+                await monitoring.CreateMonitoredItemsAsync(
                     context,
                     subscriptionId,
                     publishingInterval,
@@ -561,13 +622,80 @@ namespace Opc.Ua.Server
                     operations,
                     createDurable,
                     monitoredItemIdFactory,
-                    cancellationToken);
+                    cancellationToken).ConfigureAwait(false);
             }
-            foreach (MonitoredItemCreateOperation operation in operations.Span)
+            finally
             {
-                operation.SetError(StatusCodes.BadNotSupported);
+                // also when the provider failed: the items it created before stay valid.
+                await AuthorizeDeliveriesAsync(context, monitoring, operations).ConfigureAwait(false);
             }
-            return default;
+        }
+
+        /// <summary>
+        /// Binds the access check to the items the provider created. An item of a class the
+        /// server does not know could deliver values without the check, so it is refused.
+        /// </summary>
+        private async ValueTask AuthorizeDeliveriesAsync(
+            OperationContext context,
+            IMonitoringNodeProvider monitoring,
+            ReadOnlyMemory<MonitoredItemCreateOperation> operations)
+        {
+            List<IMonitoredItem>? refused = null;
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                MonitoredItemCreateOperation operation = operations.Span[ii];
+                if (operation.MonitoredItem is not { } item)
+                {
+                    continue;
+                }
+                if (operation.Handle is { } handle &&
+                    MonitoredItemFastPath.TryGetNative(item.DataChangeItem, out DataChangeMonitoredItem? native))
+                {
+                    uint attributeId = operation.Request.ItemToMonitor.AttributeId;
+                    await native.AuthorizeDeliveriesAsync(
+                        context, subscriber => ValidateDeliveryAsync(subscriber, handle, attributeId))
+                        .ConfigureAwait(false);
+                    continue;
+                }
+                (refused ??= []).Add(item);
+                operation.SetResult(null!, ServiceResult.Create(
+                    StatusCodes.BadNotSupported,
+                    "A provider has to create its monitored items with MonitoredItem.Create."));
+            }
+            if (refused == null)
+            {
+                return;
+            }
+            IMonitoredItem[] items = [.. refused];
+            var batch = new OperationBatch<IMonitoredItem, bool>(
+                items.ToArrayOf(), null, null, null, new ServiceResult[items.Length], null, items);
+            var deletes = new MonitoredItemOperation[items.Length];
+            for (int ii = 0; ii < deletes.Length; ii++)
+            {
+                deletes[ii] = new MonitoredItemOperation(batch, ii);
+            }
+            await monitoring.DeleteMonitoredItemsAsync(context, deletes, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether the subscriber may still read the attribute a monitored item reports.
+        /// </summary>
+        private async ValueTask<ServiceResult> ValidateDeliveryAsync(
+            OperationContext context,
+            NodeHandle handle,
+            uint attributeId)
+        {
+            ServiceResult result = await ValidateRolePermissionsAsync(
+                context, handle.NodeId, MonitoredReadAuthorization.PermissionFor(attributeId)).ConfigureAwait(false);
+            return ServiceResult.IsBad(result) || attributeId != Attributes.Value
+                ? result
+                : await ValidateAccessAsync(
+                    context,
+                    handle,
+                    attributeId,
+                    AccessLevels.CurrentRead,
+                    writeDetails: 0,
+                    CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -655,7 +783,8 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// A sampled monitored item asks this for every value. Its node has no
         /// <see cref="NodeState"/> on which the AccessRestrictions would be checked separately, so
-        /// they are part of this check.
+        /// they are part of this check. A node that is gone has no permissions that could allow
+        /// the access, so it is denied.
         /// </remarks>
         public async ValueTask<ServiceResult> ValidateRolePermissionsAsync(
             OperationContext operationContext,
@@ -672,6 +801,7 @@ namespace Opc.Ua.Server
                     requestedPermission,
                     describeDenial: true,
                     validateAccessRestrictions: true,
+                    requireNode: true,
                     cancellationToken).ConfigureAwait(false);
             }
             catch (ServiceResultException exception)
@@ -751,6 +881,24 @@ namespace Opc.Ua.Server
             {
                 m_addedReferences.Remove(
                     new ExternalReference(sourceHandle.NodeId, referenceTypeId, isInverse, targetId));
+            }
+            if (deleteBidirectional && targetId.ServerIndex == 0)
+            {
+                // the other direction, when the target is a node of this provider too.
+                var localId = ExpandedNodeId.ToNodeId(targetId, m_context.NamespaceUris);
+                if (!localId.IsNull &&
+                    await m_provider.ResolveAsync(localId, cancellationToken).ConfigureAwait(false) != null)
+                {
+                    await target
+                        .RemoveReferenceAsync(
+                            localId, referenceTypeId, !isInverse, sourceHandle.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
+                    lock (m_addedReferencesLock)
+                    {
+                        m_addedReferences.Remove(
+                            new ExternalReference(localId, referenceTypeId, !isInverse, sourceHandle.NodeId));
+                    }
+                }
             }
             return ServiceResult.Good;
         }
@@ -866,14 +1014,50 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Checks whether an attribute may be written, together with the StatusCode and the
+        /// timestamps of the request. The rules are those of the in-memory tier.
+        /// </summary>
+        private async ValueTask<ServiceResult> ValidateWriteAsync(
+            OperationContext context,
+            WriteOperation operation,
+            CancellationToken cancellationToken)
+        {
+            DataValue value = operation.Request.Value;
+            bool writesStatus = !value.StatusCode.Equals(StatusCodes.Good, StatusCodeComparison.CodeBitsOnly);
+            bool writesTimestamp = value.SourceTimestamp != DateTimeUtc.MinValue;
+            if (value.ServerTimestamp != DateTimeUtc.MinValue ||
+                (operation.Request.AttributeId != Attributes.Value && (writesStatus || writesTimestamp)))
+            {
+                return StatusCodes.BadWriteNotSupported;
+            }
+            return await ValidateAccessAsync(
+                context,
+                operation.Handle,
+                operation.Request.AttributeId,
+                AccessLevels.CurrentWrite,
+                (byte)((writesStatus ? AccessLevels.StatusWrite : 0) |
+                    (writesTimestamp ? AccessLevels.TimestampWrite : 0)),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Checks the access the metadata of a node allows for one attribute: the AccessLevel for
         /// the Value of a Variable, the WriteMask for a write of any other attribute.
         /// </summary>
+        /// <remarks>
+        /// The metadata for the context of the request holds what its user may do. When that
+        /// denies the access, the metadata of the node itself tells whether it does so for
+        /// everybody or for this user only.
+        /// </remarks>
         /// <param name="context">The context of the request.</param>
         /// <param name="handle">The handle of the node.</param>
         /// <param name="attributeId">The attribute.</param>
         /// <param name="access">
         /// <see cref="AccessLevels.CurrentRead"/> or <see cref="AccessLevels.CurrentWrite"/>.
+        /// </param>
+        /// <param name="writeDetails">
+        /// <see cref="AccessLevels.StatusWrite"/> and <see cref="AccessLevels.TimestampWrite"/> when
+        /// a write of a Value also sets the StatusCode or the SourceTimestamp.
         /// </param>
         /// <param name="cancellationToken">Cancels the check.</param>
         private async ValueTask<ServiceResult> ValidateAccessAsync(
@@ -881,6 +1065,7 @@ namespace Opc.Ua.Server
             NodeHandle? handle,
             uint attributeId,
             byte access,
+            byte writeDetails,
             CancellationToken cancellationToken)
         {
             (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
@@ -894,26 +1079,66 @@ namespace Opc.Ua.Server
             {
                 return StatusCodes.BadAttributeIdInvalid;
             }
+            byte denied = access;
+            if (Allows(metadata, attributeId, access))
+            {
+                if (writeDetails == 0 || Allows(metadata, attributeId, writeDetails))
+                {
+                    return ServiceResult.Good;
+                }
+                denied = writeDetails;
+            }
+            (_, NodeMetadata? node) = await GetProviderMetadataAsync(
+                null, handle, cancellationToken).ConfigureAwait(false);
+            if (node != null && Allows(node, attributeId, denied))
+            {
+                return StatusCodes.BadUserAccessDenied;
+            }
+            return denied switch
+            {
+                AccessLevels.CurrentRead => StatusCodes.BadNotReadable,
+                AccessLevels.CurrentWrite => StatusCodes.BadNotWritable,
+                _ => StatusCodes.BadWriteNotSupported
+            };
+        }
+
+        private static bool Allows(NodeMetadata metadata, uint attributeId, byte access)
+        {
             bool isRead = access == AccessLevels.CurrentRead;
-            bool allowed;
             if (attributeId != Attributes.Value)
             {
-                allowed = isRead || (metadata.WriteMask & Attributes.GetMask(attributeId)) != 0;
+                return isRead || (metadata.WriteMask & Attributes.GetMask(attributeId)) != 0;
             }
-            else if (metadata.NodeClass is NodeClass.Variable or NodeClass.Unspecified)
+            if (metadata.NodeClass is NodeClass.Variable or NodeClass.Unspecified)
             {
-                allowed = (metadata.AccessLevel & access) != 0;
+                return (metadata.AccessLevel & access) == access;
             }
-            else
+            // the Value of a VariableType; the provider rejects it for other node classes.
+            return isRead || (metadata.WriteMask & AttributeWriteMask.ValueForVariableType) != 0;
+        }
+
+        /// <summary>
+        /// Whether the user may run the method, as the in-memory tier checks it.
+        /// </summary>
+        private ServiceResult ValidateExecutable(OperationContext context, MethodState method)
+        {
+            ServerSystemContext systemContext = GetSystemContext(context);
+            ServiceResult result = ReadFlag(Attributes.Executable, StatusCodes.BadNotExecutable);
+            return ServiceResult.IsBad(result)
+                ? result
+                : ReadFlag(Attributes.UserExecutable, StatusCodes.BadUserAccessDenied);
+
+            ServiceResult ReadFlag(uint attributeId, StatusCode denied)
             {
-                // the Value of a VariableType.
-                allowed = isRead || (metadata.WriteMask & AttributeWriteMask.ValueForVariableType) != 0;
+                var value = new DataValue();
+                ServiceResult read = method.ReadAttribute(
+                    systemContext, attributeId, default, QualifiedName.Null, ref value);
+                if (ServiceResult.IsBad(read))
+                {
+                    return read;
+                }
+                return value.WrappedValue.TryGetValue(out bool allowed) && allowed ? ServiceResult.Good : denied;
             }
-            if (allowed)
-            {
-                return ServiceResult.Good;
-            }
-            return isRead ? StatusCodes.BadNotReadable : StatusCodes.BadNotWritable;
         }
 
         /// <summary>
@@ -1055,18 +1280,81 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// A proxy of a method that is no <see cref="NodeState"/> of its owner.
+        /// The method of an object that a method declaration of its type stands for, or null when
+        /// the object has none or refers to the declaration itself. Another node manager can own
+        /// or replace the method, so it is resolved with the routes of the operation.
         /// </summary>
-        private static MethodState CreateMethod(NodeId methodId, NodeMetadata metadata)
+        private async ValueTask<MethodState?> FindInstanceMethodAsync(
+            OperationContext context,
+            NodeHandle objectHandle,
+            MethodState declaration,
+            CancellationToken cancellationToken)
         {
-            return new MethodState(null)
+            IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
+                context, objectHandle, cancellationToken).ConfigureAwait(false);
+            foreach (ProviderReference reference in references)
+            {
+                if (reference.TargetId.IsAbsolute ||
+                    !Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true))
+                {
+                    continue;
+                }
+                var targetId = (NodeId)reference.TargetId;
+                if (targetId == declaration.NodeId)
+                {
+                    return null;
+                }
+                (MethodState? method, _, _) = await ResolveMethodAsync(context, targetId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (method != null && method.BrowseName == declaration.BrowseName)
+                {
+                    return method;
+                }
+            }
+            return default;
+        }
+
+        /// <summary>
+        /// Finds a method with the routes of the operation: the <see cref="MethodState"/> of its
+        /// owner, or a proxy made of the metadata when the owner has none.
+        /// </summary>
+        private async ValueTask<(MethodState? Method, NodeId ModellingRule, IAsyncNodeManager? Owner)>
+            ResolveMethodAsync(OperationContext context, NodeId methodId, CancellationToken cancellationToken)
+        {
+            (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await m_context.GetServer().NodeManager
+                .ResolveNodeAsync(context, methodId, cancellationToken)
+                .ConfigureAwait(false);
+            if ((node ?? handle?.Node) is MethodState method)
+            {
+                return (method, method.ModellingRuleId, owner);
+            }
+            NodeMetadata? metadata = handle == null || owner == null
+                ? null
+                : await owner
+                    .GetNodeMetadataAsync(context, handle, BrowseResultMask.All, cancellationToken)
+                    .ConfigureAwait(false);
+            if (metadata?.NodeClass != NodeClass.Method)
+            {
+                return (null, default, owner);
+            }
+            bool executable = metadata.Executable;
+            if (!executable && owner is NodeProviderNodeManager host)
+            {
+                // the metadata of the node itself tells whether only this user may not run it.
+                NodeMetadata? unrestricted = await host.m_provider
+                    .GetMetadataAsync(null, handle!, cancellationToken)
+                    .ConfigureAwait(false);
+                executable = unrestricted?.Executable == true;
+            }
+            var proxy = new MethodState(null)
             {
                 NodeId = methodId,
                 BrowseName = metadata.BrowseName,
                 DisplayName = metadata.DisplayName,
-                Executable = metadata.Executable,
+                Executable = executable,
                 UserExecutable = metadata.Executable
             };
+            return (proxy, metadata.ModellingRule, owner);
         }
 
         /// <summary>
@@ -1141,6 +1429,7 @@ namespace Opc.Ua.Server
                     PermissionType.Browse,
                     describeDenial: false,
                     validateAccessRestrictions: true,
+                    requireNode: false,
                     cancellationToken).ConfigureAwait(false);
                 return !ServiceResult.IsBad(result);
             }

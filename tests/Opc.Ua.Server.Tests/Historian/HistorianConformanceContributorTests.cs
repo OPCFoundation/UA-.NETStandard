@@ -31,7 +31,7 @@ namespace Opc.Ua.Server.Tests.Historian
         public void ConstructorRejectsNullRegistry()
         {
             Assert.That(
-                () => new HistorianConformanceContributor(null!),
+                () => new HistorianConformanceContributor((IHistorianProviderRegistry)null!),
                 Throws.ArgumentNullException);
         }
 

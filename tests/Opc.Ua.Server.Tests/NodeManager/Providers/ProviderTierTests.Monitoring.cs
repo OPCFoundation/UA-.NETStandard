@@ -176,6 +176,55 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The attributes tell what the node allows and the User attributes what the user may do.
+        /// A sampled item reports the status when the user loses the access.
+        /// </summary>
+        [Test]
+        public async Task HostTellsTheAccessOfTheUserFromThatOfTheNodeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id(SpeedPath);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                Assert.That(
+                    (await client.MonitorAsync(speed).ConfigureAwait(false)).StatusCode,
+                    Is.EqualTo(StatusCodes.Good));
+                Assert.That((await client.NextAsync().ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.Good));
+
+                raw.Overlays[SpeedPath] = metadata => metadata.WriteMask = AttributeWriteMask.DisplayName;
+                raw.UserOverlays[SpeedPath] = metadata =>
+                {
+                    metadata.AccessLevel = AccessLevels.None;
+                    metadata.WriteMask = AttributeWriteMask.None;
+                };
+                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = false;
+
+                await ExpectAsync(speed, Attributes.AccessLevel, AccessLevels.CurrentReadOrWrite).ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.UserAccessLevel, AccessLevels.None).ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.WriteMask, (uint)AttributeWriteMask.DisplayName)
+                    .ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.UserWriteMask, (uint)AttributeWriteMask.None).ConfigureAwait(false);
+                await ExpectAsync(raw.Id("Tools.Echo"), Attributes.Executable, true).ConfigureAwait(false);
+                await ExpectAsync(raw.Id("Tools.Echo"), Attributes.UserExecutable, false).ConfigureAwait(false);
+                Assert.That(
+                    (await client.NextAsync().ConfigureAwait(false)).StatusCode,
+                    Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+
+            async Task ExpectAsync(NodeId nodeId, uint attributeId, Variant expected)
+            {
+                DataValue value = await ReadAttributeAsync(nodeId, attributeId).ConfigureAwait(false);
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(value.WrappedValue, Is.EqualTo(expected), Attributes.GetBrowseName(attributeId));
+            }
+        }
+
+        /// <summary>
         /// Every sample checks the permission the attribute needs: Read for the Value, Browse for
         /// the DisplayName.
         /// </summary>

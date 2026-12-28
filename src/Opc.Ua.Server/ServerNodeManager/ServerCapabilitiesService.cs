@@ -427,24 +427,21 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Aggregates the per-node capabilities advertised by every
-        /// registered historian provider into a single union view used
-        /// to populate the server-wide <c>HistoryServerCapabilities</c>
-        /// flags.
+        /// historian provider of the server, those of the node managers
+        /// included, into a single union view used to populate the
+        /// server-wide <c>HistoryServerCapabilities</c> flags.
         /// </summary>
         private async ValueTask<Historian.HistorianNodeCapabilities?> RollUpHistorianCapabilitiesAsync(
             CancellationToken cancellationToken)
         {
-            if (m_host.Server is not Historian.IHistorianRegistryProvider registry)
-            {
-                return null;
-            }
-
             ArrayOf<Historian.IHistorianProvider> providers =
-                registry.HistorianRegistry.Providers;
-            if (providers.Count == 0)
+                Historian.ServerHistorians.GetAll(m_host.Server);
+            if (providers.Count == 0 && !m_historiansRolledUp)
             {
                 return null;
             }
+            // from now on the values follow the historians, also when the last one is removed.
+            m_historiansRolledUp = true;
 
             var rolled = new Historian.HistorianNodeCapabilities
             {
@@ -623,6 +620,7 @@ namespace Opc.Ua.Server
         private readonly IServerNodeManagerHost m_host;
         private readonly ILogger m_logger;
         private HistoryServerCapabilitiesState? m_historyCapabilities;
+        private bool m_historiansRolledUp;
         private List<string>? m_declaredServerProfiles;
     }
 }
