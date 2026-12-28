@@ -150,31 +150,31 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Returns whether the signature of <paramref name="certificate"/> was checked with
-        /// the public key of <paramref name="issuer"/> and does not match.
+        /// Checks the signature of <paramref name="certificate"/> with the public key of
+        /// <paramref name="issuer"/>.
         /// </summary>
         /// <param name="certificate">The certificate whose signature is checked.</param>
         /// <param name="issuer">The certificate of the signer.</param>
         /// <returns>
-        /// False if the signature matches, and also if it cannot be checked, for example
+        /// Whether the signature matches, or null if it cannot be checked, for example
         /// because the signature algorithm is not supported.
         /// </returns>
-        internal static bool IsSignatureInvalid(Certificate certificate, Certificate issuer)
+        internal static bool? CheckSignature(Certificate certificate, Certificate issuer)
         {
             try
             {
                 var signature = new X509Signature(certificate.RawData);
                 using X509Certificate2 signer = issuer.AsX509Certificate2();
-                return !signature.Verify(signer);
+                return signature.Verify(signer);
             }
             catch (AsnContentException)
             {
                 // The value is not an encoded ECDSA signature.
-                return true;
+                return false;
             }
             catch (Exception ex) when (ex is CryptographicException or NotSupportedException)
             {
-                return false;
+                return null;
             }
         }
 

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Formats.Asn1;
 using System.IO;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -520,7 +521,119 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             using X509Certificate2 native = request.CreateSelfSigned(s_leafFrom, s_leafTo);
             using var pss = Certificate.FromRawData(native.RawData);
 
-            Assert.That(CertificateValidationHelpers.IsSignatureInvalid(pss, pss), Is.False);
+            Assert.That(CertificateValidationHelpers.CheckSignature(pss, pss), Is.Null);
+        }
+
+        /// <summary>
+        /// A certificate loads with any signature value, also one that is no valid
+        /// encoding of an ECDSA signature.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateAsyncMalformedECDsaSignatureReturnsBadCertificateInvalidAsync(bool negative)
+        {
+            using Certificate root = CreateRoot(ecdsa: true);
+            using Certificate malformed = CreateMalformedECDsaSignature(root, negative);
+            CertificateValidationCore core = NewCoreTrusting(root, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(malformed);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateInvalid));
+            Assert.That(CertificateValidationHelpers.CheckSignature(malformed, root), Is.False);
+        }
+
+        [Test]
+        public async Task ValidateAsyncBrokenRootSignatureReturnsBadCertificateInvalidAsync()
+        {
+            using Certificate root = CreateRoot(ecdsa: false);
+            using Certificate leaf = CreateSignedBy(root, ecdsa: false);
+            using Certificate broken = BreakSignature(root);
+            CertificateValidationCore core = NewCoreTrusting(broken, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(leaf);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateInvalid));
+            Assert.That(result.IsSuppressible, Is.False);
+        }
+
+        [Test]
+        public async Task ValidateAsyncBrokenSignatureBelowRolloverCaStaysChainIncompleteAsync()
+        {
+            // The new CA has the name of the old one, which signed it and is missing.
+            using Certificate oldRoot = CreateRoot(ecdsa: false);
+            using Certificate rollover = CertificateBuilder
+                .Create(oldRoot.SubjectName)
+                .SetNotBefore(s_rootFrom)
+                .SetNotAfter(s_rootTo)
+                .SetCAConstraint(-1)
+                .SetIssuer(oldRoot)
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+            using Certificate valid = CreateSignedBy(rollover, ecdsa: false);
+            using Certificate broken = BreakSignature(valid);
+            CertificateValidationCore core = NewCoreTrusting(rollover, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(broken);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(X509Utils.IsSelfSigned(rollover), Is.True);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+        }
+
+        [Test]
+        public async Task ValidateAsyncIssuerWithSameNameAndSerialNumberStaysChainIncompleteAsync()
+        {
+            // The known and the missing CA differ only in their own issuer.
+            byte[] serialNumber = [1, 2, 3, 4, 5, 6, 7, 8];
+            using Certificate otherRoot = CreateRoot(ecdsa: false);
+            using Certificate known = CreateIntermediate(m_rootCa, serialNumber);
+            using Certificate missing = CreateIntermediate(otherRoot, serialNumber);
+            using Certificate leaf = CertificateBuilder
+                .Create("CN=CVC Signature Leaf")
+                .SetNotBefore(s_leafFrom)
+                .SetNotAfter(s_leafTo)
+                .AddExtension(new Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension(
+                    null!, missing.IssuerName, serialNumber))
+                .SetIssuer(missing)
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+            CertificateValidationCore core = NewCoreTrusting(m_rootCa, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(leaf, known);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(CertificateValidationHelpers.CheckSignature(leaf, known), Is.False);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+        }
+
+        [Test]
+        public async Task ValidateAsyncBrokenRootWithMalformedAuthorityStaysChainIncompleteAsync()
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=CVC Malformed Authority", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(
+                X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+            request.CertificateExtensions.Add(new X509Extension("2.5.29.35", [0x05, 0x00], false));
+            using X509Certificate2 native = request.CreateSelfSigned(s_rootFrom, s_rootTo);
+            using var root = Certificate.From(native);
+            using Certificate leaf = CreateSignedBy(root, ecdsa: false);
+            using Certificate broken = BreakSignature(root);
+            CertificateValidationCore core = NewCoreTrusting(broken, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(leaf);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
         }
 
         [Test]
@@ -1754,6 +1867,60 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             return ecdsa
                 ? builder.SetIssuer(issuer).SetECCurve(ECCurve.NamedCurves.nistP256).CreateForECDsa()
                 : builder.SetIssuer(issuer).SetRSAKeySize(2048).CreateForRSA();
+        }
+
+        private static Certificate CreateIntermediate(Certificate issuer, byte[] serialNumber)
+        {
+            return CertificateBuilder
+                .Create("CN=CVC Same Name CA")
+                .SetSerialNumber(serialNumber)
+                .SetNotBefore(s_rootFrom)
+                .SetNotAfter(s_rootTo)
+                .SetCAConstraint(0)
+                .SetIssuer(issuer)
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+        }
+
+        /// <summary>
+        /// A certificate signed by <paramref name="issuer"/> whose signature either has a negative
+        /// integer, because the leading zero of a positive one is missing, or is not encoded at all.
+        /// </summary>
+        private static Certificate CreateMalformedECDsaSignature(Certificate issuer, bool negative)
+        {
+            while (true)
+            {
+                using Certificate valid = CreateSignedBy(issuer, ecdsa: true);
+                var parts = new X509Signature(valid.RawData);
+                byte[] value = [0xFF, 0xFF, 0xFF];
+                if (negative)
+                {
+                    AsnReader reader = new AsnReader(parts.Signature, AsnEncodingRules.DER).ReadSequence();
+                    byte[] r = reader.ReadIntegerBytes().ToArray();
+                    ReadOnlyMemory<byte> s = reader.ReadEncodedValue();
+                    if (r[0] != 0 || (r[1] & 0x80) == 0)
+                    {
+                        // Half of all signatures have an r without a leading zero.
+                        continue;
+                    }
+                    var signature = new AsnWriter(AsnEncodingRules.DER);
+                    signature.PushSequence();
+                    signature.WriteInteger(r.AsSpan(1));
+                    signature.WriteEncodedValue(s.Span);
+                    signature.PopSequence();
+                    value = signature.Encode();
+                }
+
+                var certificate = new AsnWriter(AsnEncodingRules.DER);
+                certificate.PushSequence();
+                certificate.WriteEncodedValue(parts.Tbs);
+                certificate.PushSequence();
+                certificate.WriteObjectIdentifier(parts.SignatureAlgorithm);
+                certificate.PopSequence();
+                certificate.WriteBitString(value);
+                certificate.PopSequence();
+                return Certificate.FromRawData(certificate.Encode());
+            }
         }
 
         /// <summary>A copy whose signature, at the end of the DER encoding, is changed.</summary>

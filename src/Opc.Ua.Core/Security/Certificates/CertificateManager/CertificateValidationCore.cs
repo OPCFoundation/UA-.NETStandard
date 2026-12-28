@@ -1352,7 +1352,6 @@ namespace Opc.Ua
                     // OPC 10000-4 6.1.3 Table 100 reports as Bad_CertificateInvalid.
                     bool signatureInvalid = !signatureErrorReported &&
                         issuers.Count > 0 &&
-                        X509Utils.IsSelfSigned(issuers[^1].Certificate) &&
                         HasInvalidSignature(certificate, issuers);
                     sresult = new ServiceResult(
                         null,
@@ -2061,22 +2060,52 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Returns whether the signature of the certificate, or of one of its issuers,
-        /// does not match the public key of the next issuer.
+        /// Returns whether every signer up to the root is known and a signature in the
+        /// chain, including the one of the root itself, does not match its signer.
         /// </summary>
         private static bool HasInvalidSignature(
             Certificate certificate,
             List<CertificateIssuerReference> issuers)
         {
-            foreach (CertificateIssuerReference issuer in issuers)
+            Certificate root = issuers[^1].Certificate;
+            bool isInvalid = false;
+            for (int ii = 0; ii <= issuers.Count; ii++)
             {
-                if (CertificateValidationHelpers.IsSignatureInvalid(certificate, issuer.Certificate))
+                // The root is its own signer.
+                Certificate signer = ii < issuers.Count ? issuers[ii].Certificate : root;
+                bool? isValid = CertificateValidationHelpers.CheckSignature(certificate, signer);
+                if (isValid != true && !IsNamedSigner(certificate, signer))
                 {
-                    return true;
+                    // Another certificate signed this one, so an issuer is missing.
+                    return false;
                 }
-                certificate = issuer.Certificate;
+                isInvalid |= isValid == false;
+                certificate = signer;
             }
-            return false;
+            return isInvalid;
+        }
+
+        /// <summary>
+        /// Returns whether the authority key identifier of the certificate names the signer.
+        /// Unlike <see cref="Match"/>, this includes the name of the signer's own issuer:
+        /// a serial number is only unique for one issuer.
+        /// </summary>
+        private static bool IsNamedSigner(Certificate certificate, Certificate signer)
+        {
+            try
+            {
+                X509AuthorityKeyIdentifierExtension? authority =
+                    certificate.FindExtension<X509AuthorityKeyIdentifierExtension>();
+                return authority != null &&
+                    Match(signer, certificate.IssuerName, authority.SerialNumber, authority.KeyIdentifier) &&
+                    (authority.Issuer == null ||
+                        X509Utils.CompareDistinguishedName(authority.Issuer, signer.IssuerName));
+            }
+            catch (CryptographicException)
+            {
+                // The extension cannot be decoded.
+                return false;
+            }
         }
 
         /// <summary>

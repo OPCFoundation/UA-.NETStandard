@@ -224,6 +224,11 @@ namespace Opc.Ua.Security.Certificates
             ReadOnlyMemory<byte> r = seqReader.ReadIntegerBytes();
             ReadOnlyMemory<byte> s = seqReader.ReadIntegerBytes();
             seqReader.ThrowIfNotEmpty();
+            if ((r.Span[0] & 0x80) != 0 || (s.Span[0] & 0x80) != 0)
+            {
+                // r and s are signed integers in ASN.1, but must be positive.
+                return null;
+            }
             if (r.Span[0] == 0 && r.Length > 1)
             {
                 r = r[1..];
