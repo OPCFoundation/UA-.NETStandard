@@ -327,12 +327,16 @@ namespace Opc.Ua.Server.Tests
             Assert.That(item.Invocations, Is.Not.Empty, "the scan did not run");
 
             await manager.DisposeAsync().ConfigureAwait(false);
-            // a scan already running when the timer stopped may still finish.
-            await Task.Delay(150).ConfigureAwait(false);
             int queuedAtDispose = item.Invocations.Count;
             await Task.Delay(500).ConfigureAwait(false);
 
             Assert.That(item.Invocations, Has.Count.EqualTo(queuedAtDispose));
+
+            // an item whose creation was already admitted does not start the scan again.
+            var late = new Mock<ISampledDataChangeMonitoredItem>();
+            manager.Buffers["UInt32"].AddMonitoredItem(late.Object, 0);
+            await Task.Delay(500).ConfigureAwait(false);
+            Assert.That(late.Invocations, Is.Empty);
         }
 
         /// <summary>

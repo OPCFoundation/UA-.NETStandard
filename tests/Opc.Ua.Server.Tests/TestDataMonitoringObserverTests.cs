@@ -61,5 +61,49 @@ namespace Opc.Ua.Server.Tests
             time.Advance(TimeSpan.FromSeconds(1));
             Assert.That(callback.Invocations, Has.Count.EqualTo(1));
         }
+
+        /// <summary>
+        /// Stopping waits for the sample that is being reported, and an item that arrives
+        /// afterwards does not start the sampling again.
+        /// </summary>
+        [Test]
+        public async Task StopWaitsForTheRunningSampleAndIsFinalAsync()
+        {
+            var time = new FakeTimeProvider();
+            var callback = new Mock<ITestDataSystemCallback>();
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            callback
+                .Setup(c => c.OnDataChange(
+                    It.IsAny<BaseVariableState>(),
+                    It.IsAny<Variant>(),
+                    It.IsAny<StatusCode>(),
+                    It.IsAny<DateTime>()))
+                .Callback(() =>
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(30));
+                });
+            var system = new TestDataSystem(
+                callback.Object, new NamespaceTable(), new StringTable(), NUnitTelemetryContext.Create(), time);
+            var variable = new BaseDataVariableState(null)
+            {
+                NodeId = new NodeId(1u, 1),
+                NumericId = global::TestData.Variables.ScalarValueObjectType_BooleanValue
+            };
+            system.StartMonitoringValue(5, 100, variable);
+
+            var sampling = Task.Run(() => time.Advance(TimeSpan.FromMilliseconds(100)));
+            Assert.That(entered.Wait(TimeSpan.FromSeconds(30)), Is.True, "no sample was reported");
+            Task stopped = system.StopAsync();
+            Assert.That(stopped.IsCompleted, Is.False, "the stop did not wait");
+            release.Set();
+            await stopped.ConfigureAwait(false);
+            await sampling.ConfigureAwait(false);
+
+            system.StartMonitoringValue(6, 100, variable);
+            time.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(callback.Invocations, Has.Count.EqualTo(1));
+        }
     }
 }

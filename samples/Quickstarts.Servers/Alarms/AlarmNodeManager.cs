@@ -105,7 +105,7 @@ namespace Alarms
             base.DefineAddressSpace(definition);
             definition
                 .OnActivated(StartSimulation)
-                .OnDeactivating(StopSimulationAsync)
+                .OnDeactivating(StopSimulation)
                 .OnDispose(ReleaseSuppressionEngine);
         }
 
@@ -636,6 +636,10 @@ namespace Alarms
 
                 lock (m_alarmsLock)
                 {
+                    if (m_simulationStopped)
+                    {
+                        return;
+                    }
                     m_success++;
                     try
                     {
@@ -1023,22 +1027,29 @@ namespace Alarms
         }
 
         /// <summary>
-        /// Stops the timer and waits for the pass that is still running.
+        /// Stops the timer. The lock waits for the pass that is still running, and a later one
+        /// does nothing.
         /// </summary>
-        private async ValueTask StopSimulationAsync()
+        private ValueTask StopSimulation()
         {
+            lock (m_alarmsLock)
+            {
+                m_simulationStopped = true;
+            }
             if (m_simulationTimer is { } timer)
             {
                 m_simulationTimer = null;
-                await timer.DisposeAsync().ConfigureAwait(false);
+                timer.Dispose();
                 m_logger.StoppedSimulation();
             }
+            return default;
         }
 
         private readonly Dictionary<string, AlarmHolder> m_alarms = [];
         private readonly Dictionary<string, SourceController> m_triggerMap = [];
         private readonly Lock m_alarmsLock = new();
         private bool m_allowEntry;
+        private bool m_simulationStopped;
         private uint m_success;
         private uint m_missed;
 
@@ -1062,7 +1073,7 @@ namespace Alarms
 
         private const ushort kSimulationInterval = 100;
         private readonly int m_simulationInterval;
-#pragma warning disable CA2213 // disposed by StopSimulationAsync, a step of the definition
+#pragma warning disable CA2213 // disposed by StopSimulation, a step of the definition
         private ITimer? m_simulationTimer;
 #pragma warning restore CA2213
         private AlarmGroup? m_analogGroup;

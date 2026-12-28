@@ -84,14 +84,13 @@ namespace TestData
         /// <summary>
         /// Stops the simulation before the nodes it writes to are released.
         /// </summary>
-        private ValueTask StopSimulation()
+        private async ValueTask StopSimulationAsync()
         {
 #if CONDITION_SAMPLES
             m_systemStatusTimer?.Dispose();
             m_systemStatusTimer = null;
 #endif
-            m_system.SetSamplingInterval(-1);
-            return default;
+            await m_system.StopAsync().ConfigureAwait(false);
         }
 
         /// <summary>
@@ -289,7 +288,7 @@ namespace TestData
             // the test system only generates values somebody monitors.
             definition.Observe(new TestDataMonitoringObserver(m_system));
 
-            definition.OnDeactivating(StopSimulation);
+            definition.OnDeactivating(StopSimulationAsync);
             definition.OnDispose(ReleaseTestData);
         }
 

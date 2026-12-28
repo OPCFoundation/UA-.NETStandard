@@ -133,6 +133,9 @@ namespace RedundantServer
 #pragma warning disable CA2213 // disposed by the OnDispose step of the definition
         private readonly CancellationTokenSource m_simulationCts = new();
 #pragma warning restore CA2213
+#pragma warning disable CA2213 // owned by the counter node: RegisterNodeResource
+        private HistorianBuilder? m_historianBuilder;
+#pragma warning restore CA2213
         private readonly Lock m_updateLock = new();
         private static readonly TimeSpan s_valueFreshness = TimeSpan.FromSeconds(10);
         private const string kSampleFolderName = "HighAvailability";
@@ -192,15 +195,20 @@ namespace RedundantServer
 
         /// <summary>
         /// Historizes the counter and the events once the registries of the server are ready.
+        /// The step runs again after a failure, so it keeps the builder the node already owns.
         /// </summary>
         private async ValueTask HistorizeAsync(
             SharedKeyValueHistorianProvider provider,
             CancellationToken cancellationToken)
         {
+            if (m_historianBuilder is not { } historian)
+            {
 #pragma warning disable CA2000 // the node owns the builder: RegisterNodeResource
-            var historian = new HistorianBuilder(Context);
+                historian = new HistorianBuilder(Context);
 #pragma warning restore CA2000
-            RegisterNodeResource(m_counter!, historian);
+                RegisterNodeResource(m_counter!, historian);
+                m_historianBuilder = historian;
+            }
             historian.UseProvider(provider);
             await historian.HistorizeAsync(
                 m_counter!,
