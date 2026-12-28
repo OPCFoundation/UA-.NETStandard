@@ -38,7 +38,9 @@ namespace Opc.Ua.Server.Fluent
             where TState : LimitAlarmState
         {
             return builder.Evaluate(
-                configure, static (alarm, options) => new LimitAlarmRule(alarm, null, options.ActiveAtLimit));
+                configure,
+                static (alarm, options) => new LimitAlarmRule(alarm, null, options.ActiveAtLimit),
+                comparesLimits: true);
         }
 
         /// <summary>
@@ -61,13 +63,16 @@ namespace Opc.Ua.Server.Fluent
             {
                 throw new ArgumentNullException(nameof(setpoint));
             }
-            return builder.Evaluate(configure, (alarm, options) =>
-            {
-                PropertyState<NodeId>? setpointNode = (alarm as ExclusiveDeviationAlarmState)?.SetpointNode ??
-                    (alarm as NonExclusiveDeviationAlarmState)?.SetpointNode;
-                setpointNode?.Value = setpoint.NodeId;
-                return new LimitAlarmRule(alarm, setpoint, options.ActiveAtLimit);
-            });
+            return builder.Evaluate(
+                configure,
+                (alarm, options) =>
+                {
+                    PropertyState<NodeId>? setpointNode = (alarm as ExclusiveDeviationAlarmState)?.SetpointNode ??
+                        (alarm as NonExclusiveDeviationAlarmState)?.SetpointNode;
+                    setpointNode?.Value = setpoint.NodeId;
+                    return new LimitAlarmRule(alarm, setpoint, options.ActiveAtLimit);
+                },
+                comparesLimits: true);
         }
 
         /// <summary>
@@ -95,7 +100,8 @@ namespace Opc.Ua.Server.Fluent
             }
             return builder.Evaluate(
                 configure,
-                (alarm, options) => new RateOfChangeAlarmRule(alarm, samplingInterval, options.ActiveAtLimit));
+                (alarm, options) => new RateOfChangeAlarmRule(alarm, samplingInterval, options.ActiveAtLimit),
+                comparesLimits: true);
         }
 
         /// <summary>
@@ -269,13 +275,19 @@ namespace Opc.Ua.Server.Fluent
         /// Publishes the options on the alarm and registers its evaluation with the node manager.
         /// </summary>
         /// <typeparam name="TState">The alarm type.</typeparam>
+        /// <param name="builder">The alarm, with its monitored variable.</param>
+        /// <param name="configure">Changes the options.</param>
+        /// <param name="createRule">Creates the rule.</param>
+        /// <param name="comparesLimits">Whether the rule uses the limits and deadbands of the alarm.</param>
         private static IAlarmBuilder<TState> Evaluate<TState>(
             this IAlarmBuilder<TState> builder,
             Action<AlarmEvaluationOptions>? configure,
-            Func<TState, AlarmEvaluationOptions, IAlarmRule> createRule)
+            Func<TState, AlarmEvaluationOptions, IAlarmRule> createRule,
+            bool comparesLimits = false)
             where TState : AlarmConditionState
         {
-            return builder.Reserve((owner, input) => Register(builder, owner, input, configure, createRule));
+            return builder.Reserve(
+                (owner, input) => Register(builder, owner, input, configure, createRule, comparesLimits));
         }
 
         /// <summary>
@@ -326,14 +338,16 @@ namespace Opc.Ua.Server.Fluent
             NodeManagerBuilder owner,
             BaseVariableState input,
             Action<AlarmEvaluationOptions>? configure,
-            Func<TState, AlarmEvaluationOptions, IAlarmRule> createRule)
+            Func<TState, AlarmEvaluationOptions, IAlarmRule> createRule,
+            bool comparesLimits)
             where TState : AlarmConditionState
         {
             TState alarm = builder.Alarm;
             var options = new AlarmEvaluationOptions();
             configure?.Invoke(options);
             AdoptDelays(alarm, options);
-            PublishOptions(builder, options);
+            PublishOptions(builder, options, comparesLimits);
+            AddLimitStates(builder);
             IAlarmRule rule = createRule(alarm, options);
             Initialize(builder.Builder.Builder.Context, alarm, options);
 
@@ -390,7 +404,8 @@ namespace Opc.Ua.Server.Fluent
         /// Checks the options and publishes them on the alarm. Rejected options leave the alarm as it is.
         /// </summary>
         /// <typeparam name="TState">The alarm type.</typeparam>
-        private static void PublishOptions<TState>(IAlarmBuilder<TState> builder, AlarmEvaluationOptions options)
+        private static void PublishOptions<TState>(
+            IAlarmBuilder<TState> builder, AlarmEvaluationOptions options, bool comparesLimits)
             where TState : AlarmConditionState
         {
             if (options.OnDelay < TimeSpan.Zero ||
@@ -408,7 +423,7 @@ namespace Opc.Ua.Server.Fluent
             }
 
             AlarmConditionState alarm = builder.Alarm;
-            var limits = alarm as LimitAlarmState;
+            LimitAlarmState? limits = comparesLimits ? alarm as LimitAlarmState : null;
             if (limits != null)
             {
                 AlarmLimitEvaluator.Validate(limits, options.Deadband > 0 ? options.Deadband : null);
@@ -417,7 +432,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,
-                    "Alarm '{0}' has no limits a deadband applies to.",
+                    "The evaluation of alarm '{0}' uses no limits a deadband applies to.",
                     alarm.BrowseName);
             }
 
@@ -435,6 +450,46 @@ namespace Opc.Ua.Server.Fluent
             {
                 builder.SetDeadbands(limits, options.Deadband);
             }
+        }
+
+        /// <summary>
+        /// Adds the state of each limit of a non-exclusive alarm, so that clients see which one is active.
+        /// </summary>
+        /// <typeparam name="TState">The alarm type.</typeparam>
+        private static void AddLimitStates<TState>(IAlarmBuilder<TState> builder)
+            where TState : AlarmConditionState
+        {
+            if (builder.Alarm is not NonExclusiveLimitAlarmState alarm)
+            {
+                return;
+            }
+            LimitAlarmStates state = AlarmConditionReporter.GetState(alarm);
+            bool isComplete =
+                (alarm.HighHighLimit == null || alarm.HighHighState != null) &&
+                (alarm.HighLimit == null || alarm.HighState != null) &&
+                (alarm.LowLimit == null || alarm.LowState != null) &&
+                (alarm.LowLowLimit == null || alarm.LowLowState != null);
+            if (isComplete)
+            {
+                return;
+            }
+            if (alarm.HighHighLimit != null)
+            {
+                builder.Materialize(alarm.HighHighState, c => alarm.AddHighHighState(c).HighHighState);
+            }
+            if (alarm.HighLimit != null)
+            {
+                builder.Materialize(alarm.HighState, c => alarm.AddHighState(c).HighState);
+            }
+            if (alarm.LowLimit != null)
+            {
+                builder.Materialize(alarm.LowState, c => alarm.AddLowState(c).LowState);
+            }
+            if (alarm.LowLowLimit != null)
+            {
+                builder.Materialize(alarm.LowLowState, c => alarm.AddLowLowState(c).LowLowState);
+            }
+            alarm.SetLimitState(builder.Builder.Builder.Context, state);
         }
 
         private static void SetDeadbands<TState>(
@@ -464,13 +519,22 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
-        /// Puts the alarm into its normal state, which needs no acknowledgement.
+        /// Puts a new alarm into its normal state, which needs no acknowledgement. An alarm that is active or
+        /// waits for its acknowledgement keeps its state, and the evaluation continues from it.
         /// </summary>
         private static void Initialize(
             ISystemContext context, AlarmConditionState alarm, AlarmEvaluationOptions options)
         {
             // Report acknowledgement, comments and the other changes clients make.
             alarm.AutoReportStateChanges = true;
+
+            // An alarm that never had an event was not acknowledged either.
+            bool isPending = !alarm.EventId!.Value.IsEmpty &&
+                (!alarm.AckedState!.Id!.Value || (alarm.SupportsConfirm() && !alarm.ConfirmedState!.Id!.Value));
+            if (alarm.ActiveState!.Id!.Value || isPending)
+            {
+                return;
+            }
             if (alarm is NonExclusiveLimitAlarmState nonExclusive)
             {
                 // SetActiveState leaves the four limit states of this type alone.

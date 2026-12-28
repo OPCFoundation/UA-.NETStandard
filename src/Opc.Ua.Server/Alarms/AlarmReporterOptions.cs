@@ -36,6 +36,10 @@ namespace Opc.Ua.Server.Alarms
         /// Gets whether a call waits until the events it caused are delivered, also when another call is
         /// delivering at the moment. By default that call delivers them, and this one returns.
         /// </summary>
+        /// <remarks>
+        /// The call does not wait for the state-change sinks of another transition, for example of a method: they
+        /// run before the event, which the other transition then delivers.
+        /// </remarks>
         public bool WaitForDelivery { get; init; }
 
         /// <summary>

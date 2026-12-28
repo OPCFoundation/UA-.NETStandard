@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -170,18 +169,21 @@ namespace Alarms
             AddAlarm(BrowseNames.SystemOffNormalAlarmType, new SystemOffNormalAlarmState(boolean.Node))
                 .EvaluateState((sample, _) => GetBooleanState(sample), booleanEvents);
 
-            AddMethod(builder, folder, "Start", call => Start(call, branch: false));
-            AddMethod(builder, folder, "StartBranch", call => Start(call, branch: true));
-            AddMethod(builder, folder, "End", _ => End());
+            AddMethod(builder, folder, "Start", call => StartAsync(call, branch: false));
+            AddMethod(builder, folder, "StartBranch", call => StartAsync(call, branch: true));
+            AddMethod(builder, folder, "End", _ => EndAsync());
 
-            analog.OnWrite(value => Synchronized(() => analogController.ManualWrite(value)));
-            boolean.OnWrite(value => Synchronized(() => booleanController.ManualWrite(value)));
+            analog.OnWrite(async (value, _) =>
+                await SynchronizedAsync(() => analogController.ManualWrite(value)).ConfigureAwait(false));
+            boolean.OnWrite(async (value, _) =>
+                await SynchronizedAsync(() => booleanController.ManualWrite(value)).ConfigureAwait(false));
             rate.OnWrite(OnWriteRateAsync);
             maintenance.OnWrite(SetMaintenanceModeAsync);
 
             // Looks more often than the sources step, so that all of them step on time.
-            builder.Simulation(TimeSpan.FromMilliseconds(100)).OnTick((context, _) =>
-                Synchronized(() => Array.ForEach(controllers, controller => controller.Update(context)), isTick: true));
+            builder.Simulation(TimeSpan.FromMilliseconds(100)).OnTick((context, _, _) => new ValueTask(
+                SynchronizedAsync(
+                    () => Array.ForEach(controllers, controller => controller.Update(context)), isTick: true)));
             return default;
 
             LimitAlarmStates GetBooleanState(DataValue sample)
@@ -233,13 +235,13 @@ namespace Alarms
                         analogEvents);
             }
 
-            ServiceResult Start(MethodCall call, bool branch)
+            async ValueTask<ServiceResult> StartAsync(MethodCall call, bool branch)
             {
                 if (!call.InputArguments[0].TryGetValue(out uint seconds))
                 {
                     return StatusCodes.BadInvalidArgument;
                 }
-                return Synchronized(() =>
+                await SynchronizedAsync(() =>
                 {
                     branching.ClearBranches();
                     branching.Branching = branch;
@@ -248,35 +250,38 @@ namespace Alarms
                         controller.Start(seconds);
                         controller.Update(SystemContext);
                     }
-                });
+                }).ConfigureAwait(false);
+                return ServiceResult.Good;
             }
 
-            ServiceResult End()
+            async ValueTask<ServiceResult> EndAsync()
             {
-                return Synchronized(() =>
+                await SynchronizedAsync(() =>
                 {
                     branching.ClearBranches();
                     Array.ForEach(controllers, controller => controller.Stop());
-                });
+                }).ConfigureAwait(false);
+                return ServiceResult.Good;
             }
 
-            ValueTask<AttributeWriteResult> OnWriteRateAsync(
+            async ValueTask<AttributeWriteResult> OnWriteRateAsync(
                 NodeCallbackContext context, BaseVariableState node, ValueWriteRequest request)
             {
                 if (!request.Value.TryGetValue(out double value))
                 {
-                    return new ValueTask<AttributeWriteResult>(StatusCodes.BadTypeMismatch);
+                    return StatusCodes.BadTypeMismatch;
                 }
                 if (double.IsNaN(value) || double.IsInfinity(value))
                 {
                     // The rate of this and of all following samples would be undefined.
-                    return new ValueTask<AttributeWriteResult>(StatusCodes.BadOutOfRange);
+                    return StatusCodes.BadOutOfRange;
                 }
 
                 // The controller publishes the value, with the timestamp it calculates the rate with.
-                Synchronized(() => rateController.AddManualSample(SystemContext, value, request.StatusCode));
-                return new ValueTask<AttributeWriteResult>(
-                    new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
+                await SynchronizedAsync(
+                    () => rateController.AddManualSample(SystemContext, value, request.StatusCode))
+                    .ConfigureAwait(false);
+                return new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true };
             }
         }
 
@@ -342,7 +347,10 @@ namespace Alarms
         /// Adds a method that controls the simulation. The Start methods take the runtime.
         /// </summary>
         private void AddMethod(
-            INodeManagerBuilder builder, FolderState folder, string name, Func<MethodCall, ServiceResult> handler)
+            INodeManagerBuilder builder,
+            FolderState folder,
+            string name,
+            Func<MethodCall, ValueTask<ServiceResult>> handler)
         {
             string id = "Alarms." + name;
             var method = new MethodState(folder)
@@ -548,29 +556,35 @@ namespace Alarms
 
         /// <summary>
         /// Serializes the simulation with the methods and writes of the clients. The actions publish values, so no
-        /// lock is held while they run: one that is requested in the meantime, also by a handler of the published
-        /// value, runs after the current one, on the same thread.
+        /// lock is held while they run. One that is requested in the meantime runs after the current one, on the
+        /// same thread.
         /// </summary>
         /// <param name="action">The action.</param>
         /// <param name="isTick">Whether to skip the action while another one runs, because it is repeated.</param>
-        private ServiceResult Synchronized(Action action, bool isTick = false)
+        /// <returns>
+        /// Completes with the action. A handler of a published value does not wait: its action runs after the one
+        /// that waits for the handler.
+        /// </returns>
+        private Task SynchronizedAsync(Action action, bool isTick = false)
         {
+            TaskCompletionSource<bool>? current = m_current.Value;
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (m_lock)
             {
                 if (m_running && isTick)
                 {
-                    return ServiceResult.Good;
+                    return Task.CompletedTask;
                 }
-                m_actions.Enqueue(action);
+                m_actions.Enqueue((action, completion));
                 if (m_running)
                 {
-                    return ServiceResult.Good;
+                    return current is { Task.IsCompleted: false } ? Task.CompletedTask : completion.Task;
                 }
                 m_running = true;
             }
-            ExceptionDispatchInfo? failure = null;
             while (true)
             {
+                TaskCompletionSource<bool> next;
                 lock (m_lock)
                 {
                     if (m_actions.Count == 0)
@@ -578,19 +592,21 @@ namespace Alarms
                         m_running = false;
                         break;
                     }
-                    action = m_actions.Dequeue();
+                    (action, next) = m_actions.Dequeue();
                 }
+                m_current.Value = next;
                 try
                 {
                     action();
+                    next.SetResult(true);
                 }
                 catch (Exception ex)
                 {
-                    failure ??= ExceptionDispatchInfo.Capture(ex);
+                    next.SetException(ex);
                 }
             }
-            failure?.Throw();
-            return ServiceResult.Good;
+            m_current.Value = current;
+            return completion.Task;
         }
 
         /// <summary>
@@ -674,7 +690,10 @@ namespace Alarms
         private volatile bool m_maintenanceMode;
 
         /// <summary>The actions to run one after the other; protected by the lock.</summary>
-        private readonly Queue<Action> m_actions = new();
+        private readonly Queue<(Action Action, TaskCompletionSource<bool> Completion)> m_actions = new();
         private bool m_running;
+
+        /// <summary>The action whose published value a handler gets.</summary>
+        private readonly AsyncLocal<TaskCompletionSource<bool>?> m_current = new();
     }
 }

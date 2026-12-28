@@ -16,7 +16,8 @@ namespace Opc.Ua.Server.Alarms
     /// Each publication of a variable is captured before anybody is notified of it, and evaluated after its
     /// monitored items were: a client never gets an event before the value that caused it, and a later write,
     /// also one of a change handler, does not hide the captured one. Later publications and expired timers wait
-    /// for the notification of the earlier publications, so the samples are evaluated in their order. A
+    /// for the notification of the earlier publications, so the samples are evaluated in their order. A timer
+    /// evaluates the last published values, not one that a writer set but did not publish yet. A
     /// publication whose notification failed is evaluated with the next sample. One thread at a time evaluates.
     /// </remarks>
     internal abstract class SampleMonitor : IAsyncDisposable, INodeStateChangeObserver
@@ -90,6 +91,14 @@ namespace Opc.Ua.Server.Alarms
                 m_reference?.AddStateChangeObserver(this);
             }
             m_condition.StateChanged += OnConditionChanged;
+            lock (SyncRoot)
+            {
+                m_publishedInput ??= Read(m_input);
+                if (m_reference != null)
+                {
+                    m_publishedReference ??= Read(m_reference);
+                }
+            }
             Post(SampleKind.Input);
         }
 
@@ -142,12 +151,12 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Evaluates the current values, for example because a timer expired. Values that are published at the
+        /// Evaluates the published values, for example because a timer expired. Values that are published at the
         /// moment are notified first.
         /// </summary>
         protected void Post(SampleKind kind)
         {
-            if (Capture(kind) is { } sample)
+            if (Capture(kind, null) is { } sample)
             {
                 SetState(sample, SampleState.Completed);
             }
@@ -179,9 +188,11 @@ namespace Opc.Ua.Server.Alarms
             {
                 return null;
             }
-            return Capture(!ReferenceEquals(node, m_input) ? SampleKind.Reference
+            return Capture(
+                !ReferenceEquals(node, m_input) ? SampleKind.Reference
                 : m_samplingTimer != null ? SampleKind.Publication
-                : SampleKind.Input);
+                : SampleKind.Input,
+                node);
         }
 
         /// <inheritdoc/>
@@ -216,10 +227,12 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Reads the variables. The sample is evaluated once it and all earlier ones are completed.
+        /// Captures the published values. The sample is evaluated once it and all earlier ones are completed.
         /// </summary>
+        /// <param name="kind">What causes the evaluation.</param>
+        /// <param name="published">The variable that publishes its value now, or null.</param>
         /// <returns>The sample, or null if the monitor is disposed.</returns>
-        private Sample? Capture(SampleKind kind)
+        private Sample? Capture(SampleKind kind, NodeState? published)
         {
             Sample sample;
             bool dropped;
@@ -229,10 +242,17 @@ namespace Opc.Ua.Server.Alarms
                 {
                     return null;
                 }
+                if (ReferenceEquals(published, m_input) || m_publishedInput == null)
+                {
+                    m_publishedInput = Read(m_input);
+                }
+                if (m_reference != null &&
+                    (ReferenceEquals(published, m_reference) || m_publishedReference == null))
+                {
+                    m_publishedReference = Read(m_reference);
+                }
                 sample = new Sample(
-                    Read(m_input),
-                    m_reference != null ? Read(m_reference) : default,
-                    TimeProvider.GetTimestamp())
+                    m_publishedInput.Value, m_publishedReference.GetValueOrDefault(), TimeProvider.GetTimestamp())
                 {
                     Kind = kind
                 };
@@ -424,6 +444,10 @@ namespace Opc.Ua.Server.Alarms
         private readonly TimeSpan? m_samplingInterval;
         private readonly Action<ConditionState> m_onRemoved;
         private ITimer? m_samplingTimer;
+
+        /// <summary>The last published values, or those at the start.</summary>
+        private DataValue? m_publishedInput;
+        private DataValue? m_publishedReference;
 
         /// <summary>The samples that wait for the end of a notification.</summary>
         private readonly LinkedList<Sample> m_captured = new();

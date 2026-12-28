@@ -23,7 +23,8 @@ namespace Opc.Ua.Server.Alarms
     /// order. A call that finds a delivery running leaves its events to it, unless
     /// <see cref="AlarmReporterOptions.WaitForDelivery"/> is set. If the delivery of an event fails, the
     /// exception is passed to the caller that delivers it and the next event or evaluation delivers the same
-    /// event again.
+    /// event again. An event is delivered after the state-change sinks got its state; if one fails, the event waits
+    /// until the next change or evaluation notifies them again.
     /// </para>
     /// <para>
     /// The alarm keeps up to 100 events for a sink that is slower than the transitions or fails. Then a new event
@@ -67,9 +68,6 @@ namespace Opc.Ua.Server.Alarms
 
             // The events of the methods and timers of the alarm have the same clock.
             alarm.UseTimeProvider(m_options.TimeProvider);
-            m_timeProvider = ReferenceEquals(m_options.TimeProvider, TimeProvider.System)
-                ? alarm.TimeProvider
-                : m_options.TimeProvider;
         }
 
         /// <summary>
@@ -173,11 +171,6 @@ namespace Opc.Ua.Server.Alarms
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (m_notificationPending)
-                {
-                    // A state-change sink failed: the nodes kept the changes it did not get.
-                    await NotifyAsync().ConfigureAwait(false);
-                }
                 if (!m_evaluated && !m_updatePending)
                 {
                     ReadAlarm();
@@ -189,10 +182,17 @@ namespace Opc.Ua.Server.Alarms
                     // completes it.
                     bool repeated = m_updatePending;
                     m_updatePending = true;
-                    caused = UpdateAlarm(transition, repeated);
+                    ConditionState.StateNotification notification = UpdateAlarm(transition, repeated, out caused);
                     m_updatePending = false;
                     m_evaluated = true;
-                    await NotifyAsync().ConfigureAwait(false);
+                    await notification.NotifyAsync(m_context).ConfigureAwait(false);
+                }
+                else if (Alarm.HasFailedNotification)
+                {
+                    // A state-change sink failed: the nodes kept the changes it did not get.
+                    Alarm.EnterTransition(m_context);
+                    Alarm.NotifyStateChange(m_context);
+                    await Alarm.LeaveTransition(out _).NotifyAsync(m_context).ConfigureAwait(false);
                 }
                 m_evaluated = true;
             }
@@ -208,16 +208,6 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Notifies the state-change sinks of the alarm. The caller holds the gate.
-        /// </summary>
-        private async ValueTask NotifyAsync()
-        {
-            m_notificationPending = true;
-            await Alarm.ClearChangeMasksAsync(m_context, true, CancellationToken.None).ConfigureAwait(false);
-            m_notificationPending = false;
-        }
-
-        /// <summary>
         /// Continues from the state the alarm has at the first evaluation, which is not Inactive if it was
         /// restored or driven otherwise before.
         /// </summary>
@@ -225,12 +215,19 @@ namespace Opc.Ua.Server.Alarms
         {
             m_quality = Alarm.Quality!.Value;
             m_severity = (EventSeverity)Alarm.Severity!.Value;
-            m_state = LimitAlarmStates.Inactive;
-            if (Alarm.ActiveState?.Id?.Value != true)
+            m_state = GetState(Alarm);
+        }
+
+        /// <summary>
+        /// Gets the state an alarm shows.
+        /// </summary>
+        internal static LimitAlarmStates GetState(AlarmConditionState alarm)
+        {
+            if (alarm.ActiveState?.Id?.Value != true)
             {
-                return;
+                return LimitAlarmStates.Inactive;
             }
-            m_state = Alarm switch
+            return alarm switch
             {
                 ExclusiveLimitAlarmState exclusive =>
                     GetState(exclusive.LimitState?.CurrentState?.Id?.Value ?? default),
@@ -270,18 +267,23 @@ namespace Opc.Ua.Server.Alarms
         /// </summary>
         /// <param name="transition">The new state.</param>
         /// <param name="repeated">Whether an earlier update failed and left the alarm partly updated.</param>
-        /// <returns>Whether events were queued.</returns>
-        private bool UpdateAlarm(in AlarmTransition transition, bool repeated)
+        /// <param name="caused">Whether events were queued.</param>
+        /// <returns>The notification of the state-change sinks; the events wait for it.</returns>
+        private ConditionState.StateNotification UpdateAlarm(
+            in AlarmTransition transition, bool repeated, out bool caused)
         {
             Alarm.EnterTransition(m_context);
             try
             {
-                return UpdateAlarmCore(transition, repeated);
+                caused = UpdateAlarmCore(transition, repeated);
+                Alarm.NotifyStateChange(m_context);
             }
-            finally
+            catch
             {
-                Alarm.LeaveTransition(out _);
+                Alarm.LeaveTransition(out _).Fail();
+                throw;
             }
+            return Alarm.LeaveTransition(out _);
         }
 
         private bool UpdateAlarmCore(in AlarmTransition transition, bool repeated)
@@ -329,7 +331,7 @@ namespace Opc.Ua.Server.Alarms
             bool report = !initial && Alarm.EnabledState!.Id!.Value;
             if (report)
             {
-                DateTimeUtc now = m_timeProvider.GetUtcNow();
+                DateTimeUtc now = Alarm.TimeProvider.GetUtcNow();
                 // Another event, for example of a method call, can be newer than the cause of this one: the Time
                 // of the events of a condition never goes back.
                 DateTimeUtc last = Alarm.Time!.Value;
@@ -403,15 +405,11 @@ namespace Opc.Ua.Server.Alarms
 
         private readonly ISystemContext m_context;
         private readonly AlarmReporterOptions m_options;
-        private readonly TimeProvider m_timeProvider;
 
         /// <summary>Serializes transitions, including their awaited state-change sinks.</summary>
         private readonly SemaphoreSlim m_gate = new(1, 1);
 
         private bool m_updatePending;
-
-        /// <summary>Whether a state-change sink failed and the alarm has to be notified again.</summary>
-        private bool m_notificationPending;
         private bool m_evaluated;
         private LimitAlarmStates m_state;
         private StatusCode m_quality;

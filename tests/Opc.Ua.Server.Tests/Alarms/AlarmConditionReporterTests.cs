@@ -779,6 +779,83 @@ namespace Opc.Ua.Server.Tests.Alarms
         }
 
         [Test]
+        public async Task EventWaitsForTheStateChangeSinksAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            alarm.Severity!.OnStateChangedAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            Task high = reporter.ApplyAsync(High).AsTask();
+            alarm.Severity.OnStateChangedAsync = null;
+
+            // The other transition ends first, but its event follows that of the first one.
+            await alarm.ReportChangeAsync(manager.SystemContext, () => true);
+            Assert.That(manager.Events, Is.Empty, "the sinks do not have the state yet");
+
+            release.SetResult(true);
+            await high;
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+            Assert.That(alarm.HasQueuedEvents, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task EventOfAFailedNotificationFollowsTheNextOneAsync(bool repeatEvaluation)
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            bool fails = true;
+            int notified = 0;
+            alarm.Severity!.OnStateChangedAsync = (_, _, _, _) =>
+            {
+                notified++;
+                return fails ? throw new InvalidOperationException("sink") : default;
+            };
+
+            Assert.That(
+                async () => await reporter.ApplyAsync(High), Throws.InvalidOperationException);
+            Assert.That(
+                async () => await reporter.ApplyAsync(High), Throws.InvalidOperationException);
+            Assert.That(manager.Events, Is.Empty);
+            Assert.That(notified, Is.EqualTo(2));
+
+            fails = false;
+            if (repeatEvaluation)
+            {
+                await reporter.ApplyAsync(High);
+            }
+            else
+            {
+                await alarm.ReportChangeAsync(manager.SystemContext, () => false);
+            }
+
+            Assert.That(notified, Is.EqualTo(3), "the sink gets the change it missed");
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].Active, Is.True);
+        }
+
+        [Test]
+        public async Task ReporterUsesTheClockTheAlarmGetsLaterAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var alarm = new OffNormalAlarmState(null);
+            alarm.Create(
+                manager.SystemContext,
+                new NodeId("Alarm", 1),
+                new QualifiedName("Alarm", 1),
+                new LocalizedText("Alarm"),
+                true);
+            alarm.SetEnableState(manager.SystemContext, true);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            var clock = new FakeTimeProvider(new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero));
+
+            alarm.UseTimeProvider(clock);
+            await reporter.ApplyAsync(High);
+
+            Assert.That(alarm.Time!.Value, Is.EqualTo((DateTimeUtc)clock.GetUtcNow().UtcDateTime));
+        }
+
+        [Test]
         public async Task MethodsAndShelvingUseTheClockOfTheServerAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);

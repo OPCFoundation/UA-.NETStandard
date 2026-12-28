@@ -391,6 +391,60 @@ namespace Opc.Ua.Machinery.Tests
 
         [Test]
         [CancelAfter(30000)]
+        public async Task EventSinkMayWriteTheProcessValueAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            int delivered = 0;
+            handle.State.OnReportEventAsync = async (_, _, _, ct) =>
+            {
+                if (delivered++ == 0)
+                {
+                    await Task.Yield();
+                    await handle.SetValueAsync(45.0, ct).ConfigureAwait(false);
+                }
+            };
+
+            Task write = Task.Run(async () => await handle.SetValueAsync(70.0));
+
+            Assert.That(await Task.WhenAny(write, Task.Delay(10_000)), Is.SameAs(write), "deadlock");
+            await write;
+            Assert.That(limit.ActiveState!.Id!.Value, Is.False);
+            Assert.That(delivered, Is.EqualTo(4), "each write causes one event of each alarm");
+        }
+
+        [Test]
+        public async Task FailingHandlerDoesNotCollectEvaluationsWithoutLimitAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            bool fails = true;
+            handle.Signal.StateChanged += (_, _, _) =>
+            {
+                if (fails)
+                {
+                    throw new InvalidOperationException("sink");
+                }
+            };
+
+            for (int i = 0; i < 500; i++)
+            {
+                double value = i % 2 == 0 ? 70.0 : 45.0;
+                Assert.That(async () => await handle.SetValueAsync(value), Throws.InvalidOperationException);
+            }
+            Assert.That(events, Is.Empty);
+
+            fails = false;
+            await handle.SetValueAsync(70.0);
+
+            Assert.That(events, Is.Not.Empty);
+            Assert.That(events, Has.Count.LessThanOrEqualTo(200), "one event of each alarm per kept evaluation");
+            Assert.That(limit.ActiveState!.Id!.Value, Is.True, "the last value is evaluated");
+        }
+
+        [Test]
+        [CancelAfter(30000)]
         public async Task HandlerOfAReadingMayWriteTheSetpointAsync()
         {
             IProcessValueHandle handle = await BuildAsync();

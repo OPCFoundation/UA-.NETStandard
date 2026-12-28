@@ -35,6 +35,7 @@ namespace Opc.Ua.Server.Alarms
         {
             m_alarm = alarm;
             m_rule = rule;
+            m_state = AlarmConditionReporter.GetState(alarm);
             m_onDelay = options.OnDelay;
             m_offDelay = options.OffDelay;
             m_severity = options.Severity;
@@ -264,13 +265,13 @@ namespace Opc.Ua.Server.Alarms
             {
                 return m_normalSeverity;
             }
-            PropertyState<ushort>? severity = m_alarm is not LimitAlarmState limits ? null : evaluation.State switch
-            {
-                LimitAlarmStates.HighHigh => limits.SeverityHighHigh,
-                LimitAlarmStates.High => limits.SeverityHigh,
-                LimitAlarmStates.Low => limits.SeverityLow,
-                _ => limits.SeverityLowLow
-            };
+            // The same order as that of the effective state of a non-exclusive alarm with several states.
+            var limits = m_alarm as LimitAlarmState;
+            PropertyState<ushort>? severity =
+                (evaluation.State & LimitAlarmStates.HighHigh) != 0 ? limits?.SeverityHighHigh
+                : (evaluation.State & LimitAlarmStates.LowLow) != 0 ? limits?.SeverityLowLow
+                : (evaluation.State & LimitAlarmStates.High) != 0 ? limits?.SeverityHigh
+                : limits?.SeverityLow;
             return severity != null
                 ? (EventSeverity)severity.Value
                 : m_severitySelector?.Invoke(evaluation) ?? m_severity;

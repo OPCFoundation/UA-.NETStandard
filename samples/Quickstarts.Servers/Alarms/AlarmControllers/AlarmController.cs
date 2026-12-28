@@ -35,7 +35,7 @@ namespace Alarms
         /// <summary>
         /// Whether the level is beyond a limit.
         /// </summary>
-        public bool IsActive => Level is >= AlarmDefines.HIGH_ALARM or <= AlarmDefines.LOW_ALARM;
+        public bool IsActive => IsBeyondLimit(Level);
 
         /// <summary>
         /// Returns the level of a sample of the boolean source, which can be older than the current one.
@@ -44,7 +44,11 @@ namespace Alarms
         /// <param name="time">The source timestamp of the sample.</param>
         public int GetLevel(Variant value, DateTimeUtc time)
         {
-            return FindSample(time) is { } level ? (int)level : GetLevel(value.TryGetValue(out bool active) && active);
+            // A client can write another value with the timestamp of a sample.
+            bool isActive = value.TryGetValue(out bool active) && active;
+            return FindSample(time) is { } level && IsBeyondLimit((int)level) == isActive
+                ? (int)level
+                : GetLevel(isActive);
         }
 
         /// <summary>
@@ -149,6 +153,11 @@ namespace Alarms
                 }
             }
             return data;
+        }
+
+        private static bool IsBeyondLimit(int level)
+        {
+            return level is >= AlarmDefines.HIGH_ALARM or <= AlarmDefines.LOW_ALARM;
         }
 
         private static int GetLevel(bool active)

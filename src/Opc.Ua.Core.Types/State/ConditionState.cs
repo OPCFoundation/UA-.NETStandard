@@ -785,28 +785,30 @@ namespace Opc.Ua
         /// <param name="context">The system context.</param>
         /// <param name="change">Changes the condition with its synchronous methods.</param>
         /// <param name="cancellationToken">Cancels the delivery of the events.</param>
+        /// <param name="first">The children whose handlers are notified before the others.</param>
         private protected async ValueTask ChangeAsync(
-            ISystemContext context, Action change, CancellationToken cancellationToken)
+            ISystemContext context,
+            Action change,
+            CancellationToken cancellationToken,
+            params NodeState?[] first)
         {
             ConditionState root = GetRootCondition();
-            List<ConditionState>? changed;
+            StateNotification notification;
             bool deliver;
             EnterTransition(context);
             try
             {
                 change();
             }
-            finally
+            catch
             {
-                changed = root.LeaveTransition(out deliver);
+                root.LeaveTransition(out _).Fail();
+                throw;
             }
+            notification = root.LeaveTransition(out deliver);
             try
             {
-                foreach (ConditionState condition in changed ?? [])
-                {
-                    await condition.ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
+                deliver |= await notification.NotifyAsync(context, first).ConfigureAwait(false);
             }
             finally
             {
@@ -837,6 +839,7 @@ namespace Opc.Ua
             snapshot.Initialize(context, this);
             ConditionState root = GetRootCondition();
             (root.m_eventQueue ??= new ConditionEventQueue(root)).Enqueue(context, this, snapshot, isRepeated);
+            root.m_changed ??= [];
 
             // The state can become a branch before the event is delivered: its EventId is known from now on.
             RecordReportedEvent(snapshot);
@@ -846,6 +849,11 @@ namespace Opc.Ua
         /// Whether captured events of the condition or its branches wait for their delivery.
         /// </summary>
         internal bool HasQueuedEvents => m_eventQueue?.HasEvents == true;
+
+        /// <summary>
+        /// Whether a state observer failed, so that events wait for another notification.
+        /// </summary>
+        internal bool HasFailedNotification => m_eventQueue?.HasFailedNotification == true;
 
         /// <summary>
         /// Delivers the captured events of the condition and its branches in their order.
@@ -878,26 +886,114 @@ namespace Opc.Ua
         /// <summary>
         /// Ends a transition.
         /// </summary>
-        /// <param name="deliver">Whether the caller has to deliver events.</param>
-        /// <returns>The condition and branches whose observers the caller has to notify, or null.</returns>
-        internal List<ConditionState>? LeaveTransition(out bool deliver)
+        /// <param name="deliver">Whether the caller has to deliver events after the notification.</param>
+        /// <returns>The notification the caller has to run: events wait for it.</returns>
+        internal StateNotification LeaveTransition(out bool deliver)
         {
             deliver = false;
-            List<ConditionState>? changed = null;
+            StateNotification notification = default;
             if (--m_transitionDepth == 0)
             {
-                (changed, m_changed) = (m_changed, null);
+                if (m_changed != null)
+                {
+                    m_eventQueue ??= new ConditionEventQueue(this);
+                    notification = new StateNotification(
+                        m_eventQueue, m_changed, m_eventQueue.BeginNotification(m_changed));
+                    m_changed = null;
+                }
                 (deliver, m_deliverEvents) = (m_deliverEvents, false);
             }
             m_transitionLock.Exit();
-            return changed;
+            return notification;
+        }
+
+        /// <summary>
+        /// The notification of the state observers of a condition and its branches after a transition.
+        /// </summary>
+        /// <param name="queue">The events of the condition.</param>
+        /// <param name="changed">The condition and branches to notify.</param>
+        /// <param name="number">The number of the notification in the queue.</param>
+        internal readonly struct StateNotification(
+            ConditionEventQueue queue, List<ConditionState> changed, long number)
+        {
+            /// <summary>
+            /// Notifies the observers.
+            /// </summary>
+            /// <returns>Whether the caller has to deliver events that waited for it.</returns>
+            public bool Notify(ISystemContext context)
+            {
+                if (changed == null)
+                {
+                    return false;
+                }
+                try
+                {
+                    foreach (ConditionState condition in changed)
+                    {
+                        condition.ClearChangeMasks(context, includeChildren: true);
+                    }
+                }
+                catch
+                {
+                    Fail();
+                    throw;
+                }
+                return queue?.EndNotification(number, null) == true;
+            }
+
+            /// <summary>
+            /// Notifies the observers and awaits them.
+            /// </summary>
+            /// <param name="context">The system context.</param>
+            /// <param name="first">The nodes to notify before the others.</param>
+            /// <returns>Whether the caller has to deliver events that waited for it.</returns>
+            public async ValueTask<bool> NotifyAsync(ISystemContext context, params NodeState?[] first)
+            {
+                if (changed == null)
+                {
+                    return false;
+                }
+                try
+                {
+                    foreach (NodeState? node in first)
+                    {
+                        if (node != null)
+                        {
+                            await node.ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
+                    }
+                    foreach (ConditionState condition in changed)
+                    {
+                        await condition.ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    Fail();
+                    throw;
+                }
+                return queue?.EndNotification(number, null) == true;
+            }
+
+            /// <summary>
+            /// Leaves the notification to the next transition.
+            /// </summary>
+            public void Fail()
+            {
+                if (changed != null)
+                {
+                    queue?.EndNotification(number, changed);
+                }
+            }
         }
 
         /// <summary>
         /// Notifies the state observers of the changed nodes, after the transition if one is in progress.
         /// </summary>
         /// <param name="context">The system context.</param>
-        private protected void NotifyStateChange(ISystemContext context)
+        internal void NotifyStateChange(ISystemContext context)
         {
             ConditionState root = GetRootCondition();
             if (!root.m_transitionLock.IsHeldByCurrentThread)
@@ -1681,13 +1777,10 @@ namespace Opc.Ua
             /// </summary>
             public void Dispose()
             {
-                List<ConditionState>? changed = root.LeaveTransition(out bool deliver);
+                StateNotification notification = root.LeaveTransition(out bool deliver);
                 try
                 {
-                    foreach (ConditionState condition in changed ?? [])
-                    {
-                        condition.ClearChangeMasks(context, includeChildren: true);
-                    }
+                    deliver |= notification.Notify(context);
                 }
                 finally
                 {

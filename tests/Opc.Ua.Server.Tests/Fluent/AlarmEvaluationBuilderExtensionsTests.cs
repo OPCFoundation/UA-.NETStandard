@@ -458,6 +458,144 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task CombinedStatesUseTheSeverityOfTheMostImportantOneAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            manager.Builder.Node(manager.Root.NodeId)
+                .CreateLimitAlarm(new QualifiedName("Alarm", 1))
+                .WithLimits(highHigh: 90, high: 70)
+                .MonitorVariable(manager.Input)
+                .WithSeverities(highHigh: EventSeverity.Max, high: EventSeverity.MediumHigh)
+                .EvaluateState((_, _) => LimitAlarmStates.HighHigh | LimitAlarmStates.High);
+            await manager.StartAsync();
+
+            manager.Write(manager.Input, new Variant(1.0));
+
+            Assert.That(manager.Events[^1].Severity, Is.EqualTo((ushort)EventSeverity.Max));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task RateOfALargeDifferenceDoesNotOverflowAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            NonExclusiveRateOfChangeAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(
+                    new QualifiedName("Alarm", 1), parent => new NonExclusiveRateOfChangeAlarmState(parent))
+                .WithLimits(highHigh: 3e306, high: 1e306)
+                .MonitorVariable(manager.Input)
+                .EvaluateRateOfChange(TimeSpan.FromSeconds(100))
+                .Alarm;
+            manager.Write(manager.Input, new Variant(-1e308));
+            await manager.StartAsync();
+
+            manager.Write(manager.Input, new Variant(1e308));
+            clock.Advance(TimeSpan.FromSeconds(100));
+
+            Assert.That(alarm.HighState!.Id!.Value, Is.True, "2e306 per second");
+            Assert.That(alarm.HighHighState!.Id!.Value, Is.False);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task TimerDoesNotEvaluateAValueBeforeItsPublicationAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateRateOfChange(TimeSpan.FromSeconds(1));
+            await manager.StartAsync();
+
+            manager.Input.WrappedValue = new Variant(80.0);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(manager.Events, Is.Empty, "the writer did not publish the value yet");
+
+            manager.Input.ClearChangeMasks(manager.SystemContext, false);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task NonExclusiveAlarmGetsTheStatesOfItsLimitsAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            NonExclusiveLimitAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateLimitAlarm(new QualifiedName("Alarm", 1))
+                .WithLimits(high: 70)
+                .MonitorVariable(manager.Input)
+                .EvaluateLimits()
+                .Alarm;
+            await manager.StartAsync();
+            Assert.That(alarm.HighState?.Id?.Value, Is.False);
+            Assert.That(alarm.HighHighState, Is.Null);
+            Assert.That(alarm.LowState, Is.Null);
+            Assert.That(manager.FindPredefinedNode<TwoStateVariableState>(alarm.HighState!.NodeId), Is.Not.Null);
+
+            manager.Write(manager.Input, new Variant(75.0));
+
+            Assert.That(alarm.HighState.Id!.Value, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task FunctionNeedsNoLimitsOfALimitAlarmAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            ExclusiveLimitAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateExclusiveLimitAlarm(new QualifiedName("Alarm", 1))
+                .MonitorVariable(manager.Input)
+                .EvaluateState((value, _) => value.WrappedValue.GetDouble() > 1
+                    ? LimitAlarmStates.High
+                    : LimitAlarmStates.Inactive)
+                .Alarm;
+            await manager.StartAsync();
+
+            manager.Write(manager.Input, new Variant(2.0));
+
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task AttachedAlarmKeepsItsStateAsync(bool active)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var alarm = new OffNormalAlarmState(manager.Root);
+            alarm.Create(
+                manager.SystemContext,
+                new NodeId("Alarm", 1),
+                new QualifiedName("Alarm", 1),
+                new LocalizedText("Alarm"),
+                true);
+            alarm.SetActiveState(manager.SystemContext, active);
+            alarm.SetAcknowledgedState(manager.SystemContext, false);
+            alarm.SetSeverity(manager.SystemContext, EventSeverity.High);
+            alarm.EventId!.Value = ByteString.From([1, 2, 3]);
+            var states = new List<LimitAlarmStates>();
+            manager.Builder.Add(alarm, manager.Root.NodeId).AsAlarm()
+                .MonitorVariable(manager.Input)
+                .EvaluateState((value, state) =>
+                {
+                    states.Add(state);
+                    return value.WrappedValue.GetDouble() > 0 ? LimitAlarmStates.High : LimitAlarmStates.Inactive;
+                });
+
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.EqualTo(active));
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
+            Assert.That(alarm.Severity!.Value, Is.EqualTo((ushort)EventSeverity.High));
+
+            manager.Write(manager.Input, new Variant(active ? 1.0 : 0.0));
+            await manager.StartAsync();
+
+            Assert.That(states[0], Is.EqualTo(active ? LimitAlarmStates.High : LimitAlarmStates.Inactive));
+            Assert.That(alarm.ActiveState.Id.Value, Is.EqualTo(active));
+            Assert.That(alarm.AckedState.Id.Value, Is.False, "nobody acknowledged the alarm");
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
         public async Task PublishedSeverityReplacesTheSelectedOneAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());

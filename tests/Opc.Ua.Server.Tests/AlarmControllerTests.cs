@@ -171,6 +171,82 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        [CancelAfter(30000)]
+        public async Task WriteOfAClientWaitsForItsPublicationAsync()
+        {
+            var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new AlarmNodeManager(
+                AlarmTestManager.CreateServer(new FakeTimeProvider()).AsNodeProviderContext(),
+                configuration,
+                new AlarmNodeManagerFactory().NamespacesUris.ToArray()!);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>());
+            ushort ns = manager.NamespaceIndexes[0];
+            BaseVariableState analog = manager.FindPredefinedNode<BaseVariableState>(
+                new NodeId("Alarms.AnalogSource", ns));
+            BaseVariableState boolean = manager.FindPredefinedNode<BaseVariableState>(
+                new NodeId("Alarms.BooleanSource", ns));
+            MethodState start = manager.FindPredefinedNode<MethodState>(new NodeId("Alarms.Start", ns));
+            MethodState end = manager.FindPredefinedNode<MethodState>(new NodeId("Alarms.End", ns));
+            Task<ServiceResult> CallAsync(MethodState method, params Variant[] arguments)
+            {
+                return method.CallAsync(
+                    manager.SystemContext,
+                    method.Parent!.NodeId,
+                    arguments,
+                    new List<ServiceResult>(),
+                    new List<Variant>()).AsTask();
+            }
+
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            Task<ServiceResult>? nested = null;
+            bool nestedCompleted = false;
+            analog.StateChanged += (_, _, _) =>
+            {
+                if (nested == null)
+                {
+                    // A call of the handler runs after the action that waits for the handler.
+                    nested = CallAsync(end);
+                    nestedCompleted = nested.IsCompleted;
+                    entered.Set();
+                    release.Wait(10_000);
+                }
+            };
+            bool fails = true;
+            boolean.StateChanged += (_, _, _) =>
+            {
+                if (fails)
+                {
+                    fails = false;
+                    throw new InvalidOperationException("sink");
+                }
+            };
+
+            Task<ServiceResult> first = Task.Run(() => CallAsync(start, new Variant(10u)));
+            Assert.That(entered.Wait(10_000), Is.True);
+            Task<ServiceResult> second = CallAsync(end);
+
+            Assert.That(nestedCompleted, Is.True, "deadlock");
+            Assert.That(second.IsCompleted, Is.False, "the call of another client did not run yet");
+            release.Set();
+            Assert.That(ServiceResult.IsBad(await ResultOf(first)), Is.True, "the failure belongs to its caller");
+            Assert.That(ServiceResult.IsGood(await ResultOf(second)), Is.True);
+            await manager.DeleteAddressSpaceAsync();
+
+            static async Task<ServiceResult> ResultOf(Task<ServiceResult> call)
+            {
+                try
+                {
+                    return await call;
+                }
+                catch (InvalidOperationException)
+                {
+                    return StatusCodes.BadUnexpectedError;
+                }
+            }
+        }
+
+        [Test]
         public void SamplesKeepTheirLevel()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -189,6 +265,11 @@ namespace Opc.Ua.Server.Tests
             foreach ((Variant value, DateTimeUtc time, int level) in samples)
             {
                 Assert.That(boolean.GetLevel(value, time), Is.EqualTo(level));
+                Assert.That(value.TryGetValue(out bool active), Is.True);
+                Assert.That(
+                    boolean.GetLevel(new Variant(!active), time),
+                    Is.EqualTo(active ? AlarmDefines.NORMAL_START_VALUE : AlarmDefines.HIGH_ALARM),
+                    "a client wrote the other value with the timestamp of the sample");
             }
             Assert.That(
                 boolean.GetLevel(new Variant(true), DateTimeUtc.MinValue),

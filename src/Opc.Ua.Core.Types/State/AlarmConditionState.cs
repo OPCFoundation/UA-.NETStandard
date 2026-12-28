@@ -134,7 +134,7 @@ namespace Opc.Ua
             // One transition: the event shows the end of this shelving, also when a client shelves the alarm
             // before it is delivered.
             using TransitionScope transition = EnterTransition(context);
-            if (!IsShelved || m_shelveTime <= 0 || GetRemainingShelveTime() >= 1)
+            if (!IsShelved || IsExpiryOutdated() || m_shelveTime <= 0 || GetRemainingShelveTime() >= 1)
             {
                 return;
             }
@@ -145,6 +145,17 @@ namespace Opc.Ua
                 Message!.Value = message; // ConditionState.Initialize creates Message
                 ReportStateChange(context, false);
             }
+        }
+
+        /// <summary>
+        /// Whether this thread handles the end of a shelving that is not the current one, because a client changed
+        /// the shelving since the timer ran or the alarm was deleted. The caller holds the transition lock.
+        /// </summary>
+        private bool IsExpiryOutdated()
+        {
+            return t_expiring is { } expiring &&
+                ReferenceEquals(expiring.Alarm, this) &&
+                expiring.Shelving != m_shelving;
         }
 
         /// <summary>
@@ -243,79 +254,11 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ValidateActiveStateUpdate(active, clearChangeMasks);
-
-            TranslationInfo state;
-            if (active)
-            {
-                state = new TranslationInfo(
-                    "ConditionStateActive",
-                    "en-US",
-                    ConditionStateNames.Active);
-
-                if (LatchedState != null && !LatchedState.Id!.Value)
-                {
-                    if (clearChangeMasks)
-                    {
-                        await SetLatchedStateAsync(context, true, CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await SetLatchedStateAsync(
-                            context, true, clearChangeMasks: false, CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                }
-
-                if (SilenceState is { } silenceState && silenceState.Id!.Value)
-                {
-                    if (clearChangeMasks)
-                    {
-                        await SetSilenceStateAsync(context, false, CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await SetSilenceStateAsync(
-                            context, false, clearChangeMasks: false, CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                }
-            }
-            else
-            {
-                if (ShelvingState != null && m_oneShot)
-                {
-                    await SetShelvingStateAsync(
-                        context, shelved: false, oneShot: false, shelvingTime: 0, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-
-                state = new TranslationInfo(
-                    "ConditionStateInactive",
-                    "en-US",
-                    ConditionStateNames.Inactive);
-            }
-
-            using (EnterTransition(context))
-            {
-                TwoStateVariableState activeState = ActiveState!;
-                activeState.Value = new LocalizedText(state);
-                activeState.Id!.Value = active;
-                activeState.TransitionTime?.Value = UtcNow;
-                activeState.Timestamp = UtcNow;
-                UpdateEffectiveState(context);
-                if (updateRetainState)
-                {
-                    UpdateRetainState();
-                }
-            }
-            if (clearChangeMasks)
-            {
-                await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
+            await ChangeAsync(
+                context,
+                () => UpdateActiveState(context, active, clearChangeMasks, updateRetainState),
+                CancellationToken.None,
+                clearChangeMasks ? [LatchedState, SilenceState, ShelvingState] : []).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -339,6 +282,15 @@ namespace Opc.Ua
             ISystemContext context, bool active, bool clearChangeMasks, bool updateRetainState)
         {
             using TransitionScope transition = EnterTransition(context);
+            UpdateActiveState(context, active, clearChangeMasks, updateRetainState);
+        }
+
+        /// <summary>
+        /// Sets the active state and the states that depend on it. The caller is in a transition.
+        /// </summary>
+        private void UpdateActiveState(
+            ISystemContext context, bool active, bool clearChangeMasks, bool updateRetainState)
+        {
             ValidateActiveStateUpdate(active, clearChangeMasks);
             TranslationInfo state;
             if (active)
@@ -534,13 +486,9 @@ namespace Opc.Ua
             bool oneShot,
             double shelvingTime)
         {
-            if (!shelved &&
-                t_expiring is { } expiring &&
-                ReferenceEquals(expiring.Alarm, this) &&
-                expiring.Shelving != m_shelving)
+            if (!shelved && IsExpiryOutdated())
             {
-                // OnTimedUnshelve ends an expired shelving, but a client changed the shelving since the timer
-                // ran or the alarm was deleted.
+                // OnTimedUnshelve ends an expired shelving only.
                 return;
             }
 

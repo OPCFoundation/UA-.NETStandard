@@ -224,10 +224,15 @@ the message and whether a state must be acknowledged:
 - The severity of an active alarm is the one the alarm publishes for its state
   (`WithSeverities`), then the result of `SeveritySelector`, then `Severity`.
 - A bad, non-numeric or non-finite input updates `Quality` and keeps the state.
+- A non-exclusive alarm gets the state of each of its limits, such as `HighState`.
+- Only published values are evaluated, also by `EvaluateRateOfChange`: call
+  `ClearChangeMasks` after you set the variable.
 - An alarm that already has an `OnDelay` or `OffDelay`, for example from an imported
   model, keeps it unless the options set another one.
 - The evaluation starts with the node manager and ends with it. An input that is
-  normal at the start is not reported.
+  normal at the start is not reported. An alarm of the address space that is active
+  or waits for its acknowledgement keeps its state, and the evaluation continues
+  from it.
 - Each published value of the input is evaluated, after the monitored items got it. A
   delay or sampling interval that ends in the meantime waits for them, too.
   The evaluation does not wait for the event sinks. If a sink is much slower than the
@@ -293,7 +298,9 @@ The events of the condition methods and of an expired shelving take the same pat
 They follow the events of earlier transitions and never show a part of a transition.
 A method does not wait for a delivery that is running, so a client can get the
 response of `Acknowledge` before its event. The state-change sinks of the alarm are
-notified once per transition, after all of its nodes changed.
+notified once per transition, after all of its nodes changed and before its event. If
+a sink fails, the event waits until the next transition or evaluation notifies the
+sinks again.
 
 The alarm uses the clock of the server for its events, its methods and its shelving.
 

@@ -125,7 +125,10 @@ namespace Opc.Ua.Server.Alarms
                 return null;
             }
 
-            double rate = (value - last.Value) / elapsed.TotalSeconds;
+            double difference = value - last.Value;
+            double rate = double.IsInfinity(difference)
+                ? (value / elapsed.TotalSeconds) - (last.Value / elapsed.TotalSeconds)
+                : difference / elapsed.TotalSeconds;
             return new AlarmEvaluation
             {
                 State = AlarmLimitEvaluator.GetState(m_alarm, rate, current, m_activeAtLimit),

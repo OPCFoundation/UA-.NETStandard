@@ -1971,6 +1971,31 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// The handlers of an awaited activation see all of its changes.
+        /// </summary>
+        [Test]
+        public async Task SetActiveStateAsyncIsOneTransitionAsync()
+        {
+            var alarm = new AlarmConditionState(m_telemetry, null!);
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            alarm.AddLatchedState(m_context);
+            alarm.AddSilenceState(m_context);
+            alarm.SetSilenceState(m_context, true);
+            var active = new List<bool>();
+            alarm.LatchedState!.OnStateChangedAsync = (_, _, _, _) =>
+            {
+                active.Add(alarm.ActiveState!.Id!.Value && !alarm.SilenceState!.Id!.Value);
+                return default;
+            };
+
+            await alarm.SetActiveStateAsync(m_context, true).ConfigureAwait(false);
+
+            Assert.That(active, Is.Not.Empty);
+            Assert.That(active, Has.All.True);
+            Assert.That(alarm.LatchedState.Id!.Value, Is.True);
+        }
+
+        /// <summary>
         /// Test that UpdateStateAfterEnable calls EvaluateRetainStateOnEnable
         /// and that the default implementation sets Retain based on GetRetainState.
         /// </summary>

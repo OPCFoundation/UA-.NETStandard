@@ -184,6 +184,42 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task OutdatedTimerDoesNotReportAnExpiredNewShelvingAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            manager.Events.Clear();
+
+            // While the callback runs a client shelves the alarm again, and that time is over, too.
+            AlarmConditionTimedUnshelveEventHandler expired = alarm.OnTimedUnshelve!;
+            int calls = 0;
+            alarm.OnTimedUnshelve = (context, condition) =>
+            {
+                if (calls++ == 0)
+                {
+                    condition.OnShelve!(context, condition, false, false, 0);
+                    condition.OnShelve(context, condition, true, false, 1000);
+                    manager.Clock.AutoAdvanceAmount = TimeSpan.FromSeconds(2);
+                    try
+                    {
+                        return expired(context, condition);
+                    }
+                    finally
+                    {
+                        manager.Clock.AutoAdvanceAmount = TimeSpan.Zero;
+                    }
+                }
+                return expired(context, condition);
+            };
+            manager.Clock.Advance(TimeSpan.FromMinutes(10));
+            Assert.That(manager.Events, Is.Empty, "the timer of the new shelving reports its end");
+
+            manager.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            AssertUnshelved(alarm);
+        }
+
+        [Test]
         public async Task EndOfAShelvingIsReportedWhenTheAlarmIsShelvedAgainAsync()
         {
             using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);

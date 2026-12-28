@@ -931,7 +931,8 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// </summary>
         /// <remarks>
         /// The values are published, so nothing cancels their evaluation: the token only ends the wait for the
-        /// earlier writes and for the delivery of the events.
+        /// earlier writes and for the delivery of the events. An event sink can write, too. Its write does not wait
+        /// for its own events, because they are delivered after the event the sink handles.
         /// </remarks>
         /// <param name="change">Changes the values without notifying anybody.</param>
         /// <param name="changed">The variable to notify, or null.</param>
@@ -962,7 +963,7 @@ namespace Opc.Ua.Machinery.Server.Builders
             try
             {
                 change();
-                m_evaluations.Enqueue(CaptureEvaluation(
+                AddEvaluation(CaptureEvaluation(
                     limit: changed == null || !ReferenceEquals(changed, State.ProcessValueSetpoint)));
                 if (changed != null)
                 {
@@ -1040,26 +1041,59 @@ namespace Opc.Ua.Machinery.Server.Builders
         }
 
         /// <summary>
+        /// Adds a captured evaluation. While a handler keeps failing the evaluations wait, so a new one replaces
+        /// the newest if there are too many: the last values and the older ones are always evaluated.
+        /// </summary>
+        private void AddEvaluation((double? Reading, double? Deviation) evaluation)
+        {
+            if (m_evaluations.Count >= kMaxEvaluations)
+            {
+                (double? reading, double? deviation) = m_evaluations[^1];
+                m_evaluations.RemoveAt(m_evaluations.Count - 1);
+                evaluation = (evaluation.Reading ?? reading, evaluation.Deviation ?? deviation);
+            }
+            m_evaluations.Add(evaluation);
+        }
+
+        /// <summary>
         /// Starts the captured evaluations. The caller holds the write gate, so the alarms see the writes in their
         /// order, and awaits the delivery of the events after releasing it.
         /// </summary>
-        /// <returns>The delivery of the events.</returns>
+        /// <returns>
+        /// The delivery of the events. It is completed for a write of an event sink, whose event would wait for it.
+        /// </returns>
         private Task StartEvaluations()
         {
-            var deliveries = new List<Task>();
-            while (m_evaluations.Count > 0)
+            Delivery? outer = m_delivery.Value;
+            while (outer is { Task.IsCompleted: true })
             {
-                (double? reading, double? deviation) = m_evaluations.Dequeue();
-                if (m_limitAlarm != null && reading != null)
+                outer = outer.Outer;
+            }
+            var delivery = new Delivery(outer);
+            m_delivery.Value = delivery;
+            var deliveries = new List<Task>();
+            try
+            {
+                foreach ((double? reading, double? deviation) in m_evaluations)
                 {
-                    deliveries.Add(m_limitAlarm.EvaluateAsync(reading.Value, CancellationToken.None).AsTask());
-                }
-                if (m_deviationAlarm != null && deviation != null)
-                {
-                    deliveries.Add(m_deviationAlarm.EvaluateAsync(deviation.Value, CancellationToken.None).AsTask());
+                    if (m_limitAlarm != null && reading != null)
+                    {
+                        deliveries.Add(m_limitAlarm.EvaluateAsync(reading.Value, CancellationToken.None).AsTask());
+                    }
+                    if (m_deviationAlarm != null && deviation != null)
+                    {
+                        deliveries.Add(
+                            m_deviationAlarm.EvaluateAsync(deviation.Value, CancellationToken.None).AsTask());
+                    }
                 }
             }
-            return Task.WhenAll(deliveries);
+            finally
+            {
+                m_evaluations.Clear();
+                delivery.Task = Task.WhenAll(deliveries);
+                m_delivery.Value = outer;
+            }
+            return outer == null ? delivery.Task! : Task.CompletedTask;
         }
 
         /// <summary>
@@ -1147,6 +1181,23 @@ namespace Opc.Ua.Machinery.Server.Builders
         }
 
         /// <summary>
+        /// The delivery of the events of one write.
+        /// </summary>
+        /// <param name="outer">The delivery whose event sink writes, or null.</param>
+        private sealed class Delivery(Delivery? outer)
+        {
+            public Delivery? Outer { get; } = outer;
+
+            /// <summary>The deliveries; null until all of them started.</summary>
+            public Task? Task { get; set; }
+        }
+
+        /// <summary>
+        /// Leads from the delivery of an event to the writes of its sinks, which carry no token of the write.
+        /// </summary>
+        private readonly AsyncLocal<Delivery?> m_delivery = new();
+
+        /// <summary>
         /// Serializes the writes, except those of the handlers of a write. A handler must not wait for a write
         /// that another flow of execution began.
         /// </summary>
@@ -1161,7 +1212,10 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// The readings and deviations the alarms are evaluated with after the handlers of their write ran, or
         /// with the next write if a handler failed. Null stands for a value the write does not change.
         /// </summary>
-        private readonly Queue<(double? Reading, double? Deviation)> m_evaluations = new();
+        private readonly List<(double? Reading, double? Deviation)> m_evaluations = [];
+
+        /// <summary>The largest number of evaluations that wait for a failing handler.</summary>
+        private const int kMaxEvaluations = 100;
         private bool m_simulating;
         private double m_simulationValue;
         private readonly MachineryBuildScope m_scope;
