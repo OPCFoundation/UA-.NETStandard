@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -53,61 +51,48 @@ namespace Opc.Ua.Server
 
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<SubscriptionManager>();
-            m_publishWorkerDecorator = publishWorkerDecorator;
             m_timeProvider = timeProvider
                 ?? (server as ITimeProviderProvider)?.TimeProvider
                 ?? TimeProvider.System;
 
-            m_minPublishingInterval = configuration.ServerConfiguration!.MinPublishingInterval;
-            m_maxPublishingInterval = configuration.ServerConfiguration.MaxPublishingInterval;
-            m_publishingResolution = configuration.ServerConfiguration.PublishingResolution;
-            m_sequentialPublishBudget = Math.Max(1, m_publishingResolution) * m_timeProvider.TimestampFrequency /
-                (1000L * kSequentialPublishBudgetDivisor);
-            m_maxSubscriptionLifetime = (uint)configuration.ServerConfiguration
-                .MaxSubscriptionLifetime;
-            m_maxDurableSubscriptionLifetimeInHours = (uint)
-                configuration.ServerConfiguration.MaxDurableSubscriptionLifetimeInHours;
-            m_durableSubscriptionsEnabled = configuration.ServerConfiguration
-                .DurableSubscriptionsEnabled;
-            m_minSubscriptionLifetime = (uint)configuration.ServerConfiguration
-                .MinSubscriptionLifetime;
-            m_maxMessageCount = Math.Max(
-                1u,
-                (uint)configuration.ServerConfiguration.MaxMessageQueueSize);
-            m_maxNotificationsPerPublish = (uint)configuration.ServerConfiguration
-                .MaxNotificationsPerPublish;
-            m_maxPublishRequestCount = configuration.ServerConfiguration.MaxPublishRequestCount;
-            m_maxSubscriptionCount = configuration.ServerConfiguration.MaxSubscriptionCount;
-            m_maxStatusMessagesPerSession = Math.Min(
-                Math.Max(m_maxSubscriptionCount, kMinStatusMessagesPerSession),
-                kMaxStatusMessagesPerSession);
-            m_maxMonitoredItemCount = configuration.ServerConfiguration.MaxMonitoredItemCount;
-            m_maxMonitoredItemsPerSubscription = configuration.ServerConfiguration
-                .MaxMonitoredItemsPerSubscription;
-            m_maxEventQueueMemoryPerSubscription = configuration.ServerConfiguration
-                .MaxEventQueueMemoryPerSubscription;
-            m_eventQueueBudget = new EventQueueBudget(configuration.ServerConfiguration.MaxEventQueueMemory);
+            ServerConfiguration serverConfiguration = configuration.ServerConfiguration!;
+            m_revisionLimits = new SubscriptionRevisionLimits(serverConfiguration);
+            m_durableSubscriptionsEnabled = serverConfiguration.DurableSubscriptionsEnabled;
+            m_maxMessageCount = Math.Max(1u, (uint)serverConfiguration.MaxMessageQueueSize);
+            m_maxPublishRequestCount = serverConfiguration.MaxPublishRequestCount;
+            m_maxSubscriptionCount = serverConfiguration.MaxSubscriptionCount;
+            m_monitoredItemQuota = new MonitoredItemQuota(
+                serverConfiguration.MaxMonitoredItemsPerSubscription,
+                serverConfiguration.MaxMonitoredItemCount,
+                m_registry.CountMonitoredItems);
+            m_maxEventQueueMemoryPerSubscription = serverConfiguration.MaxEventQueueMemoryPerSubscription;
+            m_eventQueueBudget = new EventQueueBudget(serverConfiguration.MaxEventQueueMemory);
 
             m_subscriptionStore = server.SubscriptionStore;
 
-            m_subscriptions = [];
-            m_abandonedSubscriptions = [];
-            m_publishQueues = [];
-            m_statusMessages = [];
+            m_statusMessages = new SessionStatusMessageQueues(m_maxSubscriptionCount);
             m_lastSubscriptionId = BitConverter.ToUInt32(
                 Nonce.CreateRandomNonceData(sizeof(uint)),
                 0);
 
-            // create a event to signal shutdown.
-            m_shutdownEvent = new ManualResetEvent(true);
+            m_expiry = new SubscriptionExpiry(m_server, m_registry, m_statusMessages, m_logger);
+            m_publishSweep = new SubscriptionPublishSweep(
+                m_registry,
+                m_expiry,
+                serverConfiguration.PublishingResolution,
+                m_timeProvider,
+                publishWorkerDecorator,
+                m_logger);
 
-            m_backgroundWork = new BackgroundTaskScope(
-                nameof(SubscriptionManager),
-                server.Telemetry);
+            m_conditionRefresh = new ConditionRefreshWorker(m_logger);
 
-            // create queue and event for condition refresh worker
-            m_conditionRefreshEvent = new ManualResetEvent(false);
-            m_conditionRefreshQueue = new Queue<ConditionRefreshTask>();
+            m_transfers = new TransferCoordinator(
+                m_server,
+                m_registry,
+                m_statusMessages,
+                CreatePublishQueue,
+                subscription => RaiseSubscriptionEvent(subscription, false),
+                m_logger);
         }
 
         /// <summary>
@@ -121,11 +106,15 @@ namespace Opc.Ua.Server
         public bool ContinueOnRestoreFailure { get; set; }
 
         /// <summary>
+        /// Ends the subscriptions of this manager that expire.
+        /// </summary>
+        internal SubscriptionExpiry Expiry => m_expiry;
+
+        /// <summary>
         /// Gets the cancellation token of the current subscription-publish worker.
         /// </summary>
         /// <exception cref="InvalidOperationException">The subscription worker is not running.</exception>
-        internal CancellationToken PublishWorkerCancellationToken =>
-            (m_workerCts ?? throw new InvalidOperationException("The subscription worker is not running.")).Token;
+        internal CancellationToken PublishWorkerCancellationToken => m_publishSweep.WorkerCancellationToken;
 
         /// <summary>
         /// Frees any unmanaged resources.
@@ -146,21 +135,21 @@ namespace Opc.Ua.Server
                 List<ISubscriptionPublishPipeline>? subscriptions = null;
                 List<SessionPublishQueue>? publishQueues = null;
 
-                m_semaphoreSlim.Wait();
+                m_registry.Enter();
                 try
                 {
-                    SignalConditionRefreshWorkerShutdown();
-                    m_workerCts?.Cancel();
+                    m_conditionRefresh.RequestStop();
+                    m_publishSweep.RequestStop();
 
-                    publishQueues = [.. m_publishQueues.Values];
-                    m_publishQueues.Clear();
+                    publishQueues = [.. m_registry.PublishQueues];
+                    m_registry.ClearPublishQueues();
 
-                    subscriptions = [.. m_subscriptions.Values];
-                    m_subscriptions.Clear();
+                    subscriptions = [.. m_registry.Subscriptions];
+                    m_registry.Clear();
                 }
                 finally
                 {
-                    m_semaphoreSlim.Release();
+                    m_registry.Exit();
                 }
 
                 foreach (SessionPublishQueue publishQueue in publishQueues)
@@ -173,12 +162,10 @@ namespace Opc.Ua.Server
                     subscription?.Dispose();
                 }
 
-                m_backgroundWork.Dispose();
-                m_shutdownEvent.Dispose();
-                m_conditionRefreshEvent.Dispose();
-                m_semaphoreSlim.Dispose();
-                m_workerCts?.Dispose();
-                m_workerCts = null;
+                m_expiry.Dispose();
+                m_conditionRefresh.Dispose();
+                m_registry.Dispose();
+                m_publishSweep.Dispose();
             }
         }
 
@@ -227,7 +214,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public IList<ISubscription> GetSubscriptions()
         {
-            return [.. m_subscriptions.Values];
+            return [.. m_registry.Subscriptions];
         }
 
         /// <summary>
@@ -269,7 +256,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public bool TryGetSubscription(uint id, [NotNullWhen(true)] out ISubscription? subscription)
         {
-            if (m_subscriptions.TryGetValue(id, out ISubscriptionPublishPipeline? found))
+            if (m_registry.TryGet(id, out ISubscriptionPublishPipeline? found))
             {
                 subscription = found;
                 return true;
@@ -313,38 +300,21 @@ namespace Opc.Ua.Server
         /// </summary>
         public virtual async ValueTask StartupAsync(CancellationToken cancellationToken = default)
         {
-            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await m_registry.EnterAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 // restore subscriptions on startup
                 await RestoreSubscriptionsAsync(cancellationToken)
                     .ConfigureAwait(false);
 
-                m_shutdownEvent.Reset();
+                m_expiry.Start();
 
-                // ShutdownAsync drains and disposes the expiry cleanup scope. A
-                // disposed scope refuses new work, so a restarted manager needs a
-                // fresh one or expired subscriptions would never be deleted.
-                if (m_backgroundWorkStopped)
-                {
-                    m_backgroundWork = new BackgroundTaskScope(
-                        nameof(SubscriptionManager),
-                        m_server.Telemetry);
-                    m_backgroundWorkStopped = false;
-                }
-
-                // Recreated on every startup: a token source cannot be reset once
-                // ShutdownAsync has cancelled it, and the manager supports restart.
-                m_workerCts?.Dispose();
-                m_workerCts = new CancellationTokenSource();
-
-                Task worker = StartPublishWorker(m_workerCts.Token);
-                m_publishWorkerTask = m_publishWorkerDecorator is { } decorate ? decorate(worker) : worker;
-                m_conditionRefreshWorkerTask = StartConditionRefreshWorker();
+                m_publishSweep.Start();
+                m_conditionRefresh.Start();
             }
             finally
             {
-                m_semaphoreSlim.Release();
+                m_registry.Exit();
             }
         }
 
@@ -353,45 +323,35 @@ namespace Opc.Ua.Server
         /// </summary>
         public virtual async ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
         {
-            // Stop and drain workers before taking the manager semaphore, which
+            // Stop and drain workers before taking the registry gate, which
             // is then held across StoreSubscriptionsAsync.
-            SignalConditionRefreshWorkerShutdown();
+            m_conditionRefresh.RequestStop();
             var failures = new List<Exception>();
             try
             {
-                m_workerCts?.Cancel();
+                m_publishSweep.RequestStop();
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
                 failures.Add(failure);
             }
 
-            Task? publishWorkerTask = m_publishWorkerTask;
-            if (publishWorkerTask is not null)
+            try
             {
-                try
-                {
-                    await publishWorkerTask.ConfigureAwait(false);
-                }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    failures.Add(failure);
-                }
-                m_publishWorkerTask = null;
+                await m_publishSweep.WaitStoppedAsync().ConfigureAwait(false);
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                failures.Add(failure);
             }
 
-            Task? conditionRefreshWorkerTask = m_conditionRefreshWorkerTask;
-            if (conditionRefreshWorkerTask is not null)
+            try
             {
-                try
-                {
-                    await conditionRefreshWorkerTask.ConfigureAwait(false);
-                }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    failures.Add(failure);
-                }
-                m_conditionRefreshWorkerTask = null;
+                await m_conditionRefresh.WaitStoppedAsync().ConfigureAwait(false);
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                failures.Add(failure);
             }
             if (failures.Count != 0)
             {
@@ -399,41 +359,39 @@ namespace Opc.Ua.Server
             }
 
             // Expired-subscription cleanups scheduled by the publish sweep still
-            // delete subscriptions through the server and take the manager
-            // semaphore without honouring cancellation (a claimed expiry must
-            // not be dropped), so drain them before taking the semaphore.
-            m_backgroundWorkStopped = true;
-            await m_backgroundWork.DisposeAsync().ConfigureAwait(false);
+            // delete subscriptions through the server and take the
+            // registry gate without honouring cancellation (a claimed expiry must
+            // not be dropped), so drain them before taking the gate.
+            await m_expiry.StopAsync().ConfigureAwait(false);
 
-            await EnterSemaphoreAfterTransfersAsync(null, cancellationToken).ConfigureAwait(false);
+            await m_registry.EnterAfterTransfersAsync(null, cancellationToken).ConfigureAwait(false);
             try
             {
-                m_workerCts?.Dispose();
-                m_workerCts = null;
+                m_publishSweep.Dispose();
 
                 // dispose of publish queues.
-                foreach (SessionPublishQueue queue in m_publishQueues.Values)
+                foreach (SessionPublishQueue queue in m_registry.PublishQueues)
                 {
                     queue.Dispose();
                 }
 
-                m_publishQueues.Clear();
+                m_registry.ClearPublishQueues();
 
                 // store subscriptions to be able to restore them after a restart
                 await StoreSubscriptionsAsync(cancellationToken)
                     .ConfigureAwait(false);
 
                 // dispose of subscriptions objects.
-                foreach (ISubscriptionPublishPipeline subscription in m_subscriptions.Values)
+                foreach (ISubscriptionPublishPipeline subscription in m_registry.Subscriptions)
                 {
                     subscription.Dispose();
                 }
 
-                m_subscriptions.Clear();
+                m_registry.Clear();
             }
             finally
             {
-                m_semaphoreSlim.Release();
+                m_registry.Exit();
             }
         }
 
@@ -449,7 +407,7 @@ namespace Opc.Ua.Server
             }
             var subscriptionsToStore = new List<IStoredSubscription>();
 
-            foreach (ISubscriptionPublishPipeline subscription in m_subscriptions.Values)
+            foreach (ISubscriptionPublishPipeline subscription in m_registry.Subscriptions)
             {
                 // only store durable subscriptions
                 if (!subscription.IsDurable)
@@ -642,8 +600,8 @@ namespace Opc.Ua.Server
         {
             foreach (ISubscriptionPublishPipeline subscription in restoredSubscriptions)
             {
-                m_subscriptions.TryRemove(subscription.Id, out _);
-                m_abandonedSubscriptions.TryRemove(subscription.Id, out _);
+                m_registry.TryRemove(subscription.Id);
+                m_registry.TryRemoveAbandoned(subscription.Id);
 
                 RaiseSubscriptionEvent(subscription, true);
 
@@ -660,7 +618,7 @@ namespace Opc.Ua.Server
                     subscription.Dispose();
                 }
 
-                uint publishingIntervalCount = GetPublishingIntervalCount();
+                uint publishingIntervalCount = m_registry.CountPublishingIntervals();
 
                 m_server.UpdateServerDiagnostics(diagnostics =>
                 {
@@ -684,13 +642,13 @@ namespace Opc.Ua.Server
             IStoredSubscription storedSubscription,
             CancellationToken cancellationToken = default)
         {
-            if (m_subscriptions.Count >= m_maxSubscriptionCount)
+            if (m_registry.Count >= m_maxSubscriptionCount)
             {
                 throw new ServiceResultException(StatusCodes.BadTooManySubscriptions);
             }
 
             // calculate publishing interval.
-            storedSubscription.PublishingInterval = LimitPublishingIntervalToLifetime(
+            storedSubscription.PublishingInterval = m_revisionLimits.LimitPublishingIntervalToLifetime(
                 CalculatePublishingInterval(storedSubscription.PublishingInterval),
                 storedSubscription.IsDurable);
 
@@ -722,16 +680,16 @@ namespace Opc.Ua.Server
             uint publishingIntervalCount;
 
             // save subscription.
-            if (!m_subscriptions.TryAdd(subscription.Id, subscription))
+            if (!m_registry.TryAdd(subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadInternalError, "Failed to create subscription in Server");
             }
 
             // Restored subscriptions have no Session until transfer and must still advance their lifetime.
-            m_abandonedSubscriptions[subscription.Id] = subscription;
+            m_registry.SetAbandoned(subscription);
 
             // get the count for the diagnostics.
-            publishingIntervalCount = GetPublishingIntervalCount();
+            publishingIntervalCount = m_registry.CountPublishingIntervals();
 
             m_server.UpdateServerDiagnostics(diagnostics =>
             {
@@ -760,12 +718,12 @@ namespace Opc.Ua.Server
 
             // close the publish queue for the session, after any transfer into or
             // out of it committed or rolled back.
-            await EnterSemaphoreAfterTransfersAsync(
+            await m_registry.EnterAfterTransfersAsync(
                 (_, transfer) => transfer.Touches(sessionId),
                 cancellationToken).ConfigureAwait(false);
             try
             {
-                if (m_publishQueues.TryRemove(sessionId, out publishQueue))
+                if (m_registry.TryRemovePublishQueue(sessionId, out publishQueue))
                 {
                     sessionSubscriptions = publishQueue.Close();
 
@@ -774,7 +732,7 @@ namespace Opc.Ua.Server
                     {
                         for (int ii = 0; ii < sessionSubscriptions.Count; ii++)
                         {
-                            m_subscriptions.TryRemove(sessionSubscriptions[ii].Id, out _);
+                            m_registry.TryRemove(sessionSubscriptions[ii].Id);
                         }
                     }
                     else
@@ -782,9 +740,7 @@ namespace Opc.Ua.Server
                         for (int ii = 0; ii < sessionSubscriptions.Count; ii++)
                         {
                             ISubscriptionPublishPipeline subscription = sessionSubscriptions[ii];
-                            if (m_abandonedSubscriptions.TryAdd(
-                                    subscription.Id,
-                                    subscription))
+                            if (m_registry.TryAddAbandoned(subscription))
                             {
                                 m_logger.SubscriptionABANDONEDIdSubscriptionId(subscription.Id);
                             }
@@ -794,18 +750,12 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_semaphoreSlim.Release();
+                m_registry.Exit();
                 publishQueue?.Dispose();
             }
 
             // remove the expired subscription status change notifications for this session
-            lock (m_statusMessagesLock)
-            {
-                if (m_statusMessages.TryGetValue(sessionId, out _))
-                {
-                    m_statusMessages.Remove(sessionId);
-                }
-            }
+            m_statusMessages.RemoveSession(sessionId);
 
             // process all subscriptions in the queue.
             if (deleteSubscriptions && sessionSubscriptions != null)
@@ -829,7 +779,7 @@ namespace Opc.Ua.Server
                     }
 
                     // get the count for the diagnostics.
-                    uint publishingIntervalCount = GetPublishingIntervalCount();
+                    uint publishingIntervalCount = m_registry.CountPublishingIntervals();
                     m_server.UpdateServerDiagnostics(diagnostics =>
                     {
                         diagnostics.CurrentSubscriptionCount--;
@@ -845,7 +795,7 @@ namespace Opc.Ua.Server
         /// <exception cref="ServiceResultException"></exception>
         public void ConditionRefresh(OperationContext context, uint subscriptionId)
         {
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadSubscriptionIdInvalid,
@@ -855,31 +805,7 @@ namespace Opc.Ua.Server
             // ensure a condition refresh is allowed.
             subscription.ValidateConditionRefresh(context);
 
-            var conditionRefreshTask = new ConditionRefreshTask(subscription, 0);
-
-            ServiceResultException? serviceResultException = null;
-            lock (m_conditionRefreshLock)
-            {
-                // a refresh taken off the queue is still in progress until it completes,
-                // including the window before the subscription queues its RefreshStartEvent.
-                if (!IsConditionRefreshInProgress(subscription.Id))
-                {
-                    m_conditionRefreshQueue.Enqueue(conditionRefreshTask);
-                }
-                else
-                {
-                    serviceResultException = new ServiceResultException(
-                        StatusCodes.BadRefreshInProgress);
-                }
-
-                // trigger the refresh worker.
-                m_conditionRefreshEvent.Set();
-            }
-
-            if (serviceResultException != null)
-            {
-                throw serviceResultException;
-            }
+            m_conditionRefresh.Enqueue(subscription, 0);
         }
 
         /// <summary>
@@ -891,7 +817,7 @@ namespace Opc.Ua.Server
             uint subscriptionId,
             uint monitoredItemId)
         {
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadSubscriptionIdInvalid,
@@ -901,66 +827,7 @@ namespace Opc.Ua.Server
             // ensure a condition refresh is allowed.
             subscription.ValidateConditionRefresh2(context, monitoredItemId);
 
-            var conditionRefreshTask = new ConditionRefreshTask(subscription, monitoredItemId);
-
-            lock (m_conditionRefreshLock)
-            {
-                // a refresh taken off the queue is still in progress until it completes,
-                // including the window before the subscription queues its RefreshStartEvent.
-                if (!IsConditionRefreshInProgress(subscription.Id))
-                {
-                    m_conditionRefreshQueue.Enqueue(conditionRefreshTask);
-                }
-                else
-                {
-                    throw new ServiceResultException(StatusCodes.BadRefreshInProgress);
-                }
-
-                // trigger the refresh worker.
-                m_conditionRefreshEvent.Set();
-            }
-        }
-
-        /// <summary>
-        /// Completes a refresh conditions request.
-        /// </summary>
-        private async ValueTask DoConditionRefreshAsync(ISubscriptionPublishPipeline subscription, CancellationToken cancellationToken = default)
-        {
-            try
-            {
-                m_logger.SubscriptionConditionRefreshStartedIdSubscriptionId(
-                    subscription.Id,
-                    subscription.SessionId);
-                await subscription.ConditionRefreshAsync(cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                m_logger.SubscriptionDoConditionRefreshExitedUnexpectedly(e);
-            }
-        }
-
-        /// <summary>
-        /// Completes a refresh conditions request.
-        /// </summary>
-        private async ValueTask DoConditionRefresh2Async(
-            ISubscriptionPublishPipeline subscription,
-            uint monitoredItemId,
-            CancellationToken cancellationToken = default)
-        {
-            try
-            {
-                m_logger.SubscriptionConditionRefresh2StartedIdSubscriptionId(
-                    subscription.Id,
-                    subscription.SessionId,
-                    monitoredItemId);
-                await subscription.ConditionRefresh2Async(monitoredItemId, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                m_logger.SubscriptionDoConditionRefresh2ExitedUnexpectedly(e);
-            }
+            m_conditionRefresh.Enqueue(subscription, monitoredItemId);
         }
 
         /// <summary>
@@ -973,13 +840,13 @@ namespace Opc.Ua.Server
             ISession? ownerSession = null;
 
             // a transfer in flight decides the owner first.
-            await EnterSemaphoreAfterTransfersAsync(
+            await m_registry.EnterAfterTransfersAsync(
                 (id, _) => id == subscriptionId,
                 cancellationToken).ConfigureAwait(false);
             try
             {
                 // remove from publish queue.
-                if (m_subscriptions.TryGetValue(subscriptionId, out subscription))
+                if (m_registry.TryGet(subscriptionId, out subscription))
                 {
                     NodeId sessionId = subscription.SessionId;
 
@@ -996,24 +863,24 @@ namespace Opc.Ua.Server
                     }
 
                     if (!sessionId.IsNull &&
-                        m_publishQueues.TryGetValue(sessionId, out SessionPublishQueue? queue))
+                        m_registry.TryGetPublishQueue(sessionId, out SessionPublishQueue? queue))
                     {
                         queue.Remove(subscription, true);
                     }
                 }
 
                 // check for abandoned subscription.
-                if (m_abandonedSubscriptions.TryRemove(subscriptionId, out _))
+                if (m_registry.TryRemoveAbandoned(subscriptionId))
                 {
                     m_logger.SubscriptionDELETEDABANDONEDIdSubscriptionId(subscriptionId);
                 }
 
                 // remove subscription.
-                m_subscriptions.TryRemove(subscriptionId, out _);
+                m_registry.TryRemove(subscriptionId);
             }
             finally
             {
-                m_semaphoreSlim.Release();
+                m_registry.Exit();
             }
 
             if (subscription != null)
@@ -1035,7 +902,7 @@ namespace Opc.Ua.Server
                 }
 
                 // get the count for the diagnostics.
-                uint publishingIntervalCount = GetPublishingIntervalCount();
+                uint publishingIntervalCount = m_registry.CountPublishingIntervals();
 
                 m_server.UpdateServerDiagnostics(diagnostics =>
                 {
@@ -1048,7 +915,7 @@ namespace Opc.Ua.Server
                     Opc.Ua.Server.Session.Resolve(ownerSession)?.UpdateDiagnostics(diagnostics =>
                     {
                         diagnostics.CurrentSubscriptionsCount--;
-                        UpdateCurrentMonitoredItemsCount(diagnostics, -monitoredItemCount);
+                        diagnostics.AddCurrentMonitoredItems(-monitoredItemCount);
                     });
                 }
 
@@ -1056,48 +923,6 @@ namespace Opc.Ua.Server
             }
 
             return StatusCodes.BadSubscriptionIdInvalid;
-        }
-
-        /// <summary>
-        /// Updates the current monitored item count for the session.
-        /// </summary>
-        private static void UpdateCurrentMonitoredItemsCount(
-            SessionDiagnosticsDataType diagnostics,
-            int change)
-        {
-            long monitoredItemsCount = diagnostics.CurrentMonitoredItemsCount;
-            monitoredItemsCount += change;
-
-            if (monitoredItemsCount > 0)
-            {
-                diagnostics.CurrentMonitoredItemsCount = (uint)monitoredItemsCount;
-            }
-            else
-            {
-                diagnostics.CurrentMonitoredItemsCount = 0;
-            }
-        }
-
-        /// <summary>
-        /// Gets the total number of publishing intervals in use.
-        /// </summary>
-        private uint GetPublishingIntervalCount()
-        {
-            var publishingDiagnostics = new Dictionary<double, uint>();
-
-            foreach (KeyValuePair<uint, ISubscriptionPublishPipeline> kvp in m_subscriptions)
-            {
-                double publishingInterval = kvp.Value.PublishingInterval;
-
-                if (!publishingDiagnostics.TryGetValue(publishingInterval, out uint total))
-                {
-                    total = 0;
-                }
-
-                publishingDiagnostics[publishingInterval] = total + 1;
-            }
-
-            return (uint)publishingDiagnostics.Count;
         }
 
         /// <summary>
@@ -1114,7 +939,7 @@ namespace Opc.Ua.Server
             byte priority,
             CancellationToken cancellationToken = default)
         {
-            if (m_subscriptions.Count >= m_maxSubscriptionCount)
+            if (m_registry.Count >= m_maxSubscriptionCount)
             {
                 throw new ServiceResultException(StatusCodes.BadTooManySubscriptions);
             }
@@ -1137,7 +962,7 @@ namespace Opc.Ua.Server
             subscriptionId = Utils.IncrementIdentifier(ref m_lastSubscriptionId);
 
             // calculate publishing interval.
-            revisedPublishingInterval = LimitPublishingIntervalToLifetime(
+            revisedPublishingInterval = m_revisionLimits.LimitPublishingIntervalToLifetime(
                 CalculatePublishingInterval(requestedPublishingInterval),
                 isDurableSubscription: false);
 
@@ -1172,7 +997,7 @@ namespace Opc.Ua.Server
             StatusCode rejected;
             try
             {
-                await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await m_registry.EnterAsync(cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -1186,7 +1011,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_semaphoreSlim.Release();
+                m_registry.Exit();
             }
 
             if (rejected != StatusCodes.Good)
@@ -1196,7 +1021,7 @@ namespace Opc.Ua.Server
             }
 
             // get the count for the diagnostics.
-            publishingIntervalCount = GetPublishingIntervalCount();
+            publishingIntervalCount = m_registry.CountPublishingIntervals();
 
             m_server.UpdateServerDiagnostics(diagnostics =>
             {
@@ -1222,15 +1047,15 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Adds a newly created subscription to the manager, its session's publish
-        /// queue and status queue. Must be called while holding the manager semaphore.
+        /// queue and status queue. Must be called while holding the registry gate.
         /// </summary>
         /// <returns>Good, or the status code the creation is rejected with.</returns>
         private StatusCode RegisterCreatedSubscriptionNoLock(
             ISession session,
             ISubscriptionPublishPipeline subscription)
         {
-            // Re-check under the semaphore: SessionClosingAsync removes the session's
-            // publish and status queues under the same semaphore, after the session
+            // Re-check under the gate: SessionClosingAsync removes the session's
+            // publish and status queues under the same gate, after the session
             // was marked closing. A Create that passed the first check must not
             // re-create them for the closed session.
             if (session.IsClosing)
@@ -1240,48 +1065,36 @@ namespace Opc.Ua.Server
 
             // The check at the start of the service is not atomic with the add, so
             // parallel requests could otherwise all pass it and exceed the limit.
-            if (m_subscriptions.Count >= m_maxSubscriptionCount)
+            if (m_registry.Count >= m_maxSubscriptionCount)
             {
                 return StatusCodes.BadTooManySubscriptions;
             }
 
             // save subscription.
-            if (!m_subscriptions.TryAdd(subscription.Id, subscription))
+            if (!m_registry.TryAdd(subscription))
             {
                 return StatusCodes.BadInternalError;
             }
 
             // create/update publish queue.
-            m_publishQueues.AddOrUpdate(
-                session.Id,
-                (key) =>
-                {
-                    var queue = new SessionPublishQueue(
-                        m_server,
-                        session,
-                        m_maxPublishRequestCount,
-                        m_timeProvider,
-                        this);
+            m_registry.GetOrAddPublishQueue(session, CreatePublishQueue).Add(subscription);
 
-                    queue.Add(subscription);
-                    return queue;
-                },
-                (key, queue) =>
-                    {
-                        queue.Add(subscription);
-                        return queue;
-                    }
-            );
-
-            lock (m_statusMessagesLock)
-            {
-                if (!m_statusMessages.ContainsKey(session.Id))
-                {
-                    m_statusMessages[session.Id] = new Queue<StatusMessage>();
-                }
-            }
+            m_statusMessages.EnsureSession(session.Id);
 
             return StatusCodes.Good;
+        }
+
+        /// <summary>
+        /// Creates the publish queue of a session.
+        /// </summary>
+        private SessionPublishQueue CreatePublishQueue(ISession session)
+        {
+            return new SessionPublishQueue(
+                m_server,
+                session,
+                m_maxPublishRequestCount,
+                m_timeProvider,
+                m_expiry);
         }
 
         /// <summary>
@@ -1365,197 +1178,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Called when a subscription expires.
-        /// </summary>
-        /// <param name="subscription">The subscription.</param>
-        internal void SubscriptionExpired(ISubscriptionPublishPipeline subscription)
-        {
-            lock (m_statusMessagesLock)
-            {
-                var message = new StatusMessage
-                {
-                    SubscriptionId = subscription.Id,
-                    Message = subscription.PublishTimeout()
-                };
-
-                if (!subscription.SessionId.IsNull &&
-                    m_statusMessages.TryGetValue(
-                        subscription.SessionId,
-                        out Queue<StatusMessage>? queue))
-                {
-                    EnqueueStatusMessage(queue, message);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Claims an expiration from the exact current session queue entry.
-        /// </summary>
-        /// <remarks>
-        /// Runs on the publish sweep, possibly inside <c>Parallel.For</c>, so it never
-        /// takes <see cref="m_semaphoreSlim"/>: the claim is decided by the
-        /// subscription's own expiry flag and the exact queue entry, both under the
-        /// queue lock (see the lock hierarchy at <see cref="m_semaphoreSlim"/>).
-        /// </remarks>
-        internal bool TryClaimSubscriptionExpiration(
-            SessionPublishQueue sourceQueue,
-            ISession sourceSession,
-            SessionPublishQueue.QueuedSubscription queuedSubscription)
-        {
-            ISubscriptionPublishPipeline subscription = queuedSubscription.Subscription;
-
-            // Lock-free pre-checks against the concurrent dictionaries; the queue
-            // entry claim below is what makes the expiry exclusive.
-            return m_subscriptions.TryGetValue(
-                    subscription.Id,
-                    out ISubscriptionPublishPipeline? currentSubscription) &&
-                ReferenceEquals(currentSubscription, subscription) &&
-                m_publishQueues.TryGetValue(
-                    sourceSession.Id,
-                    out SessionPublishQueue? currentQueue) &&
-                ReferenceEquals(currentQueue, sourceQueue) &&
-                sourceQueue.TryClaimForExpiration(queuedSubscription, sourceSession);
-        }
-
-        /// <summary>
-        /// Claims the expiration of an exact abandoned subscription.
-        /// </summary>
-        /// <remarks>
-        /// Runs on the publish sweep without <see cref="m_semaphoreSlim"/>, like
-        /// <see cref="TryClaimSubscriptionExpiration"/>.
-        /// </remarks>
-        private bool TryClaimAbandonedSubscriptionExpiration(ISubscriptionPublishPipeline subscription)
-        {
-            if (!m_subscriptions.TryGetValue(
-                    subscription.Id,
-                    out ISubscriptionPublishPipeline? currentSubscription) ||
-                !ReferenceEquals(currentSubscription, subscription) ||
-                !subscription.TryClaimExpiration(null))
-            {
-                return false;
-            }
-
-            // A transfer of an abandoned subscription reserves it (TryBeginTransfer)
-            // before it removes it from the abandoned set, so with the claim held
-            // only a delete or a restore rollback can take the entry away first.
-            if (TryRemoveAbandonedSubscription(subscription))
-            {
-                return true;
-            }
-
-            subscription.ReleaseExpirationClaim();
-            return false;
-        }
-
-        /// <summary>
-        /// A transfer that has reserved its subscription and not yet committed or
-        /// rolled back.
-        /// </summary>
-        private sealed class TransferInFlight
-        {
-            public TransferInFlight(NodeId sourceSessionId, NodeId destinationSessionId)
-            {
-                SourceSessionId = sourceSessionId;
-                DestinationSessionId = destinationSessionId;
-            }
-
-            public NodeId SourceSessionId { get; }
-
-            public NodeId DestinationSessionId { get; }
-
-            public TaskCompletionSource<bool> Completed { get; } =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            public bool Touches(NodeId sessionId)
-            {
-                return !sessionId.IsNull &&
-                    (sessionId == SourceSessionId || sessionId == DestinationSessionId);
-            }
-        }
-
-        /// <summary>
-        /// Takes <see cref="m_semaphoreSlim"/> once no in-flight transfer matches
-        /// <paramref name="conflicts"/> (all of them when it is <c>null</c>).
-        /// </summary>
-        /// <remarks>
-        /// The semaphore is released while waiting, so the transfer can take it to
-        /// commit or roll back. On return the caller holds the semaphore.
-        /// </remarks>
-        private async ValueTask EnterSemaphoreAfterTransfersAsync(
-            Func<uint, TransferInFlight, bool>? conflicts,
-            CancellationToken cancellationToken)
-        {
-            while (true)
-            {
-                await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
-                Task? pending = null;
-                foreach (KeyValuePair<uint, TransferInFlight> entry in m_transfersInFlight)
-                {
-                    if (conflicts == null || conflicts(entry.Key, entry.Value))
-                    {
-                        pending = entry.Value.Completed.Task;
-                        break;
-                    }
-                }
-
-                if (pending == null)
-                {
-                    return;
-                }
-
-                m_semaphoreSlim.Release();
-                if (cancellationToken.CanBeCanceled)
-                {
-                    var cancelled = new TaskCompletionSource<bool>(
-                        TaskCreationOptions.RunContinuationsAsynchronously);
-                    using (cancellationToken.Register(
-                        static state => ((TaskCompletionSource<bool>)state!).TrySetResult(true),
-                        cancelled))
-                    {
-                        await Task.WhenAny(pending, cancelled.Task).ConfigureAwait(false);
-                    }
-                    cancellationToken.ThrowIfCancellationRequested();
-                }
-                else
-                {
-                    await pending.ConfigureAwait(false);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Ends an in-flight transfer and wakes the requests that wait for it.
-        /// </summary>
-        private void CompleteTransferInFlight(uint subscriptionId, TransferInFlight? inFlight)
-        {
-            if (inFlight == null)
-            {
-                return;
-            }
-
-            ((ICollection<KeyValuePair<uint, TransferInFlight>>)m_transfersInFlight)
-                .Remove(new KeyValuePair<uint, TransferInFlight>(subscriptionId, inFlight));
-            inFlight.Completed.TrySetResult(true);
-        }
-
-        private bool TryRemoveAbandonedSubscription(ISubscriptionPublishPipeline subscription)
-        {
-            var entry = new KeyValuePair<uint, ISubscriptionPublishPipeline>(
-                subscription.Id,
-                subscription);
-            return ((ICollection<KeyValuePair<uint, ISubscriptionPublishPipeline>>)m_abandonedSubscriptions)
-                .Remove(entry);
-        }
-
-        private bool ContainsAbandonedSubscription(ISubscription subscription)
-        {
-            return m_abandonedSubscriptions.TryGetValue(
-                    subscription.Id,
-                    out ISubscriptionPublishPipeline? currentSubscription) &&
-                ReferenceEquals(currentSubscription, subscription);
-        }
-
-        /// <summary>
         /// Publishes a subscription. When the request parks (waits for the next
         /// notification), the supplied park sink is notified so the request-processing
         /// worker can be released for the duration of the wait.
@@ -1568,7 +1190,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // get publish queue for session.
-            if (!m_publishQueues.TryGetValue(context.Session.Id, out SessionPublishQueue? queue))
+            if (!m_registry.TryGetPublishQueue(context.Session.Id, out SessionPublishQueue? queue))
             {
                 throw new ServiceResultException(context.Session.IsClosing
                     ? StatusCodes.BadSessionClosed
@@ -1594,7 +1216,10 @@ namespace Opc.Ua.Server
                 m_logger.PublishClientHandleReceivedFromClient(context.ClientHandle, context.SessionId);
 
                 // check for any pending status messages that need to be sent.
-                if (ReturnPendingStatusMessage(context, out NotificationMessage statusMessage, out uint statusSubscriptionId))
+                if (m_statusMessages.TryDequeue(
+                        context.SessionId,
+                        out NotificationMessage? statusMessage,
+                        out uint statusSubscriptionId))
                 {
                     return new PublishResponse
                     {
@@ -1637,7 +1262,10 @@ namespace Opc.Ua.Server
                     }
 
                     // check for pending status message that may have arrived while waiting.
-                    if (ReturnPendingStatusMessage(context, out statusMessage, out statusSubscriptionId))
+                    if (m_statusMessages.TryDequeue(
+                            context.SessionId,
+                            out statusMessage,
+                            out statusSubscriptionId))
                     {
                         if (subscription != null)
                         {
@@ -1736,7 +1364,7 @@ namespace Opc.Ua.Server
 
             // find subscription.
 
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
@@ -1744,7 +1372,7 @@ namespace Opc.Ua.Server
             _ = subscription.PublishingInterval;
 
             // calculate publishing interval.
-            revisedPublishingInterval = LimitPublishingIntervalToLifetime(
+            revisedPublishingInterval = m_revisionLimits.LimitPublishingIntervalToLifetime(
                 CalculatePublishingInterval(requestedPublishingInterval),
                 subscription.IsDurable);
 
@@ -1775,7 +1403,7 @@ namespace Opc.Ua.Server
                 priority);
 
             // get the count for the diagnostics.
-            uint publishingIntervalCount = GetPublishingIntervalCount();
+            uint publishingIntervalCount = m_registry.CountPublishingIntervals();
 
             m_server.UpdateServerDiagnostics(diagnostics => diagnostics.PublishingIntervalCount = publishingIntervalCount);
         }
@@ -1796,7 +1424,7 @@ namespace Opc.Ua.Server
         {
             revisedLifetimeInHours = 0;
 
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
@@ -1814,12 +1442,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadInvalidState;
             }
 
-            revisedLifetimeInHours = lifetimeInHours;
-            if (revisedLifetimeInHours == 0 ||
-                revisedLifetimeInHours > m_maxDurableSubscriptionLifetimeInHours)
-            {
-                revisedLifetimeInHours = m_maxDurableSubscriptionLifetimeInHours;
-            }
+            revisedLifetimeInHours = m_revisionLimits.ReviseDurableLifetimeInHours(lifetimeInHours);
 
             const long millisecondsInHour = 3_600_000L;
             long lifetimeInMilliseconds = revisedLifetimeInHours * millisecondsInHour;
@@ -1841,7 +1464,7 @@ namespace Opc.Ua.Server
         /// </exception>
         internal void ResendData(OperationContext context, uint subscriptionId)
         {
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
@@ -1871,7 +1494,7 @@ namespace Opc.Ua.Server
                 {
                     // find subscription.
 
-                    if (!m_subscriptions.TryGetValue(subscriptionIds[ii], out ISubscriptionPublishPipeline? subscription))
+                    if (!m_registry.TryGet(subscriptionIds[ii], out ISubscriptionPublishPipeline? subscription))
                     {
                         throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
                     }
@@ -1925,562 +1548,13 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
         /// <exception cref="AggregateException"></exception>
-        public async ValueTask<TransferSubscriptionsResponse> TransferSubscriptionsAsync(
+        public ValueTask<TransferSubscriptionsResponse> TransferSubscriptionsAsync(
             OperationContext context,
             ArrayOf<uint> subscriptionIds,
             bool sendInitialValues,
             CancellationToken cancellationToken = default)
         {
-            if (context.Session.IsClosing)
-            {
-                throw new ServiceResultException(StatusCodes.BadSessionClosed);
-            }
-
-            var results = new List<TransferResult>();
-            var diagnosticInfos = new List<DiagnosticInfo>();
-
-            m_logger.TransferSubscriptionsToSessionIdSessionIdCount(
-                context.Session.Id,
-                subscriptionIds.Count,
-                sendInitialValues);
-
-            for (int ii = 0; ii < subscriptionIds.Count; ii++)
-            {
-                var result = new TransferResult();
-                try
-                {
-                    // find subscription.
-                    if (!m_subscriptions.TryGetValue(subscriptionIds[ii], out ISubscriptionPublishPipeline? subscription))
-                    {
-                        result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                        results.Add(result);
-                        if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                        {
-                            diagnosticInfos.Add(null!);
-                        }
-                        continue;
-                    }
-
-                    subscription.UpdateDiagnostics(
-                        diagnostics => diagnostics.TransferRequestCount++);
-
-                    ISession ownerSession = null!;
-                    SessionPublishQueue? sourcePublishQueue = null;
-                    SessionPublishQueue.SubscriptionTransferClaim? sourceQueueClaim = null;
-                    bool sourceIsAbandoned = false;
-                    bool sourceRemoved = false;
-                    bool transferStarted = false;
-                    Subscription.PreparedSessionTransfer? preparedTransfer = null;
-                    SessionPublishQueue? destinationPublishQueue = null;
-                    bool destinationAdded = false;
-                    string? sourceApplicationUri = null;
-                    TransferInFlight? inFlight = null;
-
-                    // Phase 1, under the manager semaphore: validate and reserve the
-                    // source. A transfer of the same subscription that is still in
-                    // flight completes first, so this one sees its outcome.
-                    uint subscriptionId = subscriptionIds[ii];
-                    await EnterSemaphoreAfterTransfersAsync(
-                        (id, _) => id == subscriptionId,
-                        cancellationToken).ConfigureAwait(false);
-                    try
-                    {
-                        if (!m_subscriptions.TryGetValue(
-                                subscriptionIds[ii],
-                                out ISubscriptionPublishPipeline? currentSubscription) ||
-                            !ReferenceEquals(currentSubscription, subscription) ||
-                            subscription.IsExpirationClaimed)
-                        {
-                            // An expiry-claimed subscription is gone for every caller,
-                            // including its owner, even before cleanup removes it.
-                            result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                            results.Add(result);
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                diagnosticInfos.Add(null!);
-                            }
-                            continue;
-                        }
-
-                        // Re-check under the semaphore: SessionClosingAsync of the
-                        // destination removes its publish and status queues under the
-                        // same semaphore, so a closing destination must not get them back.
-                        if (context.Session.IsClosing)
-                        {
-                            throw new ServiceResultException(StatusCodes.BadSessionClosed);
-                        }
-
-                        // check if new and old sessions are different
-                        ownerSession = subscription.Session;
-                        if (ownerSession != null &&
-                            !ownerSession.Id.IsNull &&
-                            ownerSession.Id == context.Session.Id)
-                        {
-                            result.StatusCode = StatusCodes.BadNothingToDo;
-                            results.Add(result);
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                diagnosticInfos.Add(null!);
-                            }
-                            continue;
-                        }
-
-                        // Validate that the old and new Sessions represent the same
-                        // ClientUserId. Issued tokens may be refreshed while preserving
-                        // the authenticated owner, so raw token equality is not sufficient.
-                        bool validIdentity = subscription.IsTransferIdentityCompatible(context.Session);
-
-                        // Test if anonymous user is using a secure session using Sign or SignAndEncrypt
-                        if (validIdentity &&
-                            subscription.EffectiveIdentity.TokenType == UserTokenType.Anonymous)
-                        {
-                            MessageSecurityMode securityMode = context!.ChannelContext!
-                                .EndpointDescription!
-                                .SecurityMode;
-                            validIdentity = securityMode
-                                is MessageSecurityMode.Sign
-                                or MessageSecurityMode.SignAndEncrypt;
-                        }
-
-                        // continue if identity check failed
-                        if (!validIdentity)
-                        {
-                            result.StatusCode = StatusCodes.BadUserAccessDenied;
-                            results.Add(result);
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                diagnosticInfos.Add(null!);
-                            }
-                            continue;
-                        }
-
-                        // the owner is replaced by the transfer, so capture the source client now.
-                        sourceApplicationUri = subscription.OwnerClientApplicationUri
-                            ?? ownerSession?.ClientApplicationUri;
-
-                        // Claim the exact current source before any fallible monitored-item
-                        // callback can run. Lock order is manager semaphore, then queue lock,
-                        // then subscription lock; rollback follows the same order.
-                        if (ownerSession != null)
-                        {
-                            if (!m_publishQueues.TryGetValue(
-                                    ownerSession.Id,
-                                    out sourcePublishQueue) ||
-                                sourcePublishQueue == null)
-                            {
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-
-                            if (!sourcePublishQueue.TryClaimForTransfer(
-                                    subscription,
-                                    ownerSession,
-                                    out sourceQueueClaim))
-                            {
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-                            sourceRemoved = true;
-                            transferStarted = true;
-                        }
-                        else if (ContainsAbandonedSubscription(subscription))
-                        {
-                            sourceIsAbandoned = true;
-                            if (!subscription.TryBeginTransfer(null))
-                            {
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-                            transferStarted = true;
-                            sourceRemoved = TryRemoveAbandonedSubscription(subscription);
-                            if (!sourceRemoved)
-                            {
-                                subscription.AbortTransfer(null);
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-                        }
-                        else if (m_abandonedSubscriptions.ContainsKey(subscription.Id))
-                        {
-                            result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                            results.Add(result);
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                diagnosticInfos.Add(null!);
-                            }
-                            continue;
-                        }
-                        else
-                        {
-                            if (!subscription.TryBeginTransfer(null))
-                            {
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-                            transferStarted = true;
-                        }
-
-                        inFlight = new TransferInFlight(
-                            ownerSession?.Id ?? NodeId.Null,
-                            context.SessionId);
-                        m_transfersInFlight[subscription.Id] = inFlight;
-                    }
-                    finally
-                    {
-                        m_semaphoreSlim.Release();
-                    }
-
-                    try
-                    {
-                        // Phase 2, without the manager semaphore: the reservation taken
-                        // above keeps the subscription from expiring or being
-                        // transferred again, and closing either session or deleting the
-                        // subscription waits for m_transfersInFlight, so the publish
-                        // sweep and unrelated requests are not stalled by a slow
-                        // monitored item transfer.
-                        Exception? transferError = null;
-                        try
-                        {
-                            preparedTransfer = await subscription
-                                .PrepareSessionTransferAsync(
-                                    context,
-                                    ownerSession,
-                                    sendInitialValues,
-                                    cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-                        catch (Exception e)
-                        {
-                            transferError = e;
-                        }
-
-                        // Phase 3, under the manager semaphore: commit. Not cancellable,
-                        // a prepared transfer must be committed or rolled back.
-                        if (transferError == null)
-                        {
-                            await m_semaphoreSlim.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                            try
-                            {
-                                preparedTransfer!.CommitOwnership();
-
-                                // add to queue in new session, create queue if necessary
-                                if (!m_publishQueues.TryGetValue(
-                                        context.SessionId,
-                                        out destinationPublishQueue) ||
-                                    destinationPublishQueue == null)
-                                {
-                                    m_publishQueues[context.SessionId]
-                                        = destinationPublishQueue = new SessionPublishQueue(
-                                        m_server,
-                                        context.Session,
-                                        m_maxPublishRequestCount,
-                                        m_timeProvider,
-                                        this);
-                                }
-                                destinationPublishQueue.Add(subscription);
-                                destinationAdded = true;
-                                preparedTransfer.CommitMonitoredItemEffects();
-
-                                // Create the destination status queue under the semaphore,
-                                // ordered with SessionClosingAsync removing it. After the
-                                // last fallible commit step, so a rolled-back transfer never
-                                // loses filtered messages, and before CompleteTransfer
-                                // releases the reservation: from then on the sweep may
-                                // expire the subscription and queue its BadTimeout here,
-                                // which this filter must not drop.
-                                lock (m_statusMessagesLock)
-                                {
-                                    var processedQueue = new Queue<StatusMessage>();
-                                    if (m_statusMessages.TryGetValue(
-                                            context.SessionId,
-                                            out Queue<StatusMessage>? messagesQueue) &&
-                                        messagesQueue != null)
-                                    {
-                                        // There must not be any messages left from
-                                        // the transferred subscription
-                                        foreach (StatusMessage statusMessage in messagesQueue)
-                                        {
-                                            if (statusMessage.SubscriptionId == subscription.Id)
-                                            {
-                                                continue;
-                                            }
-                                            processedQueue.Enqueue(statusMessage);
-                                        }
-                                    }
-                                    m_statusMessages[context.SessionId] = processedQueue;
-                                }
-
-                                subscription.CompleteTransfer(context.Session);
-                                if (sourceQueueClaim != null)
-                                {
-                                    sourcePublishQueue!.CompleteTransferClaim(sourceQueueClaim);
-                                }
-                                preparedTransfer.Complete();
-                            }
-                            catch (Exception e)
-                            {
-                                transferError = e;
-                                if (destinationAdded && destinationPublishQueue != null)
-                                {
-                                    destinationPublishQueue.TryRemoveForTransfer(subscription);
-                                }
-                            }
-                            finally
-                            {
-                                m_semaphoreSlim.Release();
-                            }
-                        }
-
-                        if (transferError != null)
-                        {
-                            var rollbackErrors = new List<Exception>();
-                            if (preparedTransfer != null)
-                            {
-                                try
-                                {
-                                    await preparedTransfer.RollbackAsync(CancellationToken.None)
-                                        .ConfigureAwait(false);
-                                }
-                                catch (Exception rollbackError)
-                                {
-                                    rollbackErrors.Add(rollbackError);
-                                }
-                            }
-
-                            await m_semaphoreSlim.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                            try
-                            {
-                                if (preparedTransfer == null &&
-                                    !ReferenceEquals(subscription.Session, ownerSession) &&
-                                    !subscription.TryRestoreSessionAfterFailedTransfer(
-                                        context.Session,
-                                        ownerSession))
-                                {
-                                    rollbackErrors.Add(
-                                        new ServiceResultException(
-                                            StatusCodes.BadSubscriptionIdInvalid,
-                                            "Subscription ownership could not be restored."));
-                                }
-
-                                // Release the transfer reservation before the source queue entry
-                                // is restored: restoring the claim can hand the subscription to a
-                                // parked Publish whose continuation would otherwise still see the
-                                // transfer in progress and fault with Bad_SubscriptionIdInvalid.
-                                if (transferStarted)
-                                {
-                                    subscription.AbortTransfer(ownerSession);
-                                }
-
-                                if (sourceQueueClaim != null &&
-                                    !sourcePublishQueue!.RestoreTransferClaim(sourceQueueClaim))
-                                {
-                                    rollbackErrors.Add(
-                                        new ServiceResultException(
-                                            StatusCodes.BadSubscriptionIdInvalid,
-                                            "Subscription source queue could not be restored."));
-                                }
-                                else if (sourceQueueClaim == null &&
-                                    sourceRemoved &&
-                                    sourcePublishQueue != null)
-                                {
-                                    sourcePublishQueue.Add(subscription);
-                                }
-                                else if (sourceRemoved &&
-                                    sourceIsAbandoned &&
-                                    !m_abandonedSubscriptions.TryAdd(
-                                        subscription.Id,
-                                        subscription))
-                                {
-                                    rollbackErrors.Add(
-                                        new ServiceResultException(
-                                            StatusCodes.BadSubscriptionIdInvalid,
-                                            "Abandoned subscription source could not be restored."));
-                                }
-                            }
-                            finally
-                            {
-                                m_semaphoreSlim.Release();
-                            }
-
-                            if (rollbackErrors.Count > 0)
-                            {
-                                rollbackErrors.Insert(0, transferError);
-                                throw new AggregateException(rollbackErrors);
-                            }
-                            ExceptionDispatchInfo.Capture(transferError).Throw();
-                        }
-                    }
-                    finally
-                    {
-                        CompleteTransferInFlight(subscription.Id, inFlight);
-                    }
-
-                    // the monitored items move with the subscription (Part 5 12.13).
-                    int monitoredItemCount = subscription.MonitoredItemCount;
-                    Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
-                        diagnostics =>
-                        {
-                            diagnostics.CurrentSubscriptionsCount++;
-                            UpdateCurrentMonitoredItemsCount(diagnostics, monitoredItemCount);
-                        });
-
-                    // raise subscription event.
-                    RaiseSubscriptionEvent(subscription, false);
-                    result.StatusCode = StatusCodes.Good;
-
-                    // Notify old session with Good_SubscriptionTransferred.
-                    if (ownerSession != null)
-                    {
-                        Opc.Ua.Server.Session.Resolve(ownerSession)?.UpdateDiagnostics(
-                            diagnostics =>
-                            {
-                                diagnostics.CurrentSubscriptionsCount--;
-                                UpdateCurrentMonitoredItemsCount(diagnostics, -monitoredItemCount);
-                            });
-
-                        // queue the Good_SubscriptionTransferred message
-                        bool statusQueued = false;
-                        lock (m_statusMessagesLock)
-                        {
-                            if (!ownerSession.Id.IsNull &&
-                                m_statusMessages.TryGetValue(
-                                    ownerSession.Id,
-                                    out Queue<StatusMessage>? queue))
-                            {
-                                var message = new StatusMessage
-                                {
-                                    SubscriptionId = subscription.Id,
-                                    Message = subscription.SubscriptionTransferred()
-                                };
-                                EnqueueStatusMessage(queue, message);
-                                statusQueued = true;
-                            }
-                        }
-
-                        await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
-                        try
-                        {
-                            // trigger publish response to return status immediately
-                            if (m_publishQueues.TryGetValue(
-                                    ownerSession.Id,
-                                    out SessionPublishQueue? ownerPublishQueue) &&
-                                ownerPublishQueue != null)
-                            {
-                                if (statusQueued)
-                                {
-                                    // queue the status message
-                                    bool success = ownerPublishQueue.TryPublishCustomStatus(
-                                        StatusCodes.GoodSubscriptionTransferred);
-                                    if (!success)
-                                    {
-                                        m_logger.FailedToQueueGoodSubscriptionTransferredForSessionId(
-                                            ownerSession.Id,
-                                            subscription.Id);
-                                    }
-                                }
-
-                                // check to remove queued requests if no subscriptions are active
-                                ownerPublishQueue.RemoveQueuedRequests();
-                            }
-                        }
-                        finally
-                        {
-                            m_semaphoreSlim.Release();
-                        }
-                    }
-
-                    // Return the sequence numbers that are available for retransmission.
-                    result.AvailableSequenceNumbers = subscription
-                        .AvailableSequenceNumbersForRetransmission();
-
-                    // Part 5 12.15: a transfer to a session of another client
-                    // application counts as a transfer to an alternate client.
-                    bool sameClient = string.Equals(
-                        sourceApplicationUri,
-                        context.Session!.ClientApplicationUri,
-                        StringComparison.Ordinal);
-                    subscription.UpdateDiagnostics(
-                        diagnostics =>
-                        {
-                            if (sameClient)
-                            {
-                                diagnostics.TransferredToSameClientCount++;
-                            }
-                            else
-                            {
-                                diagnostics.TransferredToAltClientCount++;
-                            }
-                        });
-
-                    // save results.
-                    results.Add(result);
-                    if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                    {
-                        diagnosticInfos.Add(null!);
-                    }
-
-                    m_logger.TransferredSubscriptionIdSubscriptionIdToSessionId(subscription.Id, context.Session!.Id);
-                }
-                catch (Exception e)
-                {
-                    result.StatusCode = e is ServiceResultException serviceResultException
-                        ? serviceResultException.StatusCode
-                        : StatusCodes.BadUnexpectedError;
-                    if (results.Count == ii)
-                    {
-                        results.Add(result);
-                    }
-                    if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0 &&
-                        diagnosticInfos.Count == ii)
-                    {
-                        diagnosticInfos.Add(
-                            new DiagnosticInfo(
-                                e,
-                                context.DiagnosticsMask,
-                                false,
-                                context.StringTable,
-                                m_logger));
-                    }
-                }
-            }
-            for (int i = 0; i < results.Count; i++)
-            {
-                m_server.ReportAuditTransferSubscriptionEvent(
-                    context.AuditEntryId,
-                    context.Session,
-                    results[i].StatusCode,
-                    m_logger);
-            }
-            return new TransferSubscriptionsResponse
-            {
-                Results = results,
-                DiagnosticInfos = diagnosticInfos
-            };
+            return m_transfers.TransferAsync(context, subscriptionIds, sendInitialValues, cancellationToken);
         }
 
         /// <summary>
@@ -2493,7 +1567,7 @@ namespace Opc.Ua.Server
             uint retransmitSequenceNumber)
         {
             // find subscription.
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
@@ -2518,7 +1592,7 @@ namespace Opc.Ua.Server
             out ArrayOf<DiagnosticInfo> removeDiagnosticInfos)
         {
             // find subscription.
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
@@ -2547,14 +1621,14 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // find subscription.
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
 
             // reserve room for the items within the configured monitored item limits.
             var added = new MonitoredItemCountChange();
-            MonitoredItemReservation? reservation = ReserveMonitoredItems(
+            MonitoredItemQuota.Reservation? reservation = m_monitoredItemQuota.Reserve(
                 subscription,
                 itemsToCreate.Count,
                 added);
@@ -2586,7 +1660,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                ReleaseMonitoredItems(reservation);
+                m_monitoredItemQuota.Release(reservation);
             }
 
             // count the items this request added to the subscription; sampling
@@ -2596,8 +1670,7 @@ namespace Opc.Ua.Server
 
             // update diagnostics.
             Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
-                    diagnostics => UpdateCurrentMonitoredItemsCount(
-                        diagnostics, monitoredItemCountIncrement));
+                    diagnostics => diagnostics.AddCurrentMonitoredItems(monitoredItemCountIncrement));
 
             return response;
         }
@@ -2680,113 +1753,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reserves room for up to <paramref name="requested"/> new monitored items within
-        /// the configured server-wide and per-subscription limits. Returns <c>null</c> when
-        /// no limit is configured; otherwise the reservation holds how many items may be
-        /// created and must be released with <see cref="ReleaseMonitoredItems"/>.
-        /// </summary>
-        /// <remarks>
-        /// The subscription records each item it adds in <paramref name="added"/> in the
-        /// same step that makes the item part of <see cref="ISubscription.MonitoredItemCount"/>,
-        /// so an in-flight reservation only counts the items that are not yet added and a
-        /// concurrent create does not count the same item twice.
-        /// </remarks>
-        private MonitoredItemReservation? ReserveMonitoredItems(
-            ISubscriptionPublishPipeline subscription,
-            int requested,
-            MonitoredItemCountChange added)
-        {
-            int maxPerSubscription = m_maxMonitoredItemsPerSubscription;
-            int maxTotal = m_maxMonitoredItemCount;
-            if (maxPerSubscription <= 0 && maxTotal <= 0)
-            {
-                return null;
-            }
-
-            lock (m_monitoredItemReservationLock)
-            {
-                // read the outstanding reservations before the item counts: an item added
-                // in between is then counted twice for a moment, never not at all.
-                long outstandingForSubscription = 0;
-                long outstandingTotal = 0;
-                foreach (MonitoredItemReservation active in m_monitoredItemReservations)
-                {
-                    int outstanding = active.Outstanding;
-                    outstandingTotal += outstanding;
-                    if (active.SubscriptionId == subscription.Id)
-                    {
-                        outstandingForSubscription += outstanding;
-                    }
-                }
-
-                int allowed = requested;
-                if (maxPerSubscription > 0)
-                {
-                    long inUse = subscription.MonitoredItemCount + outstandingForSubscription;
-                    allowed = (int)Math.Max(0, Math.Min(allowed, maxPerSubscription - inUse));
-                }
-
-                if (maxTotal > 0)
-                {
-                    long inUse = outstandingTotal;
-                    foreach (ISubscriptionPublishPipeline existing in m_subscriptions.Values)
-                    {
-                        inUse += existing.MonitoredItemCount;
-                    }
-
-                    allowed = (int)Math.Max(0, Math.Min(allowed, maxTotal - inUse));
-                }
-
-                var reservation = new MonitoredItemReservation(subscription.Id, allowed, added);
-                m_monitoredItemReservations.Add(reservation);
-                return reservation;
-            }
-        }
-
-        /// <summary>
-        /// Releases a reservation made by <see cref="ReserveMonitoredItems"/>.
-        /// </summary>
-        private void ReleaseMonitoredItems(MonitoredItemReservation? reservation)
-        {
-            if (reservation == null)
-            {
-                return;
-            }
-
-            lock (m_monitoredItemReservationLock)
-            {
-                m_monitoredItemReservations.Remove(reservation);
-            }
-        }
-
-        /// <summary>
-        /// Room reserved for the monitored items of one CreateMonitoredItems call.
-        /// </summary>
-        private sealed class MonitoredItemReservation
-        {
-            public MonitoredItemReservation(
-                uint subscriptionId,
-                int reserved,
-                MonitoredItemCountChange added)
-            {
-                SubscriptionId = subscriptionId;
-                Reserved = reserved;
-                m_added = added;
-            }
-
-            public uint SubscriptionId { get; }
-
-            public int Reserved { get; }
-
-            /// <summary>
-            /// The reserved items that are not yet part of the subscription.
-            /// </summary>
-            public int Outstanding => Math.Max(0, Reserved - m_added.Count);
-
-            private readonly MonitoredItemCountChange m_added;
-        }
-
-        /// <summary>
         /// Modifies monitored items in a subscription.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
@@ -2798,7 +1764,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // find subscription.
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
@@ -2822,7 +1788,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // find subscription.
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
@@ -2843,8 +1809,7 @@ namespace Opc.Ua.Server
 
             // update diagnostics.
             Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
-                    diagnostics => UpdateCurrentMonitoredItemsCount(
-                        diagnostics, monitoredItemCountIncrement));
+                    diagnostics => diagnostics.AddCurrentMonitoredItems(monitoredItemCountIncrement));
 
             return response;
         }
@@ -2861,7 +1826,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // find subscription.
-            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
             {
                 throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
             }
@@ -3016,54 +1981,7 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual double CalculatePublishingInterval(double publishingInterval)
         {
-            if (double.IsNaN(publishingInterval) || publishingInterval < m_minPublishingInterval)
-            {
-                publishingInterval = m_minPublishingInterval;
-            }
-
-            if (publishingInterval > m_maxPublishingInterval)
-            {
-                publishingInterval = m_maxPublishingInterval;
-            }
-
-            if (publishingInterval < m_publishingResolution)
-            {
-                publishingInterval = m_publishingResolution;
-            }
-
-            if (publishingInterval % m_publishingResolution != 0)
-            {
-                publishingInterval =
-                    ((((int)publishingInterval) / m_publishingResolution) + 1) *
-                    m_publishingResolution;
-            }
-
-            return publishingInterval;
-        }
-
-        /// <summary>
-        /// Revises the publishing interval down so that three publishing intervals fit in
-        /// the maximum subscription lifetime. The lifetime is at least three keep-alive
-        /// intervals (Part 4 5.14.2.2) and a keep-alive interval at least one publishing
-        /// interval, so a longer publishing interval would make the revised lifetime exceed
-        /// the configured maximum.
-        /// </summary>
-        private double LimitPublishingIntervalToLifetime(
-            double publishingInterval,
-            bool isDurableSubscription)
-        {
-            double maxPublishingInterval =
-                GetMaximumLifetimeMilliseconds(isDurableSubscription) / 3.0;
-            if (publishingInterval <= maxPublishingInterval)
-            {
-                return publishingInterval;
-            }
-
-            // round down to the resolution; a configuration that leaves no valid interval
-            // keeps the smallest one the other limits allow.
-            double limited = Math.Floor(maxPublishingInterval / m_publishingResolution) *
-                m_publishingResolution;
-            return Math.Max(limited, Math.Max(m_minPublishingInterval, m_publishingResolution));
+            return m_revisionLimits.RevisePublishingInterval(publishingInterval);
         }
 
         /// <summary>
@@ -3074,39 +1992,10 @@ namespace Opc.Ua.Server
             uint keepAliveCount,
             bool isDurableSubscription = false)
         {
-            // set default.
-            if (keepAliveCount == 0)
-            {
-                keepAliveCount = 3;
-            }
-
-            ulong maxSubscriptionLifetime = GetMaximumLifetimeMilliseconds(isDurableSubscription);
-
-            double keepAliveInterval = keepAliveCount * publishingInterval;
-
-            // The lifetime is raised to at least three keep-alive intervals (Part 4
-            // 5.14.2.2), so the keep-alive interval cannot be longer than a third of
-            // the max subscription lifetime or the revised lifetime would exceed it.
-            ulong maxKeepAliveInterval = maxSubscriptionLifetime / 3;
-            if (keepAliveInterval > maxKeepAliveInterval)
-            {
-                keepAliveCount = Math.Max(1u, (uint)(maxKeepAliveInterval / publishingInterval));
-                keepAliveInterval = keepAliveCount * publishingInterval;
-            }
-
-            // the time between publishes cannot exceed the max publishing interval.
-            if (keepAliveInterval > m_maxPublishingInterval)
-            {
-                keepAliveCount = (uint)(m_maxPublishingInterval / publishingInterval);
-
-                if (keepAliveCount < uint.MaxValue &&
-                    m_maxPublishingInterval % publishingInterval != 0)
-                {
-                    keepAliveCount++;
-                }
-            }
-
-            return keepAliveCount;
+            return m_revisionLimits.ReviseKeepAliveCount(
+                publishingInterval,
+                keepAliveCount,
+                isDurableSubscription);
         }
 
         /// <summary>
@@ -3118,47 +2007,11 @@ namespace Opc.Ua.Server
             uint lifetimeCount,
             bool isDurableSubscription = false)
         {
-            ulong maxSubscriptionLifetime = GetMaximumLifetimeMilliseconds(isDurableSubscription);
-
-            double lifetimeInterval = lifetimeCount * publishingInterval;
-
-            // lifetime cannot be longer than the max subscription lifetime: round down
-            // so that the revised lifetime does not overshoot it.
-            if (lifetimeInterval > maxSubscriptionLifetime)
-            {
-                lifetimeCount = Math.Max(1u, (uint)(maxSubscriptionLifetime / publishingInterval));
-            }
-
-            // the lifetime must be greater than the keepalive.
-            if (keepAliveCount < uint.MaxValue / 3)
-            {
-                if (keepAliveCount * 3 > lifetimeCount)
-                {
-                    lifetimeCount = keepAliveCount * 3;
-                }
-
-                lifetimeInterval = lifetimeCount * publishingInterval;
-            }
-            else
-            {
-                lifetimeCount = uint.MaxValue;
-                lifetimeInterval = double.MaxValue;
-            }
-
-            // apply the minimum.
-            if (m_minSubscriptionLifetime > publishingInterval &&
-                m_minSubscriptionLifetime > lifetimeInterval)
-            {
-                lifetimeCount = (uint)(m_minSubscriptionLifetime / publishingInterval);
-
-                if (lifetimeCount < uint.MaxValue &&
-                    m_minSubscriptionLifetime % publishingInterval != 0)
-                {
-                    lifetimeCount++;
-                }
-            }
-
-            return lifetimeCount;
+            return m_revisionLimits.ReviseLifetimeCount(
+                publishingInterval,
+                keepAliveCount,
+                lifetimeCount,
+                isDurableSubscription);
         }
 
         /// <summary>
@@ -3166,18 +2019,7 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual uint CalculateMaxNotificationsPerPublish(uint maxNotificationsPerPublish)
         {
-            if (maxNotificationsPerPublish == 0)
-            {
-                return m_maxNotificationsPerPublish;
-            }
-
-            if (m_maxNotificationsPerPublish == 0 ||
-                maxNotificationsPerPublish <= m_maxNotificationsPerPublish)
-            {
-                return maxNotificationsPerPublish;
-            }
-
-            return m_maxNotificationsPerPublish;
+            return m_revisionLimits.ReviseMaxNotificationsPerPublish(maxNotificationsPerPublish);
         }
 
         /// <summary>
@@ -3222,400 +2064,6 @@ namespace Opc.Ua.Server
                 m_maxEventQueueMemoryPerSubscription,
                 m_eventQueueBudget,
                 kGuaranteedEventQueueMemory);
-        }
-
-        /// <summary>
-        /// Checks if there is a status message to return.
-        /// </summary>
-        private bool ReturnPendingStatusMessage(
-            OperationContext context,
-            out NotificationMessage message,
-            out uint subscriptionId)
-        {
-            message = null!;
-            subscriptionId = 0;
-
-            // check for status messages.
-            lock (m_statusMessagesLock)
-            {
-                if (m_statusMessages.TryGetValue(
-                        context.SessionId,
-                        out Queue<StatusMessage>? statusQueue) &&
-                    statusQueue.Count > 0)
-                {
-                    StatusMessage status = statusQueue.Dequeue();
-                    subscriptionId = status.SubscriptionId;
-                    message = status.Message!;
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Periodically checks if the sessions have timed out.
-        /// </summary>
-        private async ValueTask PublishSubscriptionsAsync(int sleepCycle, CancellationToken cancellationToken = default)
-        {
-            try
-            {
-                m_logger.SubscriptionPublishTaskTaskIdX8Started(Task.CurrentId);
-
-                await RunAtFixedPeriodAsync(
-                    m_timeProvider,
-                    sleepCycle,
-                    PublishTimerPass,
-                    cancellationToken).ConfigureAwait(false);
-
-                m_logger.SubscriptionPublishTaskTaskIdX8ExitedNormally(Task.CurrentId);
-            }
-            catch (ObjectDisposedException)
-            {
-                m_logger.SubscriptionPublishTaskTaskIdX8ExitedNormally2(Task.CurrentId);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                m_logger.SubscriptionPublishTaskTaskIdX8ExitedNormally2(Task.CurrentId);
-            }
-            catch (Exception e)
-            {
-                m_logger.SubscriptionPublishTaskTaskIdX8ExitedUnexpectedly(e, Task.CurrentId);
-            }
-        }
-
-        /// <summary>
-        /// Runs a pass every <paramref name="periodMs"/> milliseconds until it returns
-        /// <c>false</c>.
-        /// </summary>
-        /// <remarks>
-        /// The passes start on a fixed cadence: the wait after a pass is what is left of the
-        /// period, so the time a pass takes does not push the following passes back. A pass
-        /// that overruns the period is followed by the next pass at once, and the cadence
-        /// restarts from that pass; the missed periods are not caught up with extra passes.
-        /// A wait that ends a full period or more after its deadline (a GC pause, a starved
-        /// thread pool) restarts the cadence from the late pass in the same way.
-        /// </remarks>
-        internal static async ValueTask RunAtFixedPeriodAsync(
-            TimeProvider timeProvider,
-            int periodMs,
-            Func<bool> pass,
-            CancellationToken cancellationToken)
-        {
-            long period = Math.Max(1, periodMs);
-            long nextPass = timeProvider.GetTimestampMilliseconds();
-
-            while (true)
-            {
-                long start = timeProvider.GetTimestampMilliseconds();
-                if (start - nextPass >= period)
-                {
-                    nextPass = start;
-                }
-
-                if (!pass())
-                {
-                    return;
-                }
-
-                nextPass += period;
-                long now = timeProvider.GetTimestampMilliseconds();
-                if (nextPass > now)
-                {
-                    await timeProvider.Delay(TimeSpan.FromMilliseconds(nextPass - now), cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                else
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    nextPass = now;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Checks the publish timer of every subscription once.
-        /// </summary>
-        /// <returns><c>false</c> when the manager shuts down.</returns>
-        private bool PublishTimerPass()
-        {
-            // ConcurrentDictionary enumeration is thread-safe and provides a stable
-            // snapshot for the current pass without taking the manager semaphore.
-            SessionPublishQueue[] queues = [.. m_publishQueues.Values];
-            IReadOnlyList<ISubscriptionPublishPipeline> abandonedSubscriptions =
-                CaptureAbandonedPublishTimerSnapshot();
-
-            // check the publish timer for each subscription.
-            CheckPublishTimers(
-                queues,
-                static queue => queue.PublishTimerExpired(),
-                m_timeProvider,
-                m_sequentialPublishBudget);
-
-            ProcessAbandonedPublishTimers(abandonedSubscriptions);
-
-            return !m_shutdownEvent.WaitOne(0);
-        }
-
-        /// <summary>
-        /// Checks the publish timer of each session publish queue, on the calling thread
-        /// while the pass stays within <paramref name="sequentialBudget"/> and in parallel
-        /// for the queues that are left once it is used up.
-        /// </summary>
-        /// <remarks>
-        /// The cost of a pass follows the monitored items that have data to report, not the
-        /// number of sessions. A pass with little to do completes on the calling thread
-        /// without waking pool threads, which costs more CPU than it saves when the pass
-        /// fits easily into the publishing resolution. A pass that takes a large part of
-        /// the resolution is completed across cores, so that the publish cycle keeps up.
-        /// Each queue has its own lock and subscription state, so the queues are
-        /// independent.
-        /// </remarks>
-        /// <typeparam name="T">The queue type.</typeparam>
-        /// <param name="queues">The queues to check.</param>
-        /// <param name="check">Checks the publish timer of one queue.</param>
-        /// <param name="timeProvider">The clock that measures the pass.</param>
-        /// <param name="sequentialBudget">The time, in <see cref="TimeProvider.GetTimestamp"/>
-        /// ticks, after which the remaining queues are checked in parallel.</param>
-        /// <returns><c>true</c> when part of the pass ran in parallel.</returns>
-        internal static bool CheckPublishTimers<T>(
-            T[] queues,
-            Action<T> check,
-            TimeProvider timeProvider,
-            long sequentialBudget)
-        {
-            long start = timeProvider.GetTimestamp();
-            int next = 0;
-            while (next < queues.Length)
-            {
-                check(queues[next++]);
-                if (next < queues.Length &&
-                    timeProvider.GetTimestamp() - start > sequentialBudget)
-                {
-                    Parallel.For(
-                        next,
-                        queues.Length,
-                        s_parallelPublishOptions,
-                        ii => check(queues[ii]));
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Captures the abandoned subscriptions processed by one publish timer pass.
-        /// </summary>
-        internal IReadOnlyList<ISubscriptionPublishPipeline> CaptureAbandonedPublishTimerSnapshot()
-        {
-            return [.. m_abandonedSubscriptions.Values];
-        }
-
-        /// <summary>
-        /// Checks the publish timer for an exact abandoned subscription snapshot.
-        /// </summary>
-        internal void ProcessAbandonedPublishTimers(
-            IReadOnlyList<ISubscriptionPublishPipeline> abandonedSubscriptions)
-        {
-            if (abandonedSubscriptions.Count == 0)
-            {
-                return;
-            }
-
-            var subscriptionsToDelete = new List<ISubscriptionPublishPipeline>();
-            for (int ii = 0; ii < abandonedSubscriptions.Count; ii++)
-            {
-                ISubscriptionPublishPipeline subscription = abandonedSubscriptions[ii];
-                if (!ContainsAbandonedSubscription(subscription) ||
-                    subscription.PublishTimerExpired() != PublishingState.Expired ||
-                    !TryClaimAbandonedSubscriptionExpiration(subscription))
-                {
-                    continue;
-                }
-
-                subscriptionsToDelete.Add(subscription);
-                SubscriptionExpired(subscription);
-                m_logger.SubscriptionAbandonedSubscriptionIdSubscriptionId(subscription.Id);
-            }
-
-            CleanupSubscriptions(subscriptionsToDelete);
-        }
-
-        /// <summary>
-        /// A single thread to execute the condition refresh.
-        /// </summary>
-        private async Task ConditionRefreshWorkerAsync()
-        {
-            try
-            {
-                m_logger.SubscriptionConditionRefreshTaskTaskIdX8Started(Task.CurrentId);
-
-                while (true)
-                {
-                    ConditionRefreshTask? conditionRefreshTask = null;
-                    bool shutdownRequested = false;
-
-                    lock (m_conditionRefreshLock)
-                    {
-                        if (m_conditionRefreshQueue.Count > 0)
-                        {
-                            conditionRefreshTask = m_conditionRefreshQueue.Dequeue();
-                            m_runningConditionRefresh = conditionRefreshTask;
-                        }
-                        else if (m_shutdownEvent.WaitOne(0))
-                        {
-                            shutdownRequested = true;
-                        }
-                        else
-                        {
-                            m_conditionRefreshEvent.Reset();
-                        }
-                    }
-
-                    if (shutdownRequested)
-                    {
-                        m_logger.SubscriptionConditionRefreshTaskTaskIdX8Exited(Task.CurrentId);
-                        break;
-                    }
-
-                    if (conditionRefreshTask == null)
-                    {
-                        m_conditionRefreshEvent.WaitOne();
-                    }
-                    else
-                    {
-                        try
-                        {
-                            if (conditionRefreshTask.MonitoredItemId == 0)
-                            {
-                                await DoConditionRefreshAsync(conditionRefreshTask.Subscription)
-                                    .ConfigureAwait(false);
-                            }
-                            else
-                            {
-                                await DoConditionRefresh2Async(
-                                    conditionRefreshTask.Subscription,
-                                    conditionRefreshTask.MonitoredItemId)
-                                    .ConfigureAwait(false);
-                            }
-                        }
-                        finally
-                        {
-                            lock (m_conditionRefreshLock)
-                            {
-                                m_runningConditionRefresh = null;
-                            }
-                        }
-                    }
-
-                    // use shutdown event to end loop
-                    if (m_shutdownEvent.WaitOne(0))
-                    {
-                        m_logger.SubscriptionConditionRefreshTaskTaskIdX8Exited(Task.CurrentId);
-                        break;
-                    }
-                }
-            }
-            catch (ObjectDisposedException)
-            {
-                m_logger.SubscriptionConditionRefreshTaskTaskIdX8Exited2(Task.CurrentId);
-            }
-            catch (Exception e)
-            {
-                m_logger.SubscriptionConditionRefreshTaskTaskIdX8Exited3(e, Task.CurrentId);
-            }
-        }
-
-        /// <summary>
-        /// Schedules the deletion of subscriptions whose expiration was claimed.
-        /// </summary>
-        /// <remarks>
-        /// The deletion runs on the manager's scope, not on the scope of the session
-        /// publish queue that detected the expiry: a claimed subscription is no longer
-        /// in any publish queue or in the abandoned set, so a cleanup cancelled by a
-        /// closing session would leak it until restart.
-        /// </remarks>
-        /// <param name="subscriptionsToDelete">The subscriptions to delete.</param>
-        internal void CleanupSubscriptions(IList<ISubscriptionPublishPipeline> subscriptionsToDelete)
-        {
-            if (subscriptionsToDelete != null && subscriptionsToDelete.Count > 0)
-            {
-                m_logger.ServerCountSubscriptionsScheduledForDelete(subscriptionsToDelete.Count);
-
-                IServerInternal server = m_server;
-                ILogger logger = m_logger;
-                m_backgroundWork.Run(
-                    nameof(CleanupSubscriptionsCoreAsync),
-                    async _ => await CleanupSubscriptionsCoreAsync(
-                        server, subscriptionsToDelete, logger).ConfigureAwait(false));
-            }
-        }
-
-        /// <summary>
-        /// Deletes any expired subscriptions.
-        /// </summary>
-        /// <remarks>
-        /// Each deletion runs without a cancellation token and in its own try block:
-        /// the expiry is already claimed, so nothing else would delete the subscription.
-        /// </remarks>
-        private static async ValueTask CleanupSubscriptionsCoreAsync(
-            IServerInternal server,
-            IList<ISubscriptionPublishPipeline> subscriptionsToDelete,
-            ILogger logger)
-        {
-            logger.ServerCleanupSubscriptionsTaskStarted();
-
-            foreach (ISubscriptionPublishPipeline subscription in subscriptionsToDelete)
-            {
-                try
-                {
-                    await server.DeleteSubscriptionAsync(subscription.Id, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception e)
-                {
-                    logger.ServerCleanupSubscriptionsTaskHaltedUnexpectedly(e);
-                }
-            }
-
-            logger.ServerCleanupSubscriptionsTaskCompleted();
-        }
-
-        /// <summary>
-        /// Queues a status message for a session and drops the oldest ones beyond the
-        /// per-session bound.
-        /// </summary>
-        /// <remarks>
-        /// The caller holds <c>m_statusMessagesLock</c>. Only a Publish of the session
-        /// dequeues these messages, and they are queued for subscriptions the session no
-        /// longer owns (transferred away or expired), which no subscription quota counts.
-        /// A session that does not publish would otherwise collect them without bound.
-        /// The bound is the server's subscription limit, at least
-        /// <see cref="kMinStatusMessagesPerSession"/> and at most
-        /// <see cref="kMaxStatusMessagesPerSession"/>.
-        /// </remarks>
-        private void EnqueueStatusMessage(Queue<StatusMessage> queue, StatusMessage message)
-        {
-            while (queue.Count >= m_maxStatusMessagesPerSession)
-            {
-                queue.Dequeue();
-            }
-            queue.Enqueue(message);
-        }
-
-        /// <summary>
-        /// The fewest status messages a session keeps.
-        /// </summary>
-        internal const int kMinStatusMessagesPerSession = 16;
-
-        /// <summary>
-        /// The most status messages a session keeps.
-        /// </summary>
-        internal const int kMaxStatusMessagesPerSession = 1000;
-
-        private class StatusMessage
-        {
-            public uint SubscriptionId;
-            public NotificationMessage? Message;
         }
 
         /// <summary>
@@ -3756,134 +2204,18 @@ namespace Opc.Ua.Server
             private readonly IEventMonitoredItemQueue? m_restoredEventQueue;
         }
 
-        private ConditionRefreshTask? m_runningConditionRefresh;
-
-        /// <summary>
-        /// Returns whether a ConditionRefresh or ConditionRefresh2 of the subscription is
-        /// queued or running. The subscription allows one refresh at a time whatever the
-        /// monitored item (Part 9 5.5.7/5.5.8 Bad_RefreshInProgress), so the check is keyed
-        /// by the subscription only. Must be called under m_conditionRefreshLock.
-        /// </summary>
-        private bool IsConditionRefreshInProgress(uint subscriptionId)
-        {
-            if (m_runningConditionRefresh?.Subscription.Id == subscriptionId)
-            {
-                return true;
-            }
-
-            foreach (ConditionRefreshTask queued in m_conditionRefreshQueue)
-            {
-                if (queued.Subscription.Id == subscriptionId)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private class ConditionRefreshTask
-        {
-            public ConditionRefreshTask(ISubscriptionPublishPipeline subscription, uint monitoredItemId)
-            {
-                Subscription = subscription;
-                MonitoredItemId = monitoredItemId;
-            }
-
-            public ISubscriptionPublishPipeline Subscription { get; }
-
-            public uint MonitoredItemId { get; }
-
-            public override bool Equals(object? obj)
-            {
-                return obj is ConditionRefreshTask crt &&
-                    Subscription?.Id == crt.Subscription?.Id &&
-                    MonitoredItemId == crt.MonitoredItemId;
-            }
-
-            public override int GetHashCode()
-            {
-                return HashCode.Combine(Subscription.Id, MonitoredItemId);
-            }
-        }
-
-        /// <summary>
-        /// Returns the configured ordinary or durable subscription lifetime limit in milliseconds.
-        /// </summary>
-        private ulong GetMaximumLifetimeMilliseconds(bool isDurableSubscription)
-        {
-            return isDurableSubscription
-                ? (ulong)m_maxDurableSubscriptionLifetimeInHours * 3_600_000
-                : m_maxSubscriptionLifetime;
-        }
-
-        /// <summary>
-        /// The part of the publishing resolution a publish timer pass may take on the
-        /// sweep thread before the remaining queues are checked in parallel.
-        /// </summary>
-        private const int kSequentialPublishBudgetDivisor = 4;
-
-        private static readonly ParallelOptions s_parallelPublishOptions = new()
-        {
-            MaxDegreeOfParallelism = Environment.ProcessorCount
-        };
-
-        // Subscription manager locking (SB-4).
-        //
-        // m_semaphoreSlim covers the bookkeeping of m_publishQueues, m_statusMessages
-        // queue creation/removal, m_abandonedSubscriptions on session close and
-        // m_transfersInFlight registration. Request paths hold it only for that
-        // bookkeeping and never across an await; StartupAsync and ShutdownAsync hold
-        // it across the store/restore only while the publish worker is not running.
-        // The publish sweep never takes it: it reads the concurrent dictionaries
-        // lock-free and claims an expiry per subscription.
-        //
-        // Lock order: m_semaphoreSlim -> SessionPublishQueue.m_lock ->
-        // Subscription.m_lock, and m_semaphoreSlim -> m_statusMessagesLock ->
-        // Subscription.m_lock (SubscriptionExpired and the transferred status call
-        // PublishTimeout / SubscriptionTransferred under the status lock). The queue
-        // lock and the status lock are never held together, and neither is taken
-        // under Subscription.m_lock. The sweep starts at the queue lock.
-        //
-        // Invariants:
-        // - A subscription is never both expired and transferred: the expiry claim
-        //   (TryClaimExpiration) and the transfer reservation (TryBeginTransfer)
-        //   exclude each other under Subscription.m_lock; the expiry claim of a
-        //   queued subscription is taken under the queue lock together with the
-        //   removal of its exact entry, like a transfer claim.
-        // - A subscription is never transferred twice concurrently: the reservation
-        //   rejects a second one, and a second TransferSubscriptions of the same id
-        //   waits in phase 1 until m_transfersInFlight no longer holds it.
-        // - A failed transfer leaves the original owner intact: the source entry is
-        //   only claimed, not dropped, until the commit, and closing either session
-        //   or deleting the subscription waits for m_transfersInFlight, so the source
-        //   queue and the abandoned set still exist when the claim is restored.
-        private readonly SemaphoreSlim m_semaphoreSlim = new(1, 1);
-
-        // Transfers between phase 1 (reserved) and the end of commit or rollback.
-        // Added under m_semaphoreSlim; removed without it, then completed.
-        private readonly ConcurrentDictionary<uint, TransferInFlight> m_transfersInFlight = new();
+        // Locking: see SubscriptionRegistry for the gate, the lock order and the invariants.
+        private readonly SubscriptionRegistry m_registry = new();
         private uint m_lastSubscriptionId;
         private readonly ILogger m_logger;
         private readonly IServerInternal m_server;
         private readonly TimeProvider m_timeProvider;
 
-        /// <summary>Decorates the real subscription-publish worker task at startup.</summary>
-        private readonly Func<Task, Task>? m_publishWorkerDecorator;
-
-        private readonly double m_minPublishingInterval;
-        private readonly double m_maxPublishingInterval;
-        private readonly int m_publishingResolution;
-        private readonly long m_sequentialPublishBudget;
-        private readonly uint m_maxSubscriptionLifetime;
-        private readonly uint m_maxDurableSubscriptionLifetimeInHours;
-        private readonly uint m_minSubscriptionLifetime;
+        private readonly SubscriptionRevisionLimits m_revisionLimits;
         private readonly uint m_maxMessageCount;
-        private readonly uint m_maxNotificationsPerPublish;
         private readonly int m_maxPublishRequestCount;
         private readonly int m_maxSubscriptionCount;
-        private readonly int m_maxStatusMessagesPerSession;
-        private readonly int m_maxMonitoredItemCount;
-        private readonly int m_maxMonitoredItemsPerSubscription;
+        private readonly MonitoredItemQuota m_monitoredItemQuota;
         private readonly long m_maxEventQueueMemoryPerSubscription;
         private readonly EventQueueBudget m_eventQueueBudget;
 
@@ -3892,77 +2224,18 @@ namespace Opc.Ua.Server
         /// up the memory of the server.
         /// </summary>
         private const long kGuaranteedEventQueueMemory = 64 * 1024;
-        private readonly Lock m_monitoredItemReservationLock = new();
-        private readonly HashSet<MonitoredItemReservation> m_monitoredItemReservations = [];
         private readonly bool m_durableSubscriptionsEnabled;
-        private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_subscriptions;
-        private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_abandonedSubscriptions;
-        private readonly NodeIdDictionary<Queue<StatusMessage>> m_statusMessages;
-        private readonly NodeIdDictionary<SessionPublishQueue> m_publishQueues;
-        private readonly ManualResetEvent m_shutdownEvent;
-        private readonly Queue<ConditionRefreshTask> m_conditionRefreshQueue;
-        private readonly ManualResetEvent m_conditionRefreshEvent;
+        private readonly SessionStatusMessageQueues m_statusMessages;
+        private readonly ConditionRefreshWorker m_conditionRefresh;
         private readonly ISubscriptionStore m_subscriptionStore;
-        private Task? m_conditionRefreshWorkerTask;
-        private BackgroundTaskScope m_backgroundWork;
-        private bool m_backgroundWorkStopped;
-        private Task? m_publishWorkerTask;
-        private CancellationTokenSource? m_workerCts;
+        private readonly SubscriptionExpiry m_expiry;
+        private readonly SubscriptionPublishSweep m_publishSweep;
+        private readonly TransferCoordinator m_transfers;
 
-        private readonly Lock m_statusMessagesLock = new();
         private readonly Lock m_eventLock = new();
-        private readonly Lock m_conditionRefreshLock = new();
         private event SubscriptionEventHandler? m_SubscriptionCreated;
         private event SubscriptionEventHandler? m_SubscriptionDeleted;
 
-        private Task StartConditionRefreshWorker()
-        {
-            m_conditionRefreshEvent.Reset();
-            return Task.Factory.StartNew(
-                    static state => ((SubscriptionManager)state!).ConditionRefreshWorkerAsync(),
-                    this,
-                    CancellationToken.None,
-                    TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
-                    TaskScheduler.Default)
-                .Unwrap();
-        }
-
-        /// <summary>
-        /// Starts the publish timer loop and returns a task that completes when the
-        /// loop has actually exited.
-        /// </summary>
-        /// <remarks>
-        /// The inner <c>AsTask</c> plus <c>Unwrap</c> matter: <see cref="Task.Factory"/>
-        /// hands back a task that completes as soon as the loop first yields, so
-        /// awaiting the raw <see cref="Task.Factory"/> result would only await the
-        /// scheduling of the loop and let shutdown race ahead of it.
-        /// </remarks>
-        private Task StartPublishWorker(CancellationToken cancellationToken)
-        {
-            return Task.Factory.StartNew(
-                    static state =>
-                    {
-                        (SubscriptionManager manager, CancellationToken ct) =
-                            ((SubscriptionManager, CancellationToken))state!;
-                        return manager
-                            .PublishSubscriptionsAsync(manager.m_publishingResolution, ct)
-                            .AsTask();
-                    },
-                    (this, cancellationToken),
-                    CancellationToken.None,
-                    TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
-                    TaskScheduler.Default)
-                .Unwrap();
-        }
-
-        private void SignalConditionRefreshWorkerShutdown()
-        {
-            lock (m_conditionRefreshLock)
-            {
-                m_shutdownEvent.Set();
-                m_conditionRefreshEvent.Set();
-            }
-        }
     }
 
     /// <summary>
