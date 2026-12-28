@@ -309,6 +309,118 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The queue of an item is never larger than the server allows, whatever the provider passes on.
+        /// </summary>
+        [Test]
+        public async Task QueueSizeOfAnItemFollowsTheLimitOfTheServerAsync()
+        {
+            uint limit = (uint)m_fixture.Config.ServerConfiguration!.MaxNotificationQueueSize;
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+
+            StatusCode created = await client.MonitorAsync(provider.Sensor, uint.MaxValue).ConfigureAwait(false);
+            Assert.That(created, Is.EqualTo(StatusCodes.Good));
+            Assert.That(client.RevisedQueueSize, Is.EqualTo(limit));
+
+            Assert.That(await client.ModifyAsync(5).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+            Assert.That(client.RevisedQueueSize, Is.EqualTo(5));
+            Assert.That(await client.ModifyAsync(uint.MaxValue).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+            Assert.That(client.RevisedQueueSize, Is.EqualTo(limit));
+        }
+
+        /// <summary>
+        /// The items apply the filter of the client, also when it changes, although the provider
+        /// does nothing for it. A deadband in percent refers to the EURange property of the node.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task ItemsApplyTheFilterOfTheClientAsync(bool percent, bool modified)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 0.0;
+            provider.EURange = new Range { Low = 0, High = 200 };
+            // 20 units both ways.
+            var filter = new ExtensionObject(new DataChangeFilter
+            {
+                Trigger = DataChangeTrigger.StatusValue,
+                DeadbandType = (uint)(percent ? DeadbandType.Percent : DeadbandType.Absolute),
+                DeadbandValue = percent ? 10 : 20
+            });
+            try
+            {
+                await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                StatusCode created = await client.MonitorAsync(provider.Sensor, filter: modified ? default : filter)
+                    .ConfigureAwait(false);
+                Assert.That(created, Is.EqualTo(StatusCodes.Good));
+                if (modified)
+                {
+                    Assert.That(await client.ModifyAsync(10, filter).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+                }
+                await client.PublishAsync(1).ConfigureAwait(false);
+
+                provider.Push(15.0);
+                provider.Push(25.0);
+                List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                Assert.That(values.Select(Value), Is.EqualTo(s_overDeadband));
+            }
+            finally
+            {
+                provider.EURange = null;
+            }
+        }
+
+        /// <summary>
+        /// A filter that is not valid for the node, or that the host cannot apply, is refused.
+        /// </summary>
+        [Test]
+        public async Task FiltersThatCannotBeAppliedAreRefusedAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            var percent = new ExtensionObject(new DataChangeFilter
+            {
+                Trigger = DataChangeTrigger.StatusValue,
+                DeadbandType = (uint)DeadbandType.Percent,
+                DeadbandValue = 10
+            });
+            var absolute = new ExtensionObject(new DataChangeFilter
+            {
+                Trigger = DataChangeTrigger.StatusValue,
+                DeadbandType = (uint)DeadbandType.Absolute,
+                DeadbandValue = 10
+            });
+            var aggregate = new ExtensionObject(new AggregateFilter
+            {
+                AggregateType = ObjectIds.AggregateFunction_Average,
+                ProcessingInterval = 1000,
+                StartTime = DateTimeUtc.Now
+            });
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+
+            // the node has no EURange.
+            Assert.That(
+                await client.MonitorAsync(provider.Sensor, filter: percent).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadDeadbandFilterInvalid));
+            Assert.That(
+                await client.MonitorAsync(provider.Sensor, attributeId: Attributes.DisplayName, filter: absolute)
+                    .ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadFilterNotAllowed));
+            Assert.That(
+                await client.MonitorAsync(provider.Sensor, filter: aggregate).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadMonitoredItemFilterUnsupported));
+
+            Assert.That(
+                await client.MonitorAsync(provider.Sensor).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+            Assert.That(
+                await client.ModifyAsync(10, percent).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadDeadbandFilterInvalid));
+            Assert.That(
+                await client.ModifyAsync(10, aggregate).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadMonitoredItemFilterUnsupported));
+        }
+
+        /// <summary>
         /// Holds back the checks of the provider's items until the result is disposed.
         /// </summary>
         private static Gate HoldBackMetadata(PushingNodeProvider provider)
@@ -355,6 +467,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 m_subscriptionId = subscriptionId;
             }
 
+            /// <summary>The queue size the server returned last.</summary>
+            public uint RevisedQueueSize { get; private set; }
+
             public ISession Session => m_server.CurrentInstance.SessionManager
                 .GetSession(m_header.AuthenticationToken)!;
 
@@ -370,18 +485,49 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
 
             public async Task<StatusCode> MonitorAsync(
-                NodeId nodeId, uint queueSize = 10, bool discardOldest = true, uint attributeId = Attributes.Value)
+                NodeId nodeId,
+                uint queueSize = 10,
+                bool discardOldest = true,
+                uint attributeId = Attributes.Value,
+                ExtensionObject filter = default)
             {
                 MonitoredItemCreateRequest request = Monitor(nodeId);
                 request.ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId };
                 request.RequestedParameters.QueueSize = queueSize;
                 request.RequestedParameters.DiscardOldest = discardOldest;
+                request.RequestedParameters.Filter = filter;
                 m_header.Timestamp = DateTimeUtc.Now;
                 CreateMonitoredItemsResponse items = await m_server.CreateMonitoredItemsAsync(
                     m_channel, m_header, m_subscriptionId, TimestampsToReturn.Both, [request], RequestLifetime.None)
                     .ConfigureAwait(false);
                 m_monitoredItemId = items.Results[0].MonitoredItemId;
+                RevisedQueueSize = items.Results[0].RevisedQueueSize;
                 return items.Results[0].StatusCode;
+            }
+
+            public async Task<StatusCode> ModifyAsync(uint queueSize, ExtensionObject filter = default)
+            {
+                m_header.Timestamp = DateTimeUtc.Now;
+                ModifyMonitoredItemsResponse response = await m_server.ModifyMonitoredItemsAsync(
+                    m_channel,
+                    m_header,
+                    m_subscriptionId,
+                    TimestampsToReturn.Both,
+                    [
+                        new MonitoredItemModifyRequest
+                        {
+                            MonitoredItemId = m_monitoredItemId,
+                            RequestedParameters = new MonitoringParameters
+                            {
+                                QueueSize = queueSize,
+                                DiscardOldest = true,
+                                Filter = filter
+                            }
+                        }
+                    ],
+                    RequestLifetime.None).ConfigureAwait(false);
+                RevisedQueueSize = response.Results[0].RevisedQueueSize;
+                return response.Results[0].StatusCode;
             }
 
             public async Task SetModeAsync(MonitoringMode mode)
@@ -441,5 +587,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private static readonly double[] s_waitingValues = [2.0, 3.0, 4.0, 5.0];
         private static readonly double[] s_enabledValues = [5.0];
+        private static readonly double[] s_overDeadband = [25.0];
     }
 }

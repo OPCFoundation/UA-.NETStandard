@@ -21,6 +21,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The variable.</summary>
         public NodeId Sensor { get; private set; }
 
+        /// <summary>The EURange property of the variable; it has none while this is not set.</summary>
+        public Range? EURange { get; set; }
+
         /// <summary>A change to the metadata of the variable.</summary>
         public Action<NodeMetadata>? Overlay { get; set; }
 
@@ -55,6 +58,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             INodeProviderContext context, ExternalReferences references, CancellationToken cancellationToken)
         {
             Sensor = new NodeId("Sensor", (ushort)context.NamespaceUris.GetIndexOrAppend(NamespaceUri));
+            m_range = new NodeId("Sensor.EURange", Sensor.NamespaceIndex);
             return default;
         }
 
@@ -66,12 +70,25 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public ValueTask<NodeHandle?> ResolveAsync(NodeId nodeId, CancellationToken cancellationToken)
         {
             return new ValueTask<NodeHandle?>(
-                nodeId == Sensor ? new NodeHandle { NodeId = nodeId, Validated = true } : null);
+                nodeId == Sensor || nodeId == m_range ? new NodeHandle { NodeId = nodeId, Validated = true } : null);
         }
 
         public async ValueTask<NodeMetadata?> GetMetadataAsync(
             OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
         {
+            if (handle.NodeId == m_range)
+            {
+                return new NodeMetadata(handle, handle.NodeId)
+                {
+                    NodeClass = NodeClass.Variable,
+                    BrowseName = QualifiedName.From(BrowseNames.EURange),
+                    DisplayName = new LocalizedText(BrowseNames.EURange),
+                    TypeDefinition = VariableTypeIds.PropertyType,
+                    DataType = DataTypeIds.Range,
+                    ValueRank = ValueRanks.Scalar,
+                    AccessLevel = AccessLevels.CurrentRead
+                };
+            }
             if (MetadataGate is { } gate)
             {
                 await gate.ConfigureAwait(false);
@@ -93,7 +110,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
             OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
         {
-            return new ValueTask<IReadOnlyList<ProviderReference>>([]);
+            return new ValueTask<IReadOnlyList<ProviderReference>>(
+                EURange != null && handle.NodeId == Sensor
+                    ? [new ProviderReference(ReferenceTypeIds.HasProperty, false, m_range)]
+                    : []);
         }
 
         public ValueTask ReadAsync(
@@ -104,6 +124,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             foreach (ReadOperation operation in operations.Span)
             {
+                if (operation.Request.NodeId == m_range && operation.Request.AttributeId == Attributes.Value)
+                {
+                    operation.SetResult(new DataValue(Variant.FromStructure(EURange!)));
+                    continue;
+                }
                 operation.SetError(StatusCodes.BadAttributeIdInvalid);
             }
             return default;
@@ -132,6 +157,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ReadOnlyMemory<MonitoredItemModifyOperation> operations,
             CancellationToken cancellationToken = default)
         {
+            foreach (MonitoredItemModifyOperation operation in operations.Span)
+            {
+                MonitoringParameters parameters = operation.Request.RequestedParameters;
+                _ = parameters.Filter.TryGetValue(out MonitoringFilter? filter);
+                operation.SetError(m_items[operation.MonitoredItem.Id].ModifyAttributes(
+                    context.DiagnosticsMask,
+                    timestampsToReturn,
+                    parameters.ClientHandle,
+                    filter!,
+                    filter!,
+                    null!,
+                    SamplingInterval,
+                    parameters.QueueSize,
+                    parameters.DiscardOldest));
+            }
             return default;
         }
 
@@ -172,6 +212,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
+        private NodeId m_range;
         private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_items = new();
     }
 }

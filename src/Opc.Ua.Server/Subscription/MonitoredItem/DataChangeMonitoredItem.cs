@@ -312,6 +312,16 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
+                if (m_staged is { } staged)
+                {
+                    // a source outside the server cannot drop a filter the client asked for, and
+                    // the item gets no samples to calculate an aggregate from.
+                    if (filterToUse is ServerAggregateFilter || (originalFilter != null && filterToUse == null))
+                    {
+                        return StatusCodes.BadMonitoredItemFilterUnsupported;
+                    }
+                    queueSize = Math.Min(queueSize, staged.MaxQueueSize);
+                }
                 MonitoringFilter? previousFilterToUse = FilterToUse;
                 AggregationFilterHandler? aggregateFilter = AggregateFilter;
                 if (aggregateFilter == null && filterToUse is ServerAggregateFilter)
@@ -669,6 +679,17 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Sets the EURange of the node, which a deadband in percent refers to.
+        /// </summary>
+        internal void SetRange(Range range)
+        {
+            lock (m_lock)
+            {
+                m_range = range.High - range.Low;
+            }
+        }
+
+        /// <summary>
         /// Prepares an aggregate calculator before the node manager commits a monitored-item modification.
         /// </summary>
         internal AggregationFilterHandler.Modification? PrepareAggregateModification(ServerAggregateFilter filter)
@@ -782,14 +803,6 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                if (AggregateFilter != null && m_staged is { IsDelivering: true } staged)
-                {
-                    // the initial values still wait for the access check.
-                    AddStagedLocked(
-                        staged,
-                        new Delivery(DeliveryKind.InitialValuesComplete, default, null, IgnoreFilters: true));
-                    return ServiceResult.Good;
-                }
                 return AggregateFilter?.CompleteInitialValue(QueueBufferedValue) ?? ServiceResult.Good;
             }
         }
@@ -892,35 +905,14 @@ namespace Opc.Ua.Server
             bool initialValue,
             long? receivedAt = null)
         {
-            DataValue current = value;
-
-            // make a shallow copy of the value.
-            if (!current.IsNull)
+            if (!value.IsNull)
             {
                 m_logger.RECEIVEDVALUEMonitoredItemIdValueValue(
                     Id,
-                    current.WrappedValue,
+                    value.WrappedValue,
                     SubscriptionId);
-
-                current = current.Copy();
-
-                // ensure the data value matches the error status code.
-                if (error != null && error.StatusCode.Code != 0)
-                {
-                    current = current.WithStatus(error.StatusCode);
-                }
             }
-
-            // create empty value if none provided.
-            if (ServiceResult.IsBad(error) && current.IsNull)
-            {
-                DateTime utcNow = m_timeProvider.GetUtcNow().UtcDateTime;
-                current = new DataValue(
-                    Variant.Null,
-                    error!.StatusCode,
-                    utcNow,
-                    utcNow);
-            }
+            DataValue current = ToReportedValue(value, error);
 
             // this should never happen.
             if (current.IsNull)
@@ -975,6 +967,25 @@ namespace Opc.Ua.Server
 
             // add the value to the queue.
             AddValueToQueue(current, error!, receivedAt: receivedAt);
+        }
+
+        /// <summary>
+        /// A copy of a value with the status of its error, or an empty value with that status when
+        /// there is a bad error only. Null when there is neither.
+        /// </summary>
+        private DataValue ToReportedValue(in DataValue value, ServiceResult? error)
+        {
+            if (!value.IsNull)
+            {
+                DataValue copy = value.Copy();
+                return error != null && error.StatusCode.Code != 0 ? copy.WithStatus(error.StatusCode) : copy;
+            }
+            if (ServiceResult.IsBad(error))
+            {
+                DateTime utcNow = m_timeProvider.GetUtcNow().UtcDateTime;
+                return new DataValue(Variant.Null, error!.StatusCode, utcNow, utcNow);
+            }
+            return default;
         }
 
         private void AddRequiredValueToQueue(

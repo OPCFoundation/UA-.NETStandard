@@ -446,7 +446,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The historian counts for the HistoryServerCapabilities of the server while the manager
-        /// is part of it. It is not added to the historian registry.
+        /// is part of it. It is not added to the historian registry. <c>Historize()</c> of the
+        /// fluent builder registers and captures the variables of the manager with it.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="historian"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder UseHistorian(IHistorianProvider historian)

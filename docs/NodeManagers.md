@@ -521,7 +521,9 @@ implementation, which calls the observers.
 of the manager. It takes precedence over the historian registry of the server.
 It is not added to the registry, but the server includes it in its
 `HistoryServerCapabilities` while the manager is part of the address space, and
-`new HistorianConformanceContributor(server)` claims its profiles.
+`new HistorianConformanceContributor(server)` claims its profiles. `Historize()` of
+the fluent builder captures values into it; another provider for a variable of the
+manager throws an `InvalidOperationException`.
 
 ### Raw provider contract
 
@@ -584,10 +586,17 @@ It is not added to the registry, but the server includes it in its
   current user of the subscription before every value, and reports
   `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the access is
   denied. When the check takes long, the reported values wait for it in their
-  order. The sampling interval still applies to the time you reported a value, and
-  when too many wait, the discard policy of the item applies. The host refuses an
-  item that was created in another way with `Bad_NotSupported`, because it cannot
-  check its values.
+  order: the filter, the sampling interval and the discard policy of the item apply
+  as if there were no wait, so no more values wait than its queue holds. The host
+  refuses an item that was created in another way with `Bad_NotSupported`, because
+  it cannot check its values.
+- The host validates the filter of a monitored item before the provider gets the
+  request, and the item applies it. A percent deadband needs an `EURange` property
+  that the provider returns with `HasProperty`. An `AggregateFilter` answers
+  `Bad_MonitoredItemFilterUnsupported`. To modify an item, pass the requested filter
+  to `ModifyAttributes` and set the result as the error of the operation.
+- The queue of an item is never larger than `MaxNotificationQueueSize` of the server
+  configuration, whatever size the provider passes on.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
   of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
   removal of the provider fails with a `NotSupportedException` while clients

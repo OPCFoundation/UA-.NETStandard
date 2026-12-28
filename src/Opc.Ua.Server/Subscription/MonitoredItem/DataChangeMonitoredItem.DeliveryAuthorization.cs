@@ -18,19 +18,22 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// For the items of a source outside the server, which only reports values and does not
         /// know who receives them. The nodes of the in-memory tier check their items themselves.
+        /// Such an item calculates no aggregates.
         /// </remarks>
         /// <param name="session">
         /// The session that creates the item. The item does not know it before it is part of its
         /// subscription.
         /// </param>
+        /// <param name="maxQueueSize">The largest queue the source can give the item.</param>
         /// <param name="check">Checks the access for the context of the subscriber.</param>
         internal void CheckDeliveries(
             ISession? session,
+            uint maxQueueSize,
             Func<OperationContext, ValueTask<DeliveryAccess>> check)
         {
             lock (m_lock)
             {
-                m_staged = new StagedDeliveries(session, check);
+                m_staged = new StagedDeliveries(session, maxQueueSize, check);
             }
         }
 
@@ -44,7 +47,18 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void ReportDeniedAccess()
         {
-            Stage(new Delivery(DeliveryKind.DenialOnly, default, null, IgnoreFilters: true));
+            StagedDeliveries staged = m_staged!;
+            lock (m_lock)
+            {
+                if (m_isDisposed || MonitoringMode == MonitoringMode.Disabled || staged.HasReported)
+                {
+                    return;
+                }
+                staged.HasReported = true;
+                staged.IsDelivering = true;
+                staged.Waiting.AddLast(new Delivery(DeliveryKind.DenialOnly, default, null, false, InitialValue: true));
+            }
+            _ = DeliverAsync(staged);
         }
 
         /// <summary>
@@ -56,24 +70,12 @@ namespace Opc.Ua.Server
             bool ignoreFilters,
             bool initialValue)
         {
-            if (m_staged == null)
+            StagedDeliveries? staged = m_staged;
+            if (staged == null)
             {
                 QueueValueCore(in value, error, ignoreFilters, initialValue);
                 return;
             }
-            Stage(new Delivery(
-                initialValue ? DeliveryKind.InitialValue : DeliveryKind.Value,
-                value.IsNull ? value : value.Copy(),
-                error,
-                ignoreFilters));
-        }
-
-        /// <summary>
-        /// Adds an entry to those that wait for the check, and checks them unless that is under way.
-        /// </summary>
-        private void Stage(in Delivery delivery)
-        {
-            StagedDeliveries staged = m_staged!;
             lock (m_lock)
             {
                 // the item could not queue the value now, so it must not appear later either.
@@ -81,12 +83,13 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                if (delivery.Kind == DeliveryKind.DenialOnly && staged.HasReported)
+                DataValue reported = ToReportedValue(value, error);
+                if (reported.IsNull)
                 {
                     return;
                 }
                 staged.HasReported = true;
-                AddStagedLocked(staged, delivery);
+                AddWaitingLocked(staged, reported, error, ignoreFilters, initialValue);
                 if (staged.IsDelivering)
                 {
                     return;
@@ -98,84 +101,85 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Adds an entry the way the queue of the item would when it got the value now: a value
-        /// that comes before the next sample is due replaces the last one, and a loss follows the
-        /// discard policy and is reported with the Overflow bit.
+        /// Adds a value to those that wait for the next check, in the steps in which the item would
+        /// queue it now: the filter compares it with the last value that passed, a value that comes
+        /// before the next sample is due replaces the last one, and a loss follows the discard
+        /// policy and is reported with the Overflow bit.
         /// </summary>
-        private void AddStagedLocked(StagedDeliveries staged, Delivery delivery)
+        private void AddWaitingLocked(
+            StagedDeliveries staged,
+            in DataValue value,
+            ServiceResult? error,
+            bool ignoreFilters,
+            bool initialValue)
         {
-            LinkedList<Delivery> entries = staged.Entries;
-            LinkedListNode<Delivery>? last = entries.Last;
-            bool aggregates = AggregateFilter != null;
-            if (m_dataChangeQueueHandler is { } queue && !aggregates)
+            LinkedList<Delivery> waiting = staged.Waiting;
+            DataChangeQueueHandler? queue = m_dataChangeQueueHandler;
+            if (waiting.Count == 0 && staged.Covered.Count == 0)
             {
-                if (last == null)
+                staged.LastValue = m_lastValue;
+                staged.LastError = m_lastError;
+                staged.NextSampleTime = queue?.NextSampleTime ?? 0;
+            }
+
+            var delivery = new Delivery(DeliveryKind.Value, value, error, ignoreFilters, initialValue)
+            {
+                ReceivedAt = queue?.Now
+            };
+            if (!ignoreFilters &&
+                !AlwaysReportUpdates &&
+                !(initialValue && ServiceResult.IsBad(error)) &&
+                !ValueChanged(
+                    value, error!, staged.LastValue, staged.LastError!, (FilterToUse as DataChangeFilter)!, m_range))
+            {
+                if (waiting.Count == 0)
                 {
-                    staged.NextSampleTime = queue.NextSampleTime;
+                    // the value it is equal to may be denied, and this one not.
+                    waiting.AddLast(delivery with { Kind = DeliveryKind.Unchanged });
+                    return;
                 }
-                long now = queue.Now;
-                // the check under way does not cover the new value, so it must not replace an entry
-                // that the check covers. The queue does that later, by the time of the values.
-                if (now < staged.NextSampleTime &&
-                    delivery.Kind == DeliveryKind.Value &&
-                    last?.Value.Kind == DeliveryKind.Value &&
-                    entries.Count > staged.Covered)
+                // the next check covers the value it is equal to as well.
+                ServerUtils.ReportFilteredValue(NodeId, Id, value);
+                return;
+            }
+            staged.LastValue = value;
+            staged.LastError = error;
+
+            // only the first entry can be something other than a value that passed the filter.
+            LinkedListNode<Delivery>? last = waiting.Last?.Value.Kind == DeliveryKind.Value ? waiting.Last : null;
+            if (queue != null)
+            {
+                long now = delivery.ReceivedAt!.Value;
+                if (now < staged.NextSampleTime && last != null)
                 {
                     last.Value = delivery with { ReceivedAt = last.Value.ReceivedAt, Overflow = last.Value.Overflow };
                     return;
                 }
                 staged.NextSampleTime = queue.GetNextSampleTime(staged.NextSampleTime, now);
-                delivery = delivery with { ReceivedAt = now };
             }
 
-            uint capacity = aggregates
-                ? AggregationFilterHandler.MaxPendingValues
-                : Math.Max(QueueSize, kMinStagedValues);
-            if (delivery.Kind != DeliveryKind.Value || entries.Count < capacity)
+            if (waiting.Count < Math.Max(QueueSize, 1))
             {
-                entries.AddLast(delivery);
+                waiting.AddLast(delivery);
                 return;
             }
-
             // only a queue with room for more than one value reports a loss.
-            bool reportsLoss = QueueSize > 1 && !aggregates;
+            bool reportsLoss = QueueSize > 1 && waiting.First!.Value.Kind == DeliveryKind.Value;
             if (reportsLoss)
             {
                 QueueOverflowHandler();
+                if (!m_discardOldest)
+                {
+                    last!.Value = delivery with { Overflow = true };
+                    return;
+                }
             }
-            if (reportsLoss && !m_discardOldest && last!.Value.Kind == DeliveryKind.Value)
+            waiting.RemoveFirst();
+            if (reportsLoss && waiting.First is { } oldest)
             {
-                last.Value = delivery with { Overflow = true };
-                staged.Covered = Math.Min(staged.Covered, entries.Count - 1);
-                return;
+                oldest.Value = oldest.Value with { Overflow = true };
             }
-            DiscardOldestStaged(staged, reportsLoss);
-            entries.AddLast(delivery);
-        }
-
-        /// <summary>
-        /// Drops the oldest value, and has the one that follows it report the loss.
-        /// </summary>
-        private static void DiscardOldestStaged(StagedDeliveries staged, bool reportsLoss)
-        {
-            int index = 0;
-            for (LinkedListNode<Delivery>? node = staged.Entries.First; node != null; node = node.Next, index++)
-            {
-                if (node.Value.Kind != DeliveryKind.Value)
-                {
-                    continue;
-                }
-                if (reportsLoss && node.Next is { } next)
-                {
-                    next.Value = next.Value with { Overflow = true };
-                }
-                staged.Entries.Remove(node);
-                if (index < staged.Covered)
-                {
-                    staged.Covered--;
-                }
-                return;
-            }
+            waiting.AddLast(delivery);
         }
 
         /// <summary>
@@ -184,7 +188,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async Task DeliverAsync(StagedDeliveries staged)
         {
-            while (TryCoverStaged(staged))
+            while (TryCoverWaiting(staged))
             {
                 try
                 {
@@ -209,15 +213,20 @@ namespace Opc.Ua.Server
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
                     m_logger.ValueDeliveryFailed(exception, Id, SubscriptionId);
-                    DropCovered(staged);
+                    lock (m_lock)
+                    {
+                        staged.Covered.Clear();
+                    }
                 }
             }
         }
 
         /// <summary>
-        /// Starts the next check, or ends the delivery when nothing waits for one.
+        /// Starts the next check, or ends the delivery when nothing waits for one. The entries it
+        /// covers leave the waiting ones, so a source that reports faster than the checks complete
+        /// cannot displace them.
         /// </summary>
-        private bool TryCoverStaged(StagedDeliveries staged)
+        private bool TryCoverWaiting(StagedDeliveries staged)
         {
             lock (m_lock)
             {
@@ -225,8 +234,12 @@ namespace Opc.Ua.Server
                 {
                     staged.Clear();
                 }
-                staged.Covered = staged.Entries.Count;
-                staged.IsDelivering = staged.Covered > 0;
+                // entries left over from an outdated check come first.
+                if (staged.Covered.Count == 0)
+                {
+                    (staged.Covered, staged.Waiting) = (staged.Waiting, staged.Covered);
+                }
+                staged.IsDelivering = staged.Covered.Count > 0;
                 return staged.IsDelivering;
             }
         }
@@ -263,16 +276,11 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                while (staged.Covered > 0)
+                while (staged.Covered.First is { } first &&
+                    (TryQueueCovered(first.Value, context, access) || !known))
                 {
-                    if (!TryQueueStaged(staged.Entries.First!.Value, context, access) && known)
-                    {
-                        break;
-                    }
-                    staged.Entries.RemoveFirst();
-                    staged.Covered--;
+                    staged.Covered.RemoveFirst();
                 }
-                staged.Covered = 0;
             }
         }
 
@@ -280,60 +288,35 @@ namespace Opc.Ua.Server
         /// Queues what the subscriber may see of an entry.
         /// </summary>
         /// <returns><c>false</c> when the identity changed since the check.</returns>
-        private bool TryQueueStaged(in Delivery delivery, OperationContext context, in DeliveryAccess access)
+        private bool TryQueueCovered(in Delivery delivery, OperationContext context, in DeliveryAccess access)
         {
             bool denied = ServiceResult.IsBad(access.Status);
-            switch (delivery.Kind)
+            if (delivery.Kind == DeliveryKind.DenialOnly && !denied)
             {
-                case DeliveryKind.InitialValuesComplete:
-                    ServiceResult completion = AggregateFilter?.CompleteInitialValue(QueueBufferedValue) ??
-                        ServiceResult.Good;
-                    return ServiceResult.IsGood(completion) ||
-                        QueueValueIfCurrent(context, default, completion, ignoreFilters: true, initialValue: true);
-                case DeliveryKind.DenialOnly when !denied:
-                    return NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization);
-                default:
-                    m_overflowPending |= delivery.Overflow && QueueSize > 1;
-                    return QueueValueIfCurrent(
-                        context,
-                        denied ? default : access.Restrict(delivery.Value),
-                        denied ? access.Status : delivery.Error,
-                        delivery.IgnoreFilters,
-                        initialValue: delivery.Kind != DeliveryKind.Value,
-                        receivedAt: delivery.ReceivedAt);
+                return NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization);
             }
+            m_overflowPending |= delivery.Overflow && QueueSize > 1;
+            // the filter applies to what the subscriber sees, so it decides again when that is not
+            // the value it passed before.
+            bool passedFilter = delivery.Kind == DeliveryKind.Value && !denied && !access.IsRestricted;
+            return QueueValueIfCurrent(
+                context,
+                denied ? default : access.Restrict(delivery.Value),
+                denied ? access.Status : delivery.Error,
+                ignoreFilters: delivery.IgnoreFilters || passedFilter,
+                initialValue: delivery.InitialValue,
+                receivedAt: delivery.ReceivedAt);
         }
-
-        /// <summary>
-        /// Drops the entries the check covers.
-        /// </summary>
-        private void DropCovered(StagedDeliveries staged)
-        {
-            lock (m_lock)
-            {
-                for (; staged.Covered > 0; staged.Covered--)
-                {
-                    staged.Entries.RemoveFirst();
-                }
-            }
-        }
-
-        /// <summary>
-        /// The least number of values that can wait, so a short queue does not lose a value because
-        /// of others that its filter skips. All samples of an aggregate wait, up to a large limit.
-        /// </summary>
-        private const uint kMinStagedValues = 16;
 
         private enum DeliveryKind
         {
-            /// <summary>A value the source reported.</summary>
+            /// <summary>A value that passed the filter of the item.</summary>
             Value,
 
-            /// <summary>A value the source reported to initialize the item.</summary>
-            InitialValue,
-
-            /// <summary>The source reported all values that initialize the item.</summary>
-            InitialValuesComplete,
+            /// <summary>
+            /// A value the filter skips, unless the subscriber may not see the one before it.
+            /// </summary>
+            Unchanged,
 
             /// <summary>Nothing; only a denied access is reported.</summary>
             DenialOnly
@@ -346,7 +329,8 @@ namespace Opc.Ua.Server
             DeliveryKind Kind,
             DataValue Value,
             ServiceResult? Error,
-            bool IgnoreFilters)
+            bool IgnoreFilters,
+            bool InitialValue)
         {
             /// <summary>
             /// When the source reported the value, on the clock of the queue; null without a queue.
@@ -365,6 +349,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private sealed class StagedDeliveries(
             ISession? session,
+            uint maxQueueSize,
             Func<OperationContext, ValueTask<DeliveryAccess>> check)
         {
             /// <summary>
@@ -373,19 +358,36 @@ namespace Opc.Ua.Server
             public ISession? Session { get; } = session;
 
             /// <summary>
+            /// The largest queue the source can give the item.
+            /// </summary>
+            public uint MaxQueueSize { get; } = maxQueueSize;
+
+            /// <summary>
             /// Checks the access for the context of the subscriber.
             /// </summary>
             public Func<OperationContext, ValueTask<DeliveryAccess>> Check { get; } = check;
 
             /// <summary>
-            /// The entries, oldest first.
+            /// The entries the check under way covers, oldest first. They were waiting ones, so
+            /// there are never more than the queue of the item holds.
             /// </summary>
-            public LinkedList<Delivery> Entries { get; } = new();
+            public LinkedList<Delivery> Covered { get; set; } = new();
 
             /// <summary>
-            /// How many of the entries, from the oldest on, the check under way covers.
+            /// The entries that wait for the next check, oldest first; never more than the queue of
+            /// the item holds.
             /// </summary>
-            public int Covered { get; set; }
+            public LinkedList<Delivery> Waiting { get; set; } = new();
+
+            /// <summary>
+            /// The last value that passed the filter.
+            /// </summary>
+            public DataValue LastValue { get; set; }
+
+            /// <summary>
+            /// The error of <see cref="LastValue"/>.
+            /// </summary>
+            public ServiceResult? LastError { get; set; }
 
             /// <summary>
             /// When the next sample is due, on the clock of the queue.
@@ -407,8 +409,8 @@ namespace Opc.Ua.Server
             /// </summary>
             public void Clear()
             {
-                Entries.Clear();
-                Covered = 0;
+                Covered.Clear();
+                Waiting.Clear();
             }
         }
 
@@ -430,11 +432,16 @@ namespace Opc.Ua.Server
     internal readonly record struct DeliveryAccess(ServiceResult Status, uint WritableAttributes = uint.MaxValue)
     {
         /// <summary>
+        /// Whether the subscriber may see a value other than the one the source reports.
+        /// </summary>
+        public bool IsRestricted => WritableAttributes != uint.MaxValue;
+
+        /// <summary>
         /// The value as the subscriber may see it.
         /// </summary>
         public DataValue Restrict(in DataValue value)
         {
-            return WritableAttributes != uint.MaxValue && value.WrappedValue.TryGetValue(out uint mask)
+            return IsRestricted && value.WrappedValue.TryGetValue(out uint mask)
                 ? value.WithWrappedValue(Variant.From(mask & WritableAttributes))
                 : value;
         }
