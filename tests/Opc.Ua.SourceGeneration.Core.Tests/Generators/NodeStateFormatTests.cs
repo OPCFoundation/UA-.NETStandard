@@ -107,6 +107,7 @@ namespace Opc.Ua.SourceGeneration
         [TestCase(false, "QuotedCategory.NodeSet2.xml")]
         [TestCase(false, "TypedMethodArguments.NodeSet2.xml")]
         [TestCase(false, "TypeRolePermissions.NodeSet2.xml")]
+        [TestCase(false, "ValueRoleNamespaces.NodeSet2.xml")]
         [TestCase(false, "VariableTypeRenamedField.NodeSet2.xml")]
         public void NodeSetHasSameNodesInBothFormats(bool nodeSetNodesOnly, params string[] nodeSets)
         {

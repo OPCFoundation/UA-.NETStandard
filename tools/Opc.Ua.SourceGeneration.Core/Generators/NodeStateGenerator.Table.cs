@@ -374,6 +374,7 @@ namespace Opc.Ua.SourceGeneration
                     break;
             }
 
+            flags |= WriteRolePermissions(table, body, design);
             if (references.Count > 0)
             {
                 flags |= RecordFlags.References;
@@ -495,28 +496,36 @@ namespace Opc.Ua.SourceGeneration
                 flags |= RecordFlags.AccessRestrictions;
                 body.Write((int)accessRestrictions.Value);
             }
-            List<RolePermission> rolePermissions = GetRolePermissions(design);
-            if (rolePermissions.Count > 0)
-            {
-                flags |= RecordFlags.RolePermissions;
-                body.Write(rolePermissions.Count);
-                foreach (RolePermission permission in rolePermissions)
-                {
-                    ExpandedNodeId roleId = permission.ResolveRoleId(m_context.ModelDesign);
-                    WriteNodeId(
-                        table,
-                        body,
-                        GetIdentifier(roleId.InnerNodeId),
-                        roleId.NamespaceUri!);
-                    PermissionType permissions = PermissionType.None;
-                    foreach (PermissionType type in permission.Permission.GetPermissionTypes())
-                    {
-                        permissions |= type;
-                    }
-                    body.Write((ulong)permissions);
-                }
-            }
             return flags;
+        }
+
+        private RecordFlags WriteRolePermissions(
+            NodeStateTableWriter table,
+            RecordWriter body,
+            NodeDesign design)
+        {
+            List<RolePermission> rolePermissions = GetRolePermissions(design);
+            if (rolePermissions.Count == 0)
+            {
+                return RecordFlags.None;
+            }
+            body.Write(rolePermissions.Count);
+            foreach (RolePermission permission in rolePermissions)
+            {
+                ExpandedNodeId roleId = permission.ResolveRoleId(m_context.ModelDesign);
+                WriteNodeId(
+                    table,
+                    body,
+                    GetIdentifier(roleId.InnerNodeId),
+                    roleId.NamespaceUri!);
+                PermissionType permissions = PermissionType.None;
+                foreach (PermissionType type in permission.Permission.GetPermissionTypes())
+                {
+                    permissions |= type;
+                }
+                body.Write((ulong)permissions);
+            }
+            return RecordFlags.RolePermissions;
         }
 
         private RecordFlags WriteInstance(

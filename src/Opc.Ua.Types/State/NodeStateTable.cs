@@ -238,6 +238,11 @@ namespace Opc.Ua
                     break;
             }
 
+            // A role can add a namespace, so the order matters: after the value.
+            if ((flags & RecordFlags.RolePermissions) != 0)
+            {
+                ReadRolePermissions(ref reader, context, node);
+            }
             if ((flags & RecordFlags.References) != 0)
             {
                 ReadReferences(ref reader, context, node, forInstance);
@@ -337,23 +342,24 @@ namespace Opc.Ua
             {
                 node.AccessRestrictions = (AccessRestrictionType)reader.ReadInt32();
             }
-            if ((flags & RecordFlags.RolePermissions) != 0)
+        }
+
+        private void ReadRolePermissions(ref Reader reader, ISystemContext context, NodeState node)
+        {
+            var permissions = new RolePermissionType[reader.ReadInt32()];
+            for (int ii = 0; ii < permissions.Length; ii++)
             {
-                var permissions = new RolePermissionType[reader.ReadInt32()];
-                for (int ii = 0; ii < permissions.Length; ii++)
+                permissions[ii] = new RolePermissionType
                 {
-                    permissions[ii] = new RolePermissionType
-                    {
-                        // A role can belong to a namespace the server does not know yet.
-                        RoleId = ReadNodeId(ref reader, context, out _, appendNamespace: true),
-                        Permissions = reader.ReadUInt32()
-                    };
-                }
-                // The node is new: no permission check has seen it, so its
-                // permissions are initialized instead of set, which would
-                // retire all cached permission verdicts of the server.
-                node.InitializeRolePermissions(permissions, default);
+                    // A role can belong to a namespace the server does not know yet.
+                    RoleId = ReadNodeId(ref reader, context, out _, appendNamespace: true),
+                    Permissions = reader.ReadUInt32()
+                };
             }
+            // The node is new: no permission check has seen it, so its
+            // permissions are initialized instead of set, which would
+            // retire all cached permission verdicts of the server.
+            node.InitializeRolePermissions(permissions, default);
         }
 
         private void ReadInstance(
