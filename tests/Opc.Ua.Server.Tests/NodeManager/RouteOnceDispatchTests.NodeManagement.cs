@@ -294,14 +294,23 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// has both ends by then is kept.
         /// </summary>
         /// <param name="service">The service.</param>
+        /// <param name="ownerFails">Whether the owner also fails, after it reported its results.</param>
         [Test]
         public void CancellationDuringTheLastOwnerCallEndsTheRequest(
-            [Values("AddNodes", "DeleteNodes", "AddReferences", "DeleteReferences")] string service)
+            [Values("AddNodes", "DeleteNodes", "AddReferences", "DeleteReferences")] string service,
+            [Values] bool ownerFails)
         {
             using var harness = new Harness();
             harness.AllowNodeManagement();
             using var cancellation = new CancellationTokenSource();
-            harness.B.AfterChange = cancellation.Cancel;
+            harness.B.AfterChange = () =>
+            {
+                cancellation.Cancel();
+                if (ownerFails)
+                {
+                    throw new InvalidOperationException("The owner failed.");
+                }
+            };
 
             Assert.That(
                 () => harness.ChangeAsync(service, cancellation.Token),

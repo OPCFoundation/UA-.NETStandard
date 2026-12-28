@@ -213,6 +213,112 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        /// <summary>
+        /// The callback of one owner can replace the node manager of a later item. The item is
+        /// then subscribed at its new owner only, whether or not the replaced one was already called.
+        /// </summary>
+        /// <param name="whileCalled">Whether the owner is replaced during its own call.</param>
+        [Test]
+        public async Task ModifiedEventItemFollowsItsReplacedOwnerAsync([Values] bool whileCalled)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-1")).ConfigureAwait(false);
+            FakeOwner trigger = whileCalled ? harness.B : harness.A;
+            trigger.BeforeService = () =>
+            {
+                trigger.BeforeService = null;
+                IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(items[1]);
+                Assert.That(
+                    binding.TryBindSource(
+                        binding.SourceRevision,
+                        harness.C.Object,
+                        new NodeHandle { NodeId = harness.C.Node("object-1") },
+                        out _),
+                    Is.True);
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors = await harness.ModifyEventItemsAsync(items).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(harness.A.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 0 }, new[] { 0 } }));
+                Assert.That(harness.B.Calls("Subscribe"), Has.Length.EqualTo(whileCalled ? 2 : 1));
+                Assert.That(harness.B.Calls("Unsubscribe"), Has.Length.EqualTo(whileCalled ? 1 : 0));
+                Assert.That(harness.C.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 1 } }));
+                Assert.That(harness.C.Calls("Unsubscribe"), Is.Empty);
+                Assert.That(items.Select(item => item.ClientHandle), Is.EqualTo(new uint[] { 100, 101 }));
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
+        /// An item whose source is replaced in every call ends with an error, not in a loop.
+        /// </summary>
+        [Test]
+        public async Task ModifiedEventItemWithoutStableSourceFailsAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(harness.A.Node("object-1"))
+                .ConfigureAwait(false);
+            harness.A.BeforeService = () =>
+            {
+                IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(items[0]);
+                binding.TryBindSource(
+                    binding.SourceRevision,
+                    harness.A.Object,
+                    new NodeHandle { NodeId = harness.A.Node("object-1") },
+                    out _);
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors = await harness.ModifyEventItemsAsync(items).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(harness.A.Calls("Subscribe"), Has.Length.EqualTo(4));
+                Assert.That(harness.A.Calls("Unsubscribe"), Is.Empty);
+                Assert.That(items[0].ClientHandle, Is.EqualTo(1));
+            });
+        }
+
+        /// <summary>
+        /// When a request repeats an item, the callback of the second modification sees the first one.
+        /// </summary>
+        [Test]
+        public async Task RepeatedEventItemIsModifiedBeforeItsNextCallbackAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-1")).ConfigureAwait(false);
+            var seen = new ConcurrentQueue<uint>();
+            harness.A.BeforeService = () =>
+            {
+                seen.Enqueue(items[0].ClientHandle);
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors = await harness.ModifyEventItemsAsync(items[0], items[1], items[0])
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(seen, Is.EqualTo(new uint[] { 1, 100 }));
+                Assert.That(items[0].ClientHandle, Is.EqualTo(102));
+                Assert.That(
+                    harness.A.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 0 }, new[] { 0 }, new[] { 2 } }));
+            });
+        }
+
         private sealed partial class Harness
         {
             public const string DeniedObject = "object-denied";
@@ -257,6 +363,31 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     QueueSize = 1,
                     Filter = new ExtensionObject(filter)
                 };
+            }
+
+            /// <summary>
+            /// Modifies event items; the new client handles are 100 plus the index of the operation.
+            /// </summary>
+            public async Task<ServiceResult[]> ModifyEventItemsAsync(params IMonitoredItem[] items)
+            {
+                var errors = new ServiceResult[items.Length];
+                await Master.ModifyMonitoredItemsAsync(
+                    Client(RequestType.ModifyMonitoredItems),
+                    TimestampsToReturn.Both,
+                    items,
+                    items.Select((item, index) =>
+                    {
+                        MonitoringParameters parameters = EventParameters();
+                        parameters.ClientHandle = 100 + (uint)index;
+                        return new MonitoredItemModifyRequest
+                        {
+                            MonitoredItemId = item.Id,
+                            RequestedParameters = parameters
+                        };
+                    }).ToArray().ToArrayOf(),
+                    errors,
+                    new MonitoringFilterResult[items.Length]).ConfigureAwait(false);
+                return errors;
             }
 
             public async Task<(ServiceResult[] Errors, IMonitoredItem[] Items)> CreateEventItemsAsync(

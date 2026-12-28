@@ -3226,6 +3226,7 @@ namespace Opc.Ua.Server
         {
             // the items of single notifiers, which their owners subscribe in one call each.
             var pending = new List<EventSubscriptionChange>();
+            var pendingItems = new HashSet<uint>();
             for (int ii = 0; ii < itemsToModify.Count; ii++)
             {
                 if (done[ii])
@@ -3294,6 +3295,11 @@ namespace Opc.Ua.Server
                 // cancelled. Re-subscribing an already subscribed item does not depend on the
                 // item's parameters.
                 ServiceResult subscriptionResult = ServiceResult.Good;
+                if (pendingItems.Contains(monitoredItem.Id))
+                {
+                    // the callback of a repeated item sees the filter of the modification before it.
+                    await SubscribePendingAsync().ConfigureAwait(false);
+                }
                 if ((monitoredItem.MonitoredItemType & MonitoredItemTypeMask.AllEvents) != 0)
                 {
                     // the owners of the items before it can change while it is subscribed.
@@ -3336,10 +3342,10 @@ namespace Opc.Ua.Server
                 // only subscribe to the node manager that owns the node.
                 else if (!MonitoredItemBinding.IsDetached(monitoredItem))
                 {
-                    if (monitoredItem.NodeManager is { } owner && monitoredItem.ManagerHandle is { } handle)
+                    if (EventSubscriptionChange.Resubscribe(ii, monitoredItem) is { } change)
                     {
-                        pending.Add(new EventSubscriptionChange(
-                            ii, owner, handle, monitoredItem.SubscriptionId, monitoredItem, unsubscribe: false));
+                        pending.Add(change);
+                        pendingItems.Add(monitoredItem.Id);
                         continue;
                     }
                     subscriptionResult = StatusCodes.BadNodeIdUnknown;
@@ -3352,13 +3358,14 @@ namespace Opc.Ua.Server
 
             async ValueTask SubscribePendingAsync()
             {
-                await ChangeEventSubscriptionsAsync(context, pending, cancellationToken).ConfigureAwait(false);
+                await ResubscribeNotifierItemsAsync(context, pending, cancellationToken).ConfigureAwait(false);
                 foreach (EventSubscriptionChange change in pending)
                 {
                     CommitModification(
                         change.Index, change.MonitoredItem, GetEventSubscriptionResult(change, cancellationToken));
                 }
                 pending.Clear();
+                pendingItems.Clear();
             }
 
             void CommitModification(int ii, IEventMonitoredItem monitoredItem, ServiceResult subscriptionResult)

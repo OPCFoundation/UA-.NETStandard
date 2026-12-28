@@ -550,7 +550,10 @@ namespace Opc.Ua.Server
                             failure = exception;
                             if (cancellationToken.IsCancellationRequested)
                             {
-                                cancelled = exception as OperationCanceledException;
+                                // another failure of the owner stays the outcome of its changes.
+                                cancelled = exception as OperationCanceledException ??
+                                    new OperationCanceledException(
+                                        "The request was cancelled.", exception, cancellationToken);
                             }
                         }
                     }

@@ -91,6 +91,11 @@ namespace Opc.Ua.Server
             m_change.SetException(exception);
         }
 
+        /// <summary>
+        /// The storage of the change.
+        /// </summary>
+        internal EventSubscriptionChange Change => m_change;
+
         private readonly EventSubscriptionChange m_change;
     }
 }
