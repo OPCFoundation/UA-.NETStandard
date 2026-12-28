@@ -95,8 +95,8 @@ namespace Opc.Ua.AI.Server
         public TimeSpan TransferInferenceTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
         /// <summary>
-        /// How many asynchronous jobs the Server keeps before reclaiming the
-        /// oldest.
+        /// Maximum number of asynchronous jobs, including running jobs. At capacity the server
+        /// reclaims the oldest completed job or refuses new work if all jobs are running.
         /// </summary>
         /// <remarks>
         /// A job retains its request and its response, so an uncapped set grows in

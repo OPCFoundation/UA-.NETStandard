@@ -260,6 +260,16 @@ namespace Opc.Ua.AI.Server
                     };
                 }
 
+                if (Child<PropertyState<TransferStateEnum>>(entry.Node, BrowseNames.State).Value !=
+                    TransferStateEnum.Building)
+                {
+                    return new ExecuteMethodStateResult
+                    {
+                        ServiceResult = ServiceResult.Good,
+                        Accepted = false
+                    };
+                }
+
                 // Snapshotted through the file manager, which is what actually
                 // serialises against a concurrent Write. Reading the MemoryStream
                 // directly under m_sync would look careful and guarantee nothing:

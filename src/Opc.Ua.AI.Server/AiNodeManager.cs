@@ -42,7 +42,7 @@ namespace Opc.Ua.AI.Server
         private readonly ILogger m_logger;
         private readonly Lock m_sync = new();
         private readonly Dictionary<NodeId, TransferEntry> m_transfers = [];
-        private readonly List<NodeId> m_jobs = [];
+        private readonly List<InferenceJobState> m_jobs = [];
         private readonly HashSet<string> m_learningSampleIds = new(StringComparer.Ordinal);
         private readonly Queue<string> m_learningSampleOrder = new();
         private readonly StreamFileManager m_files;
