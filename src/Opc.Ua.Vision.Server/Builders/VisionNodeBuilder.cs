@@ -1115,7 +1115,9 @@ namespace Opc.Ua.Vision.Server.Builders
                 maxInlineClipSize, m_context.Manager.Context.ServerObject, m_context.Manager.Context.MessageContext);
             StatusCode inlineStatus = enabled ? StatusCodes.BadNoDataAvailable : StatusCodes.BadNotSupported;
             m_endpoint.LatestClip!.StatusCode = inlineStatus;
+            m_endpoint.LatestClip.OmitValueOnResponseOverflow = true;
             m_endpoint.LatestClipEnvelope!.StatusCode = inlineStatus;
+            m_endpoint.LatestClipEnvelope.OmitValueOnResponseOverflow = true;
             m_endpoint.LatestClipMetadata!.StatusCode = StatusCodes.BadNoDataAvailable;
             return this;
         }

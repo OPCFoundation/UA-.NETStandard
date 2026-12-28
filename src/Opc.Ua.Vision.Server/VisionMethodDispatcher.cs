@@ -934,7 +934,6 @@ namespace Opc.Ua.Vision.Server
                 }
                 if (clip.LatestClip != null)
                 {
-                    clip.LatestClip.OmitValueOnResponseOverflow = true;
                     clip.LatestClip.Value = enabled ? inline : default;
                     clip.LatestClip.StatusCode = inlineStatus;
                     clip.LatestClip.Timestamp = image.Timestamp;
@@ -947,7 +946,6 @@ namespace Opc.Ua.Vision.Server
                 }
                 if (clip.LatestClipEnvelope != null)
                 {
-                    clip.LatestClipEnvelope.OmitValueOnResponseOverflow = true;
                     clip.LatestClipEnvelope.WrappedValue = envelope == null
                         ? Variant.Null
                         : Variant.FromStructure(envelope);
