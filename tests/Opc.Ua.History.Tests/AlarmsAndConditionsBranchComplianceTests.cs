@@ -686,6 +686,56 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// A refresh waits for a change of the conditions that is in progress, so it cannot report a new
+        /// branch and the condition with the same EventId.
+        /// </summary>
+        [Test]
+        public async Task RefreshWaitsForARunningConditionMethodAsync()
+        {
+            NodeId condition = RequireCttAlarm(AcknowledgeOnlyCondition);
+            var alarm = (ConditionState)(await ReferenceServer.CurrentInstance.NodeManager
+                .FindNodeInAddressSpaceAsync(condition).ConfigureAwait(false))!;
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            await CreateBranchesAsync(probe, condition, 1).ConfigureAwait(false);
+
+            ConditionAddCommentEventHandler onAddComment = alarm.OnAddComment!;
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            alarm.OnAddComment = (_, _, _, _) =>
+            {
+                entered.Set();
+                release.Wait(s_eventTimeout);
+                return StatusCodes.BadInvalidState; // reports no event, so all events are those of the refresh.
+            };
+            try
+            {
+                Task<CallMethodResult> call = CallMethodOnAlarmAsync(
+                    condition,
+                    MethodIds.ConditionType_AddComment,
+                    new Variant(alarm.EventId!.Value),
+                    new Variant(s_resetComment));
+                Assert.That(entered.Wait(s_eventTimeout), Is.True, "AddComment runs.");
+
+                int mark = probe.Events(0).Count;
+                Task<ConditionEvent[]> refresh = RefreshAsync(probe, condition);
+                bool reported = await probe.WaitForAsync(
+                    p => EventsOf(p, condition, mark).Length > 0, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                release.Set();
+                ConditionEvent[] refreshed = await refresh.ConfigureAwait(false);
+
+                Assert.That(reported, Is.False, "The refresh waits for AddComment.");
+                Assert.That(refreshed, Has.Length.EqualTo(2), "The condition and its branch");
+                Assert.That(
+                    (await call.ConfigureAwait(false)).StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
+            }
+            finally
+            {
+                release.Set();
+                alarm.OnAddComment = onAddComment;
+            }
+        }
+
+        /// <summary>
         /// A timer that expired for an earlier shelving period does not unshelve an alarm that a client
         /// shelved again in the meantime.
         /// </summary>

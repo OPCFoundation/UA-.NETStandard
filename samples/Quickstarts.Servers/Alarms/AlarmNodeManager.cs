@@ -1142,19 +1142,25 @@ namespace Alarms
                     nodesToRefresh.Add(handle.Node);
                 }
 
-                // block and wait for the refresh.
-                for (int jj = 0; jj < nodesToRefresh.Count; jj++)
+                // The events are the conditions and branches themselves, and their fields are read when they
+                // are queued. The lock keeps a change apart from both steps: a new branch has the EventId of
+                // the condition until the condition reports its next state.
+                lock (m_alarmsLock)
                 {
-                    nodesToRefresh[jj].ConditionRefresh(systemContext, events, true);
-                }
-
-                // queue each event once: a condition can be both a child and an event source of a node.
-                var queued = new HashSet<IFilterTarget>();
-                for (int jj = 0; jj < events.Count; jj++)
-                {
-                    if (queued.Add(events[jj]))
+                    // block and wait for the refresh.
+                    for (int jj = 0; jj < nodesToRefresh.Count; jj++)
                     {
-                        monitoredItem.QueueEvent(events[jj]);
+                        nodesToRefresh[jj].ConditionRefresh(systemContext, events, true);
+                    }
+
+                    // queue each event once: a condition can be both a child and an event source of a node.
+                    var queued = new HashSet<IFilterTarget>();
+                    for (int jj = 0; jj < events.Count; jj++)
+                    {
+                        if (queued.Add(events[jj]))
+                        {
+                            monitoredItem.QueueEvent(events[jj]);
+                        }
                     }
                 }
             }
