@@ -183,7 +183,7 @@ namespace Opc.Ua
                 using var binary = new BinaryDecoder(m_binaryBody, context);
                 if (namespaceMappings != null && serverMappings != null)
                 {
-                    binary.SetIndexMappings(namespaceMappings, serverMappings);
+                    binary.SetIndexMappings(namespaceMappings, serverMappings, keepWithBodies: true);
                 }
                 IServiceResponse response = binary.ReadEncodeable<IServiceResponse>("Body", typeId);
                 if (binary.RemainingLength > 0)
@@ -208,7 +208,7 @@ namespace Opc.Ua
                 new JsonDecoderOptions { UpdateNamespaceTable = appendUris });
             if (namespaceMappings != null && serverMappings != null)
             {
-                json.SetIndexMappings(namespaceMappings, serverMappings);
+                json.SetIndexMappings(namespaceMappings, serverMappings, keepWithBodies: true);
             }
             return json.ReadEncodeable<IServiceResponse>("Body", typeId);
         }

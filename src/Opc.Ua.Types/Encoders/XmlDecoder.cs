@@ -344,6 +344,7 @@ namespace Opc.Ua
 
             m_serverMappings = null;
             m_undefinedIndexesAreUnknown = false;
+            m_keepsMappingsWithBodies = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -361,11 +362,13 @@ namespace Opc.Ua
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             uint nestingLevel,
-            bool undefinedIndexesAreUnknown = false)
+            bool undefinedIndexesAreUnknown = false,
+            bool keepsMappingsWithBodies = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
+            m_keepsMappingsWithBodies = keepsMappingsWithBodies;
             m_nestingLevel = nestingLevel;
         }
 
@@ -2690,7 +2693,7 @@ namespace Opc.Ua
                 ByteString bytes = ReadByteString("ByteString");
                 PopNamespace();
 
-                return new ExtensionObject(typeId, bytes);
+                return KeepMappingsWithBody(new ExtensionObject(typeId, bytes));
             }
 
             // lookup type.
@@ -2746,7 +2749,17 @@ namespace Opc.Ua
                     "Invalid xml in extension object body: {0}",
                     xmlElement);
             }
-            return new ExtensionObject(typeId, xmlElement);
+            return KeepMappingsWithBody(new ExtensionObject(typeId, xmlElement));
+        }
+
+        /// <summary>
+        /// Keeps the index mappings with a body that is not decoded, if that is wanted.
+        /// </summary>
+        private ExtensionObject KeepMappingsWithBody(ExtensionObject value)
+        {
+            return m_keepsMappingsWithBodies
+                ? value.WithIndexMappings(m_namespaceMappings, m_serverMappings)
+                : value;
         }
 
         private static ExpandedNodeId GetXmlEncodingIdOrTypeId(IEncodeable encodeable)
@@ -3623,6 +3636,7 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
+        private bool m_keepsMappingsWithBodies;
         private uint m_nestingLevel;
     }
 }

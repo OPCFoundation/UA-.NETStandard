@@ -58,6 +58,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Create an extension object whose body has the indexes of other tables.
+        /// </summary>
+        private ExtensionObject(ExpandedNodeId typeId, MappedExtensionObjectBody body)
+        {
+            TypeId = typeId;
+            m_rawBody = body;
+        }
+
+        /// <summary>
         /// Initializes the object with a <paramref name="typeId"/>.
         /// </summary>
         /// <param name="typeId">The type to copy and create an
@@ -194,7 +203,10 @@ namespace Opc.Ua
             {
                 return isNull1 == isNull2;
             }
-            if (!TypeIdsAreEquivalent(this, value))
+            if (!TypeIdsAreEquivalent(this, value) ||
+                !MappedExtensionObjectBody.HaveSameIndexes(
+                    m_rawBody as MappedExtensionObjectBody,
+                    value.m_rawBody as MappedExtensionObjectBody))
             {
                 return false;
             }
@@ -313,6 +325,10 @@ namespace Opc.Ua
             using BinaryDecoder decoder = MemoryMarshal.TryGetArray(memory, out ArraySegment<byte> segment)
                 ? new BinaryDecoder(segment, messageContext)
                 : new BinaryDecoder(memory.ToArray(), messageContext);
+            if (m_rawBody is MappedExtensionObjectBody mapped)
+            {
+                decoder.SetIndexMappings(mapped.NamespaceMappings, mapped.ServerMappings, keepWithBodies: true);
+            }
             encodeable.Decode(decoder);
 
             // The body is the whole encodeable (OPC 10000-6 5.2.2.15), as the
@@ -339,6 +355,15 @@ namespace Opc.Ua
             }
 
             using var decoder = new XmlDecoder(xmlElement, messageContext);
+            if (m_rawBody is MappedExtensionObjectBody mapped)
+            {
+                decoder.InheritDecodingState(
+                    mapped.NamespaceMappings,
+                    mapped.ServerMappings,
+                    nestingLevel: 0,
+                    undefinedIndexesAreUnknown: true,
+                    keepsMappingsWithBodies: true);
+            }
             decoder.PushNamespace(xmlElement.NamespaceURI);
             try
             {
@@ -362,6 +387,10 @@ namespace Opc.Ua
             using var decoder = new JsonDecoder(
                 "{\"" + JsonProperties.UaBody + "\":" + json + "}",
                 messageContext);
+            if (m_rawBody is MappedExtensionObjectBody mapped)
+            {
+                decoder.SetIndexMappings(mapped.NamespaceMappings, mapped.ServerMappings, keepWithBodies: true);
+            }
             return decoder.ReadEncodeable<IEncodeable>(JsonProperties.UaBody, TypeId);
         }
 
@@ -639,6 +668,10 @@ namespace Opc.Ua
         [Pure]
         public ExtensionObject WithTypeId(ExpandedNodeId typeId)
         {
+            if (m_rawBody is MappedExtensionObjectBody mapped)
+            {
+                return new ExtensionObject(typeId, mapped);
+            }
             return ResolvedBody switch
             {
                 ByteString v => new ExtensionObject(typeId, v),
@@ -647,6 +680,69 @@ namespace Opc.Ua
                 IEncodeable v => new ExtensionObject(typeId, v),
                 _ => new ExtensionObject(typeId)
             };
+        }
+
+        /// <summary>
+        /// Whether the body is not decoded and has the indexes of other tables than the context
+        /// the extension object was received with.
+        /// </summary>
+        internal bool HasMappedIndexes => m_rawBody is MappedExtensionObjectBody;
+
+        /// <summary>
+        /// Keeps with a body that is not decoded how to translate its namespace and server
+        /// indexes to those of the context it was received with. Returns the extension object
+        /// itself if it has no such body.
+        /// </summary>
+        /// <param name="namespaceMappings">The index in the context for each namespace index in
+        /// the body.</param>
+        /// <param name="serverMappings">The index in the context for each server index in the
+        /// body.</param>
+        [Pure]
+        internal ExtensionObject WithIndexMappings(ushort[]? namespaceMappings, ushort[]? serverMappings)
+        {
+            return m_rawBody switch
+            {
+                ByteString { IsNull: false } or XmlElement { IsEmpty: false } =>
+                    new ExtensionObject(
+                        TypeId,
+                        new MappedExtensionObjectBody(m_rawBody, namespaceMappings, serverMappings)),
+                string json when IndexMapping.MayHaveIndexes(json) =>
+                    new ExtensionObject(
+                        TypeId,
+                        new MappedExtensionObjectBody(m_rawBody, namespaceMappings, serverMappings)),
+                _ => this
+            };
+        }
+
+        /// <summary>
+        /// Returns the extension object with its body decoded, so that an encoder can translate
+        /// the namespace and server indexes in the body. A JSON body without indexes is not
+        /// decoded if its type is not known.
+        /// </summary>
+        /// <param name="messageContext">The context the extension object belongs to.</param>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
+        /// if the body cannot be decoded.</exception>
+        [Pure]
+        internal ExtensionObject WithDecodedBody(IServiceMessageContext messageContext)
+        {
+            object? body = ResolvedBody;
+            if (body is null or IEncodeable or ByteString { IsNull: true } or XmlElement { IsEmpty: true })
+            {
+                return this;
+            }
+            if (TryDecodeValue(messageContext, out IEncodeable? encodeable))
+            {
+                return new ExtensionObject(TypeId, encodeable);
+            }
+            if (body is string json && !IndexMapping.MayHaveIndexes(json))
+            {
+                return this;
+            }
+            throw ServiceResultException.Create(
+                StatusCodes.BadEncodingError,
+                "The body of the ExtensionObject {0} cannot be decoded, so the namespace and server indexes " +
+                "in it cannot be translated.",
+                TypeId);
         }
 
         /// <summary>
@@ -698,8 +794,12 @@ namespace Opc.Ua
         /// <summary>
         /// The body, decoding a deferred one on first use.
         /// </summary>
-        private object? ResolvedBody =>
-            m_rawBody is DeferredExtensionObjectBody deferred ? deferred.Value : m_rawBody;
+        private object? ResolvedBody => m_rawBody switch
+        {
+            DeferredExtensionObjectBody deferred => deferred.Value,
+            MappedExtensionObjectBody mapped => mapped.Body,
+            _ => m_rawBody
+        };
 
         private readonly object? m_rawBody;
     }

@@ -182,14 +182,27 @@ namespace Opc.Ua
         /// </summary>
         private static bool IsEncrypted(EndpointDescription endpoint)
         {
-            if (endpoint.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
-                !string.IsNullOrEmpty(endpoint.SecurityPolicyUri) &&
-                endpoint.SecurityPolicyUri != SecurityPolicies.None)
+            if (!Uri.TryCreate(endpoint.EndpointUrl, UriKind.Absolute, out Uri? url))
+            {
+                return false;
+            }
+
+            // The profile selects the transport, and the URL selects whether it uses TLS.
+            string scheme = TransportProfileIdentity.GetUriScheme(endpoint.TransportProfileUri, url);
+            if ((Utils.IsUriHttpsScheme(scheme) || Utils.IsUriWssScheme(scheme + ":")) &&
+                (Utils.IsUriHttpsScheme(url.Scheme) || Utils.IsUriWssScheme(url.Scheme + ":")))
             {
                 return true;
             }
-            string url = endpoint.EndpointUrl ?? string.Empty;
-            return Utils.IsUriHttpsScheme(url) || Utils.IsUriWssScheme(url);
+
+            // Without TLS only a secure conversation encrypts the messages. These transports have
+            // none, whatever the SecurityMode of the endpoint is.
+            return !Utils.IsUriHttpRelatedScheme(scheme) &&
+                scheme != TransportProfileIdentity.UriSchemeOpcWssJson &&
+                scheme != Utils.UriSchemeOpcWssOpenApi &&
+                endpoint.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
+                !string.IsNullOrEmpty(endpoint.SecurityPolicyUri) &&
+                endpoint.SecurityPolicyUri != SecurityPolicies.None;
         }
 
         /// <summary>
@@ -241,16 +254,16 @@ namespace Opc.Ua
                     // the connection was lost before the request was sent over it
                     continue;
                 }
-                if (refusal != null || !IsVersionRefused(response))
+                if (!IsVersionRefused(response))
                 {
                     return response;
                 }
 
                 // The version can be outdated. A Server has not executed the request then, but the
                 // status does not say so, and the version can also have changed since it executed
-                // the request. So only a request without side effects is repeated.
+                // the request. So only a request without side effects is repeated, and only once.
                 Forget(tables);
-                if (!ManagedTransportChannelLease.IsIdempotentRequest(request))
+                if (refusal != null || !ManagedTransportChannelLease.IsIdempotentRequest(request))
                 {
                     return response;
                 }
@@ -314,6 +327,17 @@ namespace Opc.Ua
             catch (ServiceResultException) when (body.IsOutdated)
             {
                 return null;
+            }
+            catch (ServiceResultException) when (tables != null && body.IsNotEncodable)
+            {
+                // Nothing was sent. The request can have a body the client cannot decode, so that
+                // the indexes in it cannot be translated to those of the Server. They need no
+                // translation if the request lists the URIs of the client.
+                return await InvokeWithUrisAsync(request, serviceId, ct).ConfigureAwait(false);
+            }
+            catch (ServiceResultException) when (body.IsNotEncodable)
+            {
+                throw;
             }
             catch
             {

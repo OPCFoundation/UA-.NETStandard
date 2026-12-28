@@ -45,6 +45,11 @@ namespace Opc.Ua
         /// </summary>
         public bool IsOutdated { get; private set; }
 
+        /// <summary>
+        /// Whether the message was not sent because the request cannot be encoded.
+        /// </summary>
+        public bool IsNotEncodable { get; private set; }
+
         /// <inheritdoc/>
         public RequestHeader RequestHeader
         {
@@ -89,19 +94,27 @@ namespace Opc.Ua
                     "The urisVersion was read before the connection was lost.");
             }
 
-            switch (encoder)
+            try
             {
-                case BinaryEncoder binary:
-                    binary.WriteFields(Request, m_context, m_namespaceMappings, m_serverMappings);
-                    break;
-                case JsonEncoder json:
-                    json.WriteFields(Request, m_context, m_namespaceMappings, m_serverMappings);
-                    break;
-                default:
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadEncodingError,
-                        "A SessionlessInvoke request cannot be encoded as {0}.",
-                        encoder.EncodingType);
+                switch (encoder)
+                {
+                    case BinaryEncoder binary:
+                        binary.WriteFields(Request, m_context, m_namespaceMappings, m_serverMappings);
+                        break;
+                    case JsonEncoder json:
+                        json.WriteFields(Request, m_context, m_namespaceMappings, m_serverMappings);
+                        break;
+                    default:
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadEncodingError,
+                            "A SessionlessInvoke request cannot be encoded as {0}.",
+                            encoder.EncodingType);
+                }
+            }
+            catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadEncodingError)
+            {
+                IsNotEncodable = true;
+                throw;
             }
         }
 

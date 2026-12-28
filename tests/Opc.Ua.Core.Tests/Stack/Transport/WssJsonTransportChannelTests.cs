@@ -493,6 +493,37 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// A request that waits behind an exchange that fails is not sent over another connection.
+        /// So what it says about the state of the server stays right, like the version of the
+        /// tables it was encoded for.
+        /// </summary>
+        [Test]
+        public async Task ARequestWaitingBehindAFailedExchangeIsNotSentAsync()
+        {
+            await using var server = new StalledWssJsonServer(holdFirstResponse: true);
+            using var channel = new WssJsonTransportChannel(m_telemetry);
+            await OpenChannelAsync(channel, server.EndpointUrl, operationTimeout: 0).ConfigureAwait(false);
+
+            Task<IServiceResponse> active = channel.SendRequestAsync(new ReadRequest()).AsTask();
+            await server.WaitForRequestAsync(1).ConfigureAwait(false);
+            Task<IServiceResponse> queued = channel.SendRequestAsync(new WriteRequest()).AsTask();
+            Assert.That(queued.IsCompleted, Is.False);
+
+            server.DropConnection();
+
+            await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(active).ConfigureAwait(false));
+            ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(queued).ConfigureAwait(false)))!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(failure.StatusCode, Is.EqualTo((uint)StatusCodes.BadNotConnected));
+                Assert.That(server.AcceptedConnections, Is.EqualTo(1));
+                Assert.That(server.ReceivedRequests, Is.EqualTo(1));
+            });
+        }
+
+        /// <summary>
         /// Shutdown interrupts the active exchange and drains queued requests without disposing
         /// the gate while they can still wait on or release it.
         /// </summary>
@@ -680,6 +711,17 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             internal Uri EndpointUrl { get; }
 
             internal int AcceptedConnections => Volatile.Read(ref m_acceptedConnections);
+
+            internal int ReceivedRequests => Volatile.Read(ref m_requestCount);
+
+            /// <summary>
+            /// Drops the connection without a response. The next one can be accepted.
+            /// </summary>
+            internal void DropConnection()
+            {
+                m_socket?.Abort();
+                ReleaseFirstResponse();
+            }
 
             internal void ReleaseFirstResponse()
             {

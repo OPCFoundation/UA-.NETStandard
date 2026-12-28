@@ -237,6 +237,9 @@ namespace Opc.Ua
         /// written as a URI.</param>
         /// <param name="serverMappings">The server index to write for each index in
         /// <paramref name="context"/>, like <paramref name="namespaceMappings"/>.</param>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
+        /// if the mappings change an index and the value has an ExtensionObject whose body cannot be
+        /// decoded to translate the indexes in it.</exception>
         internal void WriteFields<T>(
             T value,
             IServiceMessageContext context,
@@ -248,7 +251,9 @@ namespace Opc.Ua
             {
                 m_namespaceMappings = namespaceMappings,
                 m_serverMappings = serverMappings,
-                m_undefinedIndexesAreUnknown = true
+                m_undefinedIndexesAreUnknown = true,
+                m_translatesBodies = IndexMapping.ChangesIndexes(namespaceMappings) ||
+                    IndexMapping.ChangesIndexes(serverMappings)
             };
 #pragma warning restore CA2000
             value.Encode(encoder);
@@ -1517,6 +1522,11 @@ namespace Opc.Ua
             {
                 m_writer.WriteNullValue();
                 return;
+            }
+            if (m_translatesBodies || value.HasMappedIndexes)
+            {
+                // the indexes in an encoded body are not those to write.
+                value = value.WithDecodedBody(Context);
             }
             value.TryGetValue(out IEncodeable? encodeable);
 
@@ -3139,6 +3149,7 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
+        private bool m_translatesBodies;
         private bool m_disposed;
         private long m_messageStart = -1;
         private const int kMaxPooledJsonWriters = 32;

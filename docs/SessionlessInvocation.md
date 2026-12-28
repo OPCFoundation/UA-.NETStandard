@@ -335,11 +335,20 @@ uses, so an index keeps its meaning even if the server changes its tables. A
 namespace or server the server does not know is sent as an unknown index: only
 the operations that use it fail.
 
+**Structures of unknown types.** A structure whose type is not registered with the
+client arrives undecoded. `TryGetValue` with `client.MessageContext` translates its
+indexes once the type is registered. `TryGetAsBinary`, `TryGetAsXml` and `TryGetAsJson`
+return the body as it was received, with the indexes of the server. Until its type is
+registered, such a structure cannot be sent: the call fails with `Bad_EncodingError`.
+An undecoded body that the caller creates has the indexes of the client, like the rest
+of the request.
+
 **A series of calls.** By default every request and response lists the URIs, which
 is right for a single call. If the client knows more than 1024 namespaces or
 servers, the most a server built with this stack accepts in a list, a request lists
-only those it uses. For a series, let the client refer to the tables of the server
-by their version:
+only those it uses. It has to know the types of all structures in the request then,
+to find the indexes in them, and fails with `Bad_EncodingError` otherwise. For a
+series, let the client refer to the tables of the server by their version:
 
 ```csharp
 var options = new SessionlessInvokeOptions
@@ -367,11 +376,15 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
 - If a table changed while the server ran a request, the response lists the URIs
   although the request had a version. The client uses these lists for the response
   and reads the tables again before the next request.
-- A server without a UrisVersion gets the lists.
+- A server without a UrisVersion gets the lists. So does a request with an undecoded
+  body of an unknown type, because the client cannot translate the indexes in it to
+  those of the server.
 
 **Access token.** `AccessToken` is sent with every request and can be replaced at
 any time, for example before it expires. The client never sends it over a channel
-that is not encrypted: the call then fails with `Bad_SecurityModeInsufficient`.
+that is not encrypted: the call then fails with `Bad_SecurityModeInsufficient`. The
+transport profile of the endpoint decides that together with its URL: an `https` URL
+does not encrypt the UA TCP transport.
 Leave it `null` if the certificate of the client application is sufficient
 (`AllowAnonymous`).
 

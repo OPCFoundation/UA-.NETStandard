@@ -192,6 +192,7 @@ namespace Opc.Ua
 
             m_serverMappings = null;
             m_undefinedIndexesAreUnknown = false;
+            m_keepsMappingsWithBodies = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -301,11 +302,19 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
         /// <param name="serverMappings">The server index for each index in the data.</param>
-        internal void SetIndexMappings(ushort[] namespaceMappings, ushort[] serverMappings)
+        /// <param name="keepWithBodies">Whether an ExtensionObject whose body is not decoded keeps
+        /// the mappings, if they change an index. Its body can be decoded later then, but it cannot
+        /// be encoded before its type is known.</param>
+        internal void SetIndexMappings(
+            ushort[] namespaceMappings,
+            ushort[] serverMappings,
+            bool keepWithBodies = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = true;
+            m_keepsMappingsWithBodies = keepWithBodies &&
+                (IndexMapping.ChangesIndexes(namespaceMappings) || IndexMapping.ChangesIndexes(serverMappings));
         }
 
         /// <inheritdoc/>
@@ -2033,6 +2042,7 @@ namespace Opc.Ua
                                         value = new ExtensionObject(
                                             GetOpaqueBodyEncodingId(typeId, ExtensionObjectEncoding.Binary),
                                             bytes);
+                                        KeepMappingsWithBody(ref value);
                                         return true;
                                     }
                                     break;
@@ -2042,6 +2052,7 @@ namespace Opc.Ua
                                         value = new ExtensionObject(
                                             GetOpaqueBodyEncodingId(typeId, ExtensionObjectEncoding.Xml),
                                             xml);
+                                        KeepMappingsWithBody(ref value);
                                         return true;
                                     }
                                     break;
@@ -2107,6 +2118,7 @@ namespace Opc.Ua
                                         element = uaBody;
                                     }
                                     value = new ExtensionObject(typeId, element.GetRawText());
+                                    KeepMappingsWithBody(ref value);
                                     return true;
                                 default:
                                     throw ServiceResultException.Create(
@@ -2123,6 +2135,17 @@ namespace Opc.Ua
                 default:
                     value = ExtensionObject.Null;
                     return false;
+            }
+        }
+
+        /// <summary>
+        /// Keeps the index mappings with a body that is not decoded, if that is wanted.
+        /// </summary>
+        private void KeepMappingsWithBody(ref ExtensionObject value)
+        {
+            if (m_keepsMappingsWithBodies)
+            {
+                value = value.WithIndexMappings(m_namespaceMappings, m_serverMappings);
             }
         }
 
@@ -3075,7 +3098,8 @@ namespace Opc.Ua
                                             (uint)m_stack.Count,
                                             body.Length,
                                             m_binaryBodyRecoveries,
-                                            m_undefinedIndexesAreUnknown);
+                                            m_undefinedIndexesAreUnknown,
+                                            m_keepsMappingsWithBodies);
                                         value = decoder.ReadEncodeable<T>(null, typeId);
                                         if (decoder.Position != body.Length)
                                         {
@@ -3101,7 +3125,8 @@ namespace Opc.Ua
                                             m_namespaceMappings,
                                             m_serverMappings,
                                             (uint)m_stack.Count,
-                                            m_undefinedIndexesAreUnknown);
+                                            m_undefinedIndexesAreUnknown,
+                                            m_keepsMappingsWithBodies);
                                         decoder.PushNamespace(xmlElement.NamespaceURI);
                                         value = decoder.ReadEncodeable<T>(xmlElement.LocalName, typeId);
                                         decoder.PopNamespace();
@@ -4907,6 +4932,7 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
+        private bool m_keepsMappingsWithBodies;
 
         // Shared by the decoders of the binary bodies embedded in this message.
         private DecoderRecoveries? m_binaryBodyRecoveries;

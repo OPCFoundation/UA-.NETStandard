@@ -468,6 +468,12 @@ namespace Opc.Ua.Core.Tests.Stack.Client
 
             await AssertFailsAsync(client, StatusCodes.BadInvalidArgument).ConfigureAwait(false);
             Assert.That(calls, Is.EqualTo(2));
+
+            // the next call does not use the version that was refused either
+            server.Requests.Clear();
+            server.Handler = _ => FakeServer.Response(new Variant(1));
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { 0u, server.Version }));
         }
 
         /// <summary>
@@ -754,13 +760,23 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         /// <summary>
         /// The access token is in the header of every request, also of the read of the version.
         /// </summary>
-        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.SignAndEncrypt)]
-        [TestCase("opc.https://localhost:4840", MessageSecurityMode.None)]
-        [TestCase("https://localhost:4840", MessageSecurityMode.None)]
-        [TestCase("opc.wss://localhost:4840", MessageSecurityMode.None)]
-        public async Task TheAccessTokenIsSentOverAnEncryptedChannelAsync(string url, MessageSecurityMode mode)
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.SignAndEncrypt, null)]
+        [TestCase("opc.https://localhost:4840", MessageSecurityMode.None, null)]
+        [TestCase("https://localhost:4840", MessageSecurityMode.None, null)]
+        [TestCase("opc.wss://localhost:4840", MessageSecurityMode.None, null)]
+        [TestCase("wss://localhost:4840", MessageSecurityMode.None, null)]
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.SignAndEncrypt, Profiles.UaTcpTransport)]
+        [TestCase("https://localhost:4840", MessageSecurityMode.None, Profiles.HttpsBinaryTransport)]
+        [TestCase("https://localhost:4840", MessageSecurityMode.None, Profiles.HttpsJsonTransport)]
+        [TestCase("opc.wss://localhost:4840", MessageSecurityMode.None, Profiles.UaWssTransport)]
+        [TestCase("opc.wss://localhost:4840", MessageSecurityMode.None, Profiles.UaWssJsonTransport)]
+        [TestCase("ws://localhost:4840", MessageSecurityMode.SignAndEncrypt, Profiles.UaWssTransport)]
+        public async Task TheAccessTokenIsSentOverAnEncryptedChannelAsync(
+            string url,
+            MessageSecurityMode mode,
+            string? profile)
         {
-            var server = new FakeServer(m_encoding, m_telemetry, url, mode);
+            var server = new FakeServer(m_encoding, m_telemetry, url, mode, profile: profile);
             using SessionlessClient client = CreateClient(server, useVersion: true);
             Assert.That(client.AccessToken, Is.Null);
 
@@ -779,18 +795,52 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
-        /// The access token never leaves the client over a channel others can read.
+        /// The access token never leaves the client over a channel others can read. The profile
+        /// selects the transport, so an https URL does not make UA TCP use TLS, and only a secure
+        /// conversation has the SecurityMode of the endpoint.
         /// </summary>
-        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.Sign, SecurityPolicies.Basic256Sha256)]
-        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.None, SecurityPolicies.None)]
-        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.SignAndEncrypt, SecurityPolicies.None)]
-        [TestCase("http://localhost:4840", MessageSecurityMode.None, SecurityPolicies.None)]
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.Sign, SecurityPolicies.Basic256Sha256, null)]
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.None, SecurityPolicies.None, null)]
+        [TestCase("opc.tcp://localhost:4840", MessageSecurityMode.SignAndEncrypt, SecurityPolicies.None, null)]
+        [TestCase("http://localhost:4840", MessageSecurityMode.None, SecurityPolicies.None, null)]
+        [TestCase(
+            "http://localhost:4840",
+            MessageSecurityMode.SignAndEncrypt,
+            SecurityPolicies.Basic256Sha256,
+            null)]
+        [TestCase(
+            "https://localhost:4840",
+            MessageSecurityMode.None,
+            SecurityPolicies.None,
+            Profiles.UaTcpTransport)]
+        [TestCase(
+            "opc.wss://localhost:4840",
+            MessageSecurityMode.Sign,
+            SecurityPolicies.Basic256Sha256,
+            Profiles.UaTcpTransport)]
+        [TestCase(
+            "ws://localhost:4840",
+            MessageSecurityMode.None,
+            SecurityPolicies.None,
+            Profiles.UaWssTransport)]
+        [TestCase(
+            "ws://localhost:4840",
+            MessageSecurityMode.SignAndEncrypt,
+            SecurityPolicies.Basic256Sha256,
+            Profiles.UaWssJsonTransport)]
+        [TestCase(
+            "http://localhost:4840",
+            MessageSecurityMode.SignAndEncrypt,
+            SecurityPolicies.Basic256Sha256,
+            Profiles.HttpsBinaryTransport)]
+        [TestCase("localhost", MessageSecurityMode.SignAndEncrypt, SecurityPolicies.Basic256Sha256, null)]
         public async Task TheAccessTokenIsNotSentWithoutEncryptionAsync(
             string url,
             MessageSecurityMode mode,
-            string policy)
+            string policy,
+            string? profile)
         {
-            var server = new FakeServer(m_encoding, m_telemetry, url, mode, policy);
+            var server = new FakeServer(m_encoding, m_telemetry, url, mode, policy, profile);
             using SessionlessClient client = CreateClient(server, useVersion: false);
             client.AccessToken = "token";
 
@@ -981,6 +1031,258 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             }
         }
 
+        /// <summary>
+        /// The indexes in a body that is not decoded are those of the client as well. The body is
+        /// decoded to send them with the version of the server's tables.
+        /// </summary>
+        [TestCase(ExtensionObjectEncoding.Binary)]
+        [TestCase(ExtensionObjectEncoding.Xml)]
+        [TestCase(ExtensionObjectEncoding.Json)]
+        public async Task AnEncodedBodyGetsTheIndexesOfTheServerAsync(ExtensionObjectEncoding encoding)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            Assert.That(a, Is.Not.EqualTo(server.NamespaceIndex(UriA)), "the test needs different indexes");
+            server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+            client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+
+            Structure received = await WriteStructureAsync(
+                client,
+                server,
+                Structure.Encoded(encoding, a, client.MessageContext)).ConfigureAwait(false);
+
+            Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
+            Assert.That(
+                server.Requests.Select(r => r.UrisVersion),
+                Is.EqualTo(new[] { 0u, server.Version }));
+        }
+
+        /// <summary>
+        /// The indexes in a body of an unknown type cannot be translated. The request lists the
+        /// URIs then, so that they are right as they are.
+        /// </summary>
+        [TestCase(ExtensionObjectEncoding.Binary)]
+        [TestCase(ExtensionObjectEncoding.Xml)]
+        [TestCase(ExtensionObjectEncoding.Json)]
+        public async Task ABodyOfAnUnknownTypeIsSentWithTheUrisAsync(ExtensionObjectEncoding encoding)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            Assert.That(a, Is.Not.EqualTo(server.NamespaceIndex(UriA)), "the test needs different indexes");
+            ExtensionObject body = Structure.Encoded(encoding, a, client.MessageContext);
+
+            if (encoding == ExtensionObjectEncoding.Json && m_encoding == RequestEncoding.Binary)
+            {
+                // only JSON messages can have such a body
+                ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                    () => WriteAsync(client, server, body)).ConfigureAwait(false))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+                Assert.That(server.Requests, Has.Count.EqualTo(1));
+                return;
+            }
+            if (encoding == ExtensionObjectEncoding.Json)
+            {
+                server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+                Structure received = await WriteStructureAsync(client, server, body).ConfigureAwait(false);
+                Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
+            }
+            else
+            {
+                // the server does not know the type either and gets the body as it is
+                Assert.That(await WriteAsync(client, server, body).ConfigureAwait(false), Is.EqualTo(body));
+            }
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(server.Requests[1].NamespaceUris[a - 1], Is.EqualTo(UriA));
+            Assert.That(
+                server.Requests.Select(r => r.UrisVersion),
+                Is.EqualTo(new[] { 0u, 0u, server.Version }));
+        }
+
+        /// <summary>
+        /// A request can list only the URIs it uses if the client knows more than a server
+        /// accepts. That needs the indexes in every body.
+        /// </summary>
+        [TestCase(ExtensionObjectEncoding.Binary)]
+        [TestCase(ExtensionObjectEncoding.Xml)]
+        [TestCase(ExtensionObjectEncoding.Json)]
+        public async Task TheUrisAnEncodedBodyUsesAreListedAsync(ExtensionObjectEncoding encoding)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: false);
+            for (int ii = 0; ii < SessionlessInvokeRequest.MaxUris; ii++)
+            {
+                client.NamespaceUris.Append("urn:sessionless:many:" + ii);
+            }
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+            ExtensionObject body = Structure.Encoded(encoding, a, client.MessageContext);
+
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => WriteAsync(client, server, body)).ConfigureAwait(false))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+            Assert.That(server.Requests, Is.Empty);
+
+            client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            Structure received = await WriteStructureAsync(client, server, body).ConfigureAwait(false);
+
+            Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
+            Assert.That(server.Requests.Single().NamespaceUris.ToArray(), Is.EqualTo(new[] { UriA }));
+        }
+
+        /// <summary>
+        /// A JSON body of an unknown type that has no indexes is sent as it is, however many URIs
+        /// the client knows and with the version as well.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AJsonBodyWithoutIndexesIsSentAsItIsAsync(bool useVersion)
+        {
+            if (m_encoding == RequestEncoding.Binary)
+            {
+                Assert.Ignore("Only JSON messages can have a JSON body.");
+            }
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            for (int ii = 0; ii < SessionlessInvokeRequest.MaxUris; ii++)
+            {
+                client.NamespaceUris.Append("urn:sessionless:many:" + ii);
+            }
+            client.NamespaceUris.GetIndexOrAppend(UriA);
+            server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+
+            Structure received = await WriteStructureAsync(
+                client,
+                server,
+                new ExtensionObject(
+                    new Structure().TypeId,
+                    "{\"Node\":\"nsu=" + UriB + ";s=node\"}")).ConfigureAwait(false);
+
+            Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriB))));
+            Assert.That(server.Requests[^1].UrisVersion, Is.EqualTo(useVersion ? server.Version : 0));
+        }
+
+        /// <summary>
+        /// A body in a response whose type the client does not know has the indexes of the server.
+        /// They are translated when the client gets to know the type. Until then the body cannot
+        /// be sent, because its indexes would mean something else.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ABodyInAResponseCanBeDecodedLaterAsync(bool useVersion)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            ushort serverIndex = server.NamespaceIndex(UriA);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            Assert.That(a, Is.Not.EqualTo(serverIndex), "the test needs different indexes");
+            server.Handler = _ => FakeServer.Response(
+                new Variant(new ExtensionObject(new Structure
+                {
+                    Node = new NodeId("node", serverIndex),
+                    Inner = new ExtensionObject(new Structure { Node = new NodeId("node", serverIndex) })
+                })),
+                new Variant(Structure.Encoded(
+                    ExtensionObjectEncoding.Binary, serverIndex, server.ServerContext)),
+                new Variant(Structure.Encoded(
+                    ExtensionObjectEncoding.Xml, serverIndex, server.ServerContext)));
+
+            ReadResponse response = await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            ExtensionObject[] bodies = [.. response.Results.ToArray()!
+                .Select(r => r.WrappedValue.TryGetValue(out ExtensionObject value) ? value : default)];
+            Assert.That(bodies, Has.Length.EqualTo(3));
+            Assert.That(bodies.Select(b => b.IsNull), Is.All.False);
+            Assert.That(
+                bodies.Select(b => b.TryGetValue(out IEncodeable? _, client.MessageContext)),
+                Is.All.False);
+            server.Requests.Clear();
+            foreach (ExtensionObject body in bodies)
+            {
+                if (body.TryGetAsJson(out string? json))
+                {
+                    // the server writes the URIs in JSON, so there is no index to translate
+                    Assert.That(json, Does.Contain("nsu=" + UriA + ";s=node"));
+                    continue;
+                }
+                ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                    () => WriteAsync(client, server, body)).ConfigureAwait(false))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+            }
+            Assert.That(server.Requests, Is.Empty);
+
+            client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+            foreach (ExtensionObject body in bodies)
+            {
+                Assert.That(body.TryGetValue(out Structure? structure, client.MessageContext), Is.True);
+                Assert.That(structure!.Node, Is.EqualTo(new NodeId("node", a)));
+
+                Structure received = await WriteStructureAsync(client, server, body).ConfigureAwait(false);
+                Assert.That(received.Node, Is.EqualTo(new NodeId("node", serverIndex)));
+            }
+            Assert.That(
+                bodies[0].TryGetValue(out Structure? outer, client.MessageContext) &&
+                outer.Inner.TryGetValue(out Structure? inner, client.MessageContext)
+                    ? inner.Node
+                    : default,
+                Is.EqualTo(new NodeId("node", a)));
+        }
+
+        /// <summary>
+        /// Writes a structure and returns what the server decoded.
+        /// </summary>
+        private static async Task<Structure> WriteStructureAsync(
+            SessionlessClient client,
+            FakeServer server,
+            ExtensionObject value)
+        {
+            ExtensionObject received = await WriteAsync(client, server, value).ConfigureAwait(false);
+            Assert.That(
+                received.TryGetValue(out Structure? structure, server.ServerContext),
+                Is.True,
+                "the server cannot decode the structure");
+            return structure!;
+        }
+
+        /// <summary>
+        /// Writes a structure and returns what the server received.
+        /// </summary>
+        private static async Task<ExtensionObject> WriteAsync(
+            SessionlessClient client,
+            FakeServer server,
+            ExtensionObject value)
+        {
+            Func<IServiceRequest, IServiceResponse> handler = server.Handler;
+            ExtensionObject received = default;
+            server.Handler = request =>
+            {
+                ((WriteRequest)request).NodesToWrite[0].Value.WrappedValue.TryGetValue(out received);
+                return new WriteResponse { Results = [StatusCodes.Good] };
+            };
+            try
+            {
+                await client.WriteAsync(
+                    null,
+                    [
+                        new WriteValue
+                        {
+                            NodeId = ObjectIds.Server,
+                            AttributeId = Attributes.Value,
+                            Value = new DataValue(new Variant(value))
+                        }
+                    ],
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                server.Handler = handler;
+            }
+            return received;
+        }
+
         private SessionlessClient CreateClient(FakeServer server, bool useVersion)
         {
             return new SessionlessClient(server.Channel, m_telemetry, useVersion ? s_versionMode : null);
@@ -1039,6 +1341,81 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         public interface IChannel : ITransportChannel, ISecureChannel;
 
         /// <summary>
+        /// A structure of a type that only the contexts know it is added to.
+        /// </summary>
+        public sealed class Structure : IEncodeable
+        {
+            public NodeId Node { get; set; }
+
+            public ExtensionObject Inner { get; set; }
+
+            public ExpandedNodeId TypeId => new(1u, UriA);
+
+            public ExpandedNodeId BinaryEncodingId => new(2u, UriA);
+
+            public ExpandedNodeId XmlEncodingId => new(3u, UriA);
+
+            /// <summary>
+            /// Returns a structure in its encoded form.
+            /// </summary>
+            public static ExtensionObject Encoded(
+                ExtensionObjectEncoding encoding,
+                ushort namespaceIndex,
+                IServiceMessageContext context)
+            {
+                var structure = new Structure { Node = new NodeId("node", namespaceIndex) };
+                switch (encoding)
+                {
+                    case ExtensionObjectEncoding.Json:
+                        return new ExtensionObject(
+                            structure.TypeId,
+                            "{\"Node\":\"ns=" + namespaceIndex + ";s=node\"}");
+                    case ExtensionObjectEncoding.Xml:
+                        return new ExtensionObject(
+                            structure.XmlEncodingId,
+                            XmlElement.From(
+                                "<Structure xmlns=\"" + UriA + "\"><Node><Identifier xmlns=\"" +
+                                Ua.Namespaces.OpcUaXsd + "\">ns=" + namespaceIndex +
+                                ";s=node</Identifier></Node></Structure>"));
+                    default:
+                        using (var encoder = new BinaryEncoder(context))
+                        {
+                            structure.Encode(encoder);
+                            return new ExtensionObject(
+                                structure.BinaryEncodingId,
+                                ByteString.From(encoder.CloseAndReturnBuffer()!));
+                        }
+                }
+            }
+
+            public void Encode(IEncoder encoder)
+            {
+                encoder.PushNamespace(UriA);
+                encoder.WriteNodeId("Node", Node);
+                encoder.WriteExtensionObject("Inner", Inner);
+                encoder.PopNamespace();
+            }
+
+            public void Decode(IDecoder decoder)
+            {
+                decoder.PushNamespace(UriA);
+                Node = decoder.ReadNodeId("Node");
+                Inner = decoder.ReadExtensionObject("Inner");
+                decoder.PopNamespace();
+            }
+
+            public bool IsEqual(IEncodeable? encodeable)
+            {
+                return encodeable is Structure other && other.Node == Node && other.Inner == Inner;
+            }
+
+            public object Clone()
+            {
+                return new Structure { Node = Node, Inner = Inner };
+            }
+        }
+
+        /// <summary>
         /// A server behind a channel. Both ends encode and decode every message.
         /// </summary>
         private sealed class FakeServer
@@ -1048,7 +1425,8 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 ITelemetryContext telemetry,
                 string url = "opc.tcp://localhost:4840",
                 MessageSecurityMode mode = MessageSecurityMode.SignAndEncrypt,
-                string? policy = null)
+                string? policy = null,
+                string? profile = null)
             {
                 m_encoding = encoding;
                 m_context = ServiceMessageContext.Create(telemetry);
@@ -1060,6 +1438,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 channel.SetupGet(c => c.EndpointDescription).Returns(new EndpointDescription
                 {
                     EndpointUrl = url,
+                    TransportProfileUri = profile,
                     SecurityMode = mode,
                     SecurityPolicyUri = policy ??
                         (mode == MessageSecurityMode.None ? SecurityPolicies.None : SecurityPolicies.Basic256Sha256),

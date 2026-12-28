@@ -198,6 +198,7 @@ namespace Opc.Ua
             m_namespaceMappings = null;
             m_serverMappings = null;
             m_undefinedIndexesAreUnknown = false;
+            m_translatesBodies = false;
             m_nestingLevel = 0;
             m_closed = false;
 #if DEBUG
@@ -288,6 +289,7 @@ namespace Opc.Ua
                 m_serverMappings = serverUris.CreateMapping(Context.ServerUris, false);
             }
             m_undefinedIndexesAreUnknown = false;
+            m_translatesBodies = false;
         }
 
         /// <summary>
@@ -302,6 +304,9 @@ namespace Opc.Ua
         /// <c>null</c> to write the indexes as they are.</param>
         /// <param name="serverMappings">The server index to write for each index in
         /// <paramref name="context"/>, like <paramref name="namespaceMappings"/>.</param>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
+        /// if the mappings change an index and the value has an ExtensionObject whose body cannot be
+        /// decoded to translate the indexes in it.</exception>
         internal void WriteFields<T>(
             T value,
             IServiceMessageContext context,
@@ -312,12 +317,15 @@ namespace Opc.Ua
             ushort[]? outerNamespaceMappings = m_namespaceMappings;
             ushort[]? outerServerMappings = m_serverMappings;
             bool outerUndefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
+            bool outerTranslatesBodies = m_translatesBodies;
             try
             {
                 Context = context;
                 m_namespaceMappings = namespaceMappings;
                 m_serverMappings = serverMappings;
                 m_undefinedIndexesAreUnknown = true;
+                m_translatesBodies = IndexMapping.ChangesIndexes(namespaceMappings) ||
+                    IndexMapping.ChangesIndexes(serverMappings);
                 value.Encode(this);
             }
             finally
@@ -326,6 +334,7 @@ namespace Opc.Ua
                 m_namespaceMappings = outerNamespaceMappings;
                 m_serverMappings = outerServerMappings;
                 m_undefinedIndexesAreUnknown = outerUndefinedIndexesAreUnknown;
+                m_translatesBodies = outerTranslatesBodies;
             }
         }
 
@@ -338,18 +347,26 @@ namespace Opc.Ua
         /// index beyond the end is left out.</param>
         /// <param name="servers">Set to <c>true</c> at each server index in the value, like
         /// <paramref name="namespaces"/>.</param>
+        /// <remarks>
+        /// Works for every value an encoder can write, also for one that only the JSON encoder can.
+        /// </remarks>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
+        /// if the value has an ExtensionObject whose body cannot be decoded and may have indexes.
+        /// </exception>
         internal static void FindIndexes(
             IEncodeable value,
             IServiceMessageContext context,
             bool[] namespaces,
             bool[] servers)
         {
-            using var encoder = new BinaryEncoder(context);
+            // what is written is not needed, so it is not kept
+            using var encoder = new BinaryEncoder(Stream.Null, context, leaveOpen: true);
             // empty mappings keep every index
             encoder.m_namespaceMappings = [];
             encoder.m_serverMappings = [];
             encoder.m_usedNamespaces = namespaces;
             encoder.m_usedServers = servers;
+            encoder.m_translatesBodies = true;
             value.Encode(encoder);
         }
 
@@ -1221,6 +1238,12 @@ namespace Opc.Ua
                 return;
             }
 
+            if (m_translatesBodies || value.HasMappedIndexes)
+            {
+                // the indexes in an encoded body are not those to write.
+                value = value.WithDecodedBody(Context);
+            }
+
             // write the type id.
             ExpandedNodeId typeId = value.TypeId;
 
@@ -1233,7 +1256,7 @@ namespace Opc.Ua
 
             if (localTypeId.IsNull && !typeId.IsNull)
             {
-                if (encodeable != null)
+                if (encodeable != null && m_usedNamespaces == null)
                 {
                     throw ServiceResultException.Create(
                         StatusCodes.BadEncodingError,
@@ -1246,6 +1269,20 @@ namespace Opc.Ua
             }
 
             WriteNodeId(null, localTypeId);
+
+            if (m_usedNamespaces != null)
+            {
+                if (value.Encoding == ExtensionObjectEncoding.Json)
+                {
+                    // only JSON can write this body, and it has no indexes.
+                    return;
+                }
+                if (encodeable != null)
+                {
+                    // JSON writes the DataType and not its binary encoding.
+                    WriteNodeId(null, ExpandedNodeId.ToNodeId(encodeable.TypeId, Context.NamespaceUris));
+                }
+            }
 
             // determine the encoding type.
             byte encoding;
@@ -1351,6 +1388,7 @@ namespace Opc.Ua
                 encoder.m_namespaceMappings = m_namespaceMappings;
                 encoder.m_serverMappings = m_serverMappings;
                 encoder.m_undefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
+                encoder.m_translatesBodies = m_translatesBodies;
                 encoder.m_usedNamespaces = m_usedNamespaces;
                 encoder.m_usedServers = m_usedServers;
                 encoder.m_nestingLevel = m_nestingLevel;
@@ -3162,6 +3200,7 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
+        private bool m_translatesBodies;
         private bool[]? m_usedNamespaces;
         private bool[]? m_usedServers;
         private uint m_nestingLevel;

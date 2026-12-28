@@ -304,17 +304,9 @@ namespace Opc.Ua
             {
                 var endpointUrl = new Uri(description.EndpointUrl
                     ?? throw new ArgumentException("EndpointUrl cannot be null", nameof(description)));
-                string uriScheme = description.TransportProfileUri switch
-                {
-                    Profiles.UaTcpTransport => Utils.UriSchemeOpcTcp,
-                    Profiles.HttpsBinaryTransport => Utils.UriSchemeOpcHttps,
-                    Profiles.HttpsJsonTransport => Utils.UriSchemeOpcHttps,
-                    Profiles.HttpsOpenApiTransport => Utils.UriSchemeOpcHttpsWebApi,
-                    Profiles.UaWssTransport => Utils.UriSchemeOpcWss,
-                    Profiles.UaWssJsonTransport => "opc.wss+json",
-                    Profiles.WssOpenApiTransport => Utils.UriSchemeOpcWssOpenApi,
-                    _ => endpointUrl.Scheme
-                };
+                string uriScheme = TransportProfileIdentity.GetUriScheme(
+                    description.TransportProfileUri,
+                    endpointUrl);
 
                 // initialize the channel which will be created with the server.
                 transportChannelBindings ??= GetDefaultBindingsLazy();

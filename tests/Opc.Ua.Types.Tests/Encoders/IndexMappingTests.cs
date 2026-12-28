@@ -1,0 +1,601 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using NUnit.Framework;
+using Opc.Ua.Tests;
+
+namespace Opc.Ua.Types.Tests.Encoders
+{
+    /// <summary>
+    /// Tests the translation of namespace and server indexes in ExtensionObject bodies that are
+    /// not decoded.
+    /// </summary>
+    [TestFixture]
+    [Category("Encoder")]
+    [SetCulture("en-us")]
+    [SetUICulture("en-us")]
+    [Parallelizable]
+    public sealed class IndexMappingTests
+    {
+        private const string Uri = "urn:indexmapping:test";
+        private const string InnerUri = "urn:indexmapping:inner";
+
+        /// <summary>
+        /// The mappings for the messages of <see cref="CreatePeerContext"/>, which has the
+        /// namespaces 1 and 2 as 2 and 1.
+        /// </summary>
+        private static readonly ushort[] s_namespaces = [0, 2, 1];
+        private static readonly ushort[] s_servers = [0, 3];
+
+        private static readonly bool[] s_firstUsed = [true, true, false, false];
+        private static readonly bool[] s_twoUsed = [true, true, true, false];
+        private static readonly bool[] s_lastUsed = [true, false, false, true];
+
+        private static readonly NodeId s_peerNode = new("node", 1);
+        private static readonly NodeId s_node = new("node", 2);
+
+        public static IEnumerable<TestCaseData> Mappings()
+        {
+            yield return new TestCaseData(null, false);
+            yield return new TestCaseData(Array.Empty<ushort>(), false);
+            yield return new TestCaseData(new ushort[] { 0, 1, 2 }, false);
+            yield return new TestCaseData(new ushort[] { 0, 2, 1 }, true);
+            yield return new TestCaseData(new ushort[] { 0, 1, ushort.MaxValue }, true);
+        }
+
+        [TestCaseSource(nameof(Mappings))]
+        public void ChangesIndexesFindsAnIndexThatIsNotKept(ushort[]? mapping, bool expected)
+        {
+            Assert.That(IndexMapping.ChangesIndexes(mapping), Is.EqualTo(expected));
+        }
+
+        [TestCase("{\"A\":\"ns=1;i=2\"}", true)]
+        [TestCase("[\"svr=1;i=2\"]", true)]
+        [TestCase("[\"svu=urn:x;ns=2;i=2\"]", true)]
+        [TestCase("\"2:Name\"", true)]
+        [TestCase("{\"A\":[{\"B\":{\"C\":\"12:Name\"}}]}", true)]
+        [TestCase("{\"A\":\"\\u006es=1;i=2\"}", true)]
+        [TestCase("{\"A\":{\"UaTypeId\":\"i=1\",\"UaEncoding\":1,\"UaBody\":\"AQ==\"}}", true)]
+        [TestCase("{\"A\":\"i=2\",\"B\":\"nsu=urn:x;s=ns=1\",\"C\":\"nsu=urn:x;Name\"}", false)]
+        [TestCase("{\"A\":\"svu=urn:x;nsu=urn:y;i=2\"}", false)]
+        [TestCase("{\"A\":\"Name\",\"B\":12,\"C\":null,\"D\":true,\"E\":\"12\",\"F\":\":\",\"G\":\"\"}", false)]
+        [TestCase("{\"A\":\"2026-12-28T12:00:00Z\"}", false)]
+        [TestCase("{\"A\":", false)]
+        [TestCase("no json", false)]
+        public void MayHaveIndexesFindsTextThatLooksLikeAnIndex(string json, bool expected)
+        {
+            Assert.That(IndexMapping.MayHaveIndexes(json), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A body in every encoding, in a message in every encoding, gets the indexes of the
+        /// context when it is decoded, however late that is.
+        /// </summary>
+        [Test]
+        public void ABodyKeepsHowToTranslateItsIndexes(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body)
+        {
+            ServiceMessageContext context = CreateContext();
+            var sent = new Sample { Node = s_peerNode, Inner = Encoded(body, s_peerNode, context) };
+
+            Sample received = Transfer(sent, message, context, keep: true);
+
+            Assert.That(received.Node, Is.EqualTo(s_node));
+            Assert.That(received.Inner.HasMappedIndexes, Is.True);
+            Assert.That(received.Inner.Encoding, Is.EqualTo(body));
+            Assert.That(received.Inner.TryGetValue(out IEncodeable? _, context), Is.False);
+
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            Assert.That(received.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(s_node));
+        }
+
+        /// <summary>
+        /// So does JSON text, if there is an index in it.
+        /// </summary>
+        [TestCase("ns=1;s=node", true)]
+        [TestCase("nsu=" + InnerUri + ";s=node", false)]
+        public void AJsonBodyKeepsHowToTranslateItsIndexes(string node, bool isMapped)
+        {
+            ServiceMessageContext context = CreateContext();
+            var sent = new Sample
+            {
+                Node = s_peerNode,
+                Inner = new ExtensionObject(new InnerSample().TypeId, "{\"Node\":\"" + node + "\"}")
+            };
+
+            Sample received = Transfer(sent, EncodingType.Json, context, keep: true);
+
+            Assert.That(received.Inner.HasMappedIndexes, Is.EqualTo(isMapped));
+            Assert.That(received.Inner.Encoding, Is.EqualTo(ExtensionObjectEncoding.Json));
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            Assert.That(received.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(s_node));
+        }
+
+        /// <summary>
+        /// Only a decoder that was told to keeps the mappings. A Server stores what it receives and
+        /// has to be able to send it to others.
+        /// </summary>
+        [TestCase(EncodingType.Binary)]
+        [TestCase(EncodingType.Json)]
+        public void ABodyKeepsNoMappingsUnlessWanted(EncodingType message)
+        {
+            ServiceMessageContext context = CreateContext();
+            var sent = new Sample
+            {
+                Node = s_peerNode,
+                Inner = Encoded(ExtensionObjectEncoding.Binary, s_peerNode, context)
+            };
+
+            Sample received = Transfer(sent, message, context, keep: false);
+
+            Assert.That(received.Inner.HasMappedIndexes, Is.False);
+            Assert.That(received.Inner, Is.EqualTo(sent.Inner));
+        }
+
+        /// <summary>
+        /// Mappings that keep every index are of no use, so the body can be sent as it is.
+        /// </summary>
+        [Test]
+        public void ABodyKeepsNoMappingsThatChangeNothing()
+        {
+            ServiceMessageContext context = CreateContext();
+            ExtensionObject body = Encoded(ExtensionObjectEncoding.Binary, s_peerNode, context);
+            using var encoder = new BinaryEncoder(context);
+            encoder.WriteExtensionObject(null, body);
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, context);
+            decoder.SetIndexMappings([0, 1, 2], [0], keepWithBodies: true);
+
+            ExtensionObject received = decoder.ReadExtensionObject(null);
+
+            Assert.That(received.HasMappedIndexes, Is.False);
+            Assert.That(received, Is.EqualTo(body));
+        }
+
+        /// <summary>
+        /// No encoder writes the indexes of the peer as if they were those of the context.
+        /// </summary>
+        [Test]
+        public void AMappedBodyIsOnlyEncodedWithTheRightIndexes(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType encoding,
+            [Values] bool isJsonBody)
+        {
+            ServiceMessageContext context = CreateContext();
+            ExtensionObject body = (isJsonBody
+                ? new ExtensionObject(new InnerSample().TypeId, "{\"Node\":\"ns=1;s=node\"}")
+                : Encoded(ExtensionObjectEncoding.Binary, s_peerNode, context))
+                .WithIndexMappings(s_namespaces, s_servers);
+            var value = new Sample { Node = s_node, Inner = body };
+
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => Encode(value, encoding, context))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            Sample decoded = Decode(Encode(value, encoding, context), encoding, context);
+            Assert.That(decoded.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(s_node));
+        }
+
+        /// <summary>
+        /// The body of an XML value without an ExtensionObject around it is translated as well.
+        /// </summary>
+        [Test]
+        public void AMappedBodyIsWrittenToXmlWithTheRightIndexes()
+        {
+            ServiceMessageContext context = CreateContext();
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            ExtensionObject body = Encoded(ExtensionObjectEncoding.Binary, s_peerNode, context)
+                .WithIndexMappings(s_namespaces, s_servers);
+            using var encoder = new XmlEncoder(context);
+            encoder.WriteExtensionObjectBody(body);
+            Assert.That(encoder.CloseAndReturnText(), Does.Contain("ns=2;s=node"));
+        }
+
+        [Test]
+        public void AMappedBodyIsCopiedAndComparedWithItsMappings()
+        {
+            ServiceMessageContext context = CreateContext();
+            ExtensionObject body = Encoded(ExtensionObjectEncoding.Binary, s_peerNode, context);
+            ExtensionObject mapped = body.WithIndexMappings(s_namespaces, s_servers);
+            ExpandedNodeId other = new InnerSample().TypeId;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(mapped, Is.EqualTo(body.WithIndexMappings([0, 2, 1], [0, 3])));
+                Assert.That(mapped, Is.Not.EqualTo(body));
+                Assert.That(body, Is.Not.EqualTo(mapped));
+                Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings(s_namespaces, null)));
+                Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings(null, s_servers)));
+                Assert.That(
+                    mapped.GetHashCode(),
+                    Is.EqualTo(body.WithIndexMappings([0, 2, 1], [0, 3]).GetHashCode()));
+                Assert.That(mapped.WithTypeId(other).HasMappedIndexes, Is.True);
+                Assert.That(mapped.WithTypeId(other).TypeId, Is.EqualTo(other));
+                Assert.That(
+                    mapped.TryGetAsBinary(out ByteString left) && body.TryGetAsBinary(out ByteString right) &&
+                    left == right,
+                    Is.True);
+            });
+        }
+
+        /// <summary>
+        /// There is nothing to translate in these.
+        /// </summary>
+        [Test]
+        public void ABodyWithoutIndexesKeepsNoMappings()
+        {
+            ExpandedNodeId typeId = new InnerSample().TypeId;
+            foreach (ExtensionObject value in new ExtensionObject[]
+            {
+                ExtensionObject.Null,
+                new(typeId),
+                new(new InnerSample { Node = s_node }),
+                new(typeId, "{\"Node\":\"nsu=" + Uri + ";s=node\"}")
+            })
+            {
+                Assert.That(value.WithIndexMappings(s_namespaces, s_servers).HasMappedIndexes, Is.False);
+                Assert.That(value.WithDecodedBody(CreateContext()), Is.EqualTo(value));
+            }
+        }
+
+        /// <summary>
+        /// The indexes are found in every body, also in one that only JSON can write.
+        /// </summary>
+        [Test]
+        public void FindIndexesFindsTheIndexesInEveryBody()
+        {
+            ServiceMessageContext context = CreateContext();
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+
+            foreach (ExtensionObjectEncoding encoding in new[]
+            {
+                ExtensionObjectEncoding.Binary,
+                ExtensionObjectEncoding.Xml,
+                ExtensionObjectEncoding.Json,
+                ExtensionObjectEncoding.EncodeableObject
+            })
+            {
+                bool[] used = FindIndexes(Encoded(encoding, s_node, context), context);
+                // the structure is of a type in namespace 1
+                Assert.That(used, Is.EqualTo(s_twoUsed), encoding.ToString());
+            }
+
+            // the type of the body is all there is to find
+            Assert.That(
+                FindIndexes(new ExtensionObject(new NodeId(77, 3), "{\"A\":1}"), context),
+                Is.EqualTo(s_lastUsed));
+        }
+
+        /// <summary>
+        /// JSON writes the DataType, whose namespace need not be that of the binary encoding.
+        /// </summary>
+        [Test]
+        public void FindIndexesFindsTheNamespaceOfTheDataType()
+        {
+            ServiceMessageContext context = CreateContext();
+            var value = new ExtensionObject(new InnerSample { OtherEncodingUri = InnerUri });
+
+            Assert.That(FindIndexes(value, context), Is.EqualTo(s_twoUsed));
+
+            // only the binary encoder needs the namespace of the binary encoding
+            value = new ExtensionObject(new InnerSample { OtherEncodingUri = "urn:indexmapping:missing" });
+            Assert.That(FindIndexes(value, context), Is.EqualTo(s_firstUsed));
+        }
+
+        [TestCase(ExtensionObjectEncoding.Binary)]
+        [TestCase(ExtensionObjectEncoding.Xml)]
+        [TestCase(ExtensionObjectEncoding.Json)]
+        public void FindIndexesFailsForABodyItCannotDecode(ExtensionObjectEncoding encoding)
+        {
+            ServiceMessageContext context = CreateContext();
+            ExtensionObject value = Encoded(encoding, s_node, context);
+
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => FindIndexes(value, context))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+        }
+
+#if NET
+        /// <summary>
+        /// The pass that finds the indexes keeps nothing of what it writes.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [NonParallelizable]
+        public void FindIndexesDoesNotBufferTheValue(bool inBody)
+        {
+            const int size = 8 * 1024 * 1024;
+            ServiceMessageContext context = CreateContext();
+            context.MaxByteStringLength = size;
+            var data = new InnerSample { Node = s_node, Data = ByteString.From(new byte[size]) };
+            var value = new Sample
+            {
+                Node = s_node,
+                Inner = inBody ? new ExtensionObject(data) : default,
+                Data = inBody ? default : data.Data
+            };
+            bool[] namespaces = new bool[4];
+            bool[] servers = new bool[1];
+
+            // not measured a second time, because a buffer can come from a pool then
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            BinaryEncoder.FindIndexes(value, context, namespaces, servers);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.That(namespaces[2], Is.True);
+            Assert.That(allocated, Is.LessThan(size / 8));
+        }
+#endif
+
+        private static bool[] FindIndexes(ExtensionObject value, IServiceMessageContext context)
+        {
+            bool[] namespaces = new bool[4];
+            BinaryEncoder.FindIndexes(
+                new Sample { Node = new NodeId(1), Inner = value },
+                context,
+                namespaces,
+                new bool[1]);
+            return namespaces;
+        }
+
+        private static ServiceMessageContext CreateContext()
+        {
+            return CreateContext(Uri, InnerUri, "urn:indexmapping:last");
+        }
+
+        private static ServiceMessageContext CreatePeerContext()
+        {
+            return CreateContext(InnerUri, Uri);
+        }
+
+        private static ServiceMessageContext CreateContext(params string[] namespaceUris)
+        {
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            foreach (string uri in namespaceUris)
+            {
+                context.NamespaceUris.Append(uri);
+            }
+            return context;
+        }
+
+        /// <summary>
+        /// Encodes a sample as a peer with other indexes does, and decodes the message.
+        /// </summary>
+        private static Sample Transfer(
+            Sample value,
+            EncodingType encoding,
+            ServiceMessageContext context,
+            bool keep)
+        {
+            byte[] message = Encode(value, encoding, CreatePeerContext());
+            var received = new Sample();
+            switch (encoding)
+            {
+                case EncodingType.Binary:
+                    using (var decoder = new BinaryDecoder(message, context))
+                    {
+                        decoder.SetIndexMappings(s_namespaces, s_servers, keep);
+                        received.Decode(decoder);
+                    }
+                    break;
+                case EncodingType.Json:
+                    using (var decoder = new JsonDecoder(Encoding.UTF8.GetString(message), context))
+                    {
+                        decoder.SetIndexMappings(s_namespaces, s_servers, keep);
+                        received.Decode(decoder);
+                    }
+                    break;
+                default:
+                    return DecodeXml(message, context, s_namespaces, s_servers, keep);
+            }
+            return received;
+        }
+
+        private static byte[] Encode(Sample value, EncodingType encoding, ServiceMessageContext context)
+        {
+            switch (encoding)
+            {
+                case EncodingType.Binary:
+                    using (var encoder = new BinaryEncoder(context))
+                    {
+                        value.Encode(encoder);
+                        return encoder.CloseAndReturnBuffer()!;
+                    }
+                case EncodingType.Json:
+                    using (var stream = new MemoryStream())
+                    {
+                        using (var encoder = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+                        {
+                            value.Encode(encoder);
+                        }
+                        return stream.ToArray();
+                    }
+                default:
+                    using (var encoder = new XmlEncoder(context))
+                    {
+                        encoder.PushNamespace(Uri);
+                        encoder.WriteEncodeable("Sample", value);
+                        encoder.PopNamespace();
+                        return Encoding.UTF8.GetBytes(encoder.CloseAndReturnText()!);
+                    }
+            }
+        }
+
+        private static Sample Decode(byte[] message, EncodingType encoding, ServiceMessageContext context)
+        {
+            var received = new Sample();
+            switch (encoding)
+            {
+                case EncodingType.Binary:
+                    using (var decoder = new BinaryDecoder(message, context))
+                    {
+                        received.Decode(decoder);
+                    }
+                    return received;
+                case EncodingType.Json:
+                    using (var decoder = new JsonDecoder(Encoding.UTF8.GetString(message), context))
+                    {
+                        received.Decode(decoder);
+                    }
+                    return received;
+                default:
+                    return DecodeXml(message, context, null, null, keep: false);
+            }
+        }
+
+        private static Sample DecodeXml(
+            byte[] message,
+            ServiceMessageContext context,
+            ushort[]? namespaces,
+            ushort[]? servers,
+            bool keep)
+        {
+            using var decoder = new XmlDecoder(new MemoryStream(message), context);
+            decoder.InheritDecodingState(
+                namespaces,
+                servers,
+                nestingLevel: 0,
+                undefinedIndexesAreUnknown: namespaces != null,
+                keepsMappingsWithBodies: keep);
+            decoder.PushNamespace(Uri);
+            Sample received = decoder.ReadEncodeable<Sample>("Sample");
+            decoder.PopNamespace();
+            return received;
+        }
+
+        /// <summary>
+        /// Returns a structure as the body of an ExtensionObject.
+        /// </summary>
+        private static ExtensionObject Encoded(
+            ExtensionObjectEncoding encoding,
+            NodeId node,
+            ServiceMessageContext context)
+        {
+            var sample = new InnerSample { Node = node };
+            switch (encoding)
+            {
+                case ExtensionObjectEncoding.Json:
+                    return new ExtensionObject(
+                        sample.TypeId,
+                        "{\"Node\":\"ns=" + node.NamespaceIndex + ";s=node\"}");
+                case ExtensionObjectEncoding.Xml:
+                    return new ExtensionObject(
+                        sample.XmlEncodingId,
+                        XmlElement.From(
+                            "<InnerSample xmlns=\"" + Uri + "\"><Node><Identifier xmlns=\"" +
+                            Namespaces.OpcUaXsd + "\">ns=" + node.NamespaceIndex +
+                            ";s=node</Identifier></Node></InnerSample>"));
+                case ExtensionObjectEncoding.Binary:
+                    using (var encoder = new BinaryEncoder(context))
+                    {
+                        sample.Encode(encoder);
+                        return new ExtensionObject(
+                            sample.BinaryEncodingId,
+                            ByteString.From(encoder.CloseAndReturnBuffer()!));
+                    }
+                default:
+                    return new ExtensionObject(sample);
+            }
+        }
+
+        /// <summary>
+        /// The value of a message.
+        /// </summary>
+        public sealed class Sample : IEncodeable
+        {
+            public NodeId Node { get; set; }
+
+            public ExtensionObject Inner { get; set; }
+
+            public ByteString Data { get; set; }
+
+            public ExpandedNodeId TypeId => new(1u, Uri);
+
+            public ExpandedNodeId BinaryEncodingId => new(2u, Uri);
+
+            public ExpandedNodeId XmlEncodingId => new(3u, Uri);
+
+            public void Encode(IEncoder encoder)
+            {
+                encoder.PushNamespace(Uri);
+                encoder.WriteNodeId("Node", Node);
+                encoder.WriteExtensionObject("Inner", Inner);
+                encoder.WriteByteString("Data", Data);
+                encoder.PopNamespace();
+            }
+
+            public void Decode(IDecoder decoder)
+            {
+                decoder.PushNamespace(Uri);
+                Node = decoder.ReadNodeId("Node");
+                Inner = decoder.ReadExtensionObject("Inner");
+                Data = decoder.ReadByteString("Data");
+                decoder.PopNamespace();
+            }
+
+            public bool IsEqual(IEncodeable? encodeable)
+            {
+                return encodeable is Sample other && other.Node == Node && other.Inner == Inner;
+            }
+
+            public object Clone()
+            {
+                return new Sample { Node = Node, Inner = Inner, Data = Data };
+            }
+        }
+
+        /// <summary>
+        /// A structure whose type only the contexts know it is added to.
+        /// </summary>
+        public sealed class InnerSample : IEncodeable
+        {
+            public NodeId Node { get; set; }
+
+            public ByteString Data { get; set; }
+
+            /// <summary>
+            /// The namespace of the binary encoding.
+            /// </summary>
+            public string OtherEncodingUri { get; set; } = Uri;
+
+            public ExpandedNodeId TypeId => new(11u, Uri);
+
+            public ExpandedNodeId BinaryEncodingId => new(12u, OtherEncodingUri);
+
+            public ExpandedNodeId XmlEncodingId => new(13u, Uri);
+
+            public void Encode(IEncoder encoder)
+            {
+                encoder.PushNamespace(Uri);
+                encoder.WriteNodeId("Node", Node);
+                encoder.WriteByteString("Data", Data);
+                encoder.PopNamespace();
+            }
+
+            public void Decode(IDecoder decoder)
+            {
+                decoder.PushNamespace(Uri);
+                Node = decoder.ReadNodeId("Node");
+                Data = decoder.ReadByteString("Data");
+                decoder.PopNamespace();
+            }
+
+            public bool IsEqual(IEncodeable? encodeable)
+            {
+                return encodeable is InnerSample other && other.Node == Node && other.Data == Data;
+            }
+
+            public object Clone()
+            {
+                return new InnerSample { Node = Node, Data = Data, OtherEncodingUri = OtherEncodingUri };
+            }
+        }
+    }
+}

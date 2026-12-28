@@ -984,6 +984,12 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         private void WriteExtensionObject(string? fieldName, ExtensionObject value, bool isArrayElement)
         {
+            if (value.HasMappedIndexes)
+            {
+                // the indexes in the encoded body are not those of the context.
+                value = value.WithDecodedBody(Context);
+            }
+
             if (BeginField(fieldName, value.IsNull, true, isArrayElement))
             {
                 PushNamespace(Namespaces.OpcUaXsd);
@@ -2215,6 +2221,12 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         public void WriteExtensionObjectBody(ExtensionObject extensionObject)
         {
+            if (extensionObject.HasMappedIndexes)
+            {
+                // the indexes in the encoded body are not those of the context.
+                extensionObject = extensionObject.WithDecodedBody(Context);
+            }
+
             // nothing to do for null bodies.
             if (!extensionObject.IsNull)
             {

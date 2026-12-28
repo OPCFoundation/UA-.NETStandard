@@ -31,7 +31,7 @@ namespace Opc.Ua.Bindings
         /// to route the <c>UaWssJsonTransport</c> profile to this channel.
         /// Never appears in user-facing URLs.
         /// </summary>
-        internal const string PseudoScheme = "opc.wss+json";
+        internal const string PseudoScheme = TransportProfileIdentity.UriSchemeOpcWssJson;
 
         /// <summary>
         /// Create a new WSS JSON transport channel.
