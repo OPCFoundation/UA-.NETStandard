@@ -53,9 +53,16 @@ namespace Opc.Ua.Server
                 m_server.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,
                 m_aliasNameOptions,
-                m_pushConfiguration);
+                m_pushConfiguration)
+            {
+                StandardNodes = StandardNodes
+            };
         }
 
+        /// <summary>
+        /// The nodes of namespace 0 for the server node manager, see <see cref="ServerNodeManager.StandardNodes"/>.
+        /// </summary>
+        internal StandardNodePreload? StandardNodes { get; init; }
 
         private readonly ApplicationConfiguration m_applicationConfiguration;
         private readonly IServerInternal m_server;

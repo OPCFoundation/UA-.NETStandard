@@ -185,6 +185,30 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         /// <summary>
+        /// Verifies that the server takes the namespace 0 nodes that the host creates in advance.
+        /// </summary>
+        [Test]
+        public async Task HostedServerTakesTheStandardNodesOfTheHostAsync()
+        {
+            Assume.That(Environment.ProcessorCount, Is.GreaterThan(1));
+            RegistryCaptureServer.Reset();
+            await using HostedServerFixture fixture = await HostedServerFixture.StartAsync(
+                services =>
+                {
+                    services.AddLogging();
+                    services.AddOpcUa()
+                        .AddServer<RegistryCaptureServer>(o => ConfigureHostedOptions(o, "StandardNodes"));
+                }).ConfigureAwait(false);
+
+            Assert.That(
+                await WaitForAsync(
+                    () => RegistryCaptureServer.StartedServer != null,
+                    TimeSpan.FromSeconds(60)).ConfigureAwait(false),
+                Is.True);
+            Assert.That(RegistryCaptureServer.UsedStandardNodes, Is.True);
+        }
+
+        /// <summary>
         /// Verifies that hosted shutdown keeps lifecycle forwarding attached until manager cleanup finishes.
         /// </summary>
         [Test]
@@ -750,10 +774,18 @@ namespace Opc.Ua.Server.Tests.Hosting
             {
                 StartedServer = null;
                 StartedInstance = null;
+                UsedStandardNodes = null;
             }
+
+            /// <summary>
+            /// Whether the server node manager took the nodes that the host created in advance.
+            /// Null without such nodes.
+            /// </summary>
+            public static bool? UsedStandardNodes { get; private set; }
 
             protected override void OnServerStarted(IServerInternal server)
             {
+                UsedStandardNodes = StandardNodes?.IsTaken;
                 StartedServer = server;
                 base.OnServerStarted(server);
             }

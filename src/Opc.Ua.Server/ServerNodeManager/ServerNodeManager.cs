@@ -109,6 +109,12 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The nodes of namespace 0 that are created since before the server exists, or
+        /// <see langword="null"/> to create them when the address space is activated.
+        /// </summary>
+        internal StandardNodePreload? StandardNodes { get; init; }
+
+        /// <summary>
         /// An overrideable version of the Dispose.
         /// </summary>
         protected override void Dispose(bool disposing)
@@ -172,9 +178,11 @@ namespace Opc.Ua.Server
         {
             base.DefineAddressSpace(definition);
 
-            definition.AddNodes(context =>
+            definition.AddNodes(async (context, ct) =>
             {
-                NodeStateCollection nodes = new NodeStateCollection().AddOpcUa(context);
+                NodeStateCollection nodes =
+                    (StandardNodes is { } preload ? await preload.TakeAsync(ct).ConfigureAwait(false) : null) ??
+                    new NodeStateCollection().AddOpcUa(context);
                 AddSdkImplementedOptionalChildren(context, nodes);
                 return nodes;
             });

@@ -336,6 +336,11 @@ namespace Opc.Ua.Server
         internal ServerComplexTypeOptions? ComplexTypeOptions { get; set; }
 
         /// <summary>
+        /// The nodes of namespace 0 that the host creates while it prepares the server.
+        /// </summary>
+        internal StandardNodePreload? StandardNodes { get; set; }
+
+        /// <summary>
         /// Optional supplementary registry composed into the schema resolver
         /// for schema-only types that have no encodeable.
         /// </summary>

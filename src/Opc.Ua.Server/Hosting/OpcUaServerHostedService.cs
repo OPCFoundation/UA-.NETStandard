@@ -45,6 +45,7 @@ namespace Opc.Ua.Server.Hosting
         private readonly ServerStartupOrchestrator m_orchestrator;
         private ICertificateManager? m_certificateManager;
         private StandardServer? m_server;
+        private StandardNodePreload? m_standardNodes;
         private readonly Lock m_serverDisposalLock = new();
         private bool m_ownsApplication;
 
@@ -188,6 +189,12 @@ namespace Opc.Ua.Server.Hosting
             IApplicationInstance application,
             CancellationToken ct)
         {
+            // A registered component creates its own server node manager and has no use for the nodes.
+            IServiceProviderIsService? isService = m_services.GetService<IServiceProviderIsService>();
+            m_standardNodes = StandardNodePreload.Start(
+                m_telemetry,
+                includeNodes: isService?.IsService(typeof(IMainNodeManagerFactory)) != true &&
+                    isService?.IsService(typeof(IServerComponentFactory<IMainNodeManagerFactory>)) != true);
             ICertificateManager? certificateManager = m_services.GetService<ICertificateManager>();
             // The registration can be transient: check the manager that is configured here.
             m_certificateManager = certificateManager;
@@ -249,6 +256,7 @@ namespace Opc.Ua.Server.Hosting
             // Every server type resolves its components from the container; a factory
             // that already did this leaves it unchanged.
             m_server.UseServices(m_services);
+            m_server.StandardNodes = m_standardNodes;
 
             // The components and the registered settings (redundant server set,
             // GetEndpoints director, request parking, transport bindings, rate limiter
@@ -294,6 +302,9 @@ namespace Opc.Ua.Server.Hosting
         async ValueTask IServerStartupHost.OnServerStartedAsync(CancellationToken ct)
         {
             StandardServer server = m_server!;
+            server.StandardNodes = null;
+            m_standardNodes?.Discard();
+            m_standardNodes = null;
             await BindKeyCredentialPushAsync(server.CurrentInstance, m_keyCredentialPushSubjects, ct)
                 .ConfigureAwait(false);
             await ServerStartupTaskRunner
