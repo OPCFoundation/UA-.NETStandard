@@ -35,14 +35,6 @@ namespace Opc.Ua.Server
     internal sealed class NodeManagerRoutingTable : IReadOnlyList<IAsyncNodeManager>
     {
         /// <summary>
-        /// Creates the managed node index and reservation authority for this routing table.
-        /// </summary>
-        internal NodeManagerRoutingTable()
-        {
-            NodeIds = new NodeIdReservations(this);
-        }
-
-        /// <summary>
         /// Gets the number of visible NodeManagers.
         /// </summary>
         public int Count => ReadSnapshot.VisibleNodeManagers.Length;
@@ -64,11 +56,6 @@ namespace Opc.Ua.Server
         /// Gets the generation registry of the server this routing table serves.
         /// </summary>
         internal NodeManagerGenerationRegistry Generations => Volatile.Read(ref m_generations);
-
-        /// <summary>
-        /// Gets the identifier claims and retained nodes belonging to this routing table.
-        /// </summary>
-        internal NodeIdReservations NodeIds { get; }
 
         /// <summary>
         /// Adopts the registry a server already handed out, while this table has not used its own registry
@@ -146,21 +133,11 @@ namespace Opc.Ua.Server
         private bool PublishSnapshot(RoutingSnapshot next)
         {
             RoutingSnapshot previous = m_snapshot;
-            try
-            {
-                ValidateRetainedNodeDependencies(next);
-            }
-            catch
-            {
-                next.Epoch.Close();
-                throw;
-            }
             bool historianRegistrationsRetired = RetireHistorianRegistrations(previous, next);
             foreach (NodeManagerGeneration generation in previous.Generations)
             {
                 if (!next.ContainsGeneration(generation))
                 {
-                    m_closedDependencyAdmissions.Remove(generation);
                     generation.Gate.Retire();
                     generation.Slot.Unpublish(generation);
                 }
@@ -183,127 +160,6 @@ namespace Opc.Ua.Server
             Volatile.Write(ref m_snapshot, next);
             previous.Epoch.Close();
             return historianRegistrationsRetired;
-        }
-
-        /// <summary>
-        /// Acquires an invocation-owned dependency while the producer node and route are still exact and visible.
-        /// </summary>
-        internal IDisposable? TryAcquireRetainedNodeDependency(
-            IAsyncNodeManager owner,
-            NodeState node,
-            Func<NodeState?> resolveCurrentNode)
-        {
-            if (owner is null)
-            {
-                throw new ArgumentNullException(nameof(owner));
-            }
-            if (node is null)
-            {
-                throw new ArgumentNullException(nameof(node));
-            }
-            if (resolveCurrentNode is null)
-            {
-                throw new ArgumentNullException(nameof(resolveCurrentNode));
-            }
-
-            lock (m_lock)
-            {
-                if (!m_snapshot.TryGetGeneration(owner, out NodeManagerGeneration? generation) ||
-                    generation is null ||
-                    m_snapshot.IsHidden(generation) ||
-                    m_closedDependencyAdmissions.Contains(generation) ||
-                    !RouteResolves(m_snapshot, generation, node.NodeId.NamespaceIndex) ||
-                    m_activeNodeMutations.Exists(mutation =>
-                        ReferenceEquals(mutation.Generation, generation) &&
-                        mutation.NodeIds.Contains(node.NodeId)) ||
-                    (m_reservedRoutes is not null &&
-                        !RouteResolves(m_reservedRoutes.Next, generation, node.NodeId.NamespaceIndex)))
-                {
-                    return null;
-                }
-
-                return NodeIds.TryRetain(generation, node, resolveCurrentNode);
-            }
-        }
-
-        /// <summary>
-        /// Prevents dependency acquisition and holds the exact node set stable across asynchronous local mutation.
-        /// </summary>
-        internal IDisposable? BeginOwnedNodeMutation(
-            IAsyncNodeManager owner,
-            ArrayOf<NodeId> nodeIds)
-        {
-            if (owner is null)
-            {
-                throw new ArgumentNullException(nameof(owner));
-            }
-
-            lock (m_lock)
-            {
-                if (!m_snapshot.TryGetGeneration(owner, out NodeManagerGeneration? generation) ||
-                    generation is null)
-                {
-                    return null;
-                }
-                var mutation = new RetainedNodeMutation(generation, nodeIds);
-                NodeIds.CheckRetainedNodes(generation, mutation.NodeIds);
-                m_activeNodeMutations.Add(mutation);
-                return new RetainedNodeMutationLease(this, mutation);
-            }
-        }
-
-        /// <summary>
-        /// Atomically rejects later dependency acquisition before direct manager disposal.
-        /// </summary>
-        internal void CloseRetainedNodeDependencyAdmission(IAsyncNodeManager owner)
-        {
-            if (owner is null)
-            {
-                throw new ArgumentNullException(nameof(owner));
-            }
-
-            lock (m_lock)
-            {
-                if (!m_snapshot.TryGetGeneration(owner, out NodeManagerGeneration? generation) ||
-                    generation is null)
-                {
-                    return;
-                }
-                NodeIds.CheckRetainedNodes(generation);
-                m_closedDependencyAdmissions.Add(generation);
-            }
-        }
-
-        /// <summary>
-        /// Refuses route withdrawal while an exact dependency remains live.
-        /// </summary>
-        private void ValidateRetainedNodeDependencies(RoutingSnapshot next)
-        {
-            NodeIds.ValidateRetainedRoutes(next);
-        }
-
-        /// <summary>
-        /// Checks that the exact generation still owns a visible namespace route.
-        /// </summary>
-        internal static bool RouteResolves(
-            RoutingSnapshot snapshot,
-            NodeManagerGeneration generation,
-            int namespaceIndex)
-        {
-            return snapshot.TryGetGeneration(
-                    generation.NodeManager, out NodeManagerGeneration? current) &&
-                ReferenceEquals(current, generation) &&
-                !snapshot.IsHidden(generation) &&
-                snapshot.Routes.TryGetValue(namespaceIndex, out RoutingOwner[]? owners) &&
-                Array.Exists(owners, owner => ReferenceEquals(owner.Generation, generation));
-        }
-
-        private void EndOwnedNodeMutation(RetainedNodeMutation mutation)
-        {
-            lock (m_lock)
-            {
-                m_activeNodeMutations.Remove(mutation);
-            }
         }
 
         /// <summary>
@@ -739,15 +595,12 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Removes every NodeManager and route, which happens when the server shuts down.
         /// </summary>
-        /// <returns>The number of outstanding holds released on behalf of their owners.</returns>
-        public int Clear()
+        public void Clear()
         {
             lock (m_lock)
             {
                 EnsureMutable();
-                int released = NodeIds.DropRetainedNodes();
                 PublishSnapshot(RoutingSnapshot.Empty);
-                return released;
             }
         }
 
@@ -843,49 +696,8 @@ namespace Opc.Ua.Server
         }
 
         private readonly Lock m_lock = new();
-        private readonly List<RetainedNodeMutation> m_activeNodeMutations = [];
-        private readonly HashSet<NodeManagerGeneration> m_closedDependencyAdmissions =
-            new(RefEqualityComparer.Default);
         private RoutingSnapshot m_snapshot = RoutingSnapshot.Empty;
         private long m_revision;
-
-        /// <summary>
-        /// Captures the exact node set protected by one asynchronous local mutation.
-        /// </summary>
-        private sealed class RetainedNodeMutation(
-            NodeManagerGeneration generation,
-            ArrayOf<NodeId> nodeIds)
-        {
-            /// <summary>
-            /// Gets the registered generation being mutated.
-            /// </summary>
-            public NodeManagerGeneration Generation { get; } =
-                generation ?? throw new ArgumentNullException(nameof(generation));
-
-            /// <summary>
-            /// Gets the complete node set of the mutation.
-            /// </summary>
-            public HashSet<NodeId> NodeIds { get; } = [.. nodeIds];
-        }
-
-        /// <summary>
-        /// Ends one exact-node mutation reservation.
-        /// </summary>
-        private sealed class RetainedNodeMutationLease(
-            NodeManagerRoutingTable table,
-            RetainedNodeMutation mutation) : IDisposable
-        {
-            /// <inheritdoc/>
-            public void Dispose()
-            {
-                if (Interlocked.Exchange(ref m_released, 1) == 0)
-                {
-                    table.EndOwnedNodeMutation(mutation);
-                }
-            }
-
-            private int m_released;
-        }
 
         /// <summary>
         /// A routed manager and the generation resolved for it when it entered the routing image.
@@ -1943,7 +1755,6 @@ namespace Opc.Ua.Server
                     }
                     m_owner.EnsureMutable();
                     ValidatePublicationTransitions(m_previous, m_next);
-                    m_owner.ValidateRetainedNodeDependencies(m_next);
                     m_owner.m_reservedRoutes = this;
                 }
             }
@@ -2014,8 +1825,6 @@ namespace Opc.Ua.Server
                     {
                         ValidatePublicationTransitions(m_previous, serving);
                         ValidatePublicationTransitions(m_previous, successor);
-                        m_owner.ValidateRetainedNodeDependencies(serving);
-                        m_owner.ValidateRetainedNodeDependencies(successor);
                     }
                     catch
                     {
@@ -2054,7 +1863,6 @@ namespace Opc.Ua.Server
                         return false;
                     }
                     ValidatePublicationTransitions(m_previous, m_next);
-                    m_owner.ValidateRetainedNodeDependencies(m_next);
                     m_owner.m_reservedRoutes = this;
                     return true;
                 }

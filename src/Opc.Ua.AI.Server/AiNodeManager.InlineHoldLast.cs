@@ -111,10 +111,6 @@ namespace Opc.Ua.AI.Server
                     ReferenceEquals(FindPredefinedNode<ModelState>(receipt.Model.ModelNodeId), originalNode);
                 InvokeMethodStateResult held = ProjectInlineResult(
                     CopyInlineAnswer(receipt.Answer), receipt.Model, held: true, modelResolves);
-                using RetainedInferenceModelInvocation? heldRetainedInvocation = modelResolves
-                    ? await OfferRetainedInferenceModelAsync(context, method, deployment, receipt.Model, ct)
-                        .ConfigureAwait(false)
-                    : null;
                 bool matchesTarget = ReferenceEquals(
                     provider.GetCurrentHoldLastTarget(deployment.NodeId), receipt.Target);
                 CheckInlineOperation(operation, ct);
@@ -128,7 +124,6 @@ namespace Opc.Ua.AI.Server
                 }
 
                 RecordAttempt(deployment, succeeded: false);
-                heldRetainedInvocation?.Commit();
                 return held;
             }
 
@@ -157,10 +152,6 @@ namespace Opc.Ua.AI.Server
                 CheckInlineOperation(operation, ct);
                 model = execution.Target is { } target ? RetainAnsweringModel(deployment.NodeId, target) : null;
             }
-            using RetainedInferenceModelInvocation? freshRetainedInvocation = model is null
-                ? null
-                : await OfferRetainedInferenceModelAsync(context, method, deployment, model, ct)
-                    .ConfigureAwait(false);
             NodeId freshModelId = model?.ModelNodeId ?? NodeId.Null;
             HeldInlineReceipt? issued = null;
             if (owner?.ContinuityKey is not null && !key.IsNull && model is not null &&
@@ -195,7 +186,6 @@ namespace Opc.Ua.AI.Server
             {
                 issued.Commit();
             }
-            freshRetainedInvocation?.Commit();
             return fresh;
         }
 
