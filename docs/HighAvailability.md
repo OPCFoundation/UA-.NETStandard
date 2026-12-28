@@ -358,7 +358,8 @@ sealed class ApplicationHandler(
   standby. `FailoverAsync` reports `null` as `BadNothingToDo` and leaves a
   reconnect in progress running.
 - When the failover fails, `FailoverAsync` throws and the session goes back to
-  reconnecting to the previous server.
+  reconnecting to the previous server. The next `FailoverAsync` to that target
+  resolves the members again first, in case the address changed.
 - When the failover replaces a reconnect, or a channel manager is recovering the
   channel to the previous server, the session on that server is not closed
   there. If the server is still running, it keeps the session until the session

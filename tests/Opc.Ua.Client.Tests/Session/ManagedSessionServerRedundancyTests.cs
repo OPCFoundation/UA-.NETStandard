@@ -6,6 +6,8 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -887,6 +889,56 @@ namespace Opc.Ua.Client.Tests
             Assert.That(states, Has.No.Member(ConnectionState.Disconnected));
             await WaitUntilAsync(() => recorder.LatestSourceTimestamp > switchedAt, timeout.Token)
                 .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// After a failover to an outdated endpoint failed, the next one resolves the member
+        /// again and reaches it at its new address.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncResolvesMemberAgainAfterFailedFailoverAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            var unused = new TcpListener(IPAddress.Loopback, 0);
+            unused.Start();
+            int unusedPort = ((IPEndPoint)unused.LocalEndpoint).Port;
+            unused.Stop();
+            EndpointDescription outdated = CoreUtils.Clone(set.Backup.Endpoint.Description)!;
+            outdated.EndpointUrl = $"{Utils.UriSchemeOpcTcp}://localhost:{unusedPort}";
+            var endpoints = new ConcurrentDictionary<string, ConfiguredEndpoint>
+            {
+                [set.Primary.ApplicationUri] = set.Primary.Endpoint,
+                [set.Backup.ApplicationUri] = new ConfiguredEndpoint(
+                    null!, outdated, set.Backup.Endpoint.Configuration)
+            };
+            var options = new ServerRedundancyOptions
+            {
+                ProbeMemberServiceLevel = false,
+                ServiceLevelMonitoringInterval = null
+            };
+            await using UaManagedSession session = await set.ConnectAsync(
+                options,
+                timeout.Token,
+                redundancyHandler: new DefaultServerRedundancyHandler(
+                    new MemberEndpointResolver(endpoints), options: options)).ConfigureAwait(false);
+            await set.Primary.DisposeAsync().ConfigureAwait(false);
+            session.StateMachine.TriggerReconnect();
+            await WaitUntilAsync(
+                () => session.StateMachine.State == ConnectionState.Reconnecting, timeout.Token)
+                .ConfigureAwait(false);
+
+            await Assert.ThatAsync(
+                () => session.FailoverAsync(ct: timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .Not.EqualTo((StatusCode)StatusCodes.BadNothingToDo)).ConfigureAwait(false);
+
+            endpoints[set.Backup.ApplicationUri] = set.Backup.Endpoint;
+            await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(session.ConfiguredEndpoint.EndpointUrl, Is.EqualTo(set.Backup.Endpoint.EndpointUrl));
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
         }
 
         /// <summary>

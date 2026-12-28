@@ -2764,17 +2764,16 @@ namespace Opc.Ua.Client
                     return switched;
                 }
 
+                Volatile.Write(ref m_failedFailoverTarget, null);
                 m_logger.ManagedSessionFailoverComplete();
 
                 return ServiceResult.Good;
             }
             catch (Exception ex)
             {
-                if (ex is not OperationCanceledException &&
-                    failoverEndpoint != null &&
-                    m_redundancyHandler is IServerRedundancyEndpointCache cache)
+                if (ex is not OperationCanceledException && failoverEndpoint != null)
                 {
-                    cache.InvalidateEndpoint(failoverEndpoint);
+                    InvalidateFailoverTarget(failoverEndpoint);
                 }
                 m_logger.ManagedSessionFailoverFailed(ex);
                 return ToAttemptFailure(ex);
@@ -4130,6 +4129,7 @@ namespace Opc.Ua.Client
         private long m_explicitReconnectRequests;
         private long m_explicitReconnectsServed;
         private ServerRedundancyInfo? m_redundancyInfo;
+        private ConfiguredEndpoint? m_failedFailoverTarget;
         private Task<ServerRedundancyInfo>? m_redundancyRefreshTask;
         private Task<ServerRedundancyInfo>? m_redundancyEndpointRefreshTask;
         private readonly TimeSpan m_redundancyRefreshTimeout;

@@ -35,7 +35,8 @@ namespace Opc.Ua.Client
         /// <see cref="StatusCodes.BadRequestCancelledByClient"/> without waiting for the
         /// failover. The target is selected
         /// from the last known redundancy snapshot, and the members are only resolved and
-        /// probed again when that snapshot has no eligible target. The same applies while a
+        /// probed again when that snapshot has no eligible target or the last failover to that
+        /// target failed. The same applies while a
         /// channel manager recovers the channel of a session that is still reported connected.
         /// When the failover fails the session transitions to
         /// <see cref="ConnectionState.Reconnecting"/> and the reconnect policy
@@ -91,7 +92,8 @@ namespace Opc.Ua.Client
                 await RefreshRedundancyInfoBestEffortAsync(ct).ConfigureAwait(false);
             }
             else if (SelectEligibleFailoverTarget(
-                handler, ApplyMemberConnections(known, ConfiguredEndpoint)) is { } target)
+                handler, ApplyMemberConnections(known, ConfiguredEndpoint)) is { } target &&
+                !Equals(Volatile.Read(ref m_failedFailoverTarget)?.EndpointUrl, target.EndpointUrl))
             {
                 // The Server in use is gone, so reading it would only wait for a timeout, and
                 // resolving and probing every member would delay a switch that can start now.
@@ -168,6 +170,7 @@ namespace Opc.Ua.Client
                     target, peerUri, budget, retirePreviousSession, ct).ConfigureAwait(false);
                 if (ServiceResult.IsGood(result))
                 {
+                    Volatile.Write(ref m_failedFailoverTarget, null);
                     await RefreshRedundancyInfoBestEffortAsync(ct).ConfigureAwait(false);
                     m_logger.ManagedSessionFailoverComplete();
                 }
@@ -176,12 +179,22 @@ namespace Opc.Ua.Client
             catch (Exception exception) when (
                 !(exception is OperationCanceledException && ct.IsCancellationRequested))
             {
-                if (m_redundancyHandler is IServerRedundancyEndpointCache cache)
-                {
-                    cache.InvalidateEndpoint(target);
-                }
+                InvalidateFailoverTarget(target);
                 m_logger.ManagedSessionFailoverFailed(exception);
                 return ToAttemptFailure(exception);
+            }
+        }
+
+        /// <summary>
+        /// Makes the next failover resolve the members again instead of returning to
+        /// <paramref name="target"/>, whose endpoint may be outdated, from the known snapshot.
+        /// </summary>
+        private void InvalidateFailoverTarget(ConfiguredEndpoint target)
+        {
+            Volatile.Write(ref m_failedFailoverTarget, target);
+            if (m_redundancyHandler is IServerRedundancyEndpointCache cache)
+            {
+                cache.InvalidateEndpoint(target);
             }
         }
 
