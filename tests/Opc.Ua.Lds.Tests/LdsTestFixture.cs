@@ -136,12 +136,31 @@ namespace Opc.Ua.Lds.Tests
                 ct: ct);
         }
 
-        protected async Task<RegistrationClient> CreateRegistrationClientAsync(
+        protected Task<RegistrationClient> CreateRegistrationClientAsync(
             string securityPolicy = SecurityPolicies.Basic256Sha256,
             MessageSecurityMode securityMode = MessageSecurityMode.Sign,
             CancellationToken ct = default)
         {
-            using DiscoveryClient discovery = await CreateDiscoveryClientAsync(ct).ConfigureAwait(false);
+            return CreateRegistrationClientAsync(
+                ClientFixture.Config, ServerUrl, Telemetry, securityPolicy, securityMode, ct);
+        }
+
+        /// <summary>
+        /// Creates a registration client with the application certificate of the configuration.
+        /// </summary>
+        internal static async Task<RegistrationClient> CreateRegistrationClientAsync(
+            ApplicationConfiguration clientConfiguration,
+            Uri serverUrl,
+            ITelemetryContext telemetry,
+            string securityPolicy = SecurityPolicies.Basic256Sha256,
+            MessageSecurityMode securityMode = MessageSecurityMode.Sign,
+            CancellationToken ct = default)
+        {
+            using DiscoveryClient discovery = await DiscoveryClient.CreateAsync(
+                serverUrl,
+                EndpointConfiguration.Create(clientConfiguration),
+                telemetry,
+                ct: ct).ConfigureAwait(false);
             ArrayOf<EndpointDescription> endpoints = await discovery
                 .GetEndpointsAsync(default, ct)
                 .ConfigureAwait(false);
@@ -163,15 +182,15 @@ namespace Opc.Ua.Lds.Tests
                     $"LDS does not expose endpoint with policy={securityPolicy} mode={securityMode}.");
             }
 
-            var endpointConfiguration = EndpointConfiguration.Create(ClientFixture.Config);
+            var endpointConfiguration = EndpointConfiguration.Create(clientConfiguration);
 
-            using CertificateEntry? instanceEntry = ClientFixture.Config.CertificateManager?
+            using CertificateEntry? instanceEntry = clientConfiguration.CertificateManager?
                 .AcquireApplicationCertificateBySecurityPolicy(matching.SecurityPolicyUri ?? SecurityPolicies.None);
             Certificate instanceCertificate = (instanceEntry?.Certificate?.AddRef())!;
 
             return await RegistrationClient
                 .CreateAsync(
-                    ClientFixture.Config,
+                    clientConfiguration,
                     matching,
                     endpointConfiguration,
                     instanceCertificate!,
