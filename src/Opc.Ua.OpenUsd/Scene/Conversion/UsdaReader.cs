@@ -236,7 +236,17 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 Documentation = meta.Documentation,
             };
 
-            ParseBody(body, stage);
+            var branches = new Queue<(UsdVariantSet Set, string Name, string Body)>();
+            ParseBody(body, stage, branches);
+            while (branches.Count != 0)
+            {
+                (UsdVariantSet set, string branchName, string branchBody) = branches.Dequeue();
+                var temp = new UsdStage("variant");
+                ParseBody("def \"" + branchName + "\" {\n" + branchBody + "\n}", temp, branches);
+                UsdPrim branch = temp.RootPrims.Count > 0 ? temp.RootPrims[0] : new UsdPrim(branchName);
+                branch.Parent = null;
+                set.Variants.Add(branch);
+            }
 
             if (applyExampleOverlays && sourcePath != null)
             {
@@ -245,7 +255,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return stage;
         }
 
-        private static void ParseBody(string body, UsdStage stage)
+        private static void ParseBody(
+            string body, UsdStage stage, Queue<(UsdVariantSet Set, string Name, string Body)> branches)
         {
             var lines = new List<string>();
             foreach (string raw in body.Split('\n'))
@@ -302,10 +313,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 {
                     if (AccumulateVariantSetBlock(ln, variantSetBuffer, ref variantSetDepth))
                     {
-                        foreach (UsdPrim branch in ParseVariantBranches(variantSetBuffer.ToString()))
-                        {
-                            variantSetTarget.Variants.Add(branch);
-                        }
+                        QueueVariantBranches(variantSetBuffer.ToString(), variantSetTarget, branches);
                         variantSetTarget = null;
                         variantSetBuffer.Clear();
                         variantSetDepth = 0;
@@ -409,10 +417,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                         variantSetDepth = 1;
                         if (AccumulateVariantSetBlock(vsm.Groups[2].Value, variantSetBuffer, ref variantSetDepth))
                         {
-                            foreach (UsdPrim branch in ParseVariantBranches(variantSetBuffer.ToString()))
-                            {
-                                set.Variants.Add(branch);
-                            }
+                            QueueVariantBranches(variantSetBuffer.ToString(), set, branches);
                             variantSetTarget = null;
                             variantSetBuffer.Clear();
                             variantSetDepth = 0;
@@ -589,16 +594,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         }
 
         /// <summary>
-        /// Parses the inner content of a <c>variantSet</c> block into its variant branches. Each
-        /// <c>"branch" { ... }</c> body is re-parsed by wrapping it as a <c>def</c> prim and running
-        /// the same body parser, so a branch may itself carry attributes, relationships, child prims
-        /// and even nested variant sets (§5.6). Branch order is preserved.
+        /// Queues branch bodies in authored order so nested variant sets do not nest parser calls.
         /// </summary>
-        /// <param name="blockContent">The block interior (the text between the outer braces).</param>
-        /// <returns>The parsed branches, in authored order.</returns>
-        private static List<UsdPrim> ParseVariantBranches(string blockContent)
+        private static void QueueVariantBranches(
+            string blockContent, UsdVariantSet set, Queue<(UsdVariantSet Set, string Name, string Body)> branches)
         {
-            var branches = new List<UsdPrim>();
             int i = 0;
             int n = blockContent.Length;
             while (i < n)
@@ -646,18 +646,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 {
                     break;
                 }
-                string body = blockContent[bodyStart..bodyEnd];
-
-                var temp = new UsdStage("variant");
-                ParseBody("def \"" + branchName + "\" {\n" + body + "\n}", temp);
-                UsdPrim branch = temp.RootPrims.Count > 0
-                    ? temp.RootPrims[0]
-                    : new UsdPrim(branchName);
-                branch.Parent = null;
-                branches.Add(branch);
+                branches.Enqueue((set, branchName, blockContent[bodyStart..bodyEnd]));
                 i = bodyEnd + 1;
             }
-            return branches;
         }
 
         /// <summary>
@@ -1140,7 +1131,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         private static bool TryParseLiteral(string s, out UsdValue result)
         {
             int pos = 0;
-            if (!TryParseLiteralValue(s, ref pos, out result))
+            SkipWhitespace(s, ref pos);
+            bool parsed = pos < s.Length && s[pos] is '(' or '['
+                ? TryParseSequence(s, ref pos, out result)
+                : TryParseScalar(s, ref pos, out result);
+            if (!parsed)
             {
                 return false;
             }
@@ -1148,7 +1143,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return pos == s.Length;
         }
 
-        private static bool TryParseLiteralValue(string s, ref int pos, out UsdValue result)
+        private static bool TryParseScalar(string s, ref int pos, out UsdValue result)
         {
             result = UsdValue.Null;
             SkipWhitespace(s, ref pos);
@@ -1157,14 +1152,6 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 return false;
             }
             char c = s[pos];
-            if (c == '(')
-            {
-                return TryParseSequence(s, ref pos, ')', asTuple: true, out result);
-            }
-            if (c == '[')
-            {
-                return TryParseSequence(s, ref pos, ']', asTuple: false, out result);
-            }
             if (c is '"' or '\'')
             {
                 return TryParseQuoted(s, ref pos, out result);
@@ -1214,51 +1201,58 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return true;
         }
 
-        private static bool TryParseSequence(
-            string s, ref int pos, char close, bool asTuple, out UsdValue result)
+        private static bool TryParseSequence(string s, ref int pos, out UsdValue result)
         {
             result = UsdValue.Null;
-            pos++; // consume opening bracket
+            Stack<(char Close, List<UsdValue> Items)>? parents = null;
+            char close = s[pos++] == '(' ? ')' : ']';
             var items = new List<UsdValue>();
-            SkipWhitespace(s, ref pos);
-            if (pos < s.Length && s[pos] == close)
+            while (pos < s.Length)
             {
-                pos++;
-                result = Compose(items, asTuple);
-                return true;
-            }
-            while (true)
-            {
-                if (!TryParseLiteralValue(s, ref pos, out UsdValue item))
-                {
-                    return false;
-                }
-                items.Add(item);
                 SkipWhitespace(s, ref pos);
                 if (pos >= s.Length)
                 {
                     return false;
                 }
-                if (s[pos] == ',')
-                {
-                    pos++;
-                    SkipWhitespace(s, ref pos);
-                    if (pos < s.Length && s[pos] == close)
-                    {
-                        pos++;
-                        break;
-                    }
-                    continue;
-                }
                 if (s[pos] == close)
                 {
                     pos++;
-                    break;
+                    UsdValue sequence = Compose(items, close == ')');
+                    if (parents is not { Count: > 0 })
+                    {
+                        result = sequence;
+                        return true;
+                    }
+                    (close, items) = parents.Pop();
+                    items.Add(sequence);
                 }
-                return false;
+                else if (s[pos] is '(' or '[')
+                {
+                    (parents ??= new Stack<(char, List<UsdValue>)>()).Push((close, items));
+                    close = s[pos++] == '(' ? ')' : ']';
+                    items = [];
+                    continue;
+                }
+                else if (TryParseScalar(s, ref pos, out UsdValue item))
+                {
+                    items.Add(item);
+                }
+                else
+                {
+                    return false;
+                }
+
+                SkipWhitespace(s, ref pos);
+                if (pos < s.Length && s[pos] == ',')
+                {
+                    pos++;
+                }
+                else if (pos >= s.Length || s[pos] != close)
+                {
+                    return false;
+                }
             }
-            result = Compose(items, asTuple);
-            return true;
+            return false;
         }
 
         private static UsdValue Compose(List<UsdValue> items, bool asTuple)
