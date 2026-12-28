@@ -57,7 +57,10 @@ namespace Opc.Ua.Lds.Server
 
         private uint m_nextRecordId = 1;
         private DateTime m_lastCounterResetTime;
+        private readonly Lock m_pruneTimerLock = new();
         private ITimer? m_pruneTimer;
+        private int m_pruneTimerLeases;
+        private bool m_pruneTimerPinned;
         private bool m_disposed;
 
         /// <summary>
@@ -190,9 +193,44 @@ namespace Opc.Ua.Lds.Server
         /// </summary>
         public void StartPruneTimer(TimeSpan? interval = null)
         {
+            lock (m_pruneTimerLock)
+            {
+                StartPruneTimerCore(interval);
+                m_pruneTimerPinned = true;
+            }
+        }
+
+        /// <summary>
+        /// Starts the background pruning timer until the returned lease is disposed.
+        /// The timer keeps running while another lease is held, and after
+        /// <see cref="StartPruneTimer"/> was called.
+        /// </summary>
+        internal IDisposable AcquirePruneTimer()
+        {
+            lock (m_pruneTimerLock)
+            {
+                StartPruneTimerCore(interval: null);
+                m_pruneTimerLeases++;
+            }
+            return new PruneTimerLease(this);
+        }
+
+        private void ReleasePruneTimer()
+        {
+            lock (m_pruneTimerLock)
+            {
+                if (--m_pruneTimerLeases == 0 && !m_pruneTimerPinned)
+                {
+                    m_pruneTimer?.Dispose();
+                    m_pruneTimer = null;
+                }
+            }
+        }
+
+        private void StartPruneTimerCore(TimeSpan? interval)
+        {
             TimeSpan tick = interval ?? TimeSpan.FromSeconds(30);
-            m_pruneTimer?.Dispose();
-            m_pruneTimer = m_timeProvider.CreateTimer(_ =>
+            ITimer timer = m_timeProvider.CreateTimer(_ =>
             {
                 try
                 {
@@ -203,6 +241,8 @@ namespace Opc.Ua.Lds.Server
                     m_logger.RegisteredServerStorePruneFailed(ex);
                 }
             }, null, tick, tick);
+            m_pruneTimer?.Dispose();
+            m_pruneTimer = timer;
         }
 
         /// <summary>
@@ -893,6 +933,24 @@ namespace Opc.Ua.Lds.Server
             {
                 return value is '\\' or '/';
             }
+        }
+
+        /// <summary>
+        /// One user of the background pruning timer.
+        /// </summary>
+        private sealed class PruneTimerLease : IDisposable
+        {
+            public PruneTimerLease(RegisteredServerStore store)
+            {
+                m_store = store;
+            }
+
+            public void Dispose()
+            {
+                Interlocked.Exchange(ref m_store, null)?.ReleasePruneTimer();
+            }
+
+            private RegisteredServerStore? m_store;
         }
 
         private void RemoveNetworkRecordsForUriCore(string serverUri)

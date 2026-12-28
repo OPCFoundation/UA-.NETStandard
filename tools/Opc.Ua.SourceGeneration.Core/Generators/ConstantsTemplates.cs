@@ -24,21 +24,27 @@ namespace Opc.Ua.SourceGeneration
                 {{Tokens.ListOfNodeIds}}
 
                 [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                #if !OPCUA_COVER_PARTIAL_TYPES
                 [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+                #endif
                 public static partial class BrowseNames
                 {
                     {{Tokens.ListOfBrowseNames}}
                 }
 
                 [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                #if !OPCUA_COVER_PARTIAL_TYPES
                 [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+                #endif
                 public static partial class Namespaces
                 {
                     {{Tokens.ListOfNamespaceUris}}
                 }
 
                 [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                #if !OPCUA_COVER_PARTIAL_TYPES
                 [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+                #endif
                 public static partial class ModelVersions
                 {
                     /// <summary>

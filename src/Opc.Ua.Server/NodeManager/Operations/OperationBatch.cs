@@ -83,13 +83,15 @@ namespace Opc.Ua.Server
         /// <param name="indexRanges">
         /// The parsed index ranges, or <c>null</c> when no request item has one.
         /// </param>
+        /// <param name="methods">The resolved methods of a Call request, or <c>null</c>.</param>
         public static OperationBatch<TRequest, TResult> Rent(
             ArrayOf<TRequest> requests,
             NodeHandle?[]? handles,
             NodeState?[]? nodes,
             TResult[]? results,
             ServiceResult[] errors,
-            NumericRange[]? indexRanges)
+            NumericRange[]? indexRanges,
+            MethodState?[]? methods = null)
         {
             OperationBatch<TRequest, TResult>?[] pool = s_pool;
             OperationBatch<TRequest, TResult>? batch = null;
@@ -113,6 +115,7 @@ namespace Opc.Ua.Server
             batch.Results = results;
             batch.Errors = errors;
             batch.m_indexRanges = indexRanges;
+            batch.m_methods = methods;
             return batch;
         }
 

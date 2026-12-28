@@ -39,7 +39,9 @@ namespace Opc.Ua.SourceGeneration
             /// A basic implementation of the {{Tokens.ServiceSet}} server.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public partial class {{Tokens.ServiceSet}}ServerBase :
                 global::Opc.Ua.ServerBase,
                 global::Opc.Ua.I{{Tokens.ServiceSet}}Server

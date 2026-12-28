@@ -467,6 +467,60 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await AssertHealthyUpgradeAsync(listener).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// On .NET Framework the wait for the channel close continued inside the abort and
+        /// kept the aborting thread busy until the channel lifetime ended it.
+        /// </summary>
+        [Test]
+        public async Task RequestAbortReturnsWithoutWaitingForTheChannelLifetimeAsync()
+        {
+            await using HttpsTransportListener listener = CreateListener();
+            using var request = new UpgradeRequest();
+            Task handler = listener.AcceptWebSocketAsync(request.Context);
+            await request.ReceiveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            // Hosts abort on a pool thread. It has no synchronization context,
+            // so continuations of the cancelled token may run inline.
+            Task abort = Task.Run(request.Context.Abort);
+            try
+            {
+                await abort.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                await handler.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Closes the connection, which also ends a wait that is still busy.
+                await listener.StopAsync().ConfigureAwait(false);
+                await abort.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The abort must only end the wait for the channel close. If it also cancelled the
+        /// pending inactivity check, the wait would repeat cancelled checks without a pause
+        /// until the abort has reached the callback that ends it.
+        /// </summary>
+        [Test]
+        public async Task RequestAbortDoesNotCancelThePendingInactivityCheckAsync()
+        {
+            var clock = new InactivityCheckClock(
+                TimeSpan.FromMilliseconds(TcpMessageLimits.DefaultChannelLifetime / 2));
+            await using HttpsTransportListener listener = CreateListener(clock: clock);
+            using var request = new UpgradeRequest();
+            Task handler = listener.AcceptWebSocketAsync(request.Context);
+            Assert.That(clock.StartedChecks, Is.EqualTo(1));
+
+            bool cancelledByAbort = await Task.Run(() =>
+            {
+                request.Context.Abort();
+                return clock.EndedCheckOnCurrentThread;
+            }).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            await handler.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            Assert.That(cancelledByAbort, Is.False);
+            Assert.That(clock.StartedChecks, Is.EqualTo(1));
+        }
+
         [Test]
         public async Task ListenerStopAbortsPendingUpgradeAsync()
         {
@@ -847,6 +901,54 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             /// </summary>
             private readonly bool m_frameCompleted;
         }
+
+        /// <summary>
+        /// Observes the timers of the periodic inactivity check of a binary WebSocket.
+        /// </summary>
+        private sealed class InactivityCheckClock(TimeSpan checkPeriod) : FakeTimeProvider
+        {
+            public int StartedChecks => Volatile.Read(ref m_startedChecks);
+
+            /// <summary>
+            /// Whether the current thread ended a check. Read it on the observed
+            /// thread before other work can run there.
+            /// </summary>
+            public bool EndedCheckOnCurrentThread =>
+                Volatile.Read(ref m_endingThread) == Environment.CurrentManagedThreadId;
+
+            public override ITimer CreateTimer(
+                TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            {
+                ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+                if (dueTime != checkPeriod || period != Timeout.InfiniteTimeSpan)
+                {
+                    return timer;
+                }
+                Interlocked.Increment(ref m_startedChecks);
+                return new CheckTimer(this, timer);
+            }
+
+            private sealed class CheckTimer(InactivityCheckClock clock, ITimer timer) : ITimer
+            {
+                public bool Change(TimeSpan dueTime, TimeSpan period) => timer.Change(dueTime, period);
+
+                public void Dispose()
+                {
+                    Volatile.Write(ref clock.m_endingThread, Environment.CurrentManagedThreadId);
+                    timer.Dispose();
+                }
+
+                public ValueTask DisposeAsync()
+                {
+                    Dispose();
+                    return default;
+                }
+            }
+
+            private int m_startedChecks;
+            private int m_endingThread;
+        }
+
         /// <summary>
         /// Drives the listener's private per-socket activity tracker.
         /// </summary>

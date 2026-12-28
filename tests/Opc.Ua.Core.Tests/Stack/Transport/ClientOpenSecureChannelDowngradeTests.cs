@@ -401,8 +401,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     NetworkStream fromClient = client.GetStream();
                     NetworkStream toServer = server.GetStream();
                     await Task.WhenAny(
-                        fromClient.CopyToAsync(toServer, 81920, m_cts.Token),
-                        toServer.CopyToAsync(fromClient, 81920, m_cts.Token)).ConfigureAwait(false);
+                        CopyAsync(fromClient, toServer),
+                        CopyAsync(toServer, fromClient)).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -412,6 +412,24 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 {
                     client.Dispose();
                     server.Dispose();
+                }
+            }
+
+            /// <summary>
+            /// Copies one direction of the relay. It handles its own failure:
+            /// the direction that is still running when the relay closes the
+            /// connections fails after nobody awaits it any more, and would
+            /// surface as an unobserved exception in an unrelated test.
+            /// </summary>
+            private async Task CopyAsync(NetworkStream source, NetworkStream destination)
+            {
+                try
+                {
+                    await source.CopyToAsync(destination, 81920, m_cts.Token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // a dropped connection ends the copy.
                 }
             }
 

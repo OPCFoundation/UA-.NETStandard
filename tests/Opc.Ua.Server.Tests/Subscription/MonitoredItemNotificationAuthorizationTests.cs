@@ -131,6 +131,9 @@ namespace Opc.Ua.Server.Tests
         /// The writer and publisher spin on dedicated threads, and the test thread blocks on
         /// events that the writer and publisher set, so no step waits for a thread pool thread.
         /// Under a busy pool, a wait that resumed on the pool per change starved the test.
+        /// The writer pauses while a grant change is requested. The gate is not fair, so without
+        /// the pause the writer re-takes it and the test thread waits up to about 100 ms per
+        /// change on a busy machine.
         /// </remarks>
         [Test]
         [CancelAfter(30_000)]
@@ -142,6 +145,8 @@ namespace Opc.Ua.Server.Tests
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var boundaryPassed = new ManualResetEventSlim(false);
             using var firstPublished = new ManualResetEventSlim(false);
+            // reset while a grant change waits for the gate, so that the writer leaves it free.
+            using var writerMayQueue = new ManualResetEventSlim(true);
             Lock gate = new();
             // both guarded by the gate. The writer sets boundaryPassed once it queues a value
             // above the awaited boundary.
@@ -157,6 +162,8 @@ namespace Opc.Ua.Server.Tests
                 int next = 0;
                 while (!stop.IsCancellationRequested)
                 {
+                    // no token: the test sets this after it cancels stop.
+                    writerMayQueue.Wait(CancellationToken.None);
                     lock (gate)
                     {
                         harness.Item.AsData().QueueValue(new DataValue(++next), ServiceResult.Good);
@@ -198,6 +205,8 @@ namespace Opc.Ua.Server.Tests
             {
                 for (int i = 0; i < changes; i++)
                 {
+                    // the writer queues at most one more value before it pauses.
+                    writerMayQueue.Reset();
                     lock (gate)
                     {
                         int boundary = lastQueued;
@@ -208,6 +217,7 @@ namespace Opc.Ua.Server.Tests
                         boundaryPassed.Reset();
                         awaitedBoundary = boundary;
                     }
+                    writerMayQueue.Set();
                     // let the item observe these grants before the next change.
                     boundaryPassed.Wait(ct);
                 }
@@ -217,6 +227,7 @@ namespace Opc.Ua.Server.Tests
             finally
             {
                 stop.Cancel();
+                writerMayQueue.Set();
                 // the workers end on stop, which this cancels, so the join must not stop on ct.
                 Task.WaitAll([writer, publisher], CancellationToken.None);
             }
