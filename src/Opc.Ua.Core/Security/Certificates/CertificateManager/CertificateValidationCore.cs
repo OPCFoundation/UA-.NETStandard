@@ -2068,6 +2068,11 @@ namespace Opc.Ua
             List<CertificateIssuerReference> issuers)
         {
             Certificate root = issuers[^1].Certificate;
+            if (!X509Utils.IsSelfSigned(root))
+            {
+                // Its issuer is missing, even if that one uses the same key.
+                return false;
+            }
             bool isInvalid = false;
             for (int ii = 0; ii <= issuers.Count; ii++)
             {

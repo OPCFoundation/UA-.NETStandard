@@ -586,6 +586,34 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         [Test]
+        public async Task ValidateAsyncBrokenSignatureBelowCaWithKeyOfMissingRootStaysChainIncompleteAsync()
+        {
+            // The signature of the CA verifies with its own key, but it is not a root.
+            using var key = RSA.Create(2048);
+            var generator = X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pkcs1);
+            var request = new CertificateRequest(
+                "CN=CVC Cross Signed CA", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(
+                X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+            using X509Certificate2 publicOnly = request.Create(
+                new X500DistinguishedName("CN=CVC Missing Root"), generator, s_rootFrom, s_rootTo, [1, 2, 3, 4]);
+            using X509Certificate2 native = publicOnly.CopyWithPrivateKey(key);
+            using var crossSigned = Certificate.From(native);
+            using Certificate valid = CreateSignedBy(crossSigned, ecdsa: false);
+            using Certificate broken = BreakSignature(valid);
+            CertificateValidationCore core = NewCoreTrusting(crossSigned, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(broken);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(CertificateValidationHelpers.CheckSignature(crossSigned, crossSigned), Is.True);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+        }
+
+        [Test]
         public async Task ValidateAsyncIssuerWithSameNameAndSerialNumberStaysChainIncompleteAsync()
         {
             // The known and the missing CA differ only in their own issuer.
@@ -1898,9 +1926,9 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                     AsnReader reader = new AsnReader(parts.Signature, AsnEncodingRules.DER).ReadSequence();
                     byte[] r = reader.ReadIntegerBytes().ToArray();
                     ReadOnlyMemory<byte> s = reader.ReadEncodedValue();
-                    if (r[0] != 0 || (r[1] & 0x80) == 0)
+                    if (r[0] != 0 || (r[1] & 0x80) == 0 || (r[1] == 0xFF && (r[2] & 0x80) != 0))
                     {
-                        // Half of all signatures have an r without a leading zero.
+                        // No leading zero, or the rest is not the shortest encoding of an integer.
                         continue;
                     }
                     var signature = new AsnWriter(AsnEncodingRules.DER);
