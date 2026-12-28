@@ -549,7 +549,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                     0);
 
                 request.ServerUris = serverUris;
-                request.NamespaceUris = uris.Reverse().ToArray();
+                request.NamespaceUris = Enumerable.Reverse(uris).ToArray();
                 AssertFault(
                     await InvokeAsync(request).ConfigureAwait(false),
                     StatusCodes.BadDataTypeIdUnknown);
