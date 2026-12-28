@@ -486,10 +486,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                foreach ((NodeManagerGeneration generation, int stripe) in admissions)
-                {
-                    generation.Gate.Exit(stripe);
-                }
+                NodeManagerGeneration.ExitAll(admissions);
             }
         }
 
@@ -602,14 +599,23 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
-                    lock (m_lock)
-                    {
-                        foreach (ContributorRegistration registration in contributors)
-                        {
-                            registration.ActiveReads--;
-                            registration.CompleteDrainIfReady();
-                        }
-                    }
+                    EndReads(contributors);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Ends the admitted reads of the contributors. Kept out of the finally block of the caller, see
+        /// <see cref="NodeManagerGeneration.ExitAll"/>.
+        /// </summary>
+        private void EndReads(ContributorRegistration[] contributors)
+        {
+            lock (m_lock)
+            {
+                foreach (ContributorRegistration registration in contributors)
+                {
+                    registration.ActiveReads--;
+                    registration.CompleteDrainIfReady();
                 }
             }
         }

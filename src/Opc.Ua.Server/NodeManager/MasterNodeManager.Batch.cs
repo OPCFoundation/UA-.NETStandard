@@ -727,10 +727,7 @@ namespace Opc.Ua.Server
                     {
                         try
                         {
-                            foreach (NodeState.ReferenceUpdate update in referenceUpdates)
-                            {
-                                update.Dispose();
-                            }
+                            DisposeAll(referenceUpdates);
                             routes?.Dispose();
                         }
                         finally
@@ -774,10 +771,19 @@ namespace Opc.Ua.Server
                     admission.Release(NodeManagerAdmissionCapability.AddressSpaceMutation);
                 }
                 admission.Dispose();
-                foreach (NodeState.ReferenceUpdate update in referenceUpdates)
-                {
-                    update.Dispose();
-                }
+                DisposeAll(referenceUpdates);
+            }
+        }
+
+        /// <summary>
+        /// Releases reference updates. Kept out of the finally blocks of the caller, see
+        /// <see cref="NodeManagerGeneration.ExitAll"/>.
+        /// </summary>
+        private static void DisposeAll(List<NodeState.ReferenceUpdate> referenceUpdates)
+        {
+            foreach (NodeState.ReferenceUpdate update in referenceUpdates)
+            {
+                update.Dispose();
             }
         }
 

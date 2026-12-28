@@ -217,6 +217,23 @@ namespace Opc.Ua.Server
     internal sealed class NodeManagerGeneration : INodeManagerCleanupParticipant
     {
         /// <summary>
+        /// Exits the gate of every admitted generation.
+        /// </summary>
+        /// <remarks>
+        /// Callers run this in a finally block. The loop must not be written there: a loop inside a
+        /// handler makes the JIT compile the whole calling method with full optimization on its first
+        /// call, which costs up to 24 ms for the largest methods of the server start.
+        /// </remarks>
+        /// <param name="admissions">The admitted generations with their gate slots.</param>
+        internal static void ExitAll(List<(NodeManagerGeneration Generation, int Slot)> admissions)
+        {
+            foreach ((NodeManagerGeneration generation, int slot) in admissions)
+            {
+                generation.Gate.Exit(slot);
+            }
+        }
+
+        /// <summary>
         /// Initializes a generation.
         /// </summary>
         /// <param name="slot">The stable registration slot.</param>
