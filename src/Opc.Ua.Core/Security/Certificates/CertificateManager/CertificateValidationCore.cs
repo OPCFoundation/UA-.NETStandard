@@ -987,7 +987,6 @@ namespace Opc.Ua
 
                 // build chain.
                 bool chainIncomplete = false;
-                bool signatureErrorReported = false;
                 using (var chain = new X509Chain())
                 {
                     chain.ChainPolicy = policy;
@@ -1027,7 +1026,6 @@ namespace Opc.Ua
                                 isIssuerTrusted = false;
                                 break;
                             case X509ChainStatusFlags.NotSignatureValid:
-                                signatureErrorReported = true;
                                 sresult = new ServiceResult(ServiceResult.Create(
                                     StatusCodes.BadCertificateInvalid,
                                     "Certificate validation failed. {0}: {1}",
@@ -1350,8 +1348,7 @@ namespace Opc.Ua
                     // signature is broken and does not report the signature. When every
                     // issuer up to the root is known, the signature is the reason, which
                     // OPC 10000-4 6.1.3 Table 100 reports as Bad_CertificateInvalid.
-                    bool signatureInvalid = !signatureErrorReported &&
-                        issuers.Count > 0 &&
+                    bool signatureInvalid = issuers.Count > 0 &&
                         HasInvalidSignature(certificate, issuers);
                     sresult = new ServiceResult(
                         null,

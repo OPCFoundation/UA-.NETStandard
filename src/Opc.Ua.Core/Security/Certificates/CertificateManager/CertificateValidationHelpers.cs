@@ -165,7 +165,8 @@ namespace Opc.Ua
             {
                 var signature = new X509Signature(certificate.RawData);
                 using X509Certificate2 signer = issuer.AsX509Certificate2();
-                return signature.Verify(signer);
+                return signature.Verify(signer) &&
+                    (!X509PfxUtils.IsECDsaSignature(certificate) || HasPositiveIntegers(signature.Signature));
             }
             catch (AsnContentException)
             {
@@ -176,6 +177,18 @@ namespace Opc.Ua
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Returns whether r and s of an ECDSA signature are positive, as platform chain engines
+        /// require. <see cref="X509Signature"/> reads them as unsigned: it also checks revocation
+        /// lists, and a list it refused would no longer revoke any certificate.
+        /// </summary>
+        private static bool HasPositiveIntegers(byte[] signature)
+        {
+            AsnReader reader = new AsnReader(signature, AsnEncodingRules.DER).ReadSequence();
+            return (reader.ReadIntegerBytes().Span[0] & 0x80) == 0 &&
+                (reader.ReadIntegerBytes().Span[0] & 0x80) == 0;
         }
 
         /// <summary>

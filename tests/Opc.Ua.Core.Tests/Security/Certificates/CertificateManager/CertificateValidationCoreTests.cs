@@ -486,6 +486,25 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         [Test]
+        public async Task ValidateAsyncBrokenSignatureWithOtherEnginePathReturnsBadCertificateInvalidAsync()
+        {
+            // The engine reports the signature, but uses another certificate of the same root.
+            using var key = RSA.Create(2048);
+            using Certificate root = CreateRootWithKey(key, s_rootTo);
+            using Certificate otherRoot = CreateRootWithKey(key, s_rootTo.AddDays(-1));
+            using Certificate valid = CreateSignedBy(root, ecdsa: false);
+            using Certificate broken = BreakSignature(valid);
+            CertificateValidationCore core = NewCoreTrusting(root, otherRoot);
+            using CertificateCollection chain = Chain(broken);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateInvalid));
+            Assert.That(result.IsSuppressible, Is.False);
+        }
+
+        [Test]
         public async Task ValidateAsyncValidSignatureWithIncompleteEngineChainStaysChainIncompleteAsync()
         {
             CertificateValidationCore core = NewCoreTrusting(m_rootCa, engineFindsNoIssuer: true);
@@ -882,6 +901,35 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             Assert.That(result.IsValid, Is.False);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateRevoked));
             Assert.That(result.IsSuppressible, Is.False);
+        }
+
+        /// <summary>
+        /// A revocation list that cannot be verified revokes nothing, so the check of its
+        /// signature stays lenient about an integer that lacks the leading zero.
+        /// </summary>
+        [Test]
+        public async Task ValidateAsyncLeafRevokedByCrlWithNegativeIntegerReturnsBadCertificateRevokedAsync()
+        {
+            using Certificate root = CreateRoot(ecdsa: true);
+            using Certificate leaf = CreateSignedBy(root, ecdsa: true);
+            byte[]? malformed = null;
+            while (malformed == null)
+            {
+                malformed = WithNegativeInteger(CrlBuilder
+                    .Create(root.SubjectName)
+                    .AddRevokedCertificate(leaf)
+                    .CreateForECDsa(root)
+                    .RawData);
+            }
+            string trustedDir = await WriteStoreAsync([root], [new X509CRL(malformed)]).ConfigureAwait(false);
+            CertificateValidationCore core = NewCore(trustedDir);
+            using CertificateCollection chain = Chain(leaf);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateRevoked));
         }
 
         [Test]
@@ -1858,12 +1906,21 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// </summary>
         private CertificateValidationCore NewCoreTrusting(Certificate root, bool engineFindsNoIssuer)
         {
+            return NewCoreTrusting(root, engineFindsNoIssuer ? m_selfSignedApp : root);
+        }
+
+        /// <summary>
+        /// A core that trusts <paramref name="root"/>, but gives the platform chain engine
+        /// <paramref name="engineRoot"/> in its place.
+        /// </summary>
+        private CertificateValidationCore NewCoreTrusting(Certificate root, Certificate engineRoot)
+        {
             string thumbprint = root.Thumbprint;
             var core = new CertificateValidationCore(
                 m_telemetry,
                 static _ => null,
-                certificate => engineFindsNoIssuer && certificate.Thumbprint == thumbprint
-                    ? m_selfSignedApp.AsX509Certificate2()
+                certificate => certificate.Thumbprint == thumbprint
+                    ? engineRoot.AsX509Certificate2()
                     : certificate.AsX509Certificate2(),
                 TimeProvider.System);
             m_cores.Add(core);
@@ -1884,6 +1941,25 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             return ecdsa
                 ? builder.SetECCurve(ECCurve.NamedCurves.nistP256).CreateForECDsa()
                 : builder.SetRSAKeySize(2048).CreateForRSA();
+        }
+
+        /// <summary>Roots with the same key differ only in the end of their validity.</summary>
+        private static Certificate CreateRootWithKey(RSA key, DateTime notAfter)
+        {
+            var name = new X500DistinguishedName("CN=CVC Reissued Root CA");
+            var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(
+                X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+            using X509Certificate2 publicOnly = request.Create(
+                name,
+                X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pkcs1),
+                s_rootFrom,
+                notAfter,
+                [1, 2, 3, 4]);
+            using X509Certificate2 native = publicOnly.CopyWithPrivateKey(key);
+            return Certificate.From(native);
         }
 
         private static Certificate CreateSignedBy(Certificate issuer, bool ecdsa)
@@ -1912,43 +1988,56 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
 
         /// <summary>
         /// A certificate signed by <paramref name="issuer"/> whose signature either has a negative
-        /// integer, because the leading zero of a positive one is missing, or is not encoded at all.
+        /// integer or is not an encoded ECDSA signature at all.
         /// </summary>
         private static Certificate CreateMalformedECDsaSignature(Certificate issuer, bool negative)
         {
             while (true)
             {
                 using Certificate valid = CreateSignedBy(issuer, ecdsa: true);
-                var parts = new X509Signature(valid.RawData);
-                byte[] value = [0xFF, 0xFF, 0xFF];
-                if (negative)
+                byte[]? malformed = negative
+                    ? WithNegativeInteger(valid.RawData)
+                    : WithSignature(new X509Signature(valid.RawData), [0xFF, 0xFF, 0xFF]);
+                if (malformed != null)
                 {
-                    AsnReader reader = new AsnReader(parts.Signature, AsnEncodingRules.DER).ReadSequence();
-                    byte[] r = reader.ReadIntegerBytes().ToArray();
-                    ReadOnlyMemory<byte> s = reader.ReadEncodedValue();
-                    if (r[0] != 0 || (r[1] & 0x80) == 0 || (r[1] == 0xFF && (r[2] & 0x80) != 0))
-                    {
-                        // No leading zero, or the rest is not the shortest encoding of an integer.
-                        continue;
-                    }
-                    var signature = new AsnWriter(AsnEncodingRules.DER);
-                    signature.PushSequence();
-                    signature.WriteInteger(r.AsSpan(1));
-                    signature.WriteEncodedValue(s.Span);
-                    signature.PopSequence();
-                    value = signature.Encode();
+                    return Certificate.FromRawData(malformed);
                 }
-
-                var certificate = new AsnWriter(AsnEncodingRules.DER);
-                certificate.PushSequence();
-                certificate.WriteEncodedValue(parts.Tbs);
-                certificate.PushSequence();
-                certificate.WriteObjectIdentifier(parts.SignatureAlgorithm);
-                certificate.PopSequence();
-                certificate.WriteBitString(value);
-                certificate.PopSequence();
-                return Certificate.FromRawData(certificate.Encode());
             }
+        }
+
+        /// <summary>
+        /// A copy of a certificate or revocation list whose ECDSA signature has a negative r, because
+        /// the leading zero is missing. Null if r has none, as in half of all signatures, or if the
+        /// rest is not the shortest encoding of an integer.
+        /// </summary>
+        private static byte[]? WithNegativeInteger(byte[] signed)
+        {
+            var parts = new X509Signature(signed);
+            AsnReader reader = new AsnReader(parts.Signature, AsnEncodingRules.DER).ReadSequence();
+            byte[] r = reader.ReadIntegerBytes().ToArray();
+            if (r[0] != 0 || (r[1] & 0x80) == 0 || (r[1] == 0xFF && (r[2] & 0x80) != 0))
+            {
+                return null;
+            }
+            var signature = new AsnWriter(AsnEncodingRules.DER);
+            signature.PushSequence();
+            signature.WriteInteger(r.AsSpan(1));
+            signature.WriteEncodedValue(reader.ReadEncodedValue().Span);
+            signature.PopSequence();
+            return WithSignature(parts, signature.Encode());
+        }
+
+        private static byte[] WithSignature(X509Signature parts, byte[] signature)
+        {
+            var writer = new AsnWriter(AsnEncodingRules.DER);
+            writer.PushSequence();
+            writer.WriteEncodedValue(parts.Tbs);
+            writer.PushSequence();
+            writer.WriteObjectIdentifier(parts.SignatureAlgorithm);
+            writer.PopSequence();
+            writer.WriteBitString(signature);
+            writer.PopSequence();
+            return writer.Encode();
         }
 
         /// <summary>A copy whose signature, at the end of the DER encoding, is changed.</summary>
