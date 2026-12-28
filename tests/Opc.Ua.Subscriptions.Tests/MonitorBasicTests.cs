@@ -752,17 +752,11 @@ namespace Opc.Ua.Subscriptions.Tests
                     await CreateSingleItemAsync(item).ConfigureAwait(false);
 
                 StatusCode sc = resp.Results[0].StatusCode;
-                Assert.That(
-                    StatusCode.IsGood(sc) ||
-                    sc == StatusCodes.BadDataEncodingUnsupported ||
-                    sc == StatusCodes.BadDataEncodingInvalid,
-                    Is.True, $"Encoding '{testCases[i].Name}': unexpected status {sc}");
+                // the data encoding is ignored (Part 4 7.28).
+                Assert.That(StatusCode.IsGood(sc), Is.True, $"Encoding '{testCases[i].Name}': unexpected status {sc}");
 
-                if (StatusCode.IsGood(sc))
-                {
-                    await DeleteMonitoredItemAsync(
-                        resp.Results[0].MonitoredItemId).ConfigureAwait(false);
-                }
+                await DeleteMonitoredItemAsync(
+                    resp.Results[0].MonitoredItemId).ConfigureAwait(false);
             }
         }
 

@@ -353,28 +353,30 @@ namespace Opc.Ua.Server
                 }
             }
 
+            // supertypes among the source roots are registered before their subtypes.
             var registered = new HashSet<NodeId>();
+            var pending = new Stack<BaseTypeState>();
             foreach (BaseTypeState type in types.Values)
             {
-                RegisterSourceType(type, types, registered);
+                BaseTypeState? current = type;
+                while (current != null && registered.Add(current.NodeId))
+                {
+                    pending.Push(current);
+                    current = !current.SuperTypeId.IsNull &&
+                        !Server.TypeTree.IsKnown(current.SuperTypeId) &&
+                        types.TryGetValue(current.SuperTypeId, out BaseTypeState? superType)
+                        ? superType
+                        : null;
+                }
+                while (pending.Count > 0)
+                {
+                    BaseTypeState next = pending.Pop();
+                    RegisterSourceType(next);
+                }
             }
 
-            void RegisterSourceType(
-                BaseTypeState type,
-                Dictionary<NodeId, BaseTypeState> types,
-                HashSet<NodeId> registered)
+            void RegisterSourceType(BaseTypeState type)
             {
-                if (!registered.Add(type.NodeId))
-                {
-                    return;
-                }
-                if (!type.SuperTypeId.IsNull &&
-                    !Server.TypeTree.IsKnown(type.SuperTypeId) &&
-                    types.TryGetValue(type.SuperTypeId, out BaseTypeState? superType))
-                {
-                    RegisterSourceType(superType, types, registered);
-                }
-
                 TypeTable typeTree = Server.TypeTree;
                 bool existed = typeTree.IsKnown(type.NodeId);
                 NodeId previousSuperTypeId = existed ? typeTree.FindSuperType(type.NodeId) : NodeId.Null;

@@ -846,6 +846,8 @@ publication and gate evaluation. Source paths, method data and branch evidence
 are not rewritten. The gate maps absolute Windows and Unix source paths from
 other runners to this checkout before comparing them with the Git diff.
 
+Generated `*.g.cs` files are excluded by file name, not by attribute. An attribute on the generated part of a partial type applies to the whole type, so `ExcludeFromCodeCoverage` there would also drop the hand-written part (for example `State/ConditionState.cs`) from the report. `Directory.Build.props` therefore defines `OPCUA_COVER_PARTIAL_TYPES`, which makes the source generator leave the attribute off partial types. Projects outside this repository do not define it and keep the attribute, unless they opt in the same way. Coverlet assigns a method to the file of its first statement, so a generated constructor of a type with hand-written field initializers can still carry `*.g.cs` lines into a raw fragment; the merge removes them with `-filefilters:-*.g.cs`.
+
 Coverage is collected only on .NET 8.0 and newer hosts. `coverlet.collector` 10.x ships build assets for net8.0+ only, so a .NET Framework test host cannot load the `XPlat Code Coverage` collector at all — VSTest merely warns and writes nothing. The expander therefore never requests coverage on a `net4*` profile, and `CiMatrixScriptTests` asserts that. The long-running and durable tiers also opt out: they re-run projects the filtered legs already covered, so folding their numbers in would double-count them.
 
 The evaluation is [`.azurepipelines/check-coverage.ps1`](../.azurepipelines/check-coverage.ps1), driven by [`coverage-thresholds.json`](../coverage-thresholds.json):

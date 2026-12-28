@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -39,7 +40,7 @@ namespace Opc.Ua.Core.Security.Tests
 
             m_ca = CreateCa("CA");
             Revoked = CreateLeaf("Revoked", m_ca);
-            BrokenSignature = CreateBrokenSignature(CreateLeaf("BrokenSignature", m_ca));
+            BrokenSignature = CreateBrokenSignature("BrokenSignature", m_ca);
 
             m_issuerOnlyCa = CreateCa("IssuerOnlyCA");
             UntrustedIssuer = CreateLeaf("UntrustedIssuer", m_issuerOnlyCa);
@@ -69,11 +70,15 @@ namespace Opc.Ua.Core.Security.Tests
                 .CreateForRSA());
 
             // SubjectAltName ::= SEQUENCE OF GeneralName without any entry.
-            EmptyNames = Own(CertificateBuilder.Create(new X500DistinguishedName(string.Empty))
-                .AddExtension(new X509Extension(
-                    X509SubjectAltNameExtension.SubjectAltName2Oid, [0x30, 0x00], true))
-                .SetRSAKeySize(TestCertificateFactory.DefaultRsaKeySize)
-                .CreateForRSA());
+            // macOS cannot load such a certificate ("Unknown format in import").
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                EmptyNames = Own(CertificateBuilder.Create(new X500DistinguishedName(string.Empty))
+                    .AddExtension(new X509Extension(
+                        X509SubjectAltNameExtension.SubjectAltName2Oid, [0x30, 0x00], true))
+                    .SetRSAKeySize(TestCertificateFactory.DefaultRsaKeySize)
+                    .CreateForRSA());
+            }
 
             MalformedUri = Own(CertificateBuilder.Create(Name("MalformedUri"))
                 .AddExtension(BuildUriSubjectAltName(MalformedUriText))
@@ -114,8 +119,11 @@ namespace Opc.Ua.Core.Security.Tests
         /// <summary>Issued by the third CA of a chain whose root CA the server does not have.</summary>
         public Certificate RootMissing { get; }
 
-        /// <summary>Trusted by thumbprint, with an empty Subject and an empty SubjectAltName.</summary>
-        public Certificate EmptyNames { get; }
+        /// <summary>
+        /// Trusted by thumbprint, with an empty Subject and an empty SubjectAltName.
+        /// Null on macOS, which cannot load such a certificate.
+        /// </summary>
+        public Certificate? EmptyNames { get; }
 
         /// <summary>Trusted, with <see cref="MalformedUriText"/> as application URI.</summary>
         public Certificate MalformedUri { get; }
@@ -137,7 +145,10 @@ namespace Opc.Ua.Core.Security.Tests
             {
                 await AddAsync(trusted, Trusted).ConfigureAwait(false);
                 await AddAsync(trusted, WrongKeyUsage).ConfigureAwait(false);
-                await AddAsync(trusted, EmptyNames).ConfigureAwait(false);
+                if (EmptyNames != null)
+                {
+                    await AddAsync(trusted, EmptyNames).ConfigureAwait(false);
+                }
                 await AddAsync(trusted, MalformedUri).ConfigureAwait(false);
                 await AddCaAsync(trusted, m_ca, Revoked).ConfigureAwait(false);
                 await AddCaAsync(trusted, m_revokedCa).ConfigureAwait(false);
@@ -207,11 +218,22 @@ namespace Opc.Ua.Core.Security.Tests
             return Own(TestCertificateFactory.CreateCaIssuedAppInstanceCert(Name(name), Uri(name), issuer));
         }
 
-        private Certificate CreateBrokenSignature(Certificate certificate)
+        /// <summary>
+        /// Creates a certificate with a changed signature. Only the changed certificate gets
+        /// the private key: macOS keeps a certificate in the keychain of its private key, and
+        /// a keychain cannot hold two certificates with the same issuer and serial number.
+        /// </summary>
+        private Certificate CreateBrokenSignature(string name, Certificate issuer)
         {
-            using Certificate broken = TestCertificateFactory.CorruptCertSignature(certificate);
+            using var privateKey = RSA.Create(TestCertificateFactory.DefaultRsaKeySize);
+            using Certificate valid = CertificateBuilder.Create(Name(name))
+                .SetLifeTime(TestCertificateFactory.DefaultLifetime)
+                .AddExtension(new X509SubjectAltNameExtension(Uri(name), ["localhost"]))
+                .SetIssuer(issuer)
+                .SetRSAPublicKey(privateKey)
+                .CreateForRSA();
+            using Certificate broken = TestCertificateFactory.CorruptCertSignature(valid);
             using X509Certificate2 publicKey = broken.AsX509Certificate2();
-            using RSA privateKey = certificate.GetRSAPrivateKey()!;
             return Own(Certificate.From(publicKey.CopyWithPrivateKey(privateKey)));
         }
 

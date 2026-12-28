@@ -1908,9 +1908,9 @@ namespace Microsoft.Extensions.DependencyInjection
                 value => options.MaxByteStringLength = value);
             BindUInt32(section, nameof(OpcUaServerOptions.MaxArrayLength),
                 value => options.MaxArrayLength = value);
-            BindNullableInt32(section, nameof(OpcUaServerOptions.MaxMessageSize),
+            BindInt32(section, nameof(OpcUaServerOptions.MaxMessageSize),
                 value => options.MaxMessageSize = value);
-            BindNullableInt32(section, nameof(OpcUaServerOptions.OperationTimeoutMs),
+            BindInt32(section, nameof(OpcUaServerOptions.OperationTimeoutMs),
                 value => options.OperationTimeoutMs = value);
             BindUInt16(section, nameof(OpcUaServerOptions.MinCertificateKeySize),
                 value => options.MinCertificateKeySize = value);
@@ -2175,41 +2175,7 @@ namespace Microsoft.Extensions.DependencyInjection
             string key,
             Action<int> assign)
         {
-            string? value = section[key];
-            if (value == null)
-            {
-                return;
-            }
-            if (!int.TryParse(
-                    value,
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out int parsed))
-            {
-                throw InvalidOptionValue(section, key, "an Int32");
-            }
-            assign(parsed);
-        }
-
-        private static void BindNullableInt32(
-            IConfiguration section,
-            string key,
-            Action<int?> assign)
-        {
-            string? value = section[key];
-            if (value == null)
-            {
-                return;
-            }
-            if (!int.TryParse(
-                    value,
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out int parsed))
-            {
-                throw InvalidOptionValue(section, key, "an Int32");
-            }
-            assign(parsed);
+            BindInteger(section, key, int.TryParse, "an Int32", assign);
         }
 
         private static void BindUInt32(
@@ -2217,20 +2183,7 @@ namespace Microsoft.Extensions.DependencyInjection
             string key,
             Action<uint> assign)
         {
-            string? value = section[key];
-            if (value == null)
-            {
-                return;
-            }
-            if (!uint.TryParse(
-                    value,
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out uint parsed))
-            {
-                throw InvalidOptionValue(section, key, "a UInt32");
-            }
-            assign(parsed);
+            BindInteger(section, key, uint.TryParse, "a UInt32", assign);
         }
 
         private static void BindUInt16(
@@ -2238,21 +2191,35 @@ namespace Microsoft.Extensions.DependencyInjection
             string key,
             Action<ushort> assign)
         {
+            BindInteger(section, key, ushort.TryParse, "a UInt16", assign);
+        }
+
+        private static void BindInteger<T>(
+            IConfiguration section,
+            string key,
+            IntegerParser<T> tryParse,
+            string expected,
+            Action<T> assign)
+            where T : struct
+        {
             string? value = section[key];
             if (value == null)
             {
                 return;
             }
-            if (!ushort.TryParse(
-                    value,
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out ushort parsed))
+            if (!tryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out T parsed))
             {
-                throw InvalidOptionValue(section, key, "a UInt16");
+                throw InvalidOptionValue(section, key, expected);
             }
             assign(parsed);
         }
+
+        private delegate bool IntegerParser<T>(
+            string value,
+            NumberStyles style,
+            IFormatProvider provider,
+            out T result)
+            where T : struct;
 
         private static JwtIssuerOptions BindJwtIssuerOptions(IConfiguration section)
         {

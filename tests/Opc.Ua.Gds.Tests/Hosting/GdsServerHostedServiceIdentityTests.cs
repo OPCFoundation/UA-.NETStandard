@@ -536,13 +536,9 @@ namespace Opc.Ua.Gds.Tests.Hosting
 
         private static UserTokenType[] GetAdvertisedTokenTypes(GdsServerHostedService hostedService)
         {
-            FieldInfo field = typeof(GdsServerHostedService).GetField(
-                "m_application",
-                BindingFlags.Instance | BindingFlags.NonPublic)!;
-            Assert.That(field, Is.Not.Null);
-            var application = (IApplicationInstance)field.GetValue(hostedService)!;
+            IApplicationInstance application = hostedService.Application!;
             ArrayOf<UserTokenPolicy> policies =
-                application!.ApplicationConfiguration!.ServerConfiguration!.UserTokenPolicies;
+                application.ApplicationConfiguration!.ServerConfiguration!.UserTokenPolicies;
             var tokenTypes = new UserTokenType[policies.Count];
             for (int i = 0; i < tokenTypes.Length; i++)
             {
