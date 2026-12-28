@@ -358,8 +358,15 @@ sealed class ApplicationHandler(
   standby. `FailoverAsync` reports `null` as `BadNothingToDo` and leaves a
   reconnect in progress running.
 - When the failover fails, `FailoverAsync` throws and the session goes back to
-  reconnecting to the previous server. The next `FailoverAsync` to that target
-  resolves the members again first, in case the address changed.
+  reconnecting to the previous server. With `DefaultServerRedundancyHandler` the
+  next `FailoverAsync` to that target resolves the members again first, in case
+  the address changed. The session cannot do that for a handler of your own, and
+  it only accepts an endpoint instance that the handler listed in
+  `RedundantServers`. If a server moved, pass its new endpoint to
+  `FailoverAsync(target)`; the `ApplicationUri` in the endpoint description must
+  be the `ServerUri` of a listed member.
+- Cancelling `FailoverAsync` only stops the wait. The failover itself continues,
+  and until it ends another `FailoverAsync` throws `BadInvalidState`.
 - When the failover replaces a reconnect, or a channel manager is recovering the
   channel to the previous server, the session on that server is not closed
   there. If the server is still running, it keeps the session until the session

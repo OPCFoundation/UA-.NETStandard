@@ -942,6 +942,71 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// Cancelling FailoverAsync only stops the wait. When the failover then fails, because
+        /// the outdated endpoint never answers, the next one resolves the member again.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncResolvesMemberAgainAfterCancelledFailoverAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            // The connection is accepted into the backlog, but nobody answers on it.
+            var silent = new TcpListener(IPAddress.Loopback, 0);
+            silent.Start();
+            try
+            {
+                EndpointDescription outdated = CoreUtils.Clone(set.Backup.Endpoint.Description)!;
+                outdated.EndpointUrl =
+                    $"{Utils.UriSchemeOpcTcp}://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}";
+                EndpointConfiguration configuration = CoreUtils.Clone(set.Backup.Endpoint.Configuration)!;
+                configuration.OperationTimeout = 3000;
+                var endpoints = new ConcurrentDictionary<string, ConfiguredEndpoint>
+                {
+                    [set.Primary.ApplicationUri] = set.Primary.Endpoint,
+                    [set.Backup.ApplicationUri] = new ConfiguredEndpoint(null!, outdated, configuration)
+                };
+                var options = new ServerRedundancyOptions
+                {
+                    ProbeMemberServiceLevel = false,
+                    ServiceLevelMonitoringInterval = null
+                };
+                await using UaManagedSession session = await set.ConnectAsync(
+                    options,
+                    timeout.Token,
+                    redundancyHandler: new DefaultServerRedundancyHandler(
+                        new MemberEndpointResolver(endpoints), options: options)).ConfigureAwait(false);
+                await set.Primary.DisposeAsync().ConfigureAwait(false);
+                session.StateMachine.TriggerReconnect();
+                await WaitUntilAsync(
+                    () => session.StateMachine.State == ConnectionState.Reconnecting, timeout.Token)
+                    .ConfigureAwait(false);
+
+                using var impatient = new CancellationTokenSource();
+                Task cancelled = session.FailoverAsync(ct: impatient.Token);
+                await WaitUntilAsync(
+                    () => session.StateMachine.State == ConnectionState.Failover, timeout.Token)
+                    .ConfigureAwait(false);
+                await impatient.CancelAsync().ConfigureAwait(false);
+                await Assert.ThatAsync(() => cancelled, Throws.InstanceOf<OperationCanceledException>())
+                    .ConfigureAwait(false);
+                Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Failover));
+                await WaitUntilAsync(
+                    () => session.StateMachine.State == ConnectionState.Reconnecting, timeout.Token)
+                    .ConfigureAwait(false);
+
+                endpoints[set.Backup.ApplicationUri] = set.Backup.Endpoint;
+                await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+
+                Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+                Assert.That(session.ConfiguredEndpoint.EndpointUrl, Is.EqualTo(set.Backup.Endpoint.EndpointUrl));
+            }
+            finally
+            {
+                silent.Stop();
+            }
+        }
+
+        /// <summary>
         /// FailoverAsync requires a redundancy handler.
         /// </summary>
         [Test]
