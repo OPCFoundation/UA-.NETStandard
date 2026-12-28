@@ -3,11 +3,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client;
+using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
@@ -579,6 +582,73 @@ namespace Opc.Ua.Server.Tests
             {
                 m_configManager.ApplyChangesGracePeriod = originalGrace;
                 ReplaceEffectHandler(m_configManager, original);
+            }
+        }
+
+        /// <summary>
+        /// A certificate that is replaced and installed again before the deferred
+        /// channel cut runs is current again: the cut must not close the channels
+        /// that use it.
+        /// </summary>
+        [Test]
+        public async Task RotationOfACertificateThatIsCurrentAgainKeepsItsChannelsAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            string pkiRoot = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            var fixture = new ServerFixture<ReferenceServer>(t => new ReferenceServer(t)) { AutoAccept = true };
+            var client = new ClientFixture(telemetry);
+            try
+            {
+                await fixture.LoadConfigurationAsync(pkiRoot).ConfigureAwait(false);
+                ReferenceServer server = await fixture.StartAsync(pkiRoot).ConfigureAwait(false);
+                await client.LoadClientConfigurationAsync(Path.Combine(pkiRoot, "client")).ConfigureAwait(false);
+                IServerInternal serverInternal = server.CurrentInstance;
+                var manager = (ServerConfigurationService)serverInternal.ServerConfiguration!;
+                manager.ApplyChangesGracePeriod = TimeSpan.Zero;
+                var node = (ServerConfigurationState)(await serverInternal.NodeManager
+                    .FindNodeInAddressSpaceAsync(ObjectIds.ServerConfiguration).ConfigureAwait(false))!;
+
+                using Client.ISession session = await client.ConnectAsync(
+                    new Uri($"opc.tcp://localhost:{fixture.Port}/{nameof(ReferenceServer)}"),
+                    SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
+
+                // The rotation names the certificate the server presents, as it does
+                // when the certificate was restored before the cut.
+                using CertificateEntry current = fixture.Config.CertificateManager!
+                    .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Basic256Sha256)!;
+                var sessionId = new NodeId(Guid.NewGuid(), 1);
+                manager.PushConfiguration.Coordinator.Stage(sessionId, new PushConfigurationOperation
+                {
+                    AffectedCertificateGroup =
+                        ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
+                    CommitAsync = _ =>
+                    {
+                        manager.PushConfiguration.RegisterPendingRotation(
+                            current.CertificateType, current.Certificate);
+                        return Task.CompletedTask;
+                    }
+                });
+                ServiceResult result = await node.ApplyChanges!.InvokeOnCallAsync(
+                    CreateAdminContextForSession(sessionId),
+                    node.NodeId,
+                    ArrayOf<Variant>.Empty,
+                    []).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsGood(result), Is.True);
+                await manager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
+
+                DataValue state = await session.ReadValueAsync(VariableIds.Server_ServerStatus_State)
+                    .ConfigureAwait(false);
+                Assert.That(StatusCode.IsGood(state.StatusCode), Is.True);
+                await session.CloseAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                await client.DisposeAsync().ConfigureAwait(false);
+                await fixture.StopAsync().ConfigureAwait(false);
+                if (Directory.Exists(pkiRoot))
+                {
+                    Directory.Delete(pkiRoot, true);
+                }
             }
         }
 

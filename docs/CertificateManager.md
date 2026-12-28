@@ -351,6 +351,10 @@ The stack implements this contract in two pieces:
 
 Tests and hosts that need deterministic timing can await the deferred work via `IServerConfigurationService.DrainPendingApplyChangesAsync(CancellationToken)`, reached through `server.ServerConfiguration` (`IServerInternal`).
 
+The channel cut skips a certificate that is an application certificate of the
+server again, for example when a client rotates to a new certificate and back
+within the grace period. Channels that use it are not affected by the change.
+
 The commit installs the key-bearing certificate in the live registry before
 that deferred reload. Signing and token decryption can use the new key during
 the response-flush grace period, including when the commit fills an empty slot.

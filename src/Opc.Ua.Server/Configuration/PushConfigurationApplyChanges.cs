@@ -615,6 +615,17 @@ namespace Opc.Ua.Server
                             continue;
                         }
 
+                        // A later commit may have installed the old certificate
+                        // again before this deferred cut runs. Its channels then
+                        // use the certificate the server presents now, so they
+                        // are not affected by the change (§7.10.9). A commit that
+                        // replaces it once more registers its own rotation.
+                        if (IsCurrentApplicationCertificate(
+                            configuration.CertificateManager, rotation.OldCertificate))
+                        {
+                            continue;
+                        }
+
                         foreach (ITransportListener listener in listeners)
                         {
                             if (listener is not ITransportListenerCertificateRotation rotator)
@@ -706,6 +717,33 @@ namespace Opc.Ua.Server
             {
                 m_context.Logger.CertificateAlarmReevaluationFailed(alarmEx);
             }
+        }
+
+        /// <summary>
+        /// Whether the server presents <paramref name="certificate"/> as one of its
+        /// application certificates now.
+        /// </summary>
+        private static bool IsCurrentApplicationCertificate(
+            ICertificateRegistry? registry,
+            Certificate certificate)
+        {
+            if (registry == null)
+            {
+                return false;
+            }
+
+            using CertificateEntryCollection current = registry.SnapshotApplicationCertificates();
+            foreach (CertificateEntry entry in current)
+            {
+                if (string.Equals(
+                    entry.Certificate.Thumbprint,
+                    certificate.Thumbprint,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
