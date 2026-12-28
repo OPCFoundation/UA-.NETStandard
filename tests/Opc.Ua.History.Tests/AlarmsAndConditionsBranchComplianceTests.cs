@@ -509,6 +509,34 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// The reset of the source that follows End does not turn an active, unacknowledged state into a branch.
+        /// </summary>
+        [Test]
+        public async Task EndOfAnActiveConditionLeavesNoBranchAsync()
+        {
+            NodeId condition = RequireCttAlarm(AcknowledgeOnlyCondition);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            BranchedState state = await CreateBranchesAsync(probe, condition, 1).ConfigureAwait(false);
+            int mark = probe.Events(0).Count;
+
+            // The simulation leaves out the reset if it has set the source within its last interval.
+            bool isReset = false;
+            for (int attempt = 0; attempt < 10 && !isReset; attempt++)
+            {
+                await CallAlarmsFolderMethodAsync("Alarms.End").ConfigureAwait(false);
+                isReset = await probe.WaitForAsync(
+                    p => EventsOf(p, condition, mark)
+                        .Any(e => e.BranchId.IsNull && e.Severity != state.Trunk.Severity),
+                    TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+
+            Assert.That(isReset, Is.True, "The source was not reset.");
+            Assert.That(
+                (await RefreshAsync(probe, condition).ConfigureAwait(false)).Where(e => !e.BranchId.IsNull),
+                Is.Empty);
+        }
+
+        /// <summary>
         /// The sample keeps the 10 newest branches of a condition. An older one is reported a last time with
         /// Retain false.
         /// </summary>

@@ -1099,7 +1099,12 @@ namespace Opc.Ua
         internal (ByteString EventId, ReportedConditionEvent Event) CaptureReportedEvent()
         {
             var acknowledgeable = this as AcknowledgeableConditionState;
-            return (EventId is { } eventId ? eventId.Value : default, new ReportedConditionEvent(
+            ByteString currentEventId = EventId is { } eventId ? eventId.Value : default;
+            lock (GetRootCondition().m_reportedEventIdsLock)
+            {
+                m_currentEventId = currentEventId;
+            }
+            return (currentEventId, new ReportedConditionEvent(
                 this, false, false, m_acknowledgeCount, m_confirmCount,
                 acknowledgeable?.AckedState?.Id?.Value == true,
                 acknowledgeable?.ConfirmedState?.Id?.Value == true,
@@ -1151,15 +1156,7 @@ namespace Opc.Ua
             }
 
             bool isLive = ReferenceEquals(reported.Owner, root) || ReferenceEquals(reported.Owner, this);
-            if (!isLive)
-            {
-                lock (root.m_branchesLock)
-                {
-                    isLive = root.m_branches != null && root.m_branches.ContainsValue(reported.Owner);
-                }
-            }
-
-            return reported with { IsCurrent = false, IsLive = isLive };
+            return reported with { IsCurrent = false, IsLive = isLive || root.IsLiveBranch(reported.Owner) };
         }
 
         /// <summary>
@@ -1201,7 +1198,6 @@ namespace Opc.Ua
                 // else the EventId belongs to an earlier occurrence, see EnsureOwnEventId.
                 RecordEventId(currentEventId, current);
             }
-            m_branchedEventId = currentEventId;
             var (_, branched) = branch.CaptureReportedEvent();
 
             lock (m_reportedEventIdsLock)
@@ -1242,7 +1238,7 @@ namespace Opc.Ua
         private void EnsureOwnEventId(ConditionState branch)
         {
             ByteString eventId = branch.EventId!.Value; // ConditionState.Initialize creates EventId
-            bool isTaken = eventId == m_branchedEventId || GetBranch(eventId) != null;
+            bool isTaken = GetBranch(eventId) != null;
             if (!isTaken)
             {
                 lock (m_reportedEventIdsLock)
@@ -1323,11 +1319,28 @@ namespace Opc.Ua
 
                 TrackEventId(reported.Owner, eventId);
             }
+
+            if (!ReferenceEquals(reported.Owner, this) && !IsLiveBranch(reported.Owner))
+            {
+                TrimRemovedBranches(reported.Owner);
+            }
+        }
+
+        /// <summary>
+        /// Tells if a branch is in the branch table.
+        /// </summary>
+        private bool IsLiveBranch(ConditionState branch)
+        {
+            lock (m_branchesLock)
+            {
+                return m_branches != null && m_branches.ContainsValue(branch);
+            }
         }
 
         /// <summary>
         /// Counts an EventId for its owner and forgets the oldest ones of this owner above the limit. The events
-        /// of the condition and of other branches never displace the EventIds of a branch, and vice versa.
+        /// of the condition and of other branches never displace the EventIds of a branch, and vice versa. A current
+        /// EventId is never forgotten, whatever is published late: the next branch may copy it.
         /// Called on the condition that owns the branch table. Caller holds the EventId lock.
         /// </summary>
         private void TrackEventId(ConditionState owner, ByteString eventId)
@@ -1344,7 +1357,15 @@ namespace Opc.Ua
             owner.m_reportedEventIdOrder.Enqueue(eventId);
             while (owner.m_reportedEventIdOrder.Count > kMaxReportedEventIds)
             {
-                m_reportedEventIds!.Remove(owner.m_reportedEventIdOrder.Dequeue());
+                ByteString oldest = owner.m_reportedEventIdOrder.Dequeue();
+                if (oldest == m_currentEventId || oldest == owner.m_currentEventId)
+                {
+                    owner.m_reportedEventIdOrder.Enqueue(oldest);
+                }
+                else
+                {
+                    m_reportedEventIds!.Remove(oldest);
+                }
             }
         }
 
@@ -1366,32 +1387,42 @@ namespace Opc.Ua
         /// <param name="removed">The branch removed last, which is forgotten last, or null.</param>
         private void TrimRemovedBranches(ConditionState? removed = null)
         {
-            var live = new HashSet<ConditionState>(GetBranches().Values);
-
-            lock (m_reportedEventIdsLock)
+            // keep the branches lock, so a new branch does not count as removed. No other code holds both locks.
+            lock (m_branchesLock)
             {
-                if (m_reportingBranches == null)
+                lock (m_reportedEventIdsLock)
                 {
-                    return;
-                }
-                if (removed != null && m_reportingBranches.Remove(removed))
-                {
-                    m_reportingBranches.Add(removed);
-                }
-
-                List<ConditionState> branches = m_reportingBranches.FindAll(branch => !live.Contains(branch));
-                int excess = branches.Sum(branch => branch.m_reportedEventIdOrder!.Count) - kMaxReportedEventIds;
-                foreach (ConditionState branch in branches)
-                {
-                    Queue<ByteString> eventIds = branch.m_reportedEventIdOrder!;
-                    for (; excess > 0 && eventIds.Count > 0; excess--)
+                    if (m_reportingBranches == null)
                     {
-                        m_reportedEventIds!.Remove(eventIds.Dequeue());
+                        return;
                     }
-                    if (eventIds.Count == 0)
+                    if (removed != null && m_reportingBranches.Remove(removed))
                     {
-                        branch.m_reportedEventIdOrder = null;
-                        m_reportingBranches.Remove(branch);
+                        m_reportingBranches.Add(removed);
+                    }
+
+                    var live = new HashSet<ConditionState>(m_branches?.Values ?? Enumerable.Empty<ConditionState>());
+                    List<ConditionState> branches = m_reportingBranches.FindAll(branch => !live.Contains(branch));
+                    int excess = branches.Sum(branch => branch.m_reportedEventIdOrder!.Count) - kMaxReportedEventIds;
+                    foreach (ConditionState branch in branches)
+                    {
+                        Queue<ByteString> eventIds = branch.m_reportedEventIdOrder!;
+                        for (int count = eventIds.Count; excess > 0 && count > 0; count--)
+                        {
+                            ByteString oldest = eventIds.Dequeue();
+                            if (oldest == m_currentEventId)
+                            {
+                                eventIds.Enqueue(oldest);
+                                continue;
+                            }
+                            m_reportedEventIds!.Remove(oldest);
+                            excess--;
+                        }
+                        if (eventIds.Count == 0)
+                        {
+                            branch.m_reportedEventIdOrder = null;
+                            m_reportingBranches.Remove(branch);
+                        }
                     }
                 }
             }
@@ -1576,7 +1607,11 @@ namespace Opc.Ua
         private Dictionary<ByteString, ReportedConditionEvent>? m_reportedEventIds;
         private Queue<ByteString>? m_reportedEventIdOrder;
         private List<ConditionState>? m_reportingBranches;
-        private ByteString m_branchedEventId;
+
+        /// <summary>
+        /// The EventId when the condition was captured last. Guarded by the EventId lock of the root condition.
+        /// </summary>
+        private ByteString m_currentEventId;
         private PropertyState<bool>? m_supportsFilteredRetain;
     }
 

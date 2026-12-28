@@ -79,7 +79,7 @@ namespace Alarms
 
         protected override void CreateBranch()
         {
-            if (SupportsBranching)
+            if (SupportsBranching && m_alarmController.CanCreateBranches)
             {
                 ConditionState alarm = GetAlarm();
 

@@ -6,6 +6,7 @@
 #pragma warning disable CA2000
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -773,7 +774,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
             MonitorEvents(alarm);
             alarm.SetAcknowledgedState(m_context, false);
             ByteString current = Report(alarm);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
             if (!sharedWithBranch)
             {
                 alarm.SetAcknowledgedState(m_context, true);
@@ -789,9 +790,77 @@ namespace Opc.Ua.Core.Tests.Stack.State
             Report(alarm);
 
             Assert.That(alarm.GetReportedCondition(current), Is.Not.SameAs(later));
-            Assert.That(ServiceResult.IsBad(alarm.CallAcknowledge(m_context, current)), Is.True);
+            Assert.That(
+                alarm.CallAcknowledge(m_context, current).StatusCode,
+                Is.EqualTo(sharedWithBranch
+                    ? (StatusCode)StatusCodes.Good
+                    : StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(branch.AckedState!.Id!.Value, Is.EqualTo(sharedWithBranch));
             Assert.That(later.AckedState!.Id!.Value, Is.False);
             AssertAcknowledgesBranch(alarm, later, later.EventId!.Value);
+        }
+
+        /// <summary>
+        /// Many older events of the condition that are published late do not displace its current EventId, so
+        /// this EventId does not identify the branch of a later state that was not reported.
+        /// </summary>
+        [Test]
+        public void EventsPublishedLateDoNotDisplaceTheCurrentEventId()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, true);
+            var late = new List<InstanceStateSnapshot>();
+            for (int ii = 0; ii < 100; ii++)
+            {
+                late.Add(Capture(alarm, out _));
+            }
+            ByteString current = Report(alarm);
+            late.ForEach(snapshot => alarm.ReportEvent(m_context, snapshot));
+            alarm.SetAcknowledgedState(m_context, false);
+
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
+            ByteString branchEventId = branch.EventId!.Value;
+            Report(alarm);
+
+            Assert.That(branchEventId, Is.Not.EqualTo(current));
+            Assert.That(
+                alarm.CallAcknowledge(m_context, current).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(branch.AckedState!.Id!.Value, Is.False);
+            AssertAcknowledgesBranch(alarm, branch, branchEventId);
+        }
+
+        /// <summary>
+        /// Events that are published after their branches were removed count for the common limit of the
+        /// removed branches.
+        /// </summary>
+        [Test]
+        public void EventsPublishedAfterTheirBranchesWereRemovedAreLimited()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            var late = new List<InstanceStateSnapshot>();
+            for (uint ii = 1; ii <= 100; ii++)
+            {
+                late.Add(Capture(alarm, out _));
+                ConditionState branch = alarm.CreateBranch(m_context, new NodeId(ii))!;
+                Report(alarm);
+                AssertAcknowledgesBranch(alarm, branch, branch.EventId!.Value);
+            }
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+
+            late.ForEach(snapshot => alarm.ReportEvent(m_context, snapshot));
+
+            Assert.That(
+                late.Count(snapshot => alarm.CallAcknowledge(m_context, snapshot.ConditionEventId).StatusCode ==
+                    StatusCodes.BadConditionBranchAlreadyAcked),
+                Is.EqualTo(64));
+            Assert.That(
+                alarm.CallAcknowledge(m_context, late[0].ConditionEventId).StatusCode,
+                Is.EqualTo(StatusCodes.BadEventIdUnknown));
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
         }
 
         /// <summary>

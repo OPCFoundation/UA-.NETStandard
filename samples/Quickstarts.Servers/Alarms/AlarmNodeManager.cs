@@ -790,7 +790,7 @@ namespace Alarms
                         }
                     }
 
-                    sourceController.Controller.Stop();
+                    sourceController.Controller.End();
                 }
             }
 

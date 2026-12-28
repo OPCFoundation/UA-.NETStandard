@@ -27,6 +27,7 @@ namespace Alarms
         protected DateTime m_lastMaxValue;
         protected bool m_validLastMaxValue;
         protected int m_midpoint = AlarmDefines.NORMAL_START_VALUE;
+        private bool m_ended;
 
         public AlarmController(BaseDataVariableState variable, int interval, bool isBoolean, ITelemetryContext telemetry)
         {
@@ -57,7 +58,24 @@ namespace Alarms
             m_stopTime = m_stopTime.AddSeconds(seconds == 0 ? kDefaultCycleTime : seconds);
 
             m_allowChanges = true;
+            m_ended = false;
         }
+
+        /// <summary>
+        /// Stops the alarm cycles for a client that ends the alarms. The reset of the source that follows
+        /// creates no branches.
+        /// </summary>
+        public void End()
+        {
+            Stop();
+            m_ended = true;
+        }
+
+        /// <summary>
+        /// Whether a state that ends becomes a branch: not after <see cref="End"/>, until the alarms are
+        /// started or the source is written.
+        /// </summary>
+        public bool CanCreateBranches => !m_ended;
 
         public virtual void Stop()
         {
@@ -121,6 +139,7 @@ namespace Alarms
 
         public void ManualWrite(object value)
         {
+            m_ended = false;
             if (value.GetType().Name == "Int32")
             {
                 // Don't let anyone write a value out of range
