@@ -640,15 +640,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             using Certificate otherRoot = CreateRoot(ecdsa: false);
             using Certificate known = CreateIntermediate(m_rootCa, serialNumber);
             using Certificate missing = CreateIntermediate(otherRoot, serialNumber);
-            using Certificate leaf = CertificateBuilder
-                .Create("CN=CVC Signature Leaf")
-                .SetNotBefore(s_leafFrom)
-                .SetNotAfter(s_leafTo)
-                .AddExtension(new Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension(
-                    null!, missing.IssuerName, serialNumber))
-                .SetIssuer(missing)
-                .SetRSAKeySize(2048)
-                .CreateForRSA();
+            using Certificate leaf = CreateSignedBy(missing, null, missing.IssuerName, serialNumber);
             CertificateValidationCore core = NewCoreTrusting(m_rootCa, engineFindsNoIssuer: true);
             using CertificateCollection chain = Chain(leaf, known);
 
@@ -656,6 +648,48 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 chain, null, null, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(CertificateValidationHelpers.CheckSignature(leaf, known), Is.False);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+        }
+
+        [Test]
+        public async Task ValidateAsyncIssuerWithKeyOfMissingCaStaysChainIncompleteAsync()
+        {
+            // The key of the known CA verifies the leaf, which names a CA with another issuer.
+            byte[] serialNumber = [1, 2, 3, 4, 5, 6, 7, 8];
+            using Certificate known = CreateIntermediate(m_rootCa, serialNumber);
+            using Certificate leaf = CreateSignedBy(
+                known, null, new X500DistinguishedName("CN=CVC Missing Root"), serialNumber);
+            using Certificate broken = BreakSignature(known);
+            CertificateValidationCore core = NewCoreTrusting(m_rootCa, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(leaf, broken);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(CertificateValidationHelpers.CheckSignature(leaf, broken), Is.True);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+        }
+
+        /// <summary>
+        /// The leaf names its signer by a key identifier, which the root does not have, or only
+        /// by a serial number, which another issuer can use too.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateAsyncIssuerNotFullyNamedStaysChainIncompleteAsync(bool withKeyIdentifier)
+        {
+            using var key = RSA.Create(2048);
+            using Certificate root = CreateRootWithKey(key, s_rootTo, withKeyIdentifier: false);
+            using Certificate valid = withKeyIdentifier
+                ? CreateSignedBy(root, [1, 2, 3], root.IssuerName, root.GetSerialNumber())
+                : CreateSignedBy(root, null, null, root.GetSerialNumber());
+            using Certificate broken = BreakSignature(valid);
+            CertificateValidationCore core = NewCoreTrusting(root, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(broken);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
         }
 
@@ -1944,14 +1978,20 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         /// <summary>Roots with the same key differ only in the end of their validity.</summary>
-        private static Certificate CreateRootWithKey(RSA key, DateTime notAfter)
+        private static Certificate CreateRootWithKey(
+            RSA key,
+            DateTime notAfter,
+            bool withKeyIdentifier = true)
         {
             var name = new X500DistinguishedName("CN=CVC Reissued Root CA");
             var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
             request.CertificateExtensions.Add(new X509KeyUsageExtension(
                 X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
-            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+            if (withKeyIdentifier)
+            {
+                request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+            }
             using X509Certificate2 publicOnly = request.Create(
                 name,
                 X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pkcs1),
@@ -1970,6 +2010,24 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             return ecdsa
                 ? builder.SetIssuer(issuer).SetECCurve(ECCurve.NamedCurves.nistP256).CreateForECDsa()
                 : builder.SetIssuer(issuer).SetRSAKeySize(2048).CreateForRSA();
+        }
+
+        /// <summary>A certificate that names its signer by the given identifiers only.</summary>
+        private static Certificate CreateSignedBy(
+            Certificate issuer,
+            byte[]? keyIdentifier,
+            X500DistinguishedName? authorityIssuer,
+            byte[] authoritySerialNumber)
+        {
+            return CertificateBuilder
+                .Create("CN=CVC Signature Leaf")
+                .SetNotBefore(s_leafFrom)
+                .SetNotAfter(s_leafTo)
+                .AddExtension(new Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension(
+                    keyIdentifier!, authorityIssuer!, authoritySerialNumber))
+                .SetIssuer(issuer)
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
         }
 
         private static Certificate CreateIntermediate(Certificate issuer, byte[] serialNumber)

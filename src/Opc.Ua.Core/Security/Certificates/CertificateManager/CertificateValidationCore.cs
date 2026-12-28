@@ -2073,10 +2073,12 @@ namespace Opc.Ua
             bool isInvalid = false;
             for (int ii = 0; ii <= issuers.Count; ii++)
             {
-                // The root is its own signer.
-                Certificate signer = ii < issuers.Count ? issuers[ii].Certificate : root;
+                // The root is its own signer. Its signature proves that, but not for the other
+                // certificates: a missing CA can have the key of a known one.
+                bool isRoot = ii == issuers.Count;
+                Certificate signer = isRoot ? root : issuers[ii].Certificate;
                 bool? isValid = CertificateValidationHelpers.CheckSignature(certificate, signer);
-                if (isValid != true && !IsNamedSigner(certificate, signer))
+                if (!(isRoot && isValid == true) && !IsNamedSigner(certificate, signer))
                 {
                     // Another certificate signed this one, so an issuer is missing.
                     return false;
@@ -2089,8 +2091,8 @@ namespace Opc.Ua
 
         /// <summary>
         /// Returns whether the authority key identifier of the certificate names the signer.
-        /// Unlike <see cref="Match"/>, this includes the name of the signer's own issuer:
-        /// a serial number is only unique for one issuer.
+        /// Unlike <see cref="Match"/>, this checks a key identifier also if the signer has none,
+        /// and the name of the signer's own issuer: a serial number is only unique for one issuer.
         /// </summary>
         private static bool IsNamedSigner(Certificate certificate, Certificate signer)
         {
@@ -2098,10 +2100,19 @@ namespace Opc.Ua
             {
                 X509AuthorityKeyIdentifierExtension? authority =
                     certificate.FindExtension<X509AuthorityKeyIdentifierExtension>();
-                return authority != null &&
-                    Match(signer, certificate.IssuerName, authority.SerialNumber, authority.KeyIdentifier) &&
-                    (authority.Issuer == null ||
-                        X509Utils.CompareDistinguishedName(authority.Issuer, signer.IssuerName));
+                if (authority == null ||
+                    !Match(signer, certificate.IssuerName, authority.SerialNumber, authority.KeyIdentifier))
+                {
+                    return false;
+                }
+                bool hasKeyIdentifier = !string.IsNullOrEmpty(authority.KeyIdentifier);
+                if (hasKeyIdentifier && signer.FindExtension<X509SubjectKeyIdentifierExtension>() == null)
+                {
+                    return false;
+                }
+                return authority.Issuer == null
+                    ? hasKeyIdentifier
+                    : X509Utils.CompareDistinguishedName(authority.Issuer, signer.IssuerName);
             }
             catch (CryptographicException)
             {
