@@ -342,6 +342,74 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// The tables change while the server runs a request with the version before. The response
+        /// lists the URIs then, because the client does not have those of the new indexes.
+        /// </summary>
+        [Test]
+        public async Task UrisInTheResponseReplaceTheVersionAsync()
+        {
+            const string added = "urn:sessionless:inserted";
+            const string addedServer = "urn:sessionless:insertedserver";
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            server.Requests.Clear();
+            uint before = server.Version;
+            int calls = 0;
+            server.Handler = _ =>
+            {
+                calls++;
+                server.InsertNamespace(added);
+                server.ServerContext.ServerUris.Append(addedServer);
+                return new CallResponse
+                {
+                    Results =
+                    [
+                        new CallMethodResult
+                        {
+                            OutputArguments =
+                            [
+                                new Variant(new NodeId("new", server.NamespaceIndex(added))),
+                                new Variant(new NodeId("a", server.NamespaceIndex(UriA))),
+                                new Variant(new ExpandedNodeId(
+                                    new NodeId("remote", server.NamespaceIndex(UriA)),
+                                    null,
+                                    server.ServerIndex(addedServer)))
+                            ]
+                        }
+                    ]
+                };
+            };
+
+            CallResponse response = await client.CallAsync(null, [new CallMethodRequest()], default)
+                .ConfigureAwait(false);
+
+            Variant[] values = response.Results[0].OutputArguments.ToArray()!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(calls, Is.EqualTo(1));
+                Assert.That(
+                    values[0].TryGetValue(out NodeId inserted) ? inserted : default,
+                    Is.EqualTo(new NodeId("new", (ushort)client.NamespaceUris.GetIndex(added))));
+                Assert.That(
+                    values[1].TryGetValue(out NodeId known) ? known : default,
+                    Is.EqualTo(new NodeId("a", a)));
+                Assert.That(
+                    values[2].TryGetValue(out ExpandedNodeId remote) ? remote : default,
+                    Is.EqualTo(new ExpandedNodeId(
+                        new NodeId("remote", a), null, (uint)client.ServerUris.GetIndex(addedServer))));
+            });
+
+            // the next request does not use the version again
+            server.Handler = _ => FakeServer.Response(new Variant(1));
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            Assert.That(
+                server.Requests.Select(r => r.UrisVersion),
+                Is.EqualTo(new[] { before, 0u, server.Version }));
+        }
+
+        /// <summary>
         /// The status does not say that the server refused the version, so a call that can have
         /// side effects is not repeated, even if the version changed. The next call reads it again.
         /// </summary>
@@ -1013,7 +1081,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             /// <summary>
             /// The context of the server.
             /// </summary>
-            public IServiceMessageContext ServerContext => m_context;
+            public ServiceMessageContext ServerContext => m_context;
 
             /// <summary>
             /// The envelopes received, decoded.
@@ -1095,7 +1163,8 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                     response = Invoke(envelope);
                     if (response is not ServiceFault && !OmitEnvelope)
                     {
-                        response = new SessionlessInvokeResponse(response, envelope.UrisVersion == 0);
+                        // like the server, also if the version changed since it was accepted
+                        response = new SessionlessInvokeResponse(response, envelope.UrisVersion != Version);
                     }
                     message = Encode(response, m_context);
                 }

@@ -363,6 +363,9 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
   `Bad_InvalidArgument` then, because the status does not prove that the server has
   not run it. The client reads the tables again before the next request, so the
   caller can repeat the request if that is safe.
+- If a table changed while the server ran a request, the response lists the URIs
+  although the request had a version. The client uses these lists for the response
+  and reads the tables again before the next request.
 - A server without a UrisVersion gets the lists.
 
 **Access token.** `AccessToken` is sent with every request and can be replaced at

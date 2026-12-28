@@ -539,7 +539,7 @@ namespace Opc.Ua.Client.WebApi
             IServiceMessageContext context)
         {
             IServiceResponse response;
-            if (OpenApiMessageEnvelope.IsEnvelope(payload))
+            if (OpenApiMessageEnvelope.IsEnvelope(payload, context))
             {
                 response = OpenApiMessageEnvelope.Decode<IServiceResponse>(
                     payload, context, out _, s_decoderOptions);
@@ -562,9 +562,9 @@ namespace Opc.Ua.Client.WebApi
         /// <summary>
         /// Reads the RequestHandle of a response that could not be decoded; 0 if it has none.
         /// </summary>
-        private static uint ReadRequestHandle(ReadOnlySpan<byte> payload)
+        private static uint ReadRequestHandle(ReadOnlySpan<byte> payload, IServiceMessageContext context)
         {
-            if (!OpenApiMessageEnvelope.IsEnvelope(payload))
+            if (!OpenApiMessageEnvelope.IsEnvelope(payload, context))
             {
                 return RequestHandleReader.FromJsonResponse(payload);
             }
@@ -573,7 +573,8 @@ namespace Opc.Ua.Client.WebApi
                 var reader = new Utf8JsonReader(payload, new JsonReaderOptions
                 {
                     AllowTrailingCommas = true,
-                    CommentHandling = JsonCommentHandling.Skip
+                    CommentHandling = JsonCommentHandling.Skip,
+                    MaxDepth = context.MaxEncodingNestingLevels
                 });
                 reader.Read();
                 while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
@@ -942,7 +943,7 @@ namespace Opc.Ua.Client.WebApi
                             exception is ServiceResultException or FormatException or InvalidOperationException or
                                 System.Text.Json.JsonException)
                         {
-                            if (!TryFailResponse(ReadRequestHandle(bytes), exception))
+                            if (!TryFailResponse(ReadRequestHandle(bytes, Quotas.MessageContext), exception))
                             {
                                 throw;
                             }

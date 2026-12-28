@@ -249,7 +249,7 @@ namespace Opc.Ua
                 // The version can be outdated. A Server has not executed the request then, but the
                 // status does not say so, and the version can also have changed since it executed
                 // the request. So only a request without side effects is repeated.
-                Interlocked.CompareExchange(ref m_serverTables, null, tables);
+                Forget(tables);
                 if (!ManagedTransportChannelLease.IsIdempotentRequest(request))
                 {
                     return response;
@@ -335,15 +335,40 @@ namespace Opc.Ua
                     message?.GetType().Name ?? "nothing");
             }
 
+            ArrayOf<string?> namespaceUris = response.NamespaceUris;
+            ArrayOf<string?> serverUris = response.ServerUris;
+            if (tables != null)
+            {
+                if (namespaceUris.Count > 0 || serverUris.Count > 0)
+                {
+                    // The Server accepted the version, but a table changed while the Service ran.
+                    // The response can use an index that is not in the tables with that version.
+                    Forget(tables);
+                }
+                if (namespaceUris.Count == 0)
+                {
+                    namespaceUris = WithoutIndexZero(tables.Namespaces);
+                }
+                if (serverUris.Count == 0)
+                {
+                    serverUris = WithoutIndexZero(tables.Servers);
+                }
+            }
+
             return response.DecodeBody(
                 MessageContext,
-                MapIndexes(
-                    MessageContext.NamespaceUris,
-                    tables == null ? response.NamespaceUris : WithoutIndexZero(tables.Namespaces)),
-                MapIndexes(
-                    MessageContext.ServerUris,
-                    tables == null ? response.ServerUris : WithoutIndexZero(tables.Servers)),
+                MapIndexes(MessageContext.NamespaceUris, namespaceUris),
+                MapIndexes(MessageContext.ServerUris, serverUris),
                 appendUris: true);
+        }
+
+        /// <summary>
+        /// Drops tables whose version can be outdated, so that they are read again for the next
+        /// request.
+        /// </summary>
+        private void Forget(ServerTables tables)
+        {
+            Interlocked.CompareExchange(ref m_serverTables, null, tables);
         }
 
         /// <summary>
