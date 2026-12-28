@@ -713,7 +713,8 @@ namespace Opc.Ua.Bindings
         /// <returns>
         /// <c>true</c> when the channel matched and was closed;
         /// <c>false</c> when the channel's server certificate does not
-        /// match, the channel is already closed/faulted, or there is no
+        /// match or is the one the server presents for the security policy of
+        /// the channel now, the channel is already closed/faulted, or there is no
         /// negotiated server certificate (e.g. a SecurityPolicy.None
         /// channel).
         /// </returns>
@@ -737,6 +738,14 @@ namespace Opc.Ua.Bindings
                 string? currentThumbprint = ServerCertificate?.Thumbprint;
                 if (string.IsNullOrEmpty(currentThumbprint) ||
                     !string.Equals(currentThumbprint, oldThumbprint, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                // The certificate may be current again, or still be current for
+                // the security policy of this channel (another certificate slot
+                // was rotated). A new channel would then get the same one.
+                if (IsServerCertificateCurrent())
                 {
                     return false;
                 }

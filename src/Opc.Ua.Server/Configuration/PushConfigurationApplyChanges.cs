@@ -470,11 +470,13 @@ namespace Opc.Ua.Server
                 }
 
                 using var rotationCopy = Certificate.FromRawData(oldCertificateWithKey.RawData);
-                collector.Add(new PendingCertificateRotation
+                var rotation = new PendingCertificateRotation
                 {
                     OldCertificate = rotationCopy.AddRef(),
                     CertificateType = certificateType
-                });
+                };
+                collector.Add(rotation);
+                m_pendingRotations.Add(rotation);
             }
         }
 
@@ -615,13 +617,10 @@ namespace Opc.Ua.Server
                             continue;
                         }
 
-                        // A later commit may have installed the old certificate
-                        // again before this deferred cut runs. Its channels then
-                        // use the certificate the server presents now, so they
-                        // are not affected by the change (§7.10.9). A commit that
-                        // replaces it once more registers its own rotation.
-                        if (IsCurrentApplicationCertificate(
-                            configuration.CertificateManager, rotation.OldCertificate))
+                        // The certificate was installed again and replaced once
+                        // more before this cut runs. The later rotation cuts its
+                        // channels, after the grace period of its own response.
+                        if (IsSuperseded(rotation))
                         {
                             continue;
                         }
@@ -720,38 +719,46 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether the server presents <paramref name="certificate"/> as one of its
-        /// application certificates now.
+        /// Whether a rotation registered after <paramref name="rotation"/> replaces the
+        /// same certificate in the same certificate slot and is still pending.
         /// </summary>
-        private static bool IsCurrentApplicationCertificate(
-            ICertificateRegistry? registry,
-            Certificate certificate)
+        private bool IsSuperseded(PendingCertificateRotation rotation)
         {
-            if (registry == null)
+            lock (m_context.PendingApplyChangesLock)
             {
+                for (int i = m_pendingRotations.Count - 1; i >= 0; i--)
+                {
+                    PendingCertificateRotation later = m_pendingRotations[i];
+                    if (ReferenceEquals(later, rotation))
+                    {
+                        return false;
+                    }
+                    if (later.CertificateType == rotation.CertificateType &&
+                        string.Equals(
+                            later.OldCertificate?.Thumbprint,
+                            rotation.OldCertificate?.Thumbprint,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
                 return false;
             }
-
-            using CertificateEntryCollection current = registry.SnapshotApplicationCertificates();
-            foreach (CertificateEntry entry in current)
-            {
-                if (string.Equals(
-                    entry.Certificate.Thumbprint,
-                    certificate.Thumbprint,
-                    StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /// <summary>
         /// Disposes the captured old-certificate references of every pending
         /// rotation, tolerating a <see langword="null"/> reference.
         /// </summary>
-        private static void DisposeRotations(List<PendingCertificateRotation> rotations)
+        private void DisposeRotations(List<PendingCertificateRotation> rotations)
         {
+            lock (m_context.PendingApplyChangesLock)
+            {
+                foreach (PendingCertificateRotation rotation in rotations)
+                {
+                    m_pendingRotations.Remove(rotation);
+                }
+            }
             foreach (PendingCertificateRotation rotation in rotations)
             {
                 rotation.OldCertificate?.Dispose();
@@ -762,6 +769,12 @@ namespace Opc.Ua.Server
         private readonly IServerPushContext m_context;
         private readonly PushConfigurationTrustMaterial m_trustMaterial;
         private readonly ManagedApplicationPush? m_applications;
+
+        /// <summary>
+        /// The registered rotations whose channel cut has not run yet, in commit order.
+        /// Guarded by <see cref="IServerPushContext.PendingApplyChangesLock"/>.
+        /// </summary>
+        private readonly List<PendingCertificateRotation> m_pendingRotations = [];
         private Task m_pendingApplyChangesTask = Task.CompletedTask;
         private Task m_pendingResetTask = Task.CompletedTask;
 

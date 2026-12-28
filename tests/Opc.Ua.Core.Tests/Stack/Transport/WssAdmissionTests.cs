@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -679,7 +680,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         /// <summary>
         /// Rotating an application certificate that is not the TLS certificate
         /// (e.g. ECC) leaves the shared host on the same TLS certificate; the
-        /// listener must still cut its WSS SecureChannels (Part 12 7.10.9).
+        /// listener must still cut the WSS SecureChannels that use the rotated
+        /// certificate (Part 12 7.10.9).
         /// </summary>
         [Test]
         public async Task SharedHostRotationWithUnchangedTlsCertificateClosesWssChannelsAsync()
@@ -704,6 +706,15 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             using var request = new UpgradeRequest();
             Task handler = listener.AcceptWebSocketAsync(request.Context);
             await request.ReceiveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            // The channel negotiated the certificate that is rotated now.
+            var channels = (ConcurrentDictionary<uint, TcpListenerChannel>)typeof(HttpsTransportListener)
+                .GetField("m_wssChannels", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(listener)!;
+            TcpListenerChannel channel = channels.Values.Single();
+            typeof(UaSCUaBinaryChannel)
+                .GetProperty("ServerCertificate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(channel, rotatedCertificate.AddRef());
 
             await listener.CloseChannelsForCertificateAsync(rotatedCertificate).ConfigureAwait(false);
 

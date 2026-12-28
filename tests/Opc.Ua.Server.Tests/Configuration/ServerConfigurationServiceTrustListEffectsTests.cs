@@ -652,6 +652,67 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// When a restored certificate is replaced once more before the first cut
+        /// runs, only the last rotation of that certificate slot cuts its channels,
+        /// so the last ApplyChanges response keeps its grace period. A rotation of
+        /// another slot with the same certificate is not affected.
+        /// </summary>
+        [Test]
+        public async Task RepeatedRotationOfACertificateSlotCutsOnlyForTheLastRotationAsync()
+        {
+            using Certificate first = CertificateBuilder.Create("CN=Rotation First").CreateForRSA();
+            using Certificate second = CertificateBuilder.Create("CN=Rotation Second").CreateForRSA();
+            var cuts = new List<string>();
+            var listener = new Mock<ITransportListener>();
+            listener.As<ITransportListenerCertificateRotation>()
+                .Setup(l => l.CloseChannelsForCertificateAsync(
+                    It.IsAny<Certificate>(), It.IsAny<CancellationToken>()))
+                .Returns((Certificate old, CancellationToken _) =>
+                {
+                    cuts.Add(old.Thumbprint);
+                    return new ValueTask<IReadOnlyList<string>>([]);
+                });
+            var serverInternal = (ServerInternalData)m_server.CurrentInstance;
+            IReadOnlyList<ITransportListener> originalListeners = serverInternal.TransportListeners;
+            TimeSpan originalGrace = m_configManager.ApplyChangesGracePeriod;
+            NodeId rsa = ObjectTypeIds.RsaSha256ApplicationCertificateType;
+            NodeId https = ObjectTypeIds.HttpsCertificateType;
+            try
+            {
+                m_configManager.ApplyChangesGracePeriod = TimeSpan.Zero;
+                serverInternal.SetTransportListenerRegistry([listener.Object]);
+
+                var sessionId = new NodeId(Guid.NewGuid(), 1);
+                foreach ((NodeId type, Certificate old) in new[]
+                {
+                    (https, first), (rsa, first), (rsa, second), (rsa, first)
+                })
+                {
+                    GetCoordinator(m_configManager).Stage(sessionId, new PushConfigurationOperation
+                    {
+                        AffectedCertificateGroup =
+                            ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
+                        CommitAsync = _ =>
+                        {
+                            m_configManager.PushConfiguration.RegisterPendingRotation(type, old);
+                            return Task.CompletedTask;
+                        }
+                    });
+                }
+                ServiceResult result = await InvokeApplyChangesAsync(sessionId).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsGood(result), Is.True);
+                await m_configManager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
+
+                Assert.That(cuts, Is.EqualTo([first.Thumbprint, second.Thumbprint, first.Thumbprint]));
+            }
+            finally
+            {
+                serverInternal.SetTransportListenerRegistry(originalListeners);
+                m_configManager.ApplyChangesGracePeriod = originalGrace;
+            }
+        }
+
         private async Task<ServiceResult> InvokeApplyChangesAsync(NodeId sessionId)
         {
             var outputArguments = new List<Variant>();

@@ -347,13 +347,17 @@ When a client rotates a server's application certificate through the standard `S
 The stack implements this contract in two pieces:
 
 1. **`ApplyChanges`** (served by the `ServerConfigurationService` that the server node manager hosts for namespace 0) captures the old certificate per group at staging time, then schedules a deferred apply that (a) waits ~250 ms for the method response to flush, (b) re-syncs the registry from disk via `CertificateManager.UpdateAsync`, and (c) calls the new channel-cut hook on every transport listener.
-2. **`ITransportListenerCertificateRotation`** is an optional capability interface on `ITransportListener`. `TcpTransportListener` implements it by thumbprint-matching the per-channel `ServerCertificate` and force-closing only affected channels (listener socket stays bound). `HttpsTransportListener` implements it by cycling its Kestrel host (`Stop()` + `Start()`).
+2. **`ITransportListenerCertificateRotation`** is an optional capability interface on `ITransportListener`. `TcpTransportListener` implements it by thumbprint-matching the per-channel `ServerCertificate` and force-closing only affected channels (listener socket stays bound). `HttpsTransportListener` implements it by cycling its Kestrel host (`Stop()` + `Start()`) when its TLS certificate changed.
 
 Tests and hosts that need deterministic timing can await the deferred work via `IServerConfigurationService.DrainPendingApplyChangesAsync(CancellationToken)`, reached through `server.ServerConfiguration` (`IServerInternal`).
 
-The channel cut skips a certificate that is an application certificate of the
-server again, for example when a client rotates to a new certificate and back
-within the grace period. Channels that use it are not affected by the change.
+A listener keeps a channel whose certificate is the one the server presents for
+the security policy of that channel now. This is the case when a client rotates
+to a new certificate and back within the grace period, or when the same
+certificate is configured for several certificate types and only another one is
+rotated. `HttpsTransportListener` restarts its host only when the TLS certificate
+changed; otherwise it closes only the WSS SecureChannels that use the old
+certificate.
 
 The commit installs the key-bearing certificate in the live registry before
 that deferred reload. Signing and token decryption can use the new key during

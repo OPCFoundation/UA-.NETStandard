@@ -1332,6 +1332,14 @@ namespace Opc.Ua.Bindings
                 return [];
             }
 
+            // The TLS certificate did not change: another certificate slot was
+            // rotated, or the certificate was restored before this cut ran.
+            // Only the SecureChannels that use the old certificate are affected.
+            if (IsTlsCertificateCurrent())
+            {
+                return CloseSecureChannelsForCertificate(oldCertificate.Thumbprint);
+            }
+
             // HTTPS owns the server certificate at the Kestrel / HTTP.sys
             // listener level, so we can't surgically close individual TLS
             // connections without restarting the host. Per OPC UA Part 12
@@ -1346,8 +1354,7 @@ namespace Opc.Ua.Bindings
             // for the other listeners and could not rebind the port.
             if (m_sharedHostLease != null && m_pinnedServerCert != null && EndpointUrl != null)
             {
-                // The host keeps its TLS certificate when only a non-TLS
-                // application certificate (e.g. ECC) rotates, so the WSS
+                // Another listener may have rotated the host already, so the WSS
                 // SecureChannels and the outbound reverse-connect channels of
                 // this listener are cut here rather than by a host restart.
                 // Closed before PrepareTlsCertificate releases the pinned
@@ -1357,14 +1364,17 @@ namespace Opc.Ua.Bindings
                 // Keep the previous TLS certificate so the registry can restart
                 // the shared host with it when the new host fails to start.
                 using Certificate previousCertificate = m_pinnedServerCert.AddRef();
+                m_tlsRotationIncomplete = true;
                 PrepareTlsCertificate();
-                if (await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
-                        new SharedHostKey(EndpointUrl.Host, EndpointUrl.Port),
-                        this,
-                        BuildSharedHostInstance,
-                        m_pinnedServerCertX509!.Thumbprint,
-                        accessor => BuildSharedHostInstance(accessor, previousCertificate),
-                        ct).ConfigureAwait(false))
+                bool rotated = await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
+                    new SharedHostKey(EndpointUrl.Host, EndpointUrl.Port),
+                    this,
+                    BuildSharedHostInstance,
+                    m_pinnedServerCertX509!.Thumbprint,
+                    accessor => BuildSharedHostInstance(accessor, previousCertificate),
+                    ct).ConfigureAwait(false);
+                m_tlsRotationIncomplete = false;
+                if (rotated)
                 {
                     return [];
                 }
@@ -1378,6 +1388,50 @@ namespace Opc.Ua.Bindings
             // HTTP), so there is nothing meaningful to return for
             // diagnostics here.
             return [];
+        }
+
+        /// <summary>
+        /// Whether the TLS certificate the host serves is the one a restart would use.
+        /// </summary>
+        private bool IsTlsCertificateCurrent()
+        {
+            if (m_pinnedServerCert == null || m_tlsRotationIncomplete)
+            {
+                return false;
+            }
+            using CertificateEntry? current = m_serverCertProvider
+                .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Https);
+            return string.Equals(
+                current?.Certificate.Thumbprint,
+                m_pinnedServerCert.Thumbprint,
+                StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Closes the accepted and outbound WebSocket SecureChannels that use the
+        /// replaced server certificate and returns their global channel ids.
+        /// </summary>
+        private List<string> CloseSecureChannelsForCertificate(string oldThumbprint)
+        {
+            TcpListenerChannel[] channels = [.. m_wssChannels.Values, .. m_reverseConnectChannels.Keys];
+            var closed = new List<string>(channels.Length);
+            foreach (TcpListenerChannel channel in channels)
+            {
+                try
+                {
+                    if (channel.TryCloseForCertificateRotation(oldThumbprint, out string? globalChannelId) &&
+                        !string.IsNullOrEmpty(globalChannelId))
+                    {
+                        closed.Add(globalChannelId!);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Failure to close one channel must not keep the others open.
+                    m_logger.WssCertificateRotationCloseFailed(ex, channel.GlobalChannelId);
+                }
+            }
+            return closed;
         }
 
         /// <inheritdoc/>
@@ -4637,6 +4691,11 @@ namespace Opc.Ua.Bindings
         private SharedHostLease? m_sharedHostLease;
         private ICertificateRegistry m_serverCertProvider = null!;
         private Certificate? m_pinnedServerCert;
+
+        /// <summary>
+        /// A failed shared-host rotation left the host on the previous TLS certificate.
+        /// </summary>
+        private bool m_tlsRotationIncomplete;
         private X509Certificate2? m_pinnedServerCertX509;
         private bool m_mutualTlsEnabled;
         private string m_sharedHostSettings = string.Empty;
@@ -4764,6 +4823,16 @@ namespace Opc.Ua.Bindings
         [LoggerMessage(EventId = BindingsHttpsEventIds.HttpsTransportListener + 19, Level = LogLevel.Error,
             Message = "WSSLISTENER - failed to revalidate or close peer channel {ChannelId}.")]
         public static partial void WssPeerTrustRevalidationFailed(
+            this ILogger logger,
+            Exception exception,
+            string channelId);
+
+        /// <summary>
+        /// Reports a channel that could not be closed after its server certificate was rotated.
+        /// </summary>
+        [LoggerMessage(EventId = BindingsHttpsEventIds.HttpsCertificateRotation + 0, Level = LogLevel.Warning,
+            Message = "WSSLISTENER - failed to close channel {ChannelId} for certificate rotation.")]
+        public static partial void WssCertificateRotationCloseFailed(
             this ILogger logger,
             Exception exception,
             string channelId);
