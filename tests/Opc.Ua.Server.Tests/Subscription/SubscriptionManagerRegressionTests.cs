@@ -27,6 +27,7 @@ namespace Opc.Ua.Server.Tests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<IMasterNodeManager> m_nodeManagerMock;
+        private readonly Lock m_diagnosticsLock = new();
         private ServerDiagnosticsSummaryDataType m_serverDiagnostics;
         private ITelemetryContext m_telemetry;
 
@@ -62,7 +63,7 @@ namespace Opc.Ua.Server.Tests
                 .Callback<Action<ServerDiagnosticsSummaryDataType>>(
                     update =>
                     {
-                        lock (m_serverDiagnostics)
+                        lock (m_diagnosticsLock)
                         {
                             update(m_serverDiagnostics);
                         }
@@ -774,15 +775,18 @@ namespace Opc.Ua.Server.Tests
             TestSession source = CreateSession();
             TestSession target = CreateSession();
 
-            // a subscription each keeps the publish queues of both sessions alive.
-            await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
-            await CreateSubscriptionAsync(manager, target).ConfigureAwait(false);
+            // a subscription each keeps the publish queues of both sessions alive. Nobody publishes
+            // for them, so their lifetime must be longer than the test takes on a slow machine.
+            const uint lifetimeCount = 3600;
+            await CreateSubscriptionAsync(manager, source, lifetimeCount).ConfigureAwait(false);
+            await CreateSubscriptionAsync(manager, target, lifetimeCount).ConfigureAwait(false);
             SessionPublishQueue sourceQueue = GetPublishQueue(manager, source.Id);
             SessionPublishQueue targetQueue = GetPublishQueue(manager, target.Id);
 
             const int rounds = 60;
             int live = 0;
             int deleted = 0;
+            int transferred = 0;
             for (int round = 0; round < rounds; round++)
             {
                 Subscription subscription = await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
@@ -827,8 +831,18 @@ namespace Opc.Ua.Server.Tests
                     Race(async () =>
                     {
                         using var context = new OperationContext(target.Session, DiagnosticsMasks.None);
-                        await manager.TransferSubscriptionsAsync(
+                        TransferSubscriptionsResponse response = await manager.TransferSubscriptionsAsync(
                             context, [subscription.Id], true, cancellationToken).ConfigureAwait(false);
+                        Assert.That(response.Results.Count, Is.EqualTo(1));
+                        StatusCode transferResult = response.Results[0].StatusCode;
+                        Assert.That(
+                            transferResult,
+                            Is.EqualTo(StatusCodes.Good).Or.EqualTo(StatusCodes.BadSubscriptionIdInvalid),
+                            "The transfer wins, or the subscription is already gone.");
+                        if (StatusCode.IsGood(transferResult))
+                        {
+                            transferred++;
+                        }
                     }),
                     Race(async () =>
                     {
@@ -866,6 +880,10 @@ namespace Opc.Ua.Server.Tests
                     await Task.Delay(1, cancellationToken).ConfigureAwait(false);
                 }
 
+                Assert.That(
+                    manager.Expiry.CaptureAbandonedPublishTimerSnapshot(),
+                    Has.No.Member(subscription),
+                    "No session was closed, so the subscription is not abandoned.");
                 int queued = CountQueued(sourceQueue, subscription) + CountQueued(targetQueue, subscription);
                 if (manager.TryGetSubscription(subscription.Id, out _))
                 {
@@ -888,7 +906,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             Assert.That(live + deleted, Is.EqualTo(rounds));
-            TestContext.Out.WriteLine("live {0}, deleted {1}", live, deleted);
+            TestContext.Out.WriteLine("live {0}, deleted {1}, transferred {2}", live, deleted, transferred);
             await WaitForSubscriptionCountAsync(2, cancellationToken).ConfigureAwait(false);
         }
 
@@ -912,7 +930,7 @@ namespace Opc.Ua.Server.Tests
         {
             for (int ii = 0; ii < 500; ii++)
             {
-                lock (m_serverDiagnostics)
+                lock (m_diagnosticsLock)
                 {
                     if (m_serverDiagnostics.CurrentSubscriptionCount == expected)
                     {
@@ -921,7 +939,10 @@ namespace Opc.Ua.Server.Tests
                 }
                 await Task.Delay(10, cancellationToken).ConfigureAwait(false);
             }
-            Assert.That(m_serverDiagnostics.CurrentSubscriptionCount, Is.EqualTo(expected));
+            lock (m_diagnosticsLock)
+            {
+                Assert.That(m_serverDiagnostics.CurrentSubscriptionCount, Is.EqualTo(expected));
+            }
         }
 
         private void SetupNodeManagerCreate(StatusCode createResult)
@@ -1018,9 +1039,10 @@ namespace Opc.Ua.Server.Tests
 
         private static async Task<Subscription> CreateSubscriptionAsync(
             SubscriptionManager manager,
-            TestSession session)
+            TestSession session,
+            uint requestedLifetimeCount = 30)
         {
-            CreateSubscriptionResponse created = await StartCreateSubscription(manager, session)
+            CreateSubscriptionResponse created = await StartCreateSubscription(manager, session, requestedLifetimeCount)
                 .ConfigureAwait(false);
             Assert.That(manager.TryGetSubscription(created.SubscriptionId, out ISubscription? subscription), Is.True);
             return (Subscription)subscription!;
@@ -1028,12 +1050,13 @@ namespace Opc.Ua.Server.Tests
 
         private static Task<CreateSubscriptionResponse> StartCreateSubscription(
             SubscriptionManager manager,
-            TestSession session)
+            TestSession session,
+            uint requestedLifetimeCount = 30)
         {
             return manager.CreateSubscriptionAsync(
                 new OperationContext(session.Session, DiagnosticsMasks.None),
                 requestedPublishingInterval: 1000,
-                requestedLifetimeCount: 30,
+                requestedLifetimeCount: requestedLifetimeCount,
                 requestedMaxKeepAliveCount: 10,
                 maxNotificationsPerPublish: 0,
                 publishingEnabled: true,
