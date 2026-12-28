@@ -1430,7 +1430,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reports the AuditSecurityEventType event of a request without a Session that signs
         /// a user in with a name and password. There is no ActivateSession that would report
-        /// it. The password is not part of the event.
+        /// it. The password is not part of the event, nor is the text of the exception: an
+        /// authenticator may have put the password into it.
         /// </summary>
         /// <param name="server">The server which reports audit events.</param>
         /// <param name="logger">A contextual logger to log to</param>
@@ -1456,6 +1457,9 @@ namespace Opc.Ua.Server
             {
                 ISystemContext systemContext = server.DefaultAuditContext;
                 string client = channelContext?.PeerAddress?.ToString() ?? "unknown";
+                StatusCode statusCode = exception == null
+                    ? StatusCodes.Good
+                    : (exception as ServiceResultException)?.StatusCode ?? StatusCodes.Bad;
 
                 var e = new AuditSecurityEventState(null);
                 e.Initialize(
@@ -1467,8 +1471,7 @@ namespace Opc.Ua.Server
                         "en-US",
                         exception == null
                             ? $"The user of a Session-less request from {client} was authenticated."
-                            : $"The user of a Session-less request from {client} was refused. " +
-                                $"Exception: {exception.Message}.")),
+                            : $"The user of a Session-less request from {client} was refused: {statusCode}.")),
                     exception == null,
                     DateTime.UtcNow);
 
@@ -1480,13 +1483,7 @@ namespace Opc.Ua.Server
                     false);
                 e.SetChildValue(systemContext, BrowseNames.ClientAuditEntryId, auditEntryId!, false);
                 e.SetChildValue(systemContext, BrowseNames.ClientUserId, userName, false);
-                e.SetChildValue(
-                    systemContext,
-                    BrowseNames.StatusCodeId,
-                    exception == null
-                        ? StatusCodes.Good
-                        : (exception as ServiceResultException)?.StatusCode ?? StatusCodes.Bad,
-                    false);
+                e.SetChildValue(systemContext, BrowseNames.StatusCodeId, statusCode, false);
 
                 server.ReportAuditEvent(systemContext, e);
             }

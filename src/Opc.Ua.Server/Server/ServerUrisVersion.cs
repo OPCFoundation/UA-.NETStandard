@@ -39,19 +39,34 @@ namespace Opc.Ua.Server
     /// request blocks on the store. Until the new value is saved the Property has the
     /// previous one, but that one is no longer accepted (<see cref="IsCurrent"/>).
     /// </para>
+    /// <para>
+    /// Whoever raised the value reports it once it is saved. The save does not wait for
+    /// that, so a handler of the change may change a table as well and wait for its version.
+    /// </para>
     /// </remarks>
     internal static class ServerUrisVersion
     {
         /// <summary>
         /// Raises the UrisVersion when a table changed since the last call and reports the
         /// change to the monitored items of the Property. With an
-        /// <see cref="IUrisVersionStore"/> both are done once the value is saved.
+        /// <see cref="IUrisVersionStore"/> both are done in the background once the value is
+        /// saved, and a report that failed is repeated with the next call, such as the next
+        /// read of the Property.
         /// </summary>
         /// <param name="server">The server.</param>
         public static void Update(IServerInternal server)
         {
-            PropertyState<uint>? urisVersion = Advance(server);
-            urisVersion?.ClearChangeMasks(server.DefaultSystemContext, false);
+            PropertyState<uint>? urisVersion = Advance(server) ?? TakeUnreported(server);
+            if (urisVersion == null)
+            {
+                return;
+            }
+            if (server.TryGetUrisVersionStore() == null)
+            {
+                urisVersion.ClearChangeMasks(server.DefaultSystemContext, false);
+                return;
+            }
+            _ = ReportWhenSavedAsync(server, urisVersion);
         }
 
         /// <summary>
@@ -73,17 +88,9 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">Cancels the wait, but not the update.</param>
         public static Task WhenSavedAsync(IServerInternal server, CancellationToken cancellationToken)
         {
-            if (GetProperty(server) is not { } urisVersion)
-            {
-                return Task.CompletedTask;
-            }
-            Task? saving;
-            Tracker tracker = GetTracker(urisVersion);
-            lock (tracker.Gate)
-            {
-                saving = tracker.Saving;
-            }
-            return saving?.WaitAsync(cancellationToken) ?? Task.CompletedTask;
+            return GetProperty(server) is { } urisVersion
+                ? WhenSaved(urisVersion).WaitAsync(cancellationToken)
+                : Task.CompletedTask;
         }
 
         /// <summary>
@@ -136,7 +143,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server.</param>
         /// <returns>The Property when its value was raised; otherwise <c>null</c>. A value
-        /// that has to be saved first is set and reported later, see
+        /// that has to be saved first is set later: the caller reports it after
         /// <see cref="WhenSavedAsync"/>.</returns>
         public static PropertyState<uint>? Advance(IServerInternal server)
         {
@@ -199,7 +206,7 @@ namespace Opc.Ua.Server
                 if (tracker.Started && server.TryGetUrisVersionStore() is { } store)
                 {
                     BeginSave(server, store, urisVersion, tracker);
-                    return null;
+                    return urisVersion;
                 }
                 Publish(urisVersion, tracker, value);
                 return urisVersion;
@@ -320,8 +327,16 @@ namespace Opc.Ua.Server
             PropertyState<uint> urisVersion,
             Tracker tracker)
         {
+            if (tracker.Saving != null)
+            {
+                return;
+            }
+            // what waits for it, such as a handler of the change, does not run on the thread
+            // that completes it.
+            var saved = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            tracker.Saving = saved.Task;
             // not on this thread: the store must not run inside the gate.
-            tracker.Saving ??= Task.Run(() => SaveAsync(server, store, urisVersion, tracker));
+            _ = Task.Run(() => SaveAsync(server, store, urisVersion, tracker, saved));
         }
 
         /// <summary>
@@ -331,7 +346,8 @@ namespace Opc.Ua.Server
             IServerInternal server,
             IUrisVersionStore store,
             PropertyState<uint> urisVersion,
-            Tracker tracker)
+            Tracker tracker,
+            TaskCompletionSource<bool> saved)
         {
             while (true)
             {
@@ -350,38 +366,75 @@ namespace Opc.Ua.Server
                     CreateLogger(server.Telemetry).UrisVersionSaveFailed(e, value);
                 }
 
-                bool changed;
+                bool isLatest;
                 lock (tracker.Gate)
                 {
-                    changed = urisVersion.Value != value;
-                    if (changed)
+                    if (urisVersion.Value != value)
                     {
                         Publish(urisVersion, tracker, value);
                     }
-                }
-
-                try
-                {
-                    if (changed)
-                    {
-                        await urisVersion
-                            .ClearChangeMasksAsync(server.DefaultSystemContext, false, CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                }
-                catch (Exception e)
-                {
-                    CreateLogger(server.Telemetry).UrisVersionReportFailed(e, value);
-                }
-
-                lock (tracker.Gate)
-                {
-                    if (tracker.Latest == value)
+                    isLatest = tracker.Latest == value;
+                    if (isLatest)
                     {
                         tracker.Saving = null;
-                        return;
                     }
                 }
+                if (isLatest)
+                {
+                    saved.SetResult(true);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reports a change once its value is saved. Never fails: a change that could not be
+        /// reported keeps its change masks and is reported by the next <see cref="Update"/>.
+        /// </summary>
+        private static async Task ReportWhenSavedAsync(IServerInternal server, PropertyState<uint> urisVersion)
+        {
+            await WhenSaved(urisVersion).ConfigureAwait(false);
+            try
+            {
+                await urisVersion
+                    .ClearChangeMasksAsync(server.DefaultSystemContext, false, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                Tracker tracker = GetTracker(urisVersion);
+                lock (tracker.Gate)
+                {
+                    tracker.Unreported = true;
+                }
+                CreateLogger(server.Telemetry).UrisVersionReportFailed(e, urisVersion.Value);
+            }
+        }
+
+        /// <summary>
+        /// Gets the Property if its last report failed. The caller repeats the report.
+        /// </summary>
+        private static PropertyState<uint>? TakeUnreported(IServerInternal server)
+        {
+            if (GetProperty(server) is not { } urisVersion)
+            {
+                return null;
+            }
+            Tracker tracker = GetTracker(urisVersion);
+            lock (tracker.Gate)
+            {
+                bool unreported = tracker.Unreported;
+                tracker.Unreported = false;
+                return unreported ? urisVersion : null;
+            }
+        }
+
+        private static Task WhenSaved(PropertyState<uint> urisVersion)
+        {
+            Tracker tracker = GetTracker(urisVersion);
+            lock (tracker.Gate)
+            {
+                return tracker.Saving ?? Task.CompletedTask;
             }
         }
 
@@ -434,6 +487,11 @@ namespace Opc.Ua.Server
             /// Completes when <see cref="Latest"/> is saved and can be read; <c>null</c> if it is.
             /// </summary>
             public Task? Saving;
+
+            /// <summary>
+            /// Whether the last report of a saved value failed.
+            /// </summary>
+            public bool Unreported;
         }
 
         private static readonly DateTime s_versionTimeBase = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);

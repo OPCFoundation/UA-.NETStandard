@@ -342,18 +342,20 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ServiceFault fault = JsonRequestMapper.CreateFault(
                 logger,
                 payload,
-                new ServiceResultException(StatusCodes.BadDecodingError));
+                new ServiceResultException(StatusCodes.BadDecodingError),
+                context);
             Assert.That(fault.ResponseHeader.ServiceResult, Is.EqualTo((StatusCode)StatusCodes.BadDecodingError));
             Assert.That(fault.ResponseHeader.RequestHandle, Is.EqualTo(321u));
 
-            fault = JsonRequestMapper.CreateFault(logger, payload, new InvalidOperationException("boom"));
+            fault = JsonRequestMapper.CreateFault(logger, payload, new InvalidOperationException("boom"), context);
             Assert.That(fault.ResponseHeader.ServiceResult, Is.EqualTo((StatusCode)StatusCodes.BadUnexpectedError));
             Assert.That(fault.ResponseHeader.RequestHandle, Is.EqualTo(321u));
 
             fault = JsonRequestMapper.CreateFault(
                 logger,
                 null,
-                new ServiceResultException(StatusCodes.BadRequestTooLarge));
+                new ServiceResultException(StatusCodes.BadRequestTooLarge),
+                context);
             Assert.That(fault.ResponseHeader.RequestHandle, Is.Zero);
         }
 

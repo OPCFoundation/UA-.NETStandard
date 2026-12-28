@@ -21,9 +21,9 @@ namespace Opc.Ua.Bindings
     internal static class OpenApiMessageEnvelope
     {
         /// <summary>
-        /// Whether a message has the envelope. The other JSON messages start with a
-        /// <c>UaTypeId</c>; a SessionlessInvoke envelope has a <c>ServiceId</c> as well, which
-        /// is a number and not a NodeId.
+        /// Whether a message has the envelope: a <c>ServiceId</c>, but no <c>UaTypeId</c>. The
+        /// other JSON messages have a <c>UaTypeId</c>, also a SessionlessInvoke envelope, whose
+        /// <c>ServiceId</c> is a number. The decoder accepts a number for a NodeId as well.
         /// </summary>
         /// <param name="message">The UTF-8 encoded message. Reading stops at the first
         /// malformed token.</param>
@@ -31,6 +31,7 @@ namespace Opc.Ua.Bindings
         /// applies as well.</param>
         public static bool IsEnvelope(ReadOnlySpan<byte> message, IServiceMessageContext context)
         {
+            bool hasServiceId = false;
             try
             {
                 var reader = new Utf8JsonReader(message, new JsonReaderOptions
@@ -52,11 +53,16 @@ namespace Opc.Ua.Bindings
                     bool isServiceId = reader.ValueTextEquals("ServiceId");
                     if (!reader.Read())
                     {
-                        return false;
+                        break;
                     }
-                    if (isServiceId && reader.TokenType == JsonTokenType.String)
+                    if (isServiceId)
                     {
-                        return true;
+                        if (reader.TokenType == JsonTokenType.String)
+                        {
+                            return true;
+                        }
+                        // the UaTypeId of a SessionlessInvoke envelope may follow
+                        hasServiceId = reader.TokenType == JsonTokenType.Number;
                     }
                     reader.Skip();
                 }
@@ -65,7 +71,7 @@ namespace Opc.Ua.Bindings
             {
                 // malformed: the decoder reports it
             }
-            return false;
+            return hasServiceId;
         }
 
         /// <summary>

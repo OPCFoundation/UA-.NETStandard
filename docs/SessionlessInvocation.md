@@ -145,7 +145,8 @@ services.AddOpcUa()
 - Each sign-in is reported as an `AuditSecurityEventType` event with the user name
   and the `auditEntryId` of the request, also if it is refused, because there is no
   ActivateSession to report it. The `SourceName` is
-  `Security/SessionlessAuthentication`.
+  `Security/SessionlessAuthentication`. The event has the StatusCode of a refusal, but
+  not the text of the error, which could contain the password.
 - A user who has to change the password first runs without the roles of the user,
   as in a Session.
 - The header has no effect on a request with an `authenticationToken` and on
