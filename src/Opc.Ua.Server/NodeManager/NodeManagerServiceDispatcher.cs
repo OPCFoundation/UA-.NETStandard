@@ -40,7 +40,8 @@ namespace Opc.Ua.Server
         internal const int MaxValidationCacheDefaultComparerCount = 256;
 
         /// <summary>
-        /// The work one browse path may cost: node expansions plus the targets they yield.
+        /// The work one browse path may cost: node expansions, the targets they yield and the
+        /// references a node manager charges because it looks them up in a backend.
         /// </summary>
         internal const int MaxTranslateBrowsePathWork = 100_000;
 
@@ -48,19 +49,6 @@ namespace Opc.Ua.Server
         /// The work one TranslateBrowsePathsToNodeIds request may cost over all of its paths.
         /// </summary>
         internal const int MaxTranslateBrowsePathsRequestWork = 1_000_000;
-
-        /// <summary>
-        /// The remaining work of one TranslateBrowsePathsToNodeIds request.
-        /// </summary>
-        private sealed class TranslateBrowsePathBudget
-        {
-            public TranslateBrowsePathBudget(int remaining)
-            {
-                Remaining = remaining;
-            }
-
-            public int Remaining { get; set; }
-        }
 
         /// <summary>
         /// Initializes the dispatcher over a routing table.
@@ -366,7 +354,8 @@ namespace Opc.Ua.Server
             bool diagnosticsExist = false;
             var results = new List<BrowsePathResult>(browsePaths.Count);
             var diagnosticInfos = new List<DiagnosticInfo>(browsePaths.Count);
-            var budget = new TranslateBrowsePathBudget(MaxTranslateBrowsePathsRequestWork);
+            var budget = new TranslateBrowsePathBudget(
+                MaxTranslateBrowsePathsRequestWork, MaxTranslateBrowsePathWork);
 
             for (int ii = 0; ii < browsePaths.Count; ii++)
             {
@@ -530,7 +519,7 @@ namespace Opc.Ua.Server
                 context,
                 browsePath,
                 result,
-                new TranslateBrowsePathBudget(MaxTranslateBrowsePathWork),
+                new TranslateBrowsePathBudget(MaxTranslateBrowsePathWork, MaxTranslateBrowsePathWork),
                 cancellationToken);
         }
 
@@ -548,10 +537,11 @@ namespace Opc.Ua.Server
             Debug.Assert(browsePath != null);
             Debug.Assert(result != null);
 
-            if (budget.Remaining <= 0)
+            if (!budget.TryStartPath())
             {
                 return StatusCodes.BadQueryTooComplex;
             }
+            context.Execution.TranslateBudget = budget;
 
             // check for valid start node.
             (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
@@ -659,7 +649,6 @@ namespace Opc.Ua.Server
             Debug.Assert(targets != null);
 
             int lastIndex = relativePath.Elements.Count - 1;
-            int pathWork = 0;
             HashSet<(ExpandedNodeId Target, int Index)>? visited = null;
             var pending = new Stack<(IAsyncNodeManager? Manager, NodeHandle? Handle, ExpandedNodeId Target, int Index)>();
             pending.Push((nodeManager, sourceHandle, default, index));
@@ -744,6 +733,10 @@ namespace Opc.Ua.Server
                         context, handle, element, targetIds, externalTargetIds, cancellationToken)
                         .ConfigureAwait(false);
                 }
+                catch (ServiceResultException) when (budget.IsExceeded)
+                {
+                    return StatusCodes.BadQueryTooComplex;
+                }
                 catch (ServiceResultException exception) when (nextIndex != index)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -761,6 +754,12 @@ namespace Opc.Ua.Server
                     m_logger.UnexpectedErrorTranslatingBrowsePath(e);
                     continue;
                 }
+
+                // charge the expansion and every target it produced, before the targets are looked up.
+                if (!budget.TryCharge(1 + targetIds.Count + externalTargetIds.Count))
+                {
+                    return StatusCodes.BadQueryTooComplex;
+                }
                 foreach (NodeId externalTarget in externalTargetIds)
                 {
                     var description = new ReferenceDescription();
@@ -771,16 +770,11 @@ namespace Opc.Ua.Server
                     if (description.BrowseName == element.TargetName && !targetIds.Contains(externalTarget))
                     {
                         targetIds.Add(externalTarget);
+                        if (!budget.TryCharge(1))
+                        {
+                            return StatusCodes.BadQueryTooComplex;
+                        }
                     }
-                }
-
-                // charge the expansion and every target it produced.
-                int work = 1 + targetIds.Count + externalTargetIds.Count;
-                pathWork += work;
-                budget.Remaining -= work;
-                if (pathWork > MaxTranslateBrowsePathWork || budget.Remaining < 0)
-                {
-                    return StatusCodes.BadQueryTooComplex;
                 }
 
                 if (visited == null && targetIds.Count > 1)

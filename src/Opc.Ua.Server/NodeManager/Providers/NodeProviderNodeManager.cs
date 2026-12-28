@@ -193,25 +193,34 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
+                uint attributeId = operation.Request.AttributeId;
                 // these tell what the node allows; the user has attributes of its own.
-                bool ofNode = operation.Request.AttributeId is
+                bool ofNode = attributeId is
                     Attributes.AccessLevel or
                     Attributes.AccessLevelEx or
                     Attributes.WriteMask or
                     Attributes.Executable;
                 (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
                     ofNode ? null : context, operation.Handle, cancellationToken).ConfigureAwait(false);
-                if (metadata == null)
+                NodeMetadata? node = metadata;
+                if (metadata != null &&
+                    attributeId is Attributes.UserAccessLevel or Attributes.UserWriteMask or Attributes.UserExecutable)
+                {
+                    // the user never gets more than the node allows.
+                    (error, node) = await GetProviderMetadataAsync(
+                        null, operation.Handle, cancellationToken).ConfigureAwait(false);
+                }
+                if (metadata == null || node == null)
                 {
                     operation.SetError(error);
                 }
-                else if (TryGetAttribute(metadata, operation.Request.AttributeId, out Variant value))
+                else if (TryGetAttribute(metadata, node, attributeId, out Variant value))
                 {
                     operation.SetResult(await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
                         this,
                         context,
                         metadata.NodeId,
-                        operation.Request.AttributeId,
+                        attributeId,
                         new DataValue(value, StatusCodes.Good, DateTimeUtc.MinValue, DateTimeUtc.Now),
                         cancellationToken).ConfigureAwait(false));
                 }
@@ -358,7 +367,8 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// The method can be a node of another node manager, so its attributes are read, handlers
-        /// included, as the in-memory tier does before it runs a method.
+        /// included, as the in-memory tier does before it runs a method. The host audits the calls
+        /// it refuses, without the input arguments: only the provider knows which of them are secret.
         /// </remarks>
         public async ValueTask CallAsync(
             OperationContext context,
@@ -367,6 +377,7 @@ namespace Opc.Ua.Server
         {
             var callable = m_provider as ICallableNodeProvider;
             var allowed = new List<CallOperation>(operations.Length);
+            ServerSystemContext? auditContext = null;
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 CallOperation operation = operations.Span[ii];
@@ -378,6 +389,17 @@ namespace Opc.Ua.Server
                 if (ServiceResult.IsBad(access))
                 {
                     operation.SetError(access);
+                    if (m_context.Auditing)
+                    {
+                        m_context.ReportAuditUpdateMethodEvent(
+                            auditContext ??= m_context.DefaultSystemContext.Copy(context),
+                            operation.Request.ObjectId,
+                            operation.Request.MethodId,
+                            default,
+                            "Method/Call",
+                            access.StatusCode,
+                            m_logger);
+                    }
                 }
                 else
                 {
@@ -430,6 +452,10 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// A continuation point keeps the list of the provider and a position in it. Only the
+        /// references of the page are described.
+        /// </remarks>
         public async ValueTask<ContinuationPoint?> BrowseAsync(
             OperationContext context,
             ContinuationPoint continuationPoint,
@@ -445,60 +471,37 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(references));
             }
 
-            if (continuationPoint.Data is not List<ReferenceDescription> pending)
+            if (continuationPoint.Data is not BrowsedReferences browsed)
             {
                 if (!ViewDescription.IsDefault(continuationPoint.View))
                 {
                     throw new ServiceResultException(StatusCodes.BadViewIdUnknown);
                 }
-                IReadOnlyList<ProviderReference> all = await GetReferencesAsync(
-                    context, continuationPoint.NodeToBrowse, cancellationToken).ConfigureAwait(false);
-                pending = new List<ReferenceDescription>(all.Count);
-                foreach (ProviderReference reference in all)
-                {
-                    if (!Matches(
+                browsed = new BrowsedReferences(await GetReferencesAsync(
+                    context, continuationPoint.NodeToBrowse, cancellationToken).ConfigureAwait(false));
+                continuationPoint.Data = browsed;
+                continuationPoint.Index = 0;
+            }
+
+            for (int index = continuationPoint.Index; index < browsed.References.Count; index++)
+            {
+                ProviderReference reference = ToLocal(browsed.References[index]);
+                // remote targets are only returned when no node class filter applies.
+                if ((reference.TargetId.IsAbsolute && continuationPoint.NodeClassMask != 0) ||
+                    !Matches(
                         reference,
                         continuationPoint.BrowseDirection,
                         continuationPoint.ReferenceTypeId,
                         continuationPoint.IncludeSubtypes))
-                    {
-                        continue;
-                    }
-                    var description = new ReferenceDescription { NodeId = reference.TargetId };
-                    description.SetReferenceType(
-                        continuationPoint.ResultMask,
-                        reference.ReferenceTypeId,
-                        !reference.IsInverse);
-                    if (reference.TargetId.IsAbsolute)
-                    {
-                        // remote targets are only returned when no node class filter applies.
-                        if (continuationPoint.NodeClassMask != 0)
-                        {
-                            continue;
-                        }
-                    }
-                    else
-                    {
-                        // the dispatcher fills the target attributes and applies the node
-                        // class filter, for targets of this provider and of others alike.
-                        description.Unfiltered = true;
-                    }
-                    pending.Add(description);
+                {
+                    continue;
                 }
-                continuationPoint.Data = pending;
-                continuationPoint.Index = 0;
-            }
-
-            int index = continuationPoint.Index;
-            while (index < pending.Count)
-            {
                 if (context.Execution.RoutingSnapshot is { } snapshot && continuationPoint.OverrideOwners is not null)
                 {
-                    continuationPoint.ValidateOverrideTarget(snapshot, pending[index].NodeId);
+                    continuationPoint.ValidateOverrideTarget(snapshot, reference.TargetId);
                 }
-                if (!await IsTargetVisibleAsync(context, pending[index], cancellationToken).ConfigureAwait(false))
+                if (!await IsTargetVisibleAsync(context, reference.TargetId, cancellationToken).ConfigureAwait(false))
                 {
-                    index++;
                     continue;
                 }
                 if (continuationPoint.MaxResultsToReturn != 0 &&
@@ -507,7 +510,18 @@ namespace Opc.Ua.Server
                     continuationPoint.Index = index;
                     return continuationPoint;
                 }
-                references.Add(pending[index++]);
+                var description = new ReferenceDescription
+                {
+                    NodeId = reference.TargetId,
+                    // the dispatcher fills the target attributes and applies the node class
+                    // filter, for targets of this provider and of others alike.
+                    Unfiltered = !reference.TargetId.IsAbsolute
+                };
+                description.SetReferenceType(
+                    continuationPoint.ResultMask,
+                    reference.ReferenceTypeId,
+                    !reference.IsInverse);
+                references.Add(description);
             }
 
             continuationPoint.Dispose();
@@ -515,6 +529,11 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// The name of every target is looked up in the backend, so each lookup is charged to the
+        /// work the request may cost.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">The request looks up more targets than it may.</exception>
         public async ValueTask TranslateBrowsePathAsync(
             OperationContext context,
             NodeHandle sourceHandle,
@@ -539,15 +558,18 @@ namespace Opc.Ua.Server
             IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
                 context, sourceHandle, cancellationToken).ConfigureAwait(false);
             BrowseDirection direction = relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward;
-            foreach (ProviderReference reference in references)
+            TranslateBrowsePathBudget? budget = context?.Execution.TranslateBudget;
+            for (int ii = 0; ii < references.Count; ii++)
             {
-                if (!Matches(reference, direction, relativePath.ReferenceTypeId, relativePath.IncludeSubtypes))
+                ProviderReference reference = ToLocal(references[ii]);
+                if (reference.TargetId.IsAbsolute ||
+                    !Matches(reference, direction, relativePath.ReferenceTypeId, relativePath.IncludeSubtypes))
                 {
                     continue;
                 }
-                if (reference.TargetId.IsAbsolute)
+                if (budget?.TryCharge(1) == false)
                 {
-                    continue;
+                    throw new ServiceResultException(StatusCodes.BadQueryTooComplex);
                 }
                 var targetId = (NodeId)reference.TargetId;
                 if (context?.Execution.RoutingSnapshot?.NodeOverrides.ContainsKey(targetId) == true)
@@ -590,8 +612,8 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         /// <remarks>
-        /// The provider reports the values of its items at any time, so the host binds a check of
-        /// the subscriber's current access to every item before the client gets it.
+        /// The provider reports the values of its items at any time, so it creates them with a
+        /// factory of the host, which binds a check of the subscriber's current access to each.
         /// </remarks>
         public virtual async ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
@@ -612,30 +634,26 @@ namespace Opc.Ua.Server
                 }
                 return;
             }
+            var items = new MonitoredItemFactory(
+                this, context, subscriptionId, publishingInterval, timestampsToReturn, monitoredItemIdFactory);
             try
             {
-                await monitoring.CreateMonitoredItemsAsync(
-                    context,
-                    subscriptionId,
-                    publishingInterval,
-                    timestampsToReturn,
-                    operations,
-                    createDurable,
-                    monitoredItemIdFactory,
-                    cancellationToken).ConfigureAwait(false);
+                await monitoring
+                    .CreateMonitoredItemsAsync(context, items, operations, cancellationToken)
+                    .ConfigureAwait(false);
             }
             finally
             {
                 // also when the provider failed: the items it created before stay valid.
-                await AuthorizeDeliveriesAsync(context, monitoring, operations).ConfigureAwait(false);
+                await CompleteCreationAsync(context, monitoring, operations).ConfigureAwait(false);
             }
         }
 
         /// <summary>
-        /// Binds the access check to the items the provider created. An item of a class the
-        /// server does not know could deliver values without the check, so it is refused.
+        /// Reports the status of the items the subscriber has no access to. An item that was not
+        /// created with the factory could deliver values without the check, so it is refused.
         /// </summary>
-        private async ValueTask AuthorizeDeliveriesAsync(
+        private static async ValueTask CompleteCreationAsync(
             OperationContext context,
             IMonitoringNodeProvider monitoring,
             ReadOnlyMemory<MonitoredItemCreateOperation> operations)
@@ -648,19 +666,16 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                if (operation.Handle is { } handle &&
-                    MonitoredItemFastPath.TryGetNative(item.DataChangeItem, out DataChangeMonitoredItem? native))
+                if (MonitoredItemFastPath.TryGetNative(item.DataChangeItem, out DataChangeMonitoredItem? native) &&
+                    native.ChecksDeliveries)
                 {
-                    uint attributeId = operation.Request.ItemToMonitor.AttributeId;
-                    await native.AuthorizeDeliveriesAsync(
-                        context, subscriber => ValidateDeliveryAsync(subscriber, handle, attributeId))
-                        .ConfigureAwait(false);
+                    native.ReportDeniedAccess();
                     continue;
                 }
                 (refused ??= []).Add(item);
                 operation.SetResult(null!, ServiceResult.Create(
                     StatusCodes.BadNotSupported,
-                    "A provider has to create its monitored items with MonitoredItem.Create."));
+                    "A provider has to create its monitored items with the factory of the request."));
             }
             if (refused == null)
             {
@@ -678,24 +693,42 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether the subscriber may still read the attribute a monitored item reports.
+        /// What the subscriber may currently see of the attribute a monitored item reports, as a
+        /// Read of the subscriber would.
         /// </summary>
-        private async ValueTask<ServiceResult> ValidateDeliveryAsync(
+        private async ValueTask<DeliveryAccess> CheckDeliveryAsync(
             OperationContext context,
             NodeHandle handle,
             uint attributeId)
         {
             ServiceResult result = await ValidateRolePermissionsAsync(
                 context, handle.NodeId, MonitoredReadAuthorization.PermissionFor(attributeId)).ConfigureAwait(false);
-            return ServiceResult.IsBad(result) || attributeId != Attributes.Value
-                ? result
-                : await ValidateAccessAsync(
-                    context,
-                    handle,
-                    attributeId,
-                    AccessLevels.CurrentRead,
-                    writeDetails: 0,
-                    CancellationToken.None).ConfigureAwait(false);
+            if (ServiceResult.IsBad(result))
+            {
+                return new DeliveryAccess(result);
+            }
+            switch (attributeId)
+            {
+                case Attributes.Value:
+                    return new DeliveryAccess(await ValidateAccessAsync(
+                        context,
+                        handle,
+                        attributeId,
+                        AccessLevels.CurrentRead,
+                        writeDetails: 0,
+                        CancellationToken.None).ConfigureAwait(false));
+                case Attributes.UserWriteMask:
+                    DataValue mask = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                        this,
+                        context,
+                        handle.NodeId,
+                        attributeId,
+                        new DataValue(Variant.From(uint.MaxValue)),
+                        CancellationToken.None).ConfigureAwait(false);
+                    return new DeliveryAccess(result, mask.WrappedValue.TryGetValue(out uint bits) ? bits : 0);
+                default:
+                    return new DeliveryAccess(result);
+            }
         }
 
         /// <inheritdoc/>
@@ -1045,9 +1078,9 @@ namespace Opc.Ua.Server
         /// the Value of a Variable, the WriteMask for a write of any other attribute.
         /// </summary>
         /// <remarks>
-        /// The metadata for the context of the request holds what its user may do. When that
-        /// denies the access, the metadata of the node itself tells whether it does so for
-        /// everybody or for this user only.
+        /// The metadata without a context holds what the node allows, and the metadata for the
+        /// context of the request what its user may do. The access needs both; the status tells
+        /// whether the node denies it for everybody or for this user only.
         /// </remarks>
         /// <param name="context">The context of the request.</param>
         /// <param name="handle">The handle of the node.</param>
@@ -1068,38 +1101,40 @@ namespace Opc.Ua.Server
             byte writeDetails,
             CancellationToken cancellationToken)
         {
-            (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
-                context, handle, cancellationToken).ConfigureAwait(false);
-            if (metadata == null)
+            (ServiceResult error, NodeMetadata? node) = await GetProviderMetadataAsync(
+                null, handle, cancellationToken).ConfigureAwait(false);
+            if (node == null)
             {
                 return error;
             }
-
-            if (metadata.NodeClass != NodeClass.Unspecified && !Attributes.IsValid(metadata.NodeClass, attributeId))
+            if (node.NodeClass != NodeClass.Unspecified && !Attributes.IsValid(node.NodeClass, attributeId))
             {
                 return StatusCodes.BadAttributeIdInvalid;
             }
-            byte denied = access;
-            if (Allows(metadata, attributeId, access))
+            (error, NodeMetadata? user) = await GetProviderMetadataAsync(
+                context, handle, cancellationToken).ConfigureAwait(false);
+            if (user == null)
             {
-                if (writeDetails == 0 || Allows(metadata, attributeId, writeDetails))
+                return error;
+            }
+            ServiceResult result = Validate(node, user, attributeId, access);
+            return ServiceResult.IsBad(result) || writeDetails == 0
+                ? result
+                : Validate(node, user, attributeId, writeDetails);
+
+            static ServiceResult Validate(NodeMetadata node, NodeMetadata user, uint attributeId, byte access)
+            {
+                if (Allows(node, attributeId, access))
                 {
-                    return ServiceResult.Good;
+                    return Allows(user, attributeId, access) ? ServiceResult.Good : StatusCodes.BadUserAccessDenied;
                 }
-                denied = writeDetails;
+                return access switch
+                {
+                    AccessLevels.CurrentRead => StatusCodes.BadNotReadable,
+                    AccessLevels.CurrentWrite => StatusCodes.BadNotWritable,
+                    _ => StatusCodes.BadWriteNotSupported
+                };
             }
-            (_, NodeMetadata? node) = await GetProviderMetadataAsync(
-                null, handle, cancellationToken).ConfigureAwait(false);
-            if (node != null && Allows(node, attributeId, denied))
-            {
-                return StatusCodes.BadUserAccessDenied;
-            }
-            return denied switch
-            {
-                AccessLevels.CurrentRead => StatusCodes.BadNotReadable,
-                AccessLevels.CurrentWrite => StatusCodes.BadNotWritable,
-                _ => StatusCodes.BadWriteNotSupported
-            };
         }
 
         private static bool Allows(NodeMetadata metadata, uint attributeId, byte access)
@@ -1146,7 +1181,7 @@ namespace Opc.Ua.Server
         /// </summary>
         protected ServerSystemContext GetSystemContext(OperationContext? context)
         {
-            ServerSystemContext template = Server.DefaultSystemContext;
+            ServerSystemContext template = m_context.DefaultSystemContext;
             return context == null ? template : context.Execution.GetSystemContext(context, template);
         }
 
@@ -1178,8 +1213,16 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The value of an attribute that the metadata of a node holds.
         /// </summary>
+        /// <param name="metadata">The metadata to read.</param>
+        /// <param name="node">What the node allows, which limits the attributes of the user.</param>
+        /// <param name="attributeId">The attribute.</param>
+        /// <param name="value">The value of the attribute.</param>
         /// <returns>Whether the node has the attribute and its metadata sets it.</returns>
-        private static bool TryGetAttribute(NodeMetadata metadata, uint attributeId, out Variant value)
+        private static bool TryGetAttribute(
+            NodeMetadata metadata,
+            NodeMetadata node,
+            uint attributeId,
+            out Variant value)
         {
             value = default;
             if (!Attributes.IsValid(metadata.NodeClass, attributeId))
@@ -1202,7 +1245,7 @@ namespace Opc.Ua.Server
                     return true;
                 case Attributes.WriteMask:
                 case Attributes.UserWriteMask:
-                    value = (uint)metadata.WriteMask;
+                    value = (uint)(metadata.WriteMask & node.WriteMask);
                     return true;
                 case Attributes.EventNotifier:
                     value = metadata.EventNotifier;
@@ -1218,7 +1261,7 @@ namespace Opc.Ua.Server
                     return true;
                 case Attributes.AccessLevel:
                 case Attributes.UserAccessLevel:
-                    value = metadata.AccessLevel;
+                    value = (byte)(metadata.AccessLevel & node.AccessLevel);
                     return true;
                 case Attributes.AccessLevelEx:
                     value = (uint)metadata.AccessLevel;
@@ -1229,7 +1272,7 @@ namespace Opc.Ua.Server
                     return true;
                 case Attributes.Executable:
                 case Attributes.UserExecutable:
-                    value = metadata.Executable;
+                    value = metadata.Executable && node.Executable;
                     return true;
                 case Attributes.RolePermissions when !metadata.RolePermissions.IsNull:
                     value = Variant.FromStructure(metadata.RolePermissions);
@@ -1237,7 +1280,7 @@ namespace Opc.Ua.Server
                 case Attributes.UserRolePermissions when !metadata.UserRolePermissions.IsNull:
                     value = Variant.FromStructure(metadata.UserRolePermissions);
                     return true;
-                case Attributes.AccessRestrictions when metadata.AccessRestrictions != AccessRestrictionType.None:
+                case Attributes.AccessRestrictions when metadata.HasAccessRestrictions:
                     value = (ushort)metadata.AccessRestrictions;
                     return true;
                 default:
@@ -1258,8 +1301,9 @@ namespace Opc.Ua.Server
         {
             IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
                 context, parent, cancellationToken).ConfigureAwait(false);
-            foreach (ProviderReference reference in references)
+            for (int ii = 0; ii < references.Count; ii++)
             {
+                ProviderReference reference = ToLocal(references[ii]);
                 if (reference.TargetId.IsAbsolute ||
                     !Matches(reference, BrowseDirection.Forward, referenceTypeId, includeSubtypes: true))
                 {
@@ -1292,8 +1336,9 @@ namespace Opc.Ua.Server
         {
             IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
                 context, objectHandle, cancellationToken).ConfigureAwait(false);
-            foreach (ProviderReference reference in references)
+            for (int ii = 0; ii < references.Count; ii++)
             {
+                ProviderReference reference = ToLocal(references[ii]);
                 if (reference.TargetId.IsAbsolute ||
                     !Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true))
                 {
@@ -1338,9 +1383,9 @@ namespace Opc.Ua.Server
                 return (null, default, owner);
             }
             bool executable = metadata.Executable;
-            if (!executable && owner is NodeProviderNodeManager host)
+            if (owner is NodeProviderNodeManager host)
             {
-                // the metadata of the node itself tells whether only this user may not run it.
+                // the metadata of the node itself tells whether anybody may run it.
                 NodeMetadata? unrestricted = await host.m_provider
                     .GetMetadataAsync(null, handle!, cancellationToken)
                     .ConfigureAwait(false);
@@ -1372,8 +1417,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The references of a node. A target of this server that is named with its namespace URI
-        /// is returned with the namespace index, so it is not taken for a node of another server.
+        /// The references of a node as the provider returns them; read each with
+        /// <see cref="ToLocal"/>.
         /// </summary>
         private async ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
@@ -1387,25 +1432,23 @@ namespace Opc.Ua.Server
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }
-            IReadOnlyList<ProviderReference> references = await m_provider
+            return await m_provider
                 .GetReferencesAsync(context, handle, cancellationToken)
                 .ConfigureAwait(false) ?? [];
-            ProviderReference[]? normalized = null;
-            for (int ii = 0; ii < references.Count; ii++)
+        }
+
+        /// <summary>
+        /// Names a target of this server with its namespace index when the provider names it with
+        /// the namespace URI, so it is not taken for a node of another server.
+        /// </summary>
+        private ProviderReference ToLocal(ProviderReference reference)
+        {
+            if (!reference.TargetId.IsAbsolute || reference.TargetId.ServerIndex != 0)
             {
-                ExpandedNodeId targetId = references[ii].TargetId;
-                if (!targetId.IsAbsolute || targetId.ServerIndex != 0)
-                {
-                    continue;
-                }
-                var localId = ExpandedNodeId.ToNodeId(targetId, m_context.NamespaceUris);
-                if (!localId.IsNull)
-                {
-                    normalized ??= [.. references];
-                    normalized[ii] = references[ii] with { TargetId = localId };
-                }
+                return reference;
             }
-            return normalized ?? references;
+            var localId = ExpandedNodeId.ToNodeId(reference.TargetId, m_context.NamespaceUris);
+            return localId.IsNull ? reference : reference with { TargetId = localId };
         }
 
         /// <summary>
@@ -1413,10 +1456,10 @@ namespace Opc.Ua.Server
         /// </summary>
         private async ValueTask<bool> IsTargetVisibleAsync(
             OperationContext context,
-            ReferenceDescription reference,
+            ExpandedNodeId targetId,
             CancellationToken cancellationToken)
         {
-            if (reference.NodeId.IsAbsolute)
+            if (targetId.IsAbsolute)
             {
                 return true;
             }
@@ -1425,7 +1468,7 @@ namespace Opc.Ua.Server
                 ServiceResult result = await AsyncCustomNodeManager.ValidateTargetPermissionsAsync(
                     m_context.GetServer(),
                     context,
-                    (NodeId)reference.NodeId,
+                    (NodeId)targetId,
                     PermissionType.Browse,
                     describeDenial: false,
                     validateAccessRestrictions: true,
@@ -1436,7 +1479,7 @@ namespace Opc.Ua.Server
             catch (ServiceResultException exception)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                m_logger.ReferenceTargetResolutionFailed(exception, reference.NodeId);
+                m_logger.ReferenceTargetResolutionFailed(exception, targetId);
                 return false;
             }
         }
@@ -1457,6 +1500,67 @@ namespace Opc.Ua.Server
                 return true;
             }
             return includeSubtypes && m_context.TypeTree.IsTypeOf(reference.ReferenceTypeId, referenceTypeId);
+        }
+
+        /// <summary>
+        /// The references a continuation point goes through. The list belongs to the provider, so
+        /// the continuation point does not dispose it.
+        /// </summary>
+        private sealed record BrowsedReferences(IReadOnlyList<ProviderReference> References);
+
+        /// <summary>
+        /// Creates the monitored items of one request.
+        /// </summary>
+        private sealed class MonitoredItemFactory(
+            NodeProviderNodeManager host,
+            OperationContext context,
+            uint subscriptionId,
+            double publishingInterval,
+            TimestampsToReturn timestampsToReturn,
+            MonitoredItemIdFactory ids) : IProviderMonitoredItemFactory
+        {
+            public uint SubscriptionId => subscriptionId;
+
+            public double PublishingInterval => publishingInterval;
+
+            public TimestampsToReturn TimestampsToReturn => timestampsToReturn;
+
+            public ISampledDataChangeMonitoredItem Create(
+                MonitoredItemCreateOperation operation,
+                double samplingInterval,
+                uint queueSize,
+                MonitoringFilter? filterToUse,
+                Range? range)
+            {
+                NodeHandle handle = operation.Handle ??
+                    throw new ArgumentException("The operation has no node of the provider.", nameof(operation));
+                ReadValueId itemToMonitor = operation.Request.ItemToMonitor;
+                MonitoringParameters parameters = operation.Request.RequestedParameters;
+                _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
+                var item = new DataChangeMonitoredItem(
+                    host.m_context.GetServer(),
+                    host,
+                    handle,
+                    subscriptionId,
+                    ids.GetNextId(),
+                    itemToMonitor,
+                    context.DiagnosticsMask,
+                    timestampsToReturn,
+                    operation.Request.MonitoringMode,
+                    parameters.ClientHandle,
+                    originalFilter,
+                    filterToUse,
+                    range,
+                    samplingInterval,
+                    queueSize,
+                    parameters.DiscardOldest,
+                    sourceSamplingInterval: 0);
+                item.CheckDeliveries(
+                    context.Session,
+                    subscriber => host.CheckDeliveryAsync(subscriber, handle, itemToMonitor.AttributeId));
+                operation.SetResult(item);
+                return item;
+            }
         }
 
         // the answer to an attribute that neither the provider nor the metadata has. The instance

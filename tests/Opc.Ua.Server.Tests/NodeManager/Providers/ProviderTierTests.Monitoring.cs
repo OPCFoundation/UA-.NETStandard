@@ -210,6 +210,25 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(
                     (await client.NextAsync().ConfigureAwait(false)).StatusCode,
                     Is.EqualTo(StatusCodes.BadUserAccessDenied));
+
+                // a user never gets more than the node allows.
+                raw.Overlays[SpeedPath] = metadata =>
+                {
+                    metadata.AccessLevel = AccessLevels.CurrentRead;
+                    metadata.WriteMask = AttributeWriteMask.DisplayName;
+                };
+                raw.UserOverlays[SpeedPath] = metadata =>
+                {
+                    metadata.AccessLevel = AccessLevels.CurrentReadOrWrite;
+                    metadata.WriteMask = AttributeWriteMask.DisplayName | AttributeWriteMask.Description;
+                };
+                raw.Overlays["Tools.Echo"] = metadata => metadata.Executable = false;
+                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = true;
+
+                await ExpectAsync(speed, Attributes.UserAccessLevel, AccessLevels.CurrentRead).ConfigureAwait(false);
+                await ExpectAsync(speed, Attributes.UserWriteMask, (uint)AttributeWriteMask.DisplayName)
+                    .ConfigureAwait(false);
+                await ExpectAsync(raw.Id("Tools.Echo"), Attributes.UserExecutable, false).ConfigureAwait(false);
             }
             finally
             {
@@ -290,6 +309,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             MonitoredItemCreateResult withoutRange = await client
                 .MonitorAsync(raw.Id(SpeedPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
             Assert.That(withoutRange.StatusCode, Is.EqualTo(StatusCodes.BadDeadbandFilterInvalid));
+
+            // a provider can name the property with the URI of its namespace.
+            raw.Refer(
+                SpeedPath,
+                ReferenceTypeIds.HasProperty,
+                new ExpandedNodeId("Tools.Level.EURange", 0, ProviderTierTestServer.RawNamespaceUri, 0));
+            try
+            {
+                MonitoredItemCreateResult withRange = await client
+                    .MonitorAsync(raw.Id(SpeedPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+                Assert.That(withRange.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                raw.ForgetReferences(SpeedPath, ReferenceTypeIds.HasProperty);
+            }
         }
 
         [Test]

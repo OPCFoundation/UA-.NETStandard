@@ -442,6 +442,9 @@ namespace Opc.Ua.Server
                     m_pendingAnnotationCounts = null;
                     m_dataChangeQueueHandler?.Dispose();
                     m_dataChangeQueueHandler = null;
+                    // a value reported before must not appear when the item is enabled again.
+                    m_staged?.Clear();
+                    m_overflowPending = false;
                     break;
                 default:
                     throw ServiceResultException.Unexpected(
@@ -533,6 +536,7 @@ namespace Opc.Ua.Server
         private protected override void ClearQueues()
         {
             m_dataChangeQueueHandler?.Clear();
+            m_overflowPending = false;
             m_pendingAnnotationCounts = null;
             m_valuePublication?.Complete(published: false);
             m_valuePublication = null;
@@ -710,6 +714,15 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Admits a value only if the identity used to authorize its read still owns this item.
         /// </summary>
+        /// <param name="context">The context the read was authorized for.</param>
+        /// <param name="value">The value.</param>
+        /// <param name="error">The error that belongs to the value.</param>
+        /// <param name="ignoreFilters">Whether the value is queued also when the filter would skip it.</param>
+        /// <param name="initialValue">Whether the value initializes the item.</param>
+        /// <param name="sourceEmission">The admission of the source, when the caller captured it.</param>
+        /// <param name="receivedAt">
+        /// When the source reported the value, on the clock of the queue; null for now.
+        /// </param>
         /// <returns>
         /// <c>false</c> when the identity changed: the value is not queued and needs a new
         /// authorization.
@@ -720,7 +733,8 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters = false,
             bool initialValue = false,
-            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
+            long? receivedAt = null)
         {
             lock (m_lock)
             {
@@ -744,7 +758,7 @@ namespace Opc.Ua.Server
                     m_notificationSession = session;
                     m_notificationAuthorization = context.NotificationAuthorization;
                 }
-                QueueValueCore(in value, error, ignoreFilters, initialValue, sourceEmission);
+                QueueValueCore(in value, error, ignoreFilters, initialValue, sourceEmission, receivedAt);
                 if (!NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
                 {
                     ClearQueuedNotifications();
@@ -768,24 +782,25 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
+                if (AggregateFilter != null && m_staged is { IsDelivering: true } staged)
+                {
+                    // the initial values still wait for the access check.
+                    AddStagedLocked(
+                        staged,
+                        new Delivery(DeliveryKind.InitialValuesComplete, default, null, IgnoreFilters: true));
+                    return ServiceResult.Good;
+                }
                 return AggregateFilter?.CompleteInitialValue(QueueBufferedValue) ?? ServiceResult.Good;
             }
         }
 
-        /// <summary>
-        /// Queues a value.
-        /// </summary>
-        /// <returns>
-        /// <c>false</c> when the value is not <paramref name="authorized"/> and the item checks the
-        /// access of the subscriber: the value is not queued.
-        /// </returns>
-        private bool QueueValueCore(
+        private void QueueValueCore(
             in DataValue value,
             ServiceResult? error,
             bool ignoreFilters,
             bool initialValue,
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
-            bool authorized = true)
+            long? receivedAt = null)
         {
             bool capturedSourceEmission = sourceEmission.HasValue;
             NodeManagerEventSources.SourceEmissionAdmission? emission = null;
@@ -801,23 +816,19 @@ namespace Opc.Ua.Server
             using var emissionLease = emission;
             if (!admitted)
             {
-                return true;
+                return;
             }
             lock (m_lock)
             {
                 if (m_isDisposed)
                 {
-                    return true;
-                }
-                if (!authorized && m_deliveries != null)
-                {
-                    return false;
+                    return;
                 }
                 if ((sourceEmission ?? emission) is { Generation: var generation } &&
                     !IsBoundToGeneration(generation) &&
                     !(capturedSourceEmission && Generation is null && ReferenceEquals(m_slot, generation.Slot)))
                 {
-                    return true;
+                    return;
                 }
                 EnsureNotificationAuthorizationLocked();
 
@@ -828,27 +839,28 @@ namespace Opc.Ua.Server
                         !CanQueueSourceEmission() &&
                         !IsBadNodeIdUnknown(value, error)))
                 {
-                    return true;
+                    return;
                 }
 
                 // A terminal observation is pinned until its real Publish response is built.
                 // Older asynchronous reads and report-by-exception work cannot replace it.
                 if (m_valuePublication != null)
                 {
-                    return true;
+                    return;
                 }
 
                 if (!initialValue &&
                     AggregateFilter?.TryBufferLiveValue(value, error, ignoreFilters) == true)
                 {
-                    return true;
+                    return;
                 }
 
                 QueueValueLocked(
                     value,
                     error,
                     ignoreFilters,
-                    initialValue: initialValue);
+                    initialValue: initialValue,
+                    receivedAt);
                 if (m_isDeleted &&
                     m_server.TryGetSourceGenerationRouting() is { } sourceRouting &&
                     !sourceRouting.EventSources.IsSourceEmissionAllowed(NodeManager))
@@ -856,7 +868,6 @@ namespace Opc.Ua.Server
                     QueueNodeIdUnknown();
                 }
             }
-            return true;
         }
 
         private void QueueBufferedValue(in DataValue value, ServiceResult? error, bool ignoreFilters)
@@ -878,7 +889,8 @@ namespace Opc.Ua.Server
             in DataValue value,
             ServiceResult? error,
             bool ignoreFilters,
-            bool initialValue)
+            bool initialValue,
+            long? receivedAt = null)
         {
             DataValue current = value;
 
@@ -962,7 +974,7 @@ namespace Opc.Ua.Server
             ServerUtils.ReportQueuedValue(NodeId, Id, current);
 
             // add the value to the queue.
-            AddValueToQueue(current, error!);
+            AddValueToQueue(current, error!, receivedAt: receivedAt);
         }
 
         private void AddRequiredValueToQueue(
@@ -987,14 +999,26 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Adds a value to the queue.
         /// </summary>
-        private void AddValueToQueue(in DataValue value, ServiceResult error, bool isSample = true)
+        private void AddValueToQueue(
+            in DataValue value,
+            ServiceResult error,
+            bool isSample = true,
+            long? receivedAt = null)
         {
             bool overflow = false;
             if (QueueSize > 1)
             {
+                DataValue queued = value;
+                ServiceResult queuedError = error;
+                if (m_overflowPending)
+                {
+                    m_overflowPending = false;
+                    DataChangeQueueHandler.SetOverflowBit(ref queued, ref queuedError);
+                }
                 overflow = isSample
-                    ? m_dataChangeQueueHandler!.QueueValue(value, error)
-                    : m_dataChangeQueueHandler!.QueueUnsampledValue(value, error);
+                    ? m_dataChangeQueueHandler!.QueueValue(
+                        queued, queuedError, receivedAt ?? m_dataChangeQueueHandler.Now)
+                    : m_dataChangeQueueHandler!.QueueUnsampledValue(queued, queuedError);
             }
 
             // every notification triggers the linked items, including the first one after

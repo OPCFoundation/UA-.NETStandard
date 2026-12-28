@@ -1,0 +1,445 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
+
+namespace Opc.Ua.Server.Tests.NodeManager.Providers
+{
+    /// <summary>
+    /// How the values a raw provider reports to its monitored items reach the subscriber.
+    /// </summary>
+    public sealed partial class ProviderTierTests
+    {
+        /// <summary>
+        /// A provider reports the values of its items at any time, so the access is checked for
+        /// every value.
+        /// </summary>
+        [Test]
+        public async Task ReportedValuesFollowTheCurrentAccessOfTheSubscriberAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 1.0;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            StatusCode created = await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+            Assert.That(created, Is.EqualTo(StatusCodes.Good));
+            Assert.That(Value((await client.PublishAsync(1).ConfigureAwait(false))[0]), Is.EqualTo(1.0));
+
+            provider.Push(2.0);
+            Assert.That(Value((await client.PublishAsync(1).ConfigureAwait(false))[0]), Is.EqualTo(2.0));
+
+            await DeniedAsync(
+                metadata => metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions,
+                StatusCodes.BadUserAccessDenied).ConfigureAwait(false);
+            await DeniedAsync(
+                metadata => metadata.AccessLevel = AccessLevels.CurrentWrite,
+                StatusCodes.BadNotReadable).ConfigureAwait(false);
+            await DeniedAsync(
+                _ => throw new InvalidOperationException("The backend is gone."),
+                StatusCodes.BadUnexpectedError).ConfigureAwait(false);
+
+            provider.Push(4.0);
+            Assert.That(Value((await client.PublishAsync(1).ConfigureAwait(false))[0]), Is.EqualTo(4.0));
+
+            async Task DeniedAsync(Action<NodeMetadata> overlay, StatusCode expected)
+            {
+                provider.Overlay = overlay;
+                try
+                {
+                    provider.Push(3.0);
+                }
+                finally
+                {
+                    provider.Overlay = null;
+                }
+                DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(denied.StatusCode, Is.EqualTo(expected));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+        }
+
+        /// <summary>
+        /// An item on a node that is not readable is created and reports why (OPC 10000-4 5.13.2.1).
+        /// </summary>
+        [Test]
+        public async Task ItemOnANodeThatIsNotReadableReportsTheStatusOnlyAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            provider.Overlay = metadata => metadata.AccessLevel = AccessLevels.CurrentWrite;
+            try
+            {
+                StatusCode created = await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+                Assert.That(created, Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                provider.Overlay = null;
+            }
+            List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+            Assert.That(values, Has.Count.EqualTo(1));
+            Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
+            Assert.That(values[0].WrappedValue.IsNull, Is.True);
+        }
+
+        /// <summary>
+        /// Values that wait for a check keep their order, also when the identity of the session
+        /// has to be checked again before they are delivered.
+        /// </summary>
+        [Test]
+        public async Task ValuesThatWaitForTheCheckKeepTheirOrderAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 1.0;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+            await client.PublishAsync(1).ConfigureAwait(false);
+
+            using (HoldBackMetadata(provider))
+            {
+                for (int ii = 2; ii <= 5; ii++)
+                {
+                    provider.Push(ii);
+                }
+                Session.Resolve(client.Session)!.MarkIdentityStale();
+            }
+            List<DataValue> values = await client.PublishAsync(4).ConfigureAwait(false);
+            Assert.That(values.Select(Value), Is.EqualTo(s_waitingValues));
+        }
+
+        /// <summary>
+        /// The server drops what it queued for an earlier identity of the session, also when the
+        /// identity changes before the item is part of its subscription.
+        /// </summary>
+        [Test]
+        public async Task FirstValueOfAnEarlierIdentityIsNotDeliveredAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 1.0;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            provider.AfterFirstValue = () => Session.Resolve(client.Session)!.MarkIdentityStale();
+            try
+            {
+                Assert.That(
+                    await client.MonitorAsync(provider.Sensor).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                provider.AfterFirstValue = null;
+            }
+            provider.Push(2.0);
+            Assert.That(Value((await client.PublishAsync(1).ConfigureAwait(false))[0]), Is.EqualTo(2.0));
+        }
+
+        /// <summary>
+        /// The UserWriteMask of a notification is the one a Read of the subscriber returns.
+        /// </summary>
+        [Test]
+        public async Task ReportedUserWriteMaskIsRestrictedToThePermissionsOfTheSubscriberAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 1.0;
+            const uint mask = (uint)(AttributeWriteMask.DisplayName | AttributeWriteMask.RolePermissions);
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            provider.Overlay = Allow(PermissionType.Browse | PermissionType.WriteAttribute);
+            try
+            {
+                await client.MonitorAsync(provider.Sensor, attributeId: Attributes.UserWriteMask).ConfigureAwait(false);
+                await client.PublishAsync(1).ConfigureAwait(false);
+
+                provider.Push(Variant.From(mask));
+                DataValue writable = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(writable.WrappedValue, Is.EqualTo(Variant.From((uint)AttributeWriteMask.DisplayName)));
+
+                provider.Overlay = Allow(PermissionType.Browse);
+                provider.Push(Variant.From(mask));
+                DataValue readOnly = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(readOnly.WrappedValue, Is.EqualTo(Variant.From(0u)));
+            }
+            finally
+            {
+                provider.Overlay = null;
+            }
+
+            static Action<NodeMetadata> Allow(PermissionType permissions)
+            {
+                return metadata => metadata.RolePermissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_Anonymous,
+                        Permissions = (uint)permissions
+                    }
+                ];
+            }
+        }
+
+        /// <summary>
+        /// A value that still waits when the client disables the item does not appear when the
+        /// client enables it again.
+        /// </summary>
+        [Test]
+        public async Task ValuesThatWaitWhenTheItemIsDisabledAreDroppedAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 1.0;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+            await client.PublishAsync(1).ConfigureAwait(false);
+
+            using (HoldBackMetadata(provider))
+            {
+                provider.Push(2.0);
+                provider.Push(3.0);
+                await client.SetModeAsync(MonitoringMode.Disabled).ConfigureAwait(false);
+                provider.Push(4.0);
+                await client.SetModeAsync(MonitoringMode.Reporting).ConfigureAwait(false);
+                provider.Push(5.0);
+            }
+            List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+            Assert.That(values.Select(Value), Is.EqualTo(s_enabledValues));
+        }
+
+        /// <summary>
+        /// The sampling interval applies to the time a value was reported, however long the check
+        /// of the access takes.
+        /// </summary>
+        [Test]
+        public async Task ValuesThatWaitAreSampledByTheTimeTheyWereReportedAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 1.0;
+            provider.SamplingInterval = 50;
+            try
+            {
+                await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+                await client.PublishAsync(1).ConfigureAwait(false);
+                using (HoldBackMetadata(provider))
+                {
+                    for (int ii = 2; ii <= 5; ii++)
+                    {
+                        // longer than the interval, so every value is a sample of its own.
+                        await Task.Delay(120).ConfigureAwait(false);
+                        provider.Push(ii);
+                    }
+                }
+                List<DataValue> samples = await client.PublishAsync(4).ConfigureAwait(false);
+                Assert.That(samples.Select(Value), Is.EqualTo(s_waitingValues));
+            }
+            finally
+            {
+                provider.SamplingInterval = 0;
+            }
+        }
+
+        /// <summary>
+        /// Values that come before the next sample is due replace each other while they wait, so
+        /// they cause no overflow.
+        /// </summary>
+        [Test]
+        public async Task ValuesWithinASamplingIntervalReplaceEachOtherWhileTheyWaitAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 1.0;
+            provider.SamplingInterval = 1000;
+            try
+            {
+                await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                await client.MonitorAsync(provider.Sensor, queueSize: 2).ConfigureAwait(false);
+                await client.PublishAsync(1).ConfigureAwait(false);
+                using (HoldBackMetadata(provider))
+                {
+                    for (int ii = 2; ii <= 100; ii++)
+                    {
+                        provider.Push(ii);
+                    }
+                }
+                List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                // one sample, or two when the next one became due in between.
+                Assert.That(values, Has.Count.LessThanOrEqualTo(2));
+                Assert.That(Value(values[^1]), Is.EqualTo(100.0));
+                Assert.That(values.Exists(value => value.StatusCode.Overflow), Is.False);
+            }
+            finally
+            {
+                provider.SamplingInterval = 0;
+            }
+        }
+
+        /// <summary>
+        /// More values than the queue holds follow its discard policy and report the loss, also
+        /// when they wait for the check.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValuesThatWaitFollowTheDiscardPolicyAsync(bool discardOldest)
+        {
+            const int queueSize = 20;
+            const int pushed = 50;
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 0.0;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Sensor, queueSize, discardOldest).ConfigureAwait(false);
+            await client.PublishAsync(1).ConfigureAwait(false);
+
+            using (HoldBackMetadata(provider))
+            {
+                for (int ii = 1; ii <= pushed; ii++)
+                {
+                    provider.Push(ii);
+                }
+            }
+            List<DataValue> values = await client.PublishAsync(queueSize).ConfigureAwait(false);
+
+            // OPC 10000-4 7.21: the oldest values go, or the newest value replaces the last one.
+            IEnumerable<int> expected = discardOldest
+                ? Enumerable.Range(pushed - queueSize + 1, queueSize)
+                : Enumerable.Range(1, queueSize - 1).Append(pushed);
+            Assert.That(values.Select(Value), Is.EqualTo(expected.Select(value => (double)value)));
+            int marked = discardOldest ? 0 : queueSize - 1;
+            Assert.That(
+                values.Select(value => value.StatusCode.Overflow),
+                Is.EqualTo(Enumerable.Range(0, queueSize).Select(index => index == marked)));
+        }
+
+        /// <summary>
+        /// Holds back the checks of the provider's items until the result is disposed.
+        /// </summary>
+        private static Gate HoldBackMetadata(PushingNodeProvider provider)
+        {
+            return new Gate(provider);
+        }
+
+        private sealed class Gate : IDisposable
+        {
+            public Gate(PushingNodeProvider provider)
+            {
+                m_provider = provider;
+                provider.MetadataGate = m_open.Task;
+            }
+
+            public void Dispose()
+            {
+                m_provider.MetadataGate = null;
+                m_open.SetResult(true);
+            }
+
+            private readonly PushingNodeProvider m_provider;
+            private readonly TaskCompletionSource<bool> m_open =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        private static double Value(DataValue value)
+        {
+            Assert.That(value.WrappedValue.TryGetValue(out double number), Is.True, value.StatusCode.ToString());
+            return number;
+        }
+
+        /// <summary>
+        /// A session with a subscription that publishes fast.
+        /// </summary>
+        private sealed class PublishingClient : IAsyncDisposable
+        {
+            private PublishingClient(
+                ProviderTierTestServer server, RequestHeader header, SecureChannelContext channel, uint subscriptionId)
+            {
+                m_server = server;
+                m_header = header;
+                m_channel = channel;
+                m_subscriptionId = subscriptionId;
+            }
+
+            public ISession Session => m_server.CurrentInstance.SessionManager
+                .GetSession(m_header.AuthenticationToken)!;
+
+            public static async Task<PublishingClient> StartAsync(ProviderTierTests test)
+            {
+                (RequestHeader header, SecureChannelContext channel) = await test.m_server
+                    .CreateAndActivateSessionAsync(nameof(PublishingClient) + Guid.NewGuid().ToString("N"))
+                    .ConfigureAwait(false);
+                header.Timestamp = DateTimeUtc.Now;
+                CreateSubscriptionResponse response = await test.m_server.CreateSubscriptionAsync(
+                    channel, header, 50, 1000, 10, 0, true, 0, RequestLifetime.None).ConfigureAwait(false);
+                return new PublishingClient(test.m_server, header, channel, response.SubscriptionId);
+            }
+
+            public async Task<StatusCode> MonitorAsync(
+                NodeId nodeId, uint queueSize = 10, bool discardOldest = true, uint attributeId = Attributes.Value)
+            {
+                MonitoredItemCreateRequest request = Monitor(nodeId);
+                request.ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId };
+                request.RequestedParameters.QueueSize = queueSize;
+                request.RequestedParameters.DiscardOldest = discardOldest;
+                m_header.Timestamp = DateTimeUtc.Now;
+                CreateMonitoredItemsResponse items = await m_server.CreateMonitoredItemsAsync(
+                    m_channel, m_header, m_subscriptionId, TimestampsToReturn.Both, [request], RequestLifetime.None)
+                    .ConfigureAwait(false);
+                m_monitoredItemId = items.Results[0].MonitoredItemId;
+                return items.Results[0].StatusCode;
+            }
+
+            public async Task SetModeAsync(MonitoringMode mode)
+            {
+                m_header.Timestamp = DateTimeUtc.Now;
+                SetMonitoringModeResponse response = await m_server.SetMonitoringModeAsync(
+                    m_channel, m_header, m_subscriptionId, mode, [m_monitoredItemId], RequestLifetime.None)
+                    .ConfigureAwait(false);
+                Assert.That(response.Results[0], Is.EqualTo(StatusCodes.Good));
+            }
+
+            /// <summary>Publishes until the client received at least <paramref name="count"/> values.</summary>
+            public async Task<List<DataValue>> PublishAsync(int count)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var values = new List<DataValue>();
+                while (values.Count < count)
+                {
+                    m_header.Timestamp = DateTimeUtc.Now;
+                    PublishResponse response = await m_server.PublishAsync(
+                        m_channel, m_header, m_acknowledgements, new RequestLifetime(timeout.Token)).ConfigureAwait(false);
+                    m_acknowledgements =
+                    [
+                        new SubscriptionAcknowledgement
+                        {
+                            SubscriptionId = m_subscriptionId,
+                            SequenceNumber = response.NotificationMessage.SequenceNumber
+                        }
+                    ];
+                    foreach (ExtensionObject data in response.NotificationMessage.NotificationData)
+                    {
+                        if (data.TryGetValue(out DataChangeNotification? change))
+                        {
+                            foreach (MonitoredItemNotification item in change.MonitoredItems)
+                            {
+                                values.Add(item.Value);
+                            }
+                        }
+                    }
+                }
+                return values;
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                m_header.Timestamp = DateTimeUtc.Now;
+                await m_server.CloseSessionAsync(m_channel, m_header, true, RequestLifetime.None).ConfigureAwait(false);
+            }
+
+            private readonly ProviderTierTestServer m_server;
+            private readonly RequestHeader m_header;
+            private readonly SecureChannelContext m_channel;
+            private readonly uint m_subscriptionId;
+            private uint m_monitoredItemId;
+            private ArrayOf<SubscriptionAcknowledgement> m_acknowledgements = [];
+        }
+
+        private static readonly double[] s_waitingValues = [2.0, 3.0, 4.0, 5.0];
+        private static readonly double[] s_enabledValues = [5.0];
+    }
+}
