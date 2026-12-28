@@ -158,6 +158,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             CallMethodResult result = await WithdrawAsync("Warehouse.A-100", Variant.From(15u)).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+            // Part 4, 5.12.2.2: empty unless the result is Bad_InvalidArgument.
+            Assert.That(result.InputArgumentResults.IsEmpty, Is.True);
             Assert.That(result.OutputArguments[0].TryGetValue(out uint remaining), Is.True);
             Assert.That(remaining, Is.EqualTo(kStock - 15));
             Assert.That(Stock(), Is.EqualTo(kStock - 15));

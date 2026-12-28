@@ -305,7 +305,6 @@ namespace NodeProviderServer
             return new CallMethodResult
             {
                 StatusCode = StatusCodes.Good,
-                InputArgumentResults = [StatusCodes.Good],
                 OutputArguments = [Variant.From(remaining)]
             };
 
