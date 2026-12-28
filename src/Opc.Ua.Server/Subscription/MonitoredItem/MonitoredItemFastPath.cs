@@ -19,15 +19,10 @@ namespace Opc.Ua.Server
     internal static class MonitoredItemFastPath
     {
         /// <summary>
-        /// Native items capture the policy when binding the source. Custom implementations
-        /// expose the source through the sampled data change interface.
+        /// Custom implementations expose their source through the sampled data change interface.
         /// </summary>
         public static bool CanOmitValue(IMonitoredItem item)
         {
-            if (item is DataChangeMonitoredItem native)
-            {
-                return native.OmitValueOnResponseOverflow;
-            }
             return (item as ISampledDataChangeMonitoredItem ?? item.DataChangeItem) is
             {
                 AttributeId: Attributes.Value,

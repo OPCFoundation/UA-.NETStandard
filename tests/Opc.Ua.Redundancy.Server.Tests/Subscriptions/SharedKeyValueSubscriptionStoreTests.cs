@@ -1245,6 +1245,52 @@ namespace Opc.Ua.Server.Tests.Redundancy
         }
 
         /// <summary>
+        /// A replica sees the optional indices while a message is queued and only the
+        /// replacement payload after first Publish, whether mirrored by delta or snapshot.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RetransmissionReplacementSurvivesFailoverAsync(bool delta)
+        {
+            const uint subscriptionId = 730;
+            using var kv = new InMemorySharedKeyValueStore();
+            await using SharedKeyValueSubscriptionStore primary = CreateStore(kv);
+            await using SharedKeyValueSubscriptionStore backup = CreateStore(kv);
+            primary.StoreRetransmissionState(subscriptionId, 3, [NewNotification(1), NewNotification(2)]);
+            primary.StoreSendState(subscriptionId, 3, 2, new Dictionary<uint, ArrayOf<int>> { [2] = [0] });
+            await primary.FlushAsync().ConfigureAwait(false);
+
+            SubscriptionRetransmissionState? queued =
+                await backup.LoadRetransmissionStateAsync(subscriptionId).ConfigureAwait(false);
+            Assert.That(queued, Is.Not.Null);
+            Assert.That(queued.FirstUnsentSequenceNumber, Is.EqualTo(2u));
+            Assert.That(queued.OptionalNotificationIndices, Is.Not.Null);
+            Assert.That(queued.OptionalNotificationIndices[2], Has.Count.EqualTo(1));
+            Assert.That(queued.OptionalNotificationIndices[2][0], Is.Zero);
+
+            var replacement = new NotificationMessage { SequenceNumber = 2, NotificationData = [] };
+            if (delta)
+            {
+                primary.StoreRetransmissionStateDelta(subscriptionId, 3, [replacement], [2]);
+            }
+            else
+            {
+                primary.StoreRetransmissionState(subscriptionId, 3, [NewNotification(1), replacement]);
+            }
+            primary.StoreSendState(subscriptionId, 3, 0, null);
+            await primary.FlushAsync().ConfigureAwait(false);
+
+            SubscriptionRetransmissionState? sent =
+                await backup.LoadRetransmissionStateAsync(subscriptionId).ConfigureAwait(false);
+            Assert.That(sent, Is.Not.Null);
+            Assert.That(sent.FirstUnsentSequenceNumber, Is.Zero);
+            Assert.That(sent.OptionalNotificationIndices, Is.Null);
+            Assert.That(sent.SentMessages, Has.Count.EqualTo(2));
+            Assert.That(sent.SentMessages[1].SequenceNumber, Is.EqualTo(2u));
+            Assert.That(sent.SentMessages[1].NotificationData, Has.Count.Zero);
+        }
+
+        /// <summary>
         /// Verifies that retransmission messages do not redundantly encode namespace tables.
         /// </summary>
         [Test]
@@ -1660,7 +1706,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 [NewNotification(1), NewNotification(2), NewNotification(3)],
                 []);
             await kv.WaitForBlockedSetAsync().ConfigureAwait(false);
-            store.StoreFirstUnsentSequenceNumber(subscriptionId, 4, 3);
+            var replacement = new NotificationMessage { SequenceNumber = 2, NotificationData = [] };
+            store.StoreRetransmissionStateDelta(subscriptionId, 4, [replacement], [2]);
+            store.StoreSendState(subscriptionId, 4, 3, new Dictionary<uint, ArrayOf<int>> { [3] = [0] });
             kv.ReleaseBlockedSets();
             await store.FlushAsync().ConfigureAwait(false);
 
@@ -1671,6 +1719,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
             Assert.That(state, Is.Not.Null);
             Assert.That(state!.NextSequenceNumber, Is.EqualTo(4));
             Assert.That(state.FirstUnsentSequenceNumber, Is.EqualTo(3));
+            Assert.That(state.OptionalNotificationIndices, Is.Not.Null);
+            Assert.That(state.OptionalNotificationIndices[3], Has.Count.EqualTo(1));
+            Assert.That(state.OptionalNotificationIndices[3][0], Is.Zero);
+            Assert.That(state.SentMessages[1].NotificationData, Has.Count.Zero);
             Assert.That(
                 state.SentMessages.Memory.ToArray().Select(m => m.SequenceNumber),
                 Is.EqualTo(new uint[] { 1, 2, 3 }));

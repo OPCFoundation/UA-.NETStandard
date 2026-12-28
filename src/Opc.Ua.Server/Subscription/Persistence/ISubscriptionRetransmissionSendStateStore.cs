@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
@@ -37,5 +39,28 @@ namespace Opc.Ua.Server
             uint subscriptionId,
             uint nextSequenceNumber,
             uint firstUnsentSequenceNumber);
+    }
+
+    /// <summary>
+    /// Mirrors the unsent boundary together with the values eligible for omission on first Publish.
+    /// </summary>
+    public interface ISubscriptionRetransmissionOmissionStore : ISubscriptionRetransmissionSendStateStore
+    {
+        /// <summary>
+        /// Replaces the send state after applying any payload changes. Return both the boundary
+        /// and the index map in <see cref="SubscriptionRetransmissionState"/> on restore.
+        /// </summary>
+        /// <param name="subscriptionId">The subscription id.</param>
+        /// <param name="nextSequenceNumber">The next sequence number to assign.</param>
+        /// <param name="firstUnsentSequenceNumber">The oldest unsent sequence number, or zero if none.</param>
+        /// <param name="optionalNotificationIndices">
+        /// The complete map for unsent messages, as in
+        /// <see cref="IStoredSubscriptionOmissions.OptionalNotificationIndices"/>. Null clears the map.
+        /// </param>
+        void StoreSendState(
+            uint subscriptionId,
+            uint nextSequenceNumber,
+            uint firstUnsentSequenceNumber,
+            IReadOnlyDictionary<uint, ArrayOf<int>>? optionalNotificationIndices);
     }
 }

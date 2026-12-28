@@ -1193,7 +1193,10 @@ namespace Opc.Ua.Server
             if (!diagnostics.IsEmpty && bytes <= remaining)
             {
                 using var counter = new ResponseByteCountingStream { Limit = remaining - bytes };
-                using var encoder = new BinaryEncoder(counter, m_server.MessageContext, leaveOpen: true);
+                using var encoder = new BinaryEncoder(
+                    counter,
+                    ResponseSizeEstimator.BoundStrings(m_server.MessageContext, counter.Limit),
+                    leaveOpen: true);
                 try
                 {
                     foreach (DiagnosticInfo diagnostic in diagnostics)

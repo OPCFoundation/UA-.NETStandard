@@ -141,27 +141,24 @@ namespace Opc.Ua.Server
                 }
 
                 // the item fills the queues for its kind.
-                int previousCount = m_dataChanges.Count;
-                bool hasMoreValuesToPublish = monitoredItem.Publish(
-                    context,
-                    m_dataChanges,
-                    m_dataChangeDiagnostics,
-                    m_events,
-                    notificationLimit,
-                    m_logger);
-                if (m_dataChanges.Count > previousCount)
+                bool hasMoreValuesToPublish;
+                if (MonitoredItemFastPath.TryGetNative(
+                    monitoredItem as ISampledDataChangeMonitoredItem, out DataChangeMonitoredItem? native))
                 {
+                    hasMoreValuesToPublish = native.PublishBatch(
+                        context, m_dataChanges, m_dataChangeDiagnostics, notificationLimit, this);
+                }
+                else
+                {
+                    int previousCount = m_dataChanges.Count;
                     bool optional = MonitoredItemFastPath.CanOmitValue(monitoredItem);
-                    if (optional || m_optionalValues != null)
+                    hasMoreValuesToPublish = monitoredItem.Publish(
+                        context, m_dataChanges, m_dataChangeDiagnostics, m_events, notificationLimit, m_logger);
+                    if (optional)
                     {
-                        m_optionalValues ??= new Queue<bool>(m_dataChanges.Count);
-                        while (m_optionalValues.Count < previousCount)
+                        for (int i = previousCount; i < m_dataChanges.Count; i++)
                         {
-                            m_optionalValues.Enqueue(false);
-                        }
-                        while (m_optionalValues.Count < m_dataChanges.Count)
-                        {
-                            m_optionalValues.Enqueue(optional);
+                            MarkOptional(i);
                         }
                     }
                 }
@@ -190,6 +187,19 @@ namespace Opc.Ua.Server
             {
                 AddMessage(maxNotificationsPerPublish);
             }
+        }
+
+        /// <summary>
+        /// Marks a notification in the current queue, before releasing the native item's lock.
+        /// </summary>
+        internal void MarkOptional(int index)
+        {
+            m_optionalValues ??= new Queue<bool>();
+            while (m_optionalValues.Count < index)
+            {
+                m_optionalValues.Enqueue(false);
+            }
+            m_optionalValues.Enqueue(true);
         }
 
         /// <summary>
@@ -257,7 +267,7 @@ namespace Opc.Ua.Server
                 for (int ii = 0; ii < dataChangeCount; ii++)
                 {
                     dataChangeList[ii] = m_dataChanges.Dequeue();
-                    if (m_optionalValues?.Dequeue() == true &&
+                    if (m_optionalValues is { Count: > 0 } && m_optionalValues.Dequeue() &&
                         StatusCode.IsNotBad(dataChangeList[ii].Value.StatusCode) &&
                         !dataChangeList[ii].Value.WrappedValue.IsNull)
                     {

@@ -1906,7 +1906,7 @@ namespace Opc.Ua.Server
                 var partition = OwnerPartition.Create(count);
                 ReadOperation[]? operations = null;
                 OperationBatch<ReadValueId, DataValue>? batch = null;
-                List<int>? optionalValues = null;
+                long[]? inlineCosts = null;
 
                 // the parsed index ranges, allocated for the first request item that has one.
                 NumericRange[]? indexRanges = null;
@@ -1983,18 +1983,22 @@ namespace Opc.Ua.Server
                                     state.context, state.maxAge, slice, state.cancellationToken))
                             .ConfigureAwait(false);
 
-                        // Keep only the eligible indices before returning the routing arrays.
+                        // A custom manager may have used SetResult directly. Include its
+                        // eligible entries before returning the routing arrays.
                         if (context.Execution.ResponseBytesRemaining >= 0)
                         {
+                            inlineCosts = batch.InlineCosts;
                             for (int i = 0; i < count; i++)
                             {
-                                if (partition.IsRouted(i) && nodesToRead[i].AttributeId == Attributes.Value &&
+                                if ((inlineCosts == null || inlineCosts[i] == 0) &&
+                                    partition.IsRouted(i) && nodesToRead[i].AttributeId == Attributes.Value &&
                                     (nodes[i] ?? handles[i]?.Node) is BaseVariableState
                                         { OmitValueOnResponseOverflow: true } &&
                                     ServiceResult.IsGoodOrUncertain(errors[i]) &&
                                     StatusCode.IsNotBad(values[i].StatusCode) && !values[i].WrappedValue.IsNull)
                                 {
-                                    (optionalValues ??= []).Add(i);
+                                    // Measure after applying any status code supplied by the owner.
+                                    (inlineCosts ??= new long[count])[i] = long.MaxValue;
                                 }
                             }
                         }
@@ -2083,7 +2087,7 @@ namespace Opc.Ua.Server
 
                 if (context.Execution.ResponseBytesRemaining >= 0)
                 {
-                    ChargeReadResponse(context, values, errors, count, diagnostics, optionalValues);
+                    ChargeReadResponse(context, values, errors, count, diagnostics, inlineCosts);
                 }
 
                 if (buffer == null)
@@ -2147,12 +2151,12 @@ namespace Opc.Ua.Server
             ServiceResult[] errors,
             int count,
             ArrayOf<DiagnosticInfo> diagnostics,
-            List<int>? optionalValues)
+            long[]? inlineCosts)
         {
             long remaining = context.Execution.ResponseBytesRemaining;
             long responseBytes = ResponseSizeEstimator.ResponseFramingSize;
             StringTable? strings = context.Execution.CreatedStringTable;
-            if (optionalValues == null && diagnostics.IsEmpty && strings is not { Count: > 0 })
+            if (inlineCosts == null && diagnostics.IsEmpty && strings is not { Count: > 0 })
             {
                 for (int i = 0; i < count && responseBytes <= remaining; i++)
                 {
@@ -2166,15 +2170,56 @@ namespace Opc.Ua.Server
                     Results = new ArrayOf<DataValue>(values.AsMemory(0, count)),
                     DiagnosticInfos = diagnostics
                 };
-                responseBytes = ResponseSizeEstimator.Measure(response, Server.MessageContext, remaining, strings);
-                if (responseBytes > remaining && optionalValues != null)
+                if (context.Execution.GetResponseHeader(context) is { } header)
                 {
-                    foreach (int i in optionalValues)
+                    response.ResponseHeader = header;
+                    strings = null;
+                }
+                List<ResponseSizeEstimator.InlineValue>? candidates = null;
+                long fullCost = 0;
+                if (inlineCosts != null)
+                {
+                    for (int i = 0; i < count; i++)
                     {
-                        values[i] = ResponseSizeEstimator.OmitInlineValue(values[i]);
-                        errors[i] = new ServiceResult(values[i].StatusCode);
+                        if (inlineCosts[i] == -1 && values[i].WrappedValue.IsNull)
+                        {
+                            values[i] = ResponseSizeEstimator.OmitInlineValue(values[i]);
+                            errors[i] = new ServiceResult(values[i].StatusCode);
+                        }
+                        else if (inlineCosts[i] > 0)
+                        {
+                            long cost = inlineCosts[i] == long.MaxValue ||
+                                ResourceManager.CanTranslateValue(values[i].WrappedValue)
+                                ? ResponseSizeEstimator.InlineCost(values[i], Server.MessageContext, remaining)
+                                : inlineCosts[i];
+                            var candidate = new ResponseSizeEstimator.InlineValue(i, values[i], cost);
+                            (candidates ??= []).Add(candidate);
+                            fullCost += Math.Max(0, cost);
+                            values[i] = candidate.Minimum;
+                        }
                     }
-                    responseBytes = ResponseSizeEstimator.Measure(response, Server.MessageContext, remaining, strings);
+                }
+                responseBytes = ResponseSizeEstimator.Measure(response, Server.MessageContext, remaining, strings);
+                if (candidates != null && responseBytes <= remaining)
+                {
+                    long available = remaining - responseBytes;
+                    if (fullCost > available)
+                    {
+                        candidates.Sort(ResponseSizeEstimator.InlineValue.Compare);
+                    }
+                    foreach (ResponseSizeEstimator.InlineValue candidate in candidates)
+                    {
+                        int index = candidate.Index;
+                        if (candidate.TryKeep(ref available))
+                        {
+                            values[index] = candidate.Original;
+                        }
+                        else
+                        {
+                            errors[index] = new ServiceResult(values[index].StatusCode);
+                        }
+                    }
+                    responseBytes = remaining - available;
                 }
             }
             if (!context.Execution.TryChargeResponse(responseBytes))
@@ -3122,7 +3167,8 @@ namespace Opc.Ua.Server
                     (requiresSizing || diagnosticInfos != null || context.Execution.CreatedStringTable?.Count > 0))
                 {
                     MethodCallResultBuilder.FitResponse(
-                        context, Server.MessageContext, responseLimit, results, methods, diagnostics, m_logger);
+                        context, Server.MessageContext, responseLimit, results, methods, batch?.InlineCosts,
+                        diagnostics, m_logger);
                 }
                 return (results, diagnostics);
             }

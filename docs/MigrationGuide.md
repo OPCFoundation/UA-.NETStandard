@@ -28,6 +28,7 @@ migrations, is
   - [Custom history continuation stores](#custom-history-continuation-stores)
   - [One session type, one session manager](#one-session-type-one-session-manager)
   - [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager)
+  - [Subscription snapshots and retransmission mirrors](#subscription-snapshots-and-retransmission-mirrors)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
   - [Node manager service contract](#node-manager-service-contract)
   - [Variable value sources and method binding](#variable-value-sources-and-method-binding)
@@ -127,6 +128,7 @@ Every other row concerns servers.
 | History continuation point stores receive the `OperationContext`; the history members are asynchronous only; `IContinuationPointStore` mirrors Browse points only | implements `ISessionContinuationPoints` or `IContinuationPointStore`, uses `ContinuationPointKind` or `ContinuationPointEnvelope.Kind`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
 | The server runs only `Subscription` objects created by a `SubscriptionManager`; `ISubscription` and `ISubscriptionManager` are read-only views | implements `ISubscription` or `ISubscriptionManager`, overrides `SubscriptionManager.CreateSubscription` or `RestoreSubscriptionAsync`, calls a subscription service through `ISubscription` or `ISubscriptionManager`, or calls `IServerInternal.ConditionRefresh` | [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager) |
+| First Publish can replace a queued message under the same sequence number | persists `IStoredSubscription` or implements `ISubscriptionRetransmissionStore` | [Subscription snapshots and retransmission mirrors](#subscription-snapshots-and-retransmission-mirrors) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -455,6 +457,32 @@ makes that explicit and narrows the public interfaces to read-only views:
 | `override ValueTask<ISubscription> RestoreSubscriptionAsync(…)` | `override ValueTask<Subscription> RestoreSubscriptionAsync(…)` |
 | A custom `ISubscriptionManager` | a class that derives from `SubscriptionManager` |
 | `using` / `Dispose()` on an `ISubscription` or `ISubscriptionManager` | nothing: the manager disposes its subscriptions, and the server disposes the manager it created |
+
+### Subscription snapshots and retransmission mirrors
+
+The server can queue several messages before it knows the response size
+limit for each Publish request. First Publish may omit optional values to
+fit that limit. Republish must return the message the client received.
+
+- **Delta mirrors:** in `StoreRetransmissionStateDelta`, apply
+  `removedSequenceNumbers` **before** `addedMessages`. A sequence number
+  in both lists replaces the payload at its original queue position.
+  Snapshot mirrors must also replace known payloads. Finish the replacement
+  before exposing the new first-unsent sequence number, including on retry.
+- **Durable stores:** persist `IStoredSubscriptionOmissions.OptionalNotificationIndices`
+  with `SentMessages` and `LastSentMessage`. Each entry maps an unsent
+  sequence number to the increasing, zero-based positions of optional
+  values in `DataChangeNotification.MonitoredItems`.
+- **Live mirrors:** implement `ISubscriptionRetransmissionOmissionStore`.
+  `StoreSendState` replaces the unsent boundary and the complete index map
+  together. Return both in `SubscriptionRetransmissionState`. A null map
+  clears previous entries.
+
+Existing interfaces remain compatible. Without the map, restored values
+are required; a smaller Publish response may not fit. Upgrade all replicas
+before relying on omission after failover. `SharedKeyValueSubscriptionStore`
+appends the map to the send-state record only when needed. The Quickstarts
+durable store writes version 5 and still reads versions 1, 3 and 4.
 
 ### Behaviour changes in 2.1
 

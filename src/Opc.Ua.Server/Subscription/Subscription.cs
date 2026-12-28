@@ -310,7 +310,8 @@ namespace Opc.Ua.Server
                 m_logger,
                 storedSubscription.SentMessages,
                 storedSubscription.SequenceNumber,
-                storedSubscription.LastSentMessage);
+                storedSubscription.LastSentMessage,
+                (storedSubscription as IStoredSubscriptionOmissions)?.OptionalNotificationIndices);
             m_supportsDurable = m_server.MonitoredItemQueueFactory.SupportsDurableQueues;
             IsDurable = storedSubscription.IsDurable;
             m_owner = new SubscriptionOwnerIdentity(storedSubscription);
@@ -3262,6 +3263,7 @@ namespace Opc.Ua.Server
             return new StoredSubscription
             {
                 SentMessages = MessageQueue.CreateSnapshot(),
+                OptionalNotificationIndices = MessageQueue.CreateOptionalIndicesSnapshot(),
                 Id = Id,
                 SequenceNumber = MessageQueue.NextSequenceNumber,
                 LastSentMessage = MessageQueue.LastSentMessage,
