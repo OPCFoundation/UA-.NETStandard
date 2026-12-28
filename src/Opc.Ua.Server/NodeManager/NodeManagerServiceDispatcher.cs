@@ -5763,6 +5763,11 @@ namespace Opc.Ua.Server
             // If it happens that nodemanager does not fully implement GetPermissionMetadata,
             // fallback to GetNodeMetadataAsync
             NodeMetadata? nodeMetadata;
+            if (permissionsOnly)
+            {
+                // a request with one operation has no cache, but the interface promises one.
+                uniqueNodesServiceAttributes ??= [];
+            }
             try
             {
                 nodeMetadata = await nodeManager.GetPermissionMetadataAsync(

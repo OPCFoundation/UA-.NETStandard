@@ -464,6 +464,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        public async Task SingleOperationPassesAPermissionCacheToTheOwnerAsync()
+        {
+            using var harness = new Harness();
+
+            (ArrayOf<CallMethodResult> results, _) = await harness.Master.CallAsync(
+                harness.Client(RequestType.Call),
+                new[] { harness.Call(harness.A, "a1") }.ToArrayOf()).ConfigureAwait(false);
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(harness.A.PermissionCaches, Is.Not.Empty.And.All.Not.Null, "Call");
+
+            harness.A.PermissionCaches.Clear();
+            (ArrayOf<DataValue> values, _) = await harness.Master.ReadAsync(
+                harness.Client(RequestType.Read),
+                0,
+                TimestampsToReturn.Both,
+                new[] { harness.Read(harness.A, "a1") }.ToArrayOf()).ConfigureAwait(false);
+            Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(harness.A.PermissionCaches, Is.Not.Empty.And.All.Not.Null, "Read");
+        }
+
+        [Test]
         public async Task ThrowingOwnerFaultsTheCallAndLeavesNothingToTheNextOneAsync()
         {
             using var harness = new Harness();
@@ -714,6 +735,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             public static readonly NodeId Role = ObjectIds.WellKnownRole_Operator;
 
+            public List<Dictionary<NodeId, Variant[]>?> PermissionCaches { get; } = [];
+
             public FakeOwner(string tag, string namespaceUri, StatusCode writeResult)
             {
                 Tag = tag;
@@ -732,8 +755,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<Dictionary<NodeId, Variant[]>>(),
                         It.IsAny<bool>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, Dictionary<NodeId, Variant[]> _,
-                        bool _, CancellationToken _) => new ValueTask<NodeMetadata?>(Metadata(handle.NodeId)));
+                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, Dictionary<NodeId, Variant[]> cache,
+                        bool _, CancellationToken _) =>
+                    {
+                        PermissionCaches.Add(cache);
+                        return new ValueTask<NodeMetadata?>(Metadata(handle.NodeId));
+                    });
                 m_mock.Setup(m => m.GetNodeMetadataAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<NodeHandle>(),
