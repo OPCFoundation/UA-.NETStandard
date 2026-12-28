@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[1]
 LICENSE = {
     "SPDX-FileCopyrightText": "Copyright (c) 2005-2026, OPC Federation AISBL",
     "SPDX-License-Identifier": "MIT",

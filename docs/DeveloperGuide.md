@@ -716,15 +716,15 @@ The only Azure Pipelines definition left on `master` is the manually queued, opt
 
 ### Companion CTT evidence
 
-The [companion CTT ledger](CompanionCtt.md) tracks the authored `ctt-tests.md`
+The [companion CTT ledger](../tests/Conformance/readme.md) tracks the authored `ctt-tests.md`
 procedures at the revisions listed in
-[`sources.json`](../tests/Conformance/CompanionCtt/sources.json). This is
+[`sources.json`](../tests/Conformance/sources.json). This is
 separate from the licensed reference-server CTT regression workflow.
 The ordinary check needs Python 3.10 or later, Git and the checkout. It does
 not access member repositories.
 
 ```powershell
-$ctt = 'tests\Conformance\CompanionCtt'
+$ctt = 'tests\Conformance'
 python -B -m unittest discover -s $ctt
 python -B "$ctt\ledger.py"
 ```
@@ -739,7 +739,7 @@ and their evidence, not just a regenerated inventory.
 
 Review the fixture, preconditions, every action and observable result,
 conditional trials, roles and cleanup. Record the case in
-[`evidence.json`](../tests/Conformance/CompanionCtt/evidence.json). Use the
+[`evidence.json`](../tests/Conformance/evidence.json). Use the
 numbered expected results (`E1`, `E2`, ...) or `E1` for a table's result
 cell, plus `S` and the source line for a separate control. Use the original
 test project, source path, fully qualified method, and exact NUnit display

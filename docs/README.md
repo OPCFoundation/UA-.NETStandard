@@ -472,7 +472,7 @@ the SDK in an application:
   conventions.
 - [Continuous integration](DeveloperGuide.md#continuous-integration) —
   pipelines and coverage gates.
-- [Companion CTT coverage](CompanionCtt.md) — implemented test mappings
+- [Companion CTT coverage](../tests/Conformance/readme.md) — implemented test mappings
   and remaining work by specification, role and case.
 - [Native AOT test harness](NativeAoT.md#test-harness-overview) — build, run,
   and extend the Native AOT compatibility tests.
