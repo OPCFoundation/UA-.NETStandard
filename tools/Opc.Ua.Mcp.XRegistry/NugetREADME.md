@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # OPC UA xRegistry MCP tools
 
 Embeddable, domain-neutral tools for OPC UA registry groups, logical resources,
@@ -20,8 +23,10 @@ refresh or promote uploaded documents.
 
 A logical Resource and concrete Version are distinct even though both use
 `ResourceType`. Resource deletion removes its versions and uses `MetaEpoch`;
-version deletion uses that version's `Epoch`. Ambiguous legacy flat layouts
-remain inspectable but cannot disguise whole-resource deletion.
+version deletion uses that version's `Epoch`. `xregistry_list` discovers Groups
+and Resources in typed collections, not as direct members of earlier flat layouts.
+Presentation links such as an OpenUSD stage's `Assets` folder do not establish
+ownership. Competing registry owners make the operation ambiguous and are rejected.
 
 Methods that support expected epoch/generation arguments require them
 explicitly; zero requires an explicit unconditional-operation opt-in. FileType
