@@ -1184,6 +1184,44 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             Assert.That(sm.State, Is.EqualTo(ConnectionState.Connected));
         }
 
+        /// <summary>
+        /// The caller of a failover can act on its outcome at once, for example request another
+        /// failover, so the machine must have left the Failover state by then.
+        /// </summary>
+        [TestCase(false, ConnectionState.Reconnecting)]
+        [TestCase(true, ConnectionState.Connected)]
+        public async Task RequestedFailoverOutcomeIsReportedAfterStateChangeAsync(
+            bool succeeds,
+            ConnectionState expected)
+        {
+            await using ConnectionStateMachine sm = CreateMachine(new ReconnectPolicy
+            {
+                Strategy = BackoffStrategy.Constant,
+                InitialDelay = TimeSpan.FromMilliseconds(5),
+                JitterFactor = 0.0
+            });
+            sm.ConnectAsync = _ => Task.FromResult(ServiceResult.Good);
+            sm.ReconnectAsync = _ => Task.FromResult(ServiceResult.Good);
+            sm.Start();
+            sm.RequestConnect();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await sm.WaitForConnectedAsync(timeout.Token).ConfigureAwait(false);
+
+            // The continuation runs on the worker of the machine, before it can go on.
+            var outcome = new TaskCompletionSource<ServiceResult>();
+            Task<ConnectionState> reported = outcome.Task.ContinueWith(
+                _ => sm.State,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            ServiceResult result = succeeds
+                ? ServiceResult.Good
+                : new ServiceResult(StatusCodes.BadServerHalted);
+            Assert.That(sm.RequestFailover((_, _) => Task.FromResult(result), outcome), Is.True);
+
+            Assert.That(await reported.WaitAsync(timeout.Token).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
         [Test]
         public async Task RequestedFailoverOutcomeReportsFailedSubscriptionRecoveryAsync()
         {

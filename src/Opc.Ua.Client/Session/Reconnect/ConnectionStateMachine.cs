@@ -1073,50 +1073,57 @@ namespace Opc.Ua.Client
                     throw;
                 }
             }
-            outcome?.TrySetResult(result);
-
-            lock (m_lock)
+            try
             {
-                if (m_state != ConnectionState.Failover)
+                lock (m_lock)
                 {
-                    return;
-                }
+                    if (m_state != ConnectionState.Failover)
+                    {
+                        return;
+                    }
 
-                if (ServiceResult.IsGood(result))
-                {
-                    budget.Reset();
-                    ClearReconnectBudget();
-                    m_reconnectPolicy.Reset();
-                    TransitionTo(
-                        ConnectionState.Connected,
-                        error: null,
-                        reconnectAttempt: 0);
-                    m_settled.Set();
-                }
-                else if (requested != null)
-                {
-                    // A requested failover leaves a session the reconnect policy can
-                    // restore; it must not wait for the recovery timer.
-                    ClearReconnectBudget();
-                    LogFailoverFailed(result);
-                    m_lastError = result;
-                    TransitionTo(
-                        ConnectionState.Reconnecting,
-                        error: result,
-                        reconnectAttempt: 0);
-                    m_trigger.Set();
-                }
-                else
-                {
-                    LogFailoverFailed(result);
+                    if (ServiceResult.IsGood(result))
+                    {
+                        budget.Reset();
+                        ClearReconnectBudget();
+                        m_reconnectPolicy.Reset();
+                        TransitionTo(
+                            ConnectionState.Connected,
+                            error: null,
+                            reconnectAttempt: 0);
+                        m_settled.Set();
+                    }
+                    else if (requested != null)
+                    {
+                        // A requested failover leaves a session the reconnect policy can
+                        // restore; it must not wait for the recovery timer.
+                        ClearReconnectBudget();
+                        LogFailoverFailed(result);
+                        m_lastError = result;
+                        TransitionTo(
+                            ConnectionState.Reconnecting,
+                            error: result,
+                            reconnectAttempt: 0);
+                        m_trigger.Set();
+                    }
+                    else
+                    {
+                        LogFailoverFailed(result);
 
-                    // Prefer the connect/reconnect error: failover usually just
-                    // reports BadNotSupported / BadNothingToDo because no
-                    // redundant server is available.
-                    m_lastError ??= result;
+                        // Prefer the connect/reconnect error: failover usually just
+                        // reports BadNotSupported / BadNothingToDo because no
+                        // redundant server is available.
+                        m_lastError ??= result;
 
-                    TransitionToDisconnectedLocked(result);
+                        TransitionToDisconnectedLocked(result);
+                    }
                 }
+            }
+            finally
+            {
+                // Only now: the caller may request the next failover at once, which the
+                // Failover state refuses.
+                outcome?.TrySetResult(result);
             }
             DispatchStateChanges();
         }
