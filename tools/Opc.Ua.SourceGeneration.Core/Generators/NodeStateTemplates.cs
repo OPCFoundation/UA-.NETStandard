@@ -188,6 +188,8 @@ namespace Opc.Ua.SourceGeneration
                         }
                     }
 
+                    {{Tokens.SetChildMethod}}
+
                     {{Tokens.ListOfStateClassMethods}}
 
                     {{Tokens.ListOfValueMethods}}
@@ -1699,6 +1701,39 @@ namespace Opc.Ua.SourceGeneration
                 return {{Tokens.ValueCode}};
             }
 
+            """);
+
+        /// <summary>
+        /// Stores the children that the state class of the parent does not find
+        /// by their browse name. Few models have such children.
+        /// </summary>
+        public static readonly TemplateString Table_SetChild = TemplateString.Parse(
+            $$"""
+            /// <inheritdoc/>
+            protected override void SetChild(
+                int index,
+                global::Opc.Ua.ISystemContext context,
+                global::Opc.Ua.NodeState parent,
+                global::Opc.Ua.BaseInstanceState child)
+            {
+                switch (index)
+                {
+                    {{Tokens.ListOfChildSetters}}
+                    default:
+                        throw new global::System.ArgumentOutOfRangeException(nameof(index));
+                }
+            }
+
+            """);
+
+        /// <summary>
+        /// Stores a child in the typed property of its parent
+        /// </summary>
+        public static readonly TemplateString Table_ChildSetter = TemplateString.Parse(
+            $$"""
+            case {{Tokens.Index}}:
+                {{Tokens.ChildSetterCode}}
+                break;
             """);
 
         /// <summary>

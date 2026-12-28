@@ -73,11 +73,23 @@ namespace Opc.Ua.SourceGeneration
         [TestCase("MethodTypeOverride.ModelDesign.xml")]
         [TestCase("FactoryNames.ModelDesign.xml")]
         [TestCase("RenamedOverride.ModelDesign.xml")]
+        [TestCase("RenamedInstanceChild.ModelDesign.xml")]
+        [TestCase("BrowseNameCollision.ModelDesign.xml")]
         [TestCase("StructurePropertyOverride.ModelDesign.xml")]
         [TestCase("TypeGeneratesEvent.ModelDesign.xml")]
         public void ModelDesignHasSameNodesInBothFormats(string design)
         {
             CompareFormats(format => GenerateFromDesign(design, format));
+        }
+
+        [TestCase("TestDataDesign.xml")]
+        [TestCase("DemoModel.xml")]
+        [TestCase("InlineMethods.ModelDesign.xml")]
+        [TestCase("RenamedInstanceChild.ModelDesign.xml")]
+        public void ModelDesignHasSameNodesWithTypeDefinitionModellingRules(string design)
+        {
+            CompareFormats(format => GenerateFromDesign(
+                design, format, useTypeDefinitionModellingRules: true));
         }
 
         [TestCase(false, "Opc.Ua.Di.NodeSet2.xml", "DeviceSetPump.NodeSet2.xml")]
@@ -251,21 +263,35 @@ namespace Opc.Ua.SourceGeneration
             Assert.That(
                 expected.Where(f => allFactories || f.Value.IsPublic).Select(f => f.Key),
                 Is.SubsetOf(actual.Keys));
+            // A factory below a type creates the children of a well-known instance
+            // of the type if that instance is the parent.
+            List<(string TypeName, NodeId NodeId)> wellKnownInstances =
+                GetWellKnownInstances(codeContext, expectedNodes);
             foreach (KeyValuePair<string, MethodInfo> factory in actual)
             {
-                for (int variant = 0; variant < 4; variant++)
+                NodeId[] parents =
+                [
+                    NodeId.Null,
+                    new NodeId("Parent", 1),
+                    .. wellKnownInstances
+                        .Where(i => factory.Value.Name.StartsWith(
+                            $"Create{i.TypeName}_", StringComparison.Ordinal))
+                        .Select(i => i.NodeId)
+                ];
+                foreach (NodeId parent in parents)
                 {
-                    bool forInstance = (variant & 1) != 0;
-                    bool withParent = (variant & 2) != 0;
-                    if (forInstance && !Array.Exists(
-                        factory.Value.GetParameters(), p => p.ParameterType == typeof(bool)))
+                    foreach (bool forInstance in new[] { false, true })
                     {
-                        continue;
+                        if (forInstance && !Array.Exists(
+                            factory.Value.GetParameters(), p => p.ParameterType == typeof(bool)))
+                        {
+                            continue;
+                        }
+                        AssertEqual(
+                            $"{factory.Key} forInstance={forInstance} parent={parent}",
+                            Invoke(expected[factory.Key], CreateContext(code), forInstance, parent),
+                            Invoke(factory.Value, CreateContext(table), forInstance, parent));
                     }
-                    AssertEqual(
-                        $"{factory.Key} forInstance={forInstance} withParent={withParent}",
-                        Invoke(expected[factory.Key], CreateContext(code), forInstance, withParent),
-                        Invoke(factory.Value, CreateContext(table), forInstance, withParent));
                 }
             }
             TestContext.Out.WriteLine(
@@ -296,12 +322,13 @@ namespace Opc.Ua.SourceGeneration
             MethodInfo factory,
             ISystemContext context,
             bool forInstance,
-            bool withParent)
+            NodeId parentId)
         {
+            bool withParent = !parentId.IsNull;
             BaseObjectState? parent = withParent
                 ? new BaseObjectState(null)
                 {
-                    NodeId = new NodeId("Parent", 1),
+                    NodeId = parentId,
                     BrowseName = new QualifiedName("Parent", 1)
                 }
                 : null;
@@ -316,6 +343,31 @@ namespace Opc.Ua.SourceGeneration
             // No factory of the models throws. An exception is a defect, even if
             // both formats throw the same one.
             return NodeGraphDump.Dump(context, (NodeState)factory.Invoke(null, arguments)!);
+        }
+
+        private static List<(string TypeName, NodeId NodeId)> GetWellKnownInstances(
+            ISystemContext context,
+            List<NodeState> nodes)
+        {
+            var typeNames = nodes
+                .OfType<BaseTypeState>()
+                .ToDictionary(type => type.NodeId, type => type.SymbolicName);
+            var instances = new List<(string, NodeId)>();
+            var children = new List<BaseInstanceState>();
+            var pending = new Queue<NodeState>(nodes.OfType<BaseInstanceState>());
+            while (pending.Count > 0)
+            {
+                NodeState node = pending.Dequeue();
+                if (node is BaseInstanceState instance &&
+                    typeNames.TryGetValue(instance.TypeDefinitionId, out string? typeName))
+                {
+                    instances.Add((typeName, instance.NodeId));
+                }
+                children.Clear();
+                node.GetChildren(context, children);
+                children.ForEach(pending.Enqueue);
+            }
+            return instances;
         }
 
         private static Dictionary<string, MethodInfo> GetFactories(Assembly assembly)
@@ -456,23 +508,28 @@ namespace Opc.Ua.SourceGeneration
             ITelemetryContext telemetry)
         {
             using var fileSystem = new VirtualFileSystem();
+            // As in the shipped stack, see StackGeneration.
+            GeneratorOptions options = CreateOptions(format);
+            options.UseTypeDefinitionModellingRules = true;
             Generators.GenerateStack(
                 StackGenerationType.Models,
                 fileSystem,
                 string.Empty,
                 telemetry,
-                CreateOptions(format));
+                options);
             return GetCode(fileSystem);
         }
 
         private static Dictionary<string, string> GenerateFromDesign(
             string design,
             NodeStateFormat format,
-            bool useUtf8StringLiterals = true)
+            bool useUtf8StringLiterals = true,
+            bool useTypeDefinitionModellingRules = false)
         {
             using var fileSystem = new VirtualFileSystem();
             GeneratorOptions options = CreateOptions(format);
             options.UseUtf8StringLiterals = useUtf8StringLiterals;
+            options.UseTypeDefinitionModellingRules = useTypeDefinitionModellingRules;
             string identifiers = GetResourcePath(Path.ChangeExtension(design, ".csv"));
             Generators.GenerateCode(
                 new DesignFileCollection

@@ -236,5 +236,8 @@ namespace Opc.Ua.SourceGeneration
         public static string ListOfValueCases => nameof(ListOfValueCases);
         public static string ListOfValueMethods => nameof(ListOfValueMethods);
         public static string ListOfValueFactories => nameof(ListOfValueFactories);
+        public static string SetChildMethod => nameof(SetChildMethod);
+        public static string ListOfChildSetters => nameof(ListOfChildSetters);
+        public static string ChildSetterCode => nameof(ChildSetterCode);
     }
 }

@@ -24,6 +24,12 @@ namespace Opc.Ua.SourceGeneration
         public IReadOnlyList<string> Values => m_values.Values;
 
         /// <summary>
+        /// The statements that store a child which the parent does not find by
+        /// its browse name, by setter index.
+        /// </summary>
+        public IReadOnlyList<string> ChildSetters => m_childSetters.Values;
+
+        /// <summary>
         /// Creates the writer.
         /// </summary>
         /// <param name="recordCount">The number of records.</param>
@@ -47,6 +53,11 @@ namespace Opc.Ua.SourceGeneration
         public int GetValueIndex(string expression)
         {
             return m_values.GetIndex(expression);
+        }
+
+        public int GetChildSetterIndex(string statement)
+        {
+            return m_childSetters.GetIndex(statement);
         }
 
         public void AddRoot(int record, bool forInstance)
@@ -211,6 +222,7 @@ namespace Opc.Ua.SourceGeneration
         private readonly IndexedList m_strings = new();
         private readonly IndexedList m_classes = new();
         private readonly IndexedList m_values = new();
+        private readonly IndexedList m_childSetters = new();
         private readonly List<int> m_roots = [];
         private readonly byte[][] m_records;
     }

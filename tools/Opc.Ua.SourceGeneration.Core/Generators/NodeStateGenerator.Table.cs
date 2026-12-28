@@ -99,6 +99,27 @@ namespace Opc.Ua.SourceGeneration
                     context.Template.AddReplacement(Tokens.ValueCode, (string)context.Target);
                     return context.Template.Render();
                 });
+            IReadOnlyList<string>[] childSetters =
+                writer.ChildSetters.Count > 0 ? [writer.ChildSetters] : [];
+            template.AddReplacement(
+                Tokens.SetChildMethod,
+                NodeStateTemplates.Table_SetChild,
+                childSetters,
+                context =>
+                {
+                    context.Template.AddReplacement(
+                        Tokens.ListOfChildSetters,
+                        NodeStateTemplates.Table_ChildSetter,
+                        (IReadOnlyList<string>)context.Target,
+                        setterContext =>
+                        {
+                            setterContext.Template.AddReplacement(Tokens.Index, setterContext.Index);
+                            setterContext.Template.AddReplacement(
+                                Tokens.ChildSetterCode, (string)setterContext.Target);
+                            return setterContext.Template.Render();
+                        });
+                    return context.Template.Render();
+                });
 
             void Collect(IEnumerable<NodeToGenerate> nodes, bool isTypeInstance)
             {
@@ -861,26 +882,42 @@ namespace Opc.Ua.SourceGeneration
                 TableRecord record = GetRecord(creation.Design.SymbolicId.Name);
                 List<(NodeToGenerate Singleton, NodeToGenerate, string SymbolicId)> alternatives =
                     creation.UsesSlot ? FindSingletonChildren(child) : [];
-                string? slot = creation.UsesSlot
-                    ? GetSlotName((InstanceDesign)node.Design!, creation.Design)
-                    : null;
-                NodeDesign childDesign = record.Node.Design!;
-                if (slot == (string.IsNullOrEmpty(childDesign.BrowseName)
-                    ? childDesign.SymbolicName.Name
-                    : childDesign.BrowseName))
+                string? slot = null;
+                string? setter = null;
+                if (creation.UsesSlot)
                 {
-                    slot = null;
+                    var parent = (InstanceDesign)node.Design!;
+                    slot = GetSlotName(parent, creation.Design, out bool isHidden);
+                    if (isHidden)
+                    {
+                        slot = null;
+                        setter = CoreUtils.Format(
+                            "(({0})parent).CreateOrReplace{1}(context, child, assignInstanceNodeIds: false);",
+                            GetStateClassName(parent),
+                            creation.Design.SymbolicName.Name);
+                    }
+                    else if (slot == GetBrowseName(record.Node.Design!) &&
+                        alternatives.TrueForAll(
+                            a => slot == GetBrowseName(GetRecord(a.SymbolicId).Node.Design!)))
+                    {
+                        slot = null;
+                    }
                 }
                 body.Write((int)(
                     (creation.UsesSlot ? ChildFlags.Slot : 0) |
                     (creation.ForInstance ? ChildFlags.ForInstance : 0) |
                     (creation.InstanceOnly ? ChildFlags.InstanceOnly : 0) |
                     (alternatives.Count > 0 ? ChildFlags.WellKnownInstances : 0) |
-                    (slot != null ? ChildFlags.SlotName : 0)));
+                    (slot != null ? ChildFlags.SlotName : 0) |
+                    (setter != null ? ChildFlags.Setter : 0)));
                 body.Write(record.Index);
                 if (slot != null)
                 {
                     body.Write(table.GetStringIndex(slot));
+                }
+                if (setter != null)
+                {
+                    body.Write(table.GetChildSetterIndex(setter));
                 }
                 if (alternatives.Count > 0)
                 {
@@ -900,24 +937,40 @@ namespace Opc.Ua.SourceGeneration
         /// the slot of a child: the one that the type which declares the property
         /// gives it. An override with the same class has no property of its own.
         /// </summary>
-        private string GetSlotName(InstanceDesign parent, InstanceDesign child)
+        /// <param name="parent">The parent.</param>
+        /// <param name="child">The child.</param>
+        /// <param name="isHidden">
+        /// Whether the class finds another child by that name. It compares the
+        /// text only, and looks at the children of a subtype first.
+        /// </param>
+        private string GetSlotName(InstanceDesign parent, InstanceDesign child, out bool isHidden)
         {
+            var declarations = new List<InstanceDesign>();
             for (TypeDesign? type = parent.TypeDefinitionNode; type != null; type = type.BaseTypeNode)
             {
-                InstanceDesign? declaration = type.Children?.Items?.FirstOrDefault(
-                    item => item.SymbolicName.Name == child.SymbolicName.Name &&
-                        item.ModellingRule is ModellingRule.Mandatory or ModellingRule.Optional);
-                if (declaration != null &&
-                    !declaration.IsOverriddenWithSameClass(
-                        m_context.ModelDesign.TargetNamespace.Value,
-                        m_context.ModelDesign.Namespaces))
-                {
-                    return string.IsNullOrEmpty(declaration.BrowseName)
-                        ? declaration.SymbolicName.Name
-                        : declaration.BrowseName;
-                }
+                declarations.AddRange((type.Children?.Items ?? []).Where(
+                    item => item.ModellingRule is ModellingRule.Mandatory or ModellingRule.Optional));
             }
-            return child.SymbolicName.Name;
+            InstanceDesign? declaration = declarations.Find(
+                item => item.SymbolicName.Name == child.SymbolicName.Name && HasProperty(item));
+            string slot = declaration != null ? GetBrowseName(declaration) : child.SymbolicName.Name;
+            isHidden = declaration != declarations.Find(
+                item => GetBrowseName(item) == slot && HasProperty(item));
+            return slot;
+
+            bool HasProperty(InstanceDesign item)
+            {
+                return !item.IsOverriddenWithSameClass(
+                    m_context.ModelDesign.TargetNamespace.Value,
+                    m_context.ModelDesign.Namespaces);
+            }
+        }
+
+        private static string GetBrowseName(NodeDesign design)
+        {
+            return string.IsNullOrEmpty(design.BrowseName)
+                ? design.SymbolicName.Name
+                : design.BrowseName;
         }
 
         /// <summary>

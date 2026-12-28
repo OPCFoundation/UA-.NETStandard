@@ -56,6 +56,9 @@ It differs from the proposal in these points:
 - **The table stores the common values only**: Booleans, integers, arrays of `LocalizedText`, `Argument`
   and `EnumValueType`. Every other value stays generated code, in a method of its own. The table holds
   no UA binary, so the loader needs neither a decoder nor the encodeable factory.
+- **A child finds its typed property by browse name.** If a subtype declares another child with the same
+  browse name text, the generated table class stores the child instead (`SetChild`). Namespace 0 has no
+  such child.
 - **There is no text dump of the table.** To debug a model, switch it to `Code`.
 
 Measured with the implementation, both formats built from the same source, namespace 0 only, medians of

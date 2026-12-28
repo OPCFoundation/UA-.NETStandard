@@ -125,7 +125,13 @@ namespace Opc.Ua
             /// <summary>
             /// The browse name of the slot is not the one of the child.
             /// </summary>
-            SlotName = 16
+            SlotName = 16,
+
+            /// <summary>
+            /// The parent finds another child by the browse name of the slot, so
+            /// generated code stores the child.
+            /// </summary>
+            Setter = 32
         }
 
         /// <summary>

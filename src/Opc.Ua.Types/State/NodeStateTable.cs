@@ -59,6 +59,27 @@ namespace Opc.Ua
         protected abstract Variant CreateValue(int index, ISystemContext context);
 
         /// <summary>
+        /// Stores a child in the typed property of its parent, for a child that
+        /// the parent cannot find by its browse name because another child has
+        /// the same one. A model without such children does not override this.
+        /// </summary>
+        /// <param name="index">The setter index of the child.</param>
+        /// <param name="context">The system context.</param>
+        /// <param name="parent">The parent.</param>
+        /// <param name="child">The child.</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The table has no setter with the index.
+        /// </exception>
+        protected virtual void SetChild(
+            int index,
+            ISystemContext context,
+            NodeState parent,
+            BaseInstanceState child)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        /// <summary>
         /// Creates the predefined nodes of the model.
         /// </summary>
         /// <param name="nodes">The collection the nodes are added to.</param>
@@ -481,6 +502,7 @@ namespace Opc.Ua
                 string? slot = (flags & ChildFlags.SlotName) != 0
                     ? GetString(reader.ReadInt32())
                     : null;
+                int setter = (flags & ChildFlags.Setter) != 0 ? reader.ReadInt32() : -1;
                 bool childForInstance = forInstance || (flags & ChildFlags.ForInstance) != 0;
                 if ((flags & ChildFlags.WellKnownInstances) != 0)
                 {
@@ -517,7 +539,11 @@ namespace Opc.Ua
                 }
                 var child = (BaseInstanceState)CreateNode(
                     context, record, node, childForInstance, default, ref childPath);
-                if ((flags & ChildFlags.Slot) != 0)
+                if (setter >= 0)
+                {
+                    SetChild(setter, context, node, child);
+                }
+                else if ((flags & ChildFlags.Slot) != 0)
                 {
                     node.SetExplicitlyDefinedChild(context, slot ?? child.BrowseName.Name!, child);
                 }
