@@ -522,6 +522,8 @@ If decoding the base captures a nested body, regenerate the base assembly and re
 An inherited scalar or a nested body declared only by the derived type does not require that helper.
 
 In Explicit mode, generated proxies reject calls with typed structure outputs before sending the request.
+This includes scalar, array and matrix outputs backed by the `OptionSet` structure. Integer-backed
+flags and outputs returned as raw `Variant` values do not trigger this check.
 Use `CallAsync` with `Variant` arguments and resolve only the outputs you need. Typed helpers such as
 `ListUsersAsync` and `DiTransferClient.StreamAsync` reject captured results with `BadNotSupported` instead
 of reporting an empty list. Resolve a captured `StatusResult` before asking the classic monitored item

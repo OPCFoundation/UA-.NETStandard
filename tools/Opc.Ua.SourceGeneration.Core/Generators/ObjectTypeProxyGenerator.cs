@@ -728,8 +728,8 @@ namespace Opc.Ua.SourceGeneration
             }
 
             bool typed = Array.Exists(outputs, output =>
-                output.DataTypeNode!.BasicDataType == BasicDataType.UserDefined &&
-                output.DataTypeNode.GetMethodArgumentTypeAsCode(
+                GetOutputBasicType(output.DataTypeNode!) == BasicDataType.UserDefined &&
+                output.DataTypeNode!.GetMethodArgumentTypeAsCode(
                     output.ValueRank, targetNamespace, namespaces, output.IsOptional) != "global::Opc.Ua.Variant");
             if (typed)
             {
@@ -941,6 +941,20 @@ namespace Opc.Ua.SourceGeneration
         }
 
         /// <summary>
+        /// Matches the method signature: an OptionSet is modeled as an enumeration but
+        /// projects as its underlying integer or structure, including for arrays and matrices.
+        /// </summary>
+        private static BasicDataType GetOutputBasicType(DataTypeDesign type)
+        {
+            while (type.BasicDataType == BasicDataType.Enumeration && type.IsOptionSet &&
+                type.BaseTypeNode is DataTypeDesign baseType)
+            {
+                type = baseType;
+            }
+            return type.BasicDataType;
+        }
+
+        /// <summary>
         /// Emits a single <c>var</c> declaration that unpacks one output
         /// argument from the <c>_outputArguments</c> collection. Falls back
         /// to <c>BadUnexpectedError</c> when conversion fails.
@@ -971,7 +985,7 @@ namespace Opc.Ua.SourceGeneration
                 return;
             }
 
-            switch (parameter.DataTypeNode!.BasicDataType)
+            switch (GetOutputBasicType(parameter.DataTypeNode!))
             {
                 case BasicDataType.UserDefined:
                     context.Out.WriteLine(

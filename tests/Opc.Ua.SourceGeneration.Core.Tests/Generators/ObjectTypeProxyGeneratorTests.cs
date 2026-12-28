@@ -529,6 +529,43 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             });
         }
 
+        /// <summary>
+        /// Both proxy overloads must check structure delivery before dispatch and project on the checked session.
+        /// </summary>
+        [TestCase(ValueRank.Scalar, "global::Opc.Ua.OptionSet")]
+        [TestCase(ValueRank.Array, "global::Opc.Ua.ArrayOf<global::Opc.Ua.OptionSet>")]
+        [TestCase(ValueRank.OneOrMoreDimensions, "global::Opc.Ua.MatrixOf<global::Opc.Ua.OptionSet>")]
+        public void StructureOptionSetOutputsRequireTypedSessionBeforeCall(ValueRank rank, string typeName)
+        {
+            string content = EmitOptionSetOutput(BasicDataType.UserDefined, rank);
+            int statusStart = content.IndexOf(" ApplyWithStatusAsync(", StringComparison.Ordinal);
+            Assert.That(statusStart, Is.Positive);
+            foreach (string method in new[] { content[..statusStart], content[statusStart..] })
+            {
+                Assert.That(method, Does.Contain(typeName + " _options;"));
+                Assert.That(method, Does.Match(
+                    @"var _typedSession = base\.EnsureTypedOutputsSupported\(\);\s*" +
+                    @"var _completedCall = await base\.CallMethodForProjectionAsync\(\s*_typedSession,"));
+                Assert.That(method, Does.Contain("TryGetValue(out _options, _typedSession.MessageContext)"));
+            }
+        }
+
+        /// <summary>
+        /// Integer-backed flags and outputs projected as raw Variants remain callable in Explicit mode.
+        /// </summary>
+        [TestCase(BasicDataType.UInt32, ValueRank.Scalar, "uint")]
+        [TestCase(BasicDataType.UInt32, ValueRank.Array, "global::Opc.Ua.ArrayOf<uint>")]
+        [TestCase(BasicDataType.UInt32, ValueRank.OneOrMoreDimensions, "global::Opc.Ua.MatrixOf<uint>")]
+        [TestCase(BasicDataType.UserDefined, ValueRank.Any, "global::Opc.Ua.Variant")]
+        public void UntypedOptionSetOutputsAllowExplicitDelivery(BasicDataType backing, ValueRank rank, string typeName)
+        {
+            string content = EmitOptionSetOutput(backing, rank);
+            Assert.That(content, Does.Contain($"ValueTask<{typeName}> ApplyAsync("));
+            Assert.That(content, Does.Contain(" ApplyWithStatusAsync("));
+            Assert.That(content, Does.Not.Contain("EnsureTypedOutputsSupported"));
+            Assert.That(content, Does.Match(@"await base\.CallMethodForProjectionAsync\(\s*Session,"));
+        }
+
         [Test]
         public void Emit_ObjectTypeWithBaseType_EmitsInheritance()
         {
@@ -944,14 +981,34 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Not.Contain("Variant.FromStructure(request)"));
         }
 
+        private string EmitOptionSetOutput(BasicDataType backing, ValueRank rank)
+        {
+            var ua = new Namespace { Value = Types.Namespaces.OpcUa, Prefix = "Opc.Ua" };
+            m_mockModelDesign.Setup(m => m.Namespaces).Returns([m_targetNamespace, ua]);
+            var name = new XmlQualifiedName(
+                backing == BasicDataType.UserDefined ? "OptionSet" : backing.ToString(), ua.Value);
+            Parameter output = CreateParameter("options", BasicDataType.Enumeration, "Flags", rank);
+            output.DataTypeNode!.IsOptionSet = true;
+            output.DataTypeNode.BaseTypeNode = new DataTypeDesign
+            {
+                SymbolicId = name,
+                SymbolicName = name,
+                BasicDataType = backing
+            };
+            ObjectTypeDesign type = CreateObjectType("FooType", CreateMethod("Apply", outputs: [output]));
+            m_mockModelDesign.Setup(m => m.GetNodeDesigns()).Returns([type]);
+            return EmitToString(options: new GeneratorOptions { ObjectTypeProxyMethodsWithStatus = true });
+        }
+
         private string EmitToString(
-            IReadOnlyDictionary<string, ModelDependencyReference>? referencedModels = null)
+            IReadOnlyDictionary<string, ModelDependencyReference>? referencedModels = null,
+            GeneratorOptions? options = null)
         {
             using var stream = new MemoryStream();
             m_mockFileSystem
                 .Setup(fs => fs.OpenWrite(It.IsAny<string>()))
                 .Returns(stream);
-            GeneratorContext context = CreateContext();
+            GeneratorContext context = CreateContext(options);
             if (referencedModels != null)
             {
                 context = new GeneratorContext
