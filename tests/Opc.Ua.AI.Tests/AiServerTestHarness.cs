@@ -28,7 +28,8 @@ namespace Opc.Ua.AI.Tests
         public static Task<AINodeManager> CreateAsync(
             InferenceBackends backends,
             AIOptions? options = null,
-            InferenceBackendOptions? backendOptions = null)
+            InferenceBackendOptions? backendOptions = null,
+            IServerAuthorizationPolicy? policy = null)
         {
             backendOptions = backendOptions?.Snapshot() ?? new InferenceBackendOptions { Site = backends.Primary.Site };
             if (backendOptions.Models.Count == 0)
@@ -43,17 +44,18 @@ namespace Opc.Ua.AI.Tests
             }
 
             return CreateAsync(new AIServiceDefinition(
-                backends, options ?? new AIOptions(), backendOptions, fallbackOptions));
+                backends, options ?? new AIOptions(), backendOptions, fallbackOptions), policy);
         }
 
         /// <summary>
         /// Creates the actual node manager using a pre-admitted definition.
         /// </summary>
-        public static async Task<AINodeManager> CreateAsync(AIServiceDefinition definition)
+        public static async Task<AINodeManager> CreateAsync(
+            AIServiceDefinition definition, IServerAuthorizationPolicy? policy = null)
         {
 #pragma warning disable CA2000 // the caller disposes the node manager
             var manager = new AINodeManager(
-                CreateServer().Object.AsNodeProviderContext(),
+                CreateServer(policy).Object.AsNodeProviderContext(),
                 null!,
                 definition);
 #pragma warning restore CA2000
@@ -76,7 +78,7 @@ namespace Opc.Ua.AI.Tests
         /// <summary>
         /// Creates the mocked server the node manager runs inside.
         /// </summary>
-        public static Mock<IServerInternal> CreateServer()
+        public static Mock<IServerInternal> CreateServer(IServerAuthorizationPolicy? policy = null)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var namespaceUris = new NamespaceTable();
@@ -84,6 +86,10 @@ namespace Opc.Ua.AI.Tests
             namespaceUris.GetIndexOrAppend(Opc.Ua.AI.Namespaces.xRegistry);
 
             var server = new Mock<IServerInternal>();
+            if (policy != null)
+            {
+                server.As<IServerAuthorizationPolicyProvider>().SetupGet(p => p.AuthorizationPolicy).Returns(policy);
+            }
             var masterNodeManager = new Mock<IMasterNodeManager>();
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
             server.Setup(s => s.ServerUris).Returns(new StringTable());

@@ -47,7 +47,8 @@ Prerequisites: .NET 10 SDK.
 Start the server:
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- --insecure
+dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- `
+  --insecure --AiModelManagement:AllowAnonymousInference=true
 ```
 
 Then run the orchestrator in the unattended deterministic mode:

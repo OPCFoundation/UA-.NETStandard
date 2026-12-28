@@ -20,6 +20,12 @@ namespace Opc.Ua.AI.Server
         public const string SectionName = "AiModelManagement";
 
         /// <summary>
+        /// Allows anonymous sessions to request inference, for example on a test host.
+        /// Host policy, deployment permissions and ownership checks still apply.
+        /// </summary>
+        public bool AllowAnonymousInference { get; set; }
+
+        /// <summary>
         /// Identifier of the primary deployment, as published through
         /// <c>DeploymentType.DeploymentId</c>.
         /// </summary>

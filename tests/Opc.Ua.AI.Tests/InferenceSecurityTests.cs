@@ -50,6 +50,210 @@ namespace Opc.Ua.AI.Tests
         }
 
         /// <summary>
+        /// An anonymous remote call cannot dispatch inference or allocate a transfer or job by default.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("SecurityRegression")]
+        public async Task AnonymousInferenceIsDeniedWithoutDispatch(bool permissivePolicy)
+        {
+            var backend = new ControlledInferenceBackend();
+            backend.Release();
+            var policy = new Mock<IServerAuthorizationPolicy>();
+            policy.Setup(p => p.AuthorizeAsync(
+                It.IsAny<ISystemContext>(), It.IsAny<ServerAuthorizationRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            using AINodeManager nm = await CreateAsync(backend, policy: permissivePolicy ? policy.Object : null)
+                .ConfigureAwait(false);
+            using var caller = new Caller(nm, 1, Identity(null));
+
+            await AssertInferenceDeniedAsync(nm, caller, backend).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The host can refuse an otherwise valid caller at every deployment entry point.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task HostPolicyCanDenyAuthenticatedInference()
+        {
+            var backend = new ControlledInferenceBackend();
+            backend.Release();
+            Mock<IServerAuthorizationPolicy> policy = InferencePolicy(() => false);
+            using AINodeManager nm = await CreateAsync(backend, policy: policy.Object).ConfigureAwait(false);
+            using var caller = new Caller(nm, 1, Identity("creator"));
+
+            await AssertInferenceDeniedAsync(nm, caller, backend).ConfigureAwait(false);
+
+            policy.Verify(p => p.AuthorizeAsync(
+                caller.Context,
+                It.Is<ServerAuthorizationRequest>(r => r.ApplicationId == nm.PrimaryDeploymentId),
+                It.IsAny<CancellationToken>()), Times.Exactly(4));
+        }
+
+        private static async Task AssertInferenceDeniedAsync(
+            AINodeManager nm, Caller caller, ControlledInferenceBackend backend)
+        {
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+
+            InvokeMethodStateResult inline = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(caller.Context), deployment.Invoke, deployment.NodeId,
+                Bytes(RequestPayload), string.Empty, "application/json", [], 5000).ConfigureAwait(false);
+            InvokeMethodStateResult oversize = await deployment.Invoke.OnCall!(
+                new NodeCallbackContext(caller.Context), deployment.Invoke, deployment.NodeId,
+                ByteString.From(new byte[InlineLimit + 1]), string.Empty, "application/json", [], 5000)
+                .ConfigureAwait(false);
+            BeginTransferMethodStateResult transfer = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(caller.Context), deployment.BeginTransfer, deployment.NodeId,
+                "application/json", 1024).ConfigureAwait(false);
+            InvokeAsyncMethodStateResult job = await InvokeJobAsync(nm, caller).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(inline.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(inline.ResponsePayload.IsNull, Is.True);
+                Assert.That(inline.ModelUsed.IsNull, Is.True);
+                Assert.That(inline.Transfer.IsNull, Is.True);
+                Assert.That(oversize.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(oversize.TransferRequired, Is.True);
+                Assert.That(oversize.Transfer.IsNull, Is.True);
+                Assert.That(transfer.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(transfer.Accepted, Is.False);
+                Assert.That(transfer.Transfer.IsNull, Is.True);
+                Assert.That(job.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(job.Job.IsNull, Is.True);
+                Assert.That(backend.InvocationCount, Is.Zero);
+                Assert.That(backend.Request, Is.Null);
+            });
+        }
+
+        /// <summary>
+        /// A normal authenticated caller receives the primary model's answer without an anonymous opt-in.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task AuthenticatedInvokeReturnsBackendAnswer()
+        {
+            var backend = new ControlledInferenceBackend();
+            backend.Release();
+            using AINodeManager nm = await CreateAsync(backend).ConfigureAwait(false);
+            using var caller = new Caller(nm, 1, Identity("creator"));
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+
+            InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(caller.Context), deployment.Invoke, deployment.NodeId,
+                Bytes(RequestPayload), string.Empty, "application/json", [], 5000).ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(result.TransferRequired, Is.False);
+            Assert.That(result.ResponsePayload, Is.EqualTo(Bytes(ResponsePayload)));
+            Assert.That(result.ModelUsed, Is.EqualTo(PrimaryModelId(nm)));
+            Assert.That(backend.InvocationCount, Is.EqualTo(1));
+            Assert.That(Encoding.UTF8.GetString(backend.Request!.Payload.Span), Is.EqualTo(RequestPayload));
+        }
+
+        /// <summary>
+        /// Admission succeeds, but the second policy evaluation stops the job before provider entry.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task JobRevokedBeforeDispatchHaltsWithoutInference()
+        {
+            var backend = new ControlledInferenceBackend();
+            backend.Release();
+            int evaluations = 0;
+            Mock<IServerAuthorizationPolicy> policy = InferencePolicy(
+                () => Interlocked.Increment(ref evaluations) == 1);
+            using AINodeManager nm = await CreateAsync(backend, policy: policy.Object).ConfigureAwait(false);
+            using var caller = new Caller(nm, 1, Identity("creator"));
+
+            InvokeAsyncMethodStateResult started = await InvokeJobAsync(nm, caller).ConfigureAwait(false);
+            Assert.That(started.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(started.Job.IsNull, Is.False);
+            InferenceJobState job = nm.FindPredefinedNode<InferenceJobState>(started.Job);
+            await JobAndSourceTests.WaitForHaltedAsync(job).ConfigureAwait(false);
+
+            policy.Verify(p => p.AuthorizeAsync(
+                It.IsAny<ISystemContext>(),
+                It.Is<ServerAuthorizationRequest>(r => r.ApplicationId == nm.PrimaryDeploymentId),
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
+            policy.Verify(p => p.AuthorizeAsync(
+                caller.Context, It.IsAny<ServerAuthorizationRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+            Assert.That(job.CurrentState!.Id!.Value, Is.EqualTo(CoreObjectIds.ProgramStateMachineType_Halted));
+            Assert.That(job.LastError!.Value.Text, Is.EqualTo("Inference is no longer authorized."));
+            Assert.That(job.ResponsePayload!.Value.IsNull, Is.True);
+            Assert.That(job.ModelUsed!.Value.IsNull, Is.True);
+            Assert.That(backend.InvocationCount, Is.Zero);
+            Assert.That(backend.Request, Is.Null);
+        }
+
+        /// <summary>
+        /// Revocation stops new admissions but does not discard work already running in the provider.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task DispatchedJobCanFinishAfterRevocation()
+        {
+            var backend = new ControlledInferenceBackend();
+            bool allowed = true;
+            Mock<IServerAuthorizationPolicy> policy = InferencePolicy(() => allowed);
+            using AINodeManager nm = await CreateAsync(backend, policy: policy.Object).ConfigureAwait(false);
+            using var caller = new Caller(nm, 1, Identity("creator"));
+            (InferenceJobState job, Task completed) = await StartJobAsync(nm, caller, backend).ConfigureAwait(false);
+            try
+            {
+                Assert.That(job.CurrentState!.Id!.Value, Is.EqualTo(CoreObjectIds.ProgramStateMachineType_Running));
+                Assert.That(backend.InvocationCount, Is.EqualTo(1));
+                allowed = false;
+                InvokeAsyncMethodStateResult denied = await InvokeJobAsync(nm, caller).ConfigureAwait(false);
+                Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(denied.Job.IsNull, Is.True);
+            }
+            finally
+            {
+                backend.Release();
+                await completed.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
+
+            Assert.That(job.CurrentState!.Id!.Value, Is.EqualTo(CoreObjectIds.ProgramStateMachineType_Halted));
+            Assert.That(job.ResponsePayload!.Value, Is.EqualTo(Bytes(ResponsePayload)));
+            Assert.That(job.ModelUsed!.Value, Is.EqualTo(PrimaryModelId(nm)));
+            Assert.That(job.FinishReason!.Value, Is.EqualTo(FinishReasonEnum.Stop));
+            Assert.That(backend.InvocationCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Owning a populated transfer does not confer permission to execute after a host revocation.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task RevokedTransferCannotDispatchInference()
+        {
+            var backend = new ControlledInferenceBackend();
+            backend.Release();
+            bool allowed = true;
+            Mock<IServerAuthorizationPolicy> policy = InferencePolicy(() => allowed);
+            using AINodeManager nm = await CreateAsync(backend, policy: policy.Object).ConfigureAwait(false);
+            using var caller = new Caller(nm, 1, Identity("creator"));
+            InferenceTransferState transfer = await BeginTransferAsync(nm, caller, false).ConfigureAwait(false);
+            Upload(caller, transfer.Request!, RequestPayload);
+            allowed = false;
+
+            ExecuteMethodStateResult denied = await transfer.Execute!.OnCall!(
+                new NodeCallbackContext(caller.Context), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
+
+            Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(denied.Accepted, Is.False);
+            Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Building));
+            Assert.That(Read(caller, transfer.Request!), Is.EqualTo(RequestPayload));
+            Assert.That(backend.InvocationCount, Is.Zero);
+            policy.Verify(p => p.AuthorizeAsync(
+                caller.Context,
+                It.Is<ServerAuthorizationRequest>(r => r.ApplicationId == nm.PrimaryDeploymentId),
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
+        /// <summary>
         /// Another caller cannot discover, read, alter, execute or abort a transfer.
         /// </summary>
         [TestCase(false, OtherCaller.DifferentUser)]
@@ -65,7 +269,8 @@ namespace Opc.Ua.AI.Tests
         {
             var backend = new ControlledInferenceBackend();
             backend.Release();
-            using AINodeManager nm = await CreateAsync(backend).ConfigureAwait(false);
+            using AINodeManager nm = await CreateAsync(
+                backend, allowAnonymousInference: otherCaller == OtherCaller.AnonymousNewSession).ConfigureAwait(false);
             string? ownerName = otherCaller == OtherCaller.AnonymousNewSession ? null : "creator";
             string? otherName = otherCaller switch
             {
@@ -283,7 +488,8 @@ namespace Opc.Ua.AI.Tests
         public async Task SecurityF01JobOwnerSurvivesOnlyAuthorizedReconnect(bool anonymous)
         {
             var backend = new ControlledInferenceBackend();
-            using AINodeManager nm = await CreateAsync(backend).ConfigureAwait(false);
+            using AINodeManager nm = await CreateAsync(backend, allowAnonymousInference: anonymous)
+                .ConfigureAwait(false);
             using var owner = new Caller(nm, 1, Identity(anonymous ? null : "creator"));
             using var other = new Caller(nm, 2, Identity(anonymous ? null : "other"));
             using var reconnect = new Caller(nm, 3, Identity(anonymous ? null : "creator"));
@@ -519,12 +725,36 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
-        private static async Task<AINodeManager> CreateAsync(ControlledInferenceBackend backend)
+        private static Mock<IServerAuthorizationPolicy> InferencePolicy(Func<bool> allowed)
         {
+            var policy = new Mock<IServerAuthorizationPolicy>(MockBehavior.Strict);
+            policy.Setup(p => p.AuthorizeAsync(
+                It.IsAny<ISystemContext>(),
+                It.Is<ServerAuthorizationRequest>(r =>
+                    r.Decision == ServerAuthorizationDecision.AIInference && r.StandardRule != null),
+                It.IsAny<CancellationToken>()))
+                .Returns((ISystemContext context, ServerAuthorizationRequest request, CancellationToken _) =>
+                    new ValueTask<ServiceResult>(allowed()
+                        ? request.EvaluateStandardRule(context)
+                        : StatusCodes.BadUserAccessDenied));
+            return policy;
+        }
+
+        private static async Task<AINodeManager> CreateAsync(
+            ControlledInferenceBackend backend,
+            bool allowAnonymousInference = false,
+            IServerAuthorizationPolicy? policy = null)
+        {
+            var options = new AIOptions { EnableFallback = false, AsyncInferenceDelay = TimeSpan.Zero };
+            if (allowAnonymousInference)
+            {
+                options.AllowAnonymousInference = true;
+            }
             AINodeManager nm = await AIServerTestHarness.CreateAsync(
                 new InferenceBackends(backend),
-                new AIOptions { EnableFallback = false, AsyncInferenceDelay = TimeSpan.Zero },
-                new InferenceBackendOptions { MaxInlinePayloadSize = InlineLimit }).ConfigureAwait(false);
+                options,
+                new InferenceBackendOptions { MaxInlinePayloadSize = InlineLimit },
+                policy).ConfigureAwait(false);
             try
             {
                 var metadata = new Mock<INamespaceMetadataService>();
@@ -598,15 +828,20 @@ namespace Opc.Ua.AI.Tests
             return nm.FindPredefinedNode<InferenceTransferState>(transferId);
         }
 
+        private static ValueTask<InvokeAsyncMethodStateResult> InvokeJobAsync(AINodeManager nm, Caller caller)
+        {
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            return deployment.InvokeAsync!.OnCall!(
+                new NodeCallbackContext(caller.Context), deployment.InvokeAsync, deployment.NodeId,
+                Bytes(RequestPayload), string.Empty, "application/json", []);
+        }
+
         private static async Task<(InferenceJobState Job, Task Completed)> StartJobAsync(
             AINodeManager nm,
             Caller caller,
             ControlledInferenceBackend backend)
         {
-            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            InvokeAsyncMethodStateResult result = await deployment.InvokeAsync!.OnCall!(
-                new NodeCallbackContext(caller.Context, CancellationToken.None), deployment.InvokeAsync, deployment.NodeId, Bytes(RequestPayload), string.Empty,
-                "application/json", []).ConfigureAwait(false);
+            InvokeAsyncMethodStateResult result = await InvokeJobAsync(nm, caller).ConfigureAwait(false);
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             InferenceJobState job = nm.FindPredefinedNode<InferenceJobState>(result.Job);
             var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -912,6 +1147,7 @@ namespace Opc.Ua.AI.Tests
                 return new InferenceResult
                 {
                     Ok = true,
+                    ModelUsed = request.Model,
                     Payload = Encoding.UTF8.GetBytes(ResponsePayload),
                     ContentType = "application/json",
                     Finish = InferenceFinish.Stop,

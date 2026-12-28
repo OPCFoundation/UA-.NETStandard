@@ -12,8 +12,8 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A request that carries a <see cref="ServerAuthorizationRequest.StandardRule"/> (the GDS
-    /// and onboarding decisions) is decided by that rule; a companion decision without one is
+    /// A request that carries a <see cref="ServerAuthorizationRequest.StandardRule"/> is
+    /// decided by that rule; a companion decision without one is
     /// denied.
     /// </para>
     /// <para>
@@ -162,8 +162,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Returns <see langword="true"/> when the server stack holds the standard rule of
-        /// <paramref name="decision"/>; the companion decisions (GDS directory, certificate
-        /// manager, KeyCredential service, onboarding) take their rule from the request.
+        /// <paramref name="decision"/>; companion decisions take their rule from the request.
         /// </summary>
         public static bool HasServerRule(ServerAuthorizationDecision decision)
         {
@@ -173,7 +172,9 @@ namespace Opc.Ua.Server
                 ServerAuthorizationDecision.CertificateManagement or
                 ServerAuthorizationDecision.CertificateRevocation or
                 ServerAuthorizationDecision.KeyCredentialManagement or
-                ServerAuthorizationDecision.DeviceOnboarding);
+                ServerAuthorizationDecision.DeviceOnboarding or
+                ServerAuthorizationDecision.XRegistryWrite or
+                ServerAuthorizationDecision.AIInference);
         }
 
         /// <summary>

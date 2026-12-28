@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Opc.Ua.XRegistry.Server
 
 The generic server-side **xRegistry** registry node managers for OPC UA. They serve a
@@ -9,6 +12,11 @@ structurally addressed registry with an independent content fast path.
 Custom subclasses override `LoadPredefinedNodesAsync`, `CreateAddressSpaceAsync`, and
 `SessionClosingAsync`, awaiting their base implementations. Await `DeleteAddressSpaceAsync`
 before disposal to drain active operations and release handles.
+
+Native writes require `SignAndEncrypt` and, by default, an authenticated
+user. The `XRegistryWrite` authorization decision applies to each mutation
+and is checked again before committing staged content. Test hosts can
+opt in to anonymous writers with `XRegistryServerOptions.AllowAnonymousWrite`.
 
 The managers provide:
 

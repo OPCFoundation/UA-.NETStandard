@@ -57,13 +57,19 @@ contract to answer:
 python samples/AI/verify_backend.py 5273
 ```
 
+The sample client connects anonymously. On an isolated test host, opt in to
+anonymous inference and ensure the server's independent role policy grants
+the required method calls. The inference option alone does not override
+anonymous read-only permissions. For deployments, use an authenticated user.
+
 Set the declared model in the Server terminal before starting it:
 
 ```powershell
 $env:InferenceBackend__Models__0__Publisher = "opc-foundation-sample"
 $env:InferenceBackend__Models__0__Name = "verify-model"
 $env:InferenceBackend__Models__0__Version = "1"
-dotnet run --project samples/AI/ModelManagementServer
+dotnet run --project samples/AI/ModelManagementServer -- `
+  --host localhost --AiModelManagement:AllowAnonymousInference=true
 ```
 
 In another terminal:

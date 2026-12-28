@@ -57,6 +57,7 @@ namespace Opc.Ua.XRegistry.Server
             m_maxConcurrentUploads = opts.MaxConcurrentUploads;
             m_maxResourceBytes = opts.MaxResourceBytes;
             m_maxRegisteredResources = opts.MaxRegisteredResources;
+            m_allowAnonymousWrite = opts.AllowAnonymousWrite;
             m_requireEncryptionForReads = opts.RequireEncryptionForReads;
             m_eventsEnabled = opts.EventsEnabled;
             m_eventSourceUrl = opts.EventSourceUrl;
@@ -321,12 +322,11 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (!IsWriteChannelSecure(context))
+            ServiceResult access = await AuthorizeWriteAsync(context, objectId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
             {
-                return new CreateGroupMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                };
+                return new CreateGroupMethodStateResult { ServiceResult = access };
             }
             if (string.IsNullOrEmpty(groupId))
             {
@@ -383,12 +383,11 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (!IsWriteChannelSecure(context))
+            ServiceResult access = await AuthorizeWriteAsync(context, objectId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
             {
-                return new GetOrCreateGroupMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                };
+                return new GetOrCreateGroupMethodStateResult { ServiceResult = access };
             }
             if (string.IsNullOrEmpty(groupId))
             {
@@ -511,9 +510,8 @@ namespace Opc.Ua.XRegistry.Server
             group.GetOrCreateResource?.OnCall = (c, m, o, resourceId, versionId, requestFileOpen) =>
                 OnGetOrCreateResourceAsync(c.SystemContext, m, o, resourceId, versionId, requestFileOpen, c.CancellationToken);
             m_groupsByNodeId[group.NodeId] = group;
-            group.Delete?.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
-                    ? OnDeleteGroupAsync(group, epoch, ctx.CancellationToken)
-                    : InsecureDelete();
+            group.Delete?.OnCall = (ctx, m, id, epoch) =>
+                DeleteAuthorizedAsync(ctx, group, epoch, OnDeleteGroupAsync);
             return group;
         }
 
@@ -532,14 +530,6 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (!IsWriteChannelSecure(context))
-            {
-                return new CreateResourceMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                };
-            }
-
             (ServiceResult result, ResourceState? resource, uint fileHandle, string assigned, bool _) =
                 await CreateResourceCoreAsync(
                         objectId,
@@ -574,14 +564,6 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (!IsWriteChannelSecure(context))
-            {
-                return new GetOrCreateResourceMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                };
-            }
-
             (ServiceResult result, ResourceState? resource, uint fileHandle, string assigned, bool created) =
                 await CreateResourceCoreAsync(
                         objectId,
@@ -616,6 +598,12 @@ namespace Opc.Ua.XRegistry.Server
             ISystemContext context,
             CancellationToken cancellationToken)
         {
+            ServiceResult access = await AuthorizeWriteAsync(context, groupNodeId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
+            {
+                return (access, null, 0u, string.Empty, false);
+            }
             if (requestFileOpen && IsRemoteSessionless(context))
             {
                 return Failed(StatusCodes.BadSessionIdInvalid);
@@ -818,13 +806,11 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     ConfigureResourceNode(logical, string.Empty, logical.Xid!.Value);
                     ConfigureResourceNode(resource, versionId, resource.Xid!.Value);
-                    logical.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnDeleteLogicalResourceAsync(logical, epoch, ctx.CancellationToken)
-                        : InsecureDelete();
+                    logical.Delete!.OnCall = (ctx, m, id, epoch) =>
+                        DeleteAuthorizedAsync(ctx, logical, epoch, OnDeleteLogicalResourceAsync);
                 }
-                resource.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
-                    ? OnDeleteResourceAsync(resource, epoch, ctx.CancellationToken)
-                    : InsecureDelete();
+                resource.Delete!.OnCall = (ctx, m, id, epoch) =>
+                    DeleteAuthorizedAsync(ctx, resource, epoch, OnDeleteResourceAsync);
                 if (newLogical)
                 {
                     AddResourceNotifier(logical, resource);
@@ -1266,12 +1252,8 @@ namespace Opc.Ua.XRegistry.Server
         {
             resource.Open?.OnCall = (ctx, m, id, mode) =>
                     OnFileOpenAsync(resource, mode, ctx.SystemContext, ctx.CancellationToken);
-            resource.Write?.OnCall = (ctx, m, id, handle, data) => IsWriteChannelSecure(ctx.SystemContext)
-                    ? OnFileWriteAsync(resource, handle, data, ctx.SystemContext, ctx.CancellationToken)
-                    : new ValueTask<WriteMethodStateResult>(new WriteMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                    });
+            resource.Write?.OnCall = (ctx, m, id, handle, data) =>
+                OnFileWriteAsync(resource, handle, data, ctx.SystemContext, ctx.CancellationToken);
             resource.Read?.OnCall = (ctx, m, id, handle, length) => IsReadChannelSecure(ctx.SystemContext)
                     ? OnFileReadAsync(resource, handle, length, ctx.SystemContext, ctx.CancellationToken)
                     : new ValueTask<ReadMethodStateResult>(new ReadMethodStateResult
@@ -1326,6 +1308,20 @@ namespace Opc.Ua.XRegistry.Server
                 return Failed(StatusCodes.BadInvalidArgument);
             }
 
+            if (wantsWrite)
+            {
+                ServiceResult access = await AuthorizeWriteAsync(context, resource.NodeId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!ServiceResult.IsGood(access))
+                {
+                    return new OpenMethodStateResult { ServiceResult = access };
+                }
+            }
+            else if (!IsReadChannelSecure(context))
+            {
+                return Failed(StatusCodes.BadSecurityModeInsufficient);
+            }
+
             uint handle = 0;
             ResourceState version;
             bool handleReturned = false;
@@ -1333,10 +1329,6 @@ namespace Opc.Ua.XRegistry.Server
             {
                 await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    if (wantsWrite ? !IsWriteChannelSecure(context) : !IsReadChannelSecure(context))
-                    {
-                        return Failed(StatusCodes.BadSecurityModeInsufficient);
-                    }
                     if (!TryResolveVersionLocked(resource, out ResourceState? resolved))
                     {
                         return Failed(StatusCodes.BadNodeIdUnknown);
@@ -1483,6 +1475,12 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
+            ServiceResult access = await AuthorizeWriteAsync(context, resource.NodeId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
+            {
+                return new WriteMethodStateResult { ServiceResult = access };
+            }
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
                 if (!TryGetHandle(resource, fileHandle, context, out ResourceFileHandle? entry) ||
@@ -1651,13 +1649,22 @@ namespace Opc.Ua.XRegistry.Server
 
             async ValueTask<SetPositionMethodStateResult> SetPositionAsync(ResourceFileHandle entry)
             {
+                if (entry.Writing)
+                {
+                    ServiceResult access = await AuthorizeWriteAsync(context, resource.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (!ServiceResult.IsGood(access))
+                    {
+                        return new SetPositionMethodStateResult { ServiceResult = access };
+                    }
+                }
                 await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
                 {
                     if (!entry.Ready)
                     {
                         return new SetPositionMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
                     }
-                    if (entry.Writing ? !IsWriteChannelSecure(context) : !IsReadChannelSecure(context))
+                    if (!entry.Writing && !IsReadChannelSecure(context))
                     {
                         return new SetPositionMethodStateResult
                         {
@@ -1780,9 +1787,23 @@ namespace Opc.Ua.XRegistry.Server
 
             try
             {
-                return dirty
+                if (!dirty)
+                {
+                    return new CloseMethodStateResult { ServiceResult = ServiceResult.Good };
+                }
+
+                // The writer reservation pins the exact version while the host rechecks permission.
+                // A refusal consumes the staged upload without publishing it.
+                ServiceResult access = await AuthorizeCommitAsync(context, resource, cancellationToken)
+                    .ConfigureAwait(false);
+                if (ServiceResult.IsGood(access) && entry.FileNodeId != version.NodeId)
+                {
+                    access = await AuthorizeCommitAsync(context, version, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                return ServiceResult.IsGood(access)
                     ? await CommitFileAsync(version, entry).ConfigureAwait(false)
-                    : new CloseMethodStateResult { ServiceResult = ServiceResult.Good };
+                    : new CloseMethodStateResult { ServiceResult = access };
             }
             finally
             {
@@ -3112,12 +3133,83 @@ namespace Opc.Ua.XRegistry.Server
             return null;
         }
 
-        private static ValueTask<DeleteMethodStateResult> InsecureDelete()
+        private async ValueTask<ServiceResult> AuthorizeCommitAsync(
+            ISystemContext context, ResourceState file, CancellationToken cancellationToken)
         {
-            return new ValueTask<DeleteMethodStateResult>(new DeleteMethodStateResult
+            ServiceResult result = await AuthorizeWriteAsync(context, file.NodeId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(result) || context is not ServerSystemContext { OperationContext: { } op })
             {
-                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-            });
+                return result;
+            }
+            if (file.Write is not { } write)
+            {
+                return StatusCodes.BadMethodInvalid;
+            }
+            // The Call service checked Close, not the writer's still-current permission to change the file.
+            result = await ValidateRolePermissionsAsync(op, file.NodeId, PermissionType.Call, cancellationToken)
+                .ConfigureAwait(false);
+            if (ServiceResult.IsGood(result))
+            {
+                result = await ValidateRolePermissionsAsync(op, write.NodeId, PermissionType.Call, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            return ServiceResult.IsGood(result) ? CheckWriter(context) : result;
+        }
+
+        private async ValueTask<ServiceResult> AuthorizeWriteAsync(
+            ISystemContext context, NodeId target, CancellationToken cancellationToken)
+        {
+            if (context is SystemContext { OperationContext: null } or
+                ServerSystemContext { OperationContext: null, UserIdentity: null })
+            {
+                return ServiceResult.Good;
+            }
+            if (SecurityModeOf(context) != MessageSecurityMode.SignAndEncrypt)
+            {
+                return StatusCodes.BadSecurityModeInsufficient;
+            }
+
+            ServiceResult caller = CheckWriter(context);
+            if (!ServiceResult.IsGood(caller))
+            {
+                return caller;
+            }
+            var request = new ServerAuthorizationRequest(
+                ServerAuthorizationDecision.XRegistryWrite, target, CheckWriter);
+            ServiceResult result = await ServerAuthorizationPolicy.ResolveServer(SystemContext.Server)
+                .AuthorizeAsync(context, request, cancellationToken).ConfigureAwait(false);
+            if (!ServiceResult.IsGood(result))
+            {
+                return ServiceResult.IsBad(result) ? result : StatusCodes.BadUserAccessDenied;
+            }
+            return CheckWriter(context);
+        }
+
+        private ServiceResult CheckWriter(ISystemContext context)
+        {
+            if (context is not ISessionSystemContext { UserIdentity: { } identity } ||
+                (!m_allowAnonymousWrite && identity.TokenType == UserTokenType.Anonymous) ||
+                (context is ServerSystemContext { OperationContext.Session: { } session } &&
+                    (session.IsClosing || session.HasExpired || !ReferenceEquals(identity, session.EffectiveIdentity))))
+            {
+                return StatusCodes.BadUserAccessDenied;
+            }
+            return ServiceResult.Good;
+        }
+
+        private async ValueTask<DeleteMethodStateResult> DeleteAuthorizedAsync<T>(
+            NodeCallbackContext context,
+            T target,
+            uint epoch,
+            Func<T, uint, CancellationToken, ValueTask<DeleteMethodStateResult>> delete)
+            where T : NodeState
+        {
+            ServiceResult access = await AuthorizeWriteAsync(
+                context.SystemContext, target.NodeId, context.CancellationToken).ConfigureAwait(false);
+            return ServiceResult.IsGood(access)
+                ? await delete(target, epoch, context.CancellationToken).ConfigureAwait(false)
+                : new DeleteMethodStateResult { ServiceResult = access };
         }
 
         /// <summary>
@@ -3147,22 +3239,24 @@ namespace Opc.Ua.XRegistry.Server
             }
             labels.AddAddAttribute(SystemContext)
                 .AddRemoveAttribute(SystemContext);
-            labels.AddAttribute?.OnCall = (ctx, m, id, key, value, expectedEpoch) =>
-                    IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnAddMetaAttributeAsync(resource, key, value, expectedEpoch, ctx.CancellationToken)
-                        : new ValueTask<AddAttributeMethodStateResult>(
-                            new AddAttributeMethodStateResult
-                            {
-                                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                            });
-            labels.RemoveAttribute?.OnCall = (ctx, m, id, key, expectedEpoch) =>
-                    IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnRemoveMetaAttributeAsync(resource, key, expectedEpoch, ctx.CancellationToken)
-                        : new ValueTask<RemoveAttributeMethodStateResult>(
-                            new RemoveAttributeMethodStateResult
-                            {
-                                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                            });
+            labels.AddAttribute?.OnCall = async (ctx, m, id, key, value, expectedEpoch) =>
+            {
+                ServiceResult access = await AuthorizeWriteAsync(
+                    ctx.SystemContext, labels.NodeId, ctx.CancellationToken).ConfigureAwait(false);
+                return ServiceResult.IsGood(access)
+                    ? await OnAddMetaAttributeAsync(resource, key, value, expectedEpoch, ctx.CancellationToken)
+                        .ConfigureAwait(false)
+                    : new AddAttributeMethodStateResult { ServiceResult = access };
+            };
+            labels.RemoveAttribute?.OnCall = async (ctx, m, id, key, expectedEpoch) =>
+            {
+                ServiceResult access = await AuthorizeWriteAsync(
+                    ctx.SystemContext, labels.NodeId, ctx.CancellationToken).ConfigureAwait(false);
+                return ServiceResult.IsGood(access)
+                    ? await OnRemoveMetaAttributeAsync(resource, key, expectedEpoch, ctx.CancellationToken)
+                        .ConfigureAwait(false)
+                    : new RemoveAttributeMethodStateResult { ServiceResult = access };
+            };
         }
 
         private async ValueTask<AddAttributeMethodStateResult> OnAddMetaAttributeAsync(
@@ -3330,35 +3424,24 @@ namespace Opc.Ua.XRegistry.Server
             labels.AddAddAttribute(SystemContext)
                 .AddRemoveAttribute(SystemContext);
 
-            labels.AddAttribute?.OnCall = (ctx, m, id, key, value, expectedEpoch) =>
-                    IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnAddBoundAttributeAsync(
-                            labels,
-                            epoch(),
-                            key,
-                            value,
-                            expectedEpoch,
-                            captureChangesLocked,
-                            ctx.CancellationToken)
-                        : new ValueTask<AddAttributeMethodStateResult>(
-                            new AddAttributeMethodStateResult
-                            {
-                                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                            });
-            labels.RemoveAttribute?.OnCall = (ctx, m, id, key, expectedEpoch) =>
-                    IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnRemoveBoundAttributeAsync(
-                            labels,
-                            epoch(),
-                            key,
-                            expectedEpoch,
-                            captureChangesLocked,
-                            ctx.CancellationToken)
-                        : new ValueTask<RemoveAttributeMethodStateResult>(
-                            new RemoveAttributeMethodStateResult
-                            {
-                                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                            });
+            labels.AddAttribute?.OnCall = async (ctx, m, id, key, value, expectedEpoch) =>
+            {
+                ServiceResult access = await AuthorizeWriteAsync(
+                    ctx.SystemContext, labels.NodeId, ctx.CancellationToken).ConfigureAwait(false);
+                return ServiceResult.IsGood(access)
+                    ? await OnAddBoundAttributeAsync(labels, epoch(), key, value, expectedEpoch,
+                        captureChangesLocked, ctx.CancellationToken).ConfigureAwait(false)
+                    : new AddAttributeMethodStateResult { ServiceResult = access };
+            };
+            labels.RemoveAttribute?.OnCall = async (ctx, m, id, key, expectedEpoch) =>
+            {
+                ServiceResult access = await AuthorizeWriteAsync(
+                    ctx.SystemContext, labels.NodeId, ctx.CancellationToken).ConfigureAwait(false);
+                return ServiceResult.IsGood(access)
+                    ? await OnRemoveBoundAttributeAsync(labels, epoch(), key, expectedEpoch,
+                        captureChangesLocked, ctx.CancellationToken).ConfigureAwait(false)
+                    : new RemoveAttributeMethodStateResult { ServiceResult = access };
+            };
         }
 
         private async ValueTask<AddAttributeMethodStateResult> OnAddBoundAttributeAsync(
@@ -3958,6 +4041,7 @@ namespace Opc.Ua.XRegistry.Server
         private readonly int m_maxConcurrentUploads;
         private readonly int m_maxResourceBytes;
         private readonly int m_maxRegisteredResources;
+        private readonly bool m_allowAnonymousWrite;
         private readonly bool m_requireEncryptionForReads;
         private readonly bool m_eventsEnabled;
         private readonly string m_eventSourceUrl;

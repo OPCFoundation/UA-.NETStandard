@@ -45,6 +45,8 @@ namespace Opc.Ua.AI.Server
         /// </para>
         /// </remarks>
         private async ValueTask<InferenceOutcome> RunWithFallbackAsync(
+            ISystemContext context,
+            NodeId invocationMethodId,
             DeploymentState deployment,
             ReadOnlyMemory<byte> payload,
             string contentType,
@@ -87,6 +89,24 @@ namespace Opc.Ua.AI.Server
                 ReferenceEquals(substitute, deployment))
             {
                 return new InferenceOutcome(result, modelId);
+            }
+
+            // Falling back is a new dispatch, not a continuation of the first provider's grant.
+            if (!ReferenceEquals(context, SystemContext))
+            {
+                MethodState? alternate = deployment.InvokeAsync?.NodeId == invocationMethodId
+                    ? substitute.InvokeAsync
+                    : deployment.BeginTransfer?.NodeId == invocationMethodId
+                        ? substitute.BeginTransfer
+                        : substitute.Invoke;
+                if (alternate is null ||
+                    !ServiceResult.IsGood(await AuthorizeDeploymentAsync(context, deployment, invocationMethodId, ct)
+                        .ConfigureAwait(false)) ||
+                    !ServiceResult.IsGood(await AuthorizeDeploymentAsync(context, substitute, alternate.NodeId, ct)
+                        .ConfigureAwait(false)))
+                {
+                    return new InferenceOutcome(result, modelId);
+                }
             }
 
             m_logger.LogWarning(

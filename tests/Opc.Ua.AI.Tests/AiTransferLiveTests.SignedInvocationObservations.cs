@@ -10,11 +10,45 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.AI.Client;
 using Opc.Ua.AI.Inference;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.AI.Tests
 {
     public sealed partial class AiTransferLiveTests
     {
+        /// <summary>
+        /// A signed session must also have the host's grant for the selected deployment.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task SignedJobAdmissionHonorsHostPolicyAsync()
+        {
+            var policy = new Mock<ServerAuthorizationPolicy> { CallBase = true };
+            policy.Setup(p => p.AuthorizeAsync(
+                It.IsAny<ISystemContext>(),
+                It.Is<ServerAuthorizationRequest>(r => r.Decision == ServerAuthorizationDecision.AIInference),
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ServiceResult(StatusCodes.BadUserAccessDenied));
+            return RunSignedAiFixtureAsync(async (session, _, telemetry, ct) =>
+            {
+                var client = new AIClient(session, telemetry);
+                ArrayOf<NodeId> deployments = await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false);
+                Assert.That(deployments.Count, Is.EqualTo(1));
+                NodeId deployment = deployments[0];
+                await Assert.ThatAsync(
+                    () => client.Deployment(deployment)
+                        .InvokeAsyncAsync(s_holdLastBody, k_holdLastMedia, [], cancellationToken: ct).AsTask(),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
+                policy.Verify(p => p.AuthorizeAsync(
+                    It.IsAny<ISystemContext>(),
+                    It.Is<ServerAuthorizationRequest>(r => r.Decision == ServerAuthorizationDecision.AIInference &&
+                        r.ApplicationId == deployment),
+                    It.IsAny<CancellationToken>()), Times.Once);
+            }, configureServices: services => services.AddSingleton<IServerAuthorizationPolicy>(policy.Object));
+        }
+
         /// <summary>
         /// A second fresh finding without a locale must not inherit the preceding locale or the client's locale.
         /// </summary>

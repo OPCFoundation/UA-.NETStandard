@@ -42,7 +42,8 @@ flowchart TD
 Start the cell first:
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- --insecure
+dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- `
+  --insecure --AiModelManagement:AllowAnonymousInference=true
 ```
 
 Then run the agent:
