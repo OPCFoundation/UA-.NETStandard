@@ -632,6 +632,59 @@ namespace Opc.Ua.Server.Tests.Fluent
             await manager.DeleteAddressSpaceAsync();
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task HandlerThatReplacesAValueDoesNotHideItAsync(bool single)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            if (single)
+            {
+                manager.Input.OnStateChanged = Replace;
+            }
+            else
+            {
+                manager.Input.StateChanged += Replace;
+            }
+            CreateLimitAlarm(manager).EvaluateLimits();
+            await manager.StartAsync();
+
+            manager.Write(manager.Input, new Variant(75.0));
+
+            Assert.That(manager.Input.WrappedValue, Is.EqualTo(new Variant(0.0)));
+            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            await manager.DeleteAddressSpaceAsync();
+
+            void Replace(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+            {
+                if (manager.Input.WrappedValue == new Variant(75.0))
+                {
+                    manager.Write(manager.Input, new Variant(0.0));
+                }
+            }
+        }
+
+        [Test]
+        public async Task EventHasTheTimeOfTheVariableThatCausedItAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference);
+            await manager.StartAsync();
+            clock.Advance(TimeSpan.FromMinutes(1));
+            var ahead = (DateTimeUtc)clock.GetUtcNow().UtcDateTime.AddMinutes(5);
+            manager.Reference.WrappedValue = new Variant(1.0);
+            manager.Reference.Timestamp = ahead;
+            manager.Reference.ClearChangeMasks(manager.SystemContext, false);
+
+            clock.Advance(TimeSpan.FromMinutes(1));
+            manager.Write(manager.Input, new Variant(76.0));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].Time, Is.EqualTo(manager.Input.Timestamp));
+            Assert.That(manager.Events[0].Time, Is.LessThan(ahead));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
         [Test]
         public async Task ManySamplesDoNotOvertakeAPublishedValueAsync()
         {

@@ -254,7 +254,7 @@ namespace Opc.Ua.Server.Fluent
         /// Reserves an alarm for one evaluation, whatever builder of this manager registers it.
         /// </summary>
         /// <returns><c>false</c> if the alarm already has an evaluation.</returns>
-        internal bool TryReserveEvaluation(AlarmConditionState alarm)
+        internal bool TryReserveEvaluation(ConditionState alarm)
         {
             lock (m_evaluatedAlarmsLock)
             {
@@ -270,7 +270,7 @@ namespace Opc.Ua.Server.Fluent
         /// <summary>
         /// Releases the reservation of an alarm that was removed or whose evaluation could not be registered.
         /// </summary>
-        internal void ReleaseEvaluation(AlarmConditionState alarm)
+        internal void ReleaseEvaluation(ConditionState alarm)
         {
             lock (m_evaluatedAlarmsLock)
             {
@@ -1854,7 +1854,7 @@ namespace Opc.Ua.Server.Fluent
         /// <summary>
         /// The alarms with an evaluation. Holds no reference to an alarm that was deleted.
         /// </summary>
-        private readonly ConditionalWeakTable<AlarmConditionState, object> m_evaluatedAlarms = new();
+        private readonly ConditionalWeakTable<ConditionState, object> m_evaluatedAlarms = new();
         private readonly Lock m_attachedBuildersLock = new();
         private readonly List<NodeManagerBuilder> m_attachedBuilders = [];
         private NodeManagerBuilder? m_activationBuilder;

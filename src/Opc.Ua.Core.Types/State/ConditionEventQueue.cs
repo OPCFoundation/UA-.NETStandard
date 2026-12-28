@@ -206,8 +206,8 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Drops the superseded events of ended branches and, for a new event of the condition, its newest waiting
-        /// one. The first event stays because its delivery may be running. The caller holds the lock.
+        /// Drops the superseded events of branches and, for a new event of the condition, its newest waiting one.
+        /// The first event stays because its delivery may be running. The caller holds the lock.
         /// </summary>
         private void MakeRoom(bool replaceNewest)
         {
@@ -223,7 +223,7 @@ namespace Opc.Ua
                 bool isLast = seen.Add(condition);
                 if (ReferenceEquals(condition, m_condition)
                     ? isLast && replaceNewest
-                    : !(isLast && keepLast) && !m_condition.HasBranch(condition))
+                    : !isLast || (!keepLast && !m_condition.HasBranch(condition)))
                 {
                     Remove(current);
                 }
@@ -247,8 +247,7 @@ namespace Opc.Ua
             ISystemContext Context, ConditionState Condition, InstanceStateSnapshot Snapshot, bool IsRepeated);
 
         /// <summary>
-        /// The largest number of waiting events, apart from those of existing branches and the last ones of ended
-        /// branches.
+        /// The largest number of waiting events, apart from the last ones of branches.
         /// </summary>
         private const int kMaxEvents = 100;
 

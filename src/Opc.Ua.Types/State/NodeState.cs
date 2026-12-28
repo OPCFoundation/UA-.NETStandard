@@ -3331,6 +3331,7 @@ namespace Opc.Ua
 
             if (changeMasks != NodeStateChangeMasks.None)
             {
+                ObservedStateChange change = BeginStateChange(changeMasks);
                 try
                 {
                     RaiseStateChanged(context, changeMasks);
@@ -3339,23 +3340,10 @@ namespace Opc.Ua
                 {
                     // not reported: keep the bits for the next call.
                     RestoreChangeMasks(changeMasks);
-                    NotifyStateChangeFailed(changeMasks);
+                    change.End(failed: true);
                     throw;
                 }
-            }
-        }
-
-        /// <summary>
-        /// Tells the sinks that asked for it that a change was not reported to all sinks.
-        /// </summary>
-        private void NotifyStateChangeFailed(NodeStateChangeMasks changeMasks)
-        {
-            if (StateChangedAsync is { } stateChangedAsync)
-            {
-                foreach (Delegate handler in stateChangedAsync.GetInvocationList())
-                {
-                    (handler.Target as INodeStateChangeFailureObserver)?.OnStateChangeFailed(this, changeMasks);
-                }
+                change.End(failed: false);
             }
         }
 
@@ -3556,6 +3544,7 @@ namespace Opc.Ua
 
             if (changeMasks != NodeStateChangeMasks.None)
             {
+                ObservedStateChange change = BeginStateChange(changeMasks);
                 try
                 {
                     OnStateChanged?.Invoke(context, this, changeMasks);
@@ -3567,9 +3556,10 @@ namespace Opc.Ua
                 {
                     // not reported: keep the bits for the next call.
                     RestoreChangeMasks(changeMasks);
-                    NotifyStateChangeFailed(changeMasks);
+                    change.End(failed: true);
                     throw;
                 }
+                change.End(failed: false);
             }
         }
 

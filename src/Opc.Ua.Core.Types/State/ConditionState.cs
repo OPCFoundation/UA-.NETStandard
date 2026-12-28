@@ -714,7 +714,7 @@ namespace Opc.Ua
 
             if (AutoReportStateChanges)
             {
-                StartNewEvent();
+                StartNewEvent(default);
                 NotifyStateChange(context);
 
                 // report a state change event.
@@ -722,6 +722,97 @@ namespace Opc.Ua
                 {
                     QueueEvent(context, isRepeated: false);
                     GetRootCondition().m_deliverEvents = true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Changes the condition and reports its new state with one event. Use it for changes that depend on an
+        /// input of the application, instead of setting the EventId and reporting the condition directly.
+        /// </summary>
+        /// <remarks>
+        /// Methods of clients, timers and evaluations see and report the condition before or after the change,
+        /// but never a part of it. The state-change handlers are notified and the event is delivered afterwards,
+        /// after the events of earlier changes. If another call delivers events of the condition at the moment,
+        /// it also delivers this one. An event that a sink rejects is delivered again with the next one.
+        /// </remarks>
+        /// <param name="context">The system context.</param>
+        /// <param name="change">
+        /// Changes the condition, for example its severity and message, and returns whether to report it. It runs
+        /// while the condition is locked: it must not wait for anything, nor change another condition. A disabled
+        /// condition is changed but not reported.
+        /// </param>
+        /// <param name="sourceTime">
+        /// The time of the cause of the change. The current time replaces the default and a time before the last
+        /// event of the condition.
+        /// </param>
+        /// <param name="cancellationToken">
+        /// Cancels the call before the change; afterwards only the delivery of the event.
+        /// </param>
+        /// <exception cref="ArgumentNullException"><paramref name="change"/> is <c>null</c>.</exception>
+        public async ValueTask ReportChangeAsync(
+            ISystemContext context,
+            Func<bool> change,
+            DateTimeUtc sourceTime = default,
+            CancellationToken cancellationToken = default)
+        {
+            if (change == null)
+            {
+                throw new ArgumentNullException(nameof(change));
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            await ChangeAsync(
+                context,
+                () =>
+                {
+                    bool report = change();
+                    if (report && EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
+                    {
+                        UpdateRetainState();
+                        StartNewEvent(sourceTime);
+                        QueueEvent(context, isRepeated: true);
+                        GetRootCondition().m_deliverEvents = true;
+                    }
+                    NotifyStateChange(context);
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Changes the condition in one transition, then awaits its state-change handlers and the delivery of the
+        /// events the change queued.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="change">Changes the condition with its synchronous methods.</param>
+        /// <param name="cancellationToken">Cancels the delivery of the events.</param>
+        private protected async ValueTask ChangeAsync(
+            ISystemContext context, Action change, CancellationToken cancellationToken)
+        {
+            ConditionState root = GetRootCondition();
+            List<ConditionState>? changed;
+            bool deliver;
+            EnterTransition(context);
+            try
+            {
+                change();
+            }
+            finally
+            {
+                changed = root.LeaveTransition(out deliver);
+            }
+            try
+            {
+                foreach (ConditionState condition in changed ?? [])
+                {
+                    await condition.ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                if (deliver)
+                {
+                    await root.DeliverEventsAsync(wait: false, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -850,7 +941,8 @@ namespace Opc.Ua
         /// <summary>
         /// Gives the condition the identity and the times of a new event.
         /// </summary>
-        private void StartNewEvent()
+        /// <param name="sourceTime">The time of the cause, or the default for the current time.</param>
+        private void StartNewEvent(DateTimeUtc sourceTime)
         {
             PropertyState<ByteString> eventId = EventId!; // ConditionState.Initialize creates EventId
             PropertyState<DateTimeUtc> time = Time!; // ConditionState.Initialize creates Time
@@ -871,7 +963,8 @@ namespace Opc.Ua
             // The Time of the events of a condition never goes back, also when the clock does or when the last
             // event has the later time of its cause.
             DateTimeUtc now = UtcNow;
-            time.Value = now >= time.Value ? now : time.Value;
+            DateTimeUtc last = time.Value;
+            time.Value = sourceTime != default && sourceTime >= last ? sourceTime : now >= last ? now : last;
             ReceiveTime!.Value = now; // ConditionState.Initialize creates ReceiveTime
         }
 
@@ -914,20 +1007,29 @@ namespace Opc.Ua
             {
                 // Part 9 5.5.6: the comment belongs to the event occurrence identified by
                 // the EventId. A branch comment is applied (and reported) by the branch only.
-                ConditionState? branch = GetBranch(eventId) ?? ResolveEventId(eventId)?.Owner;
-                if (branch != null && !ReferenceEquals(branch, this))
-                {
-                    return branch.OnAddCommentCalled(context, method, objectId, eventId, comment);
-                }
-
+                // The state can have changed or become a branch during the callback of the application.
+                ConditionState? branch = null;
                 using (EnterTransition(context))
                 {
-                    SetComment(context, comment, GetCurrentUserId(context) ?? string.Empty);
-                    if (EventsMonitored())
+                    error = CheckAddComment(eventId);
+                    if (ServiceResult.IsGood(error))
                     {
-                        // report a state change event.
-                        ReportStateChange(context, false);
+                        branch = GetBranch(eventId) ?? ResolveEventId(eventId)?.Owner;
+                        if (branch == null || ReferenceEquals(branch, this))
+                        {
+                            branch = null;
+                            SetComment(context, comment, GetCurrentUserId(context) ?? string.Empty);
+                            if (EventsMonitored())
+                            {
+                                // report a state change event.
+                                ReportStateChange(context, false);
+                            }
+                        }
                     }
+                }
+                if (branch != null)
+                {
+                    return branch.OnAddCommentCalled(context, method, objectId, eventId, comment);
                 }
             }
 
@@ -969,6 +1071,26 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Checks whether the condition takes a comment for an event.
+        /// </summary>
+        private StatusCode CheckAddComment(ByteString eventId)
+        {
+            if (eventId.IsEmpty)
+            {
+                return StatusCodes.BadEventIdUnknown;
+            }
+
+            if (!EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
+            {
+                return StatusCodes.BadConditionDisabled;
+            }
+
+            // Part 9 5.5.6: comments are added to event occurrences identified by the EventId,
+            // including one whose EventId was superseded by a later state change.
+            return ResolveEventId(eventId) is { IsLive: true } ? StatusCodes.Good : StatusCodes.BadEventIdUnknown;
+        }
+
+        /// <summary>
         /// Gets the current user id from the system context.
         /// </summary>
         /// <param name="context">The system context.</param>
@@ -989,21 +1111,10 @@ namespace Opc.Ua
             ByteString eventId,
             LocalizedText comment)
         {
-            if (eventId.IsEmpty)
+            StatusCode check = CheckAddComment(eventId);
+            if (StatusCode.IsBad(check))
             {
-                return StatusCodes.BadEventIdUnknown;
-            }
-
-            if (!EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
-            {
-                return StatusCodes.BadConditionDisabled;
-            }
-
-            // Part 9 5.5.6: comments are added to event occurrences identified by the EventId,
-            // including one whose EventId was superseded by a later state change.
-            if (ResolveEventId(eventId) is not { IsLive: true })
-            {
-                return StatusCodes.BadEventIdUnknown;
+                return check;
             }
 
             if (OnAddComment != null)

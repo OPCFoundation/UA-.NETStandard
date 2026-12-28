@@ -200,6 +200,7 @@ builder.Node("Boiler/Events")
 | `EvaluateOffNormal` | off-normal alarms | the input with a constant or a variable |
 | `EvaluateDiscrepancy` | discrepancy alarms | the input with a target, within `Tolerance`, once `ExpectedTime` is over since the target last changed its value; `OnDelay` starts then |
 | `EvaluateState` | every alarm | nothing: your function returns the state for a sample of the input |
+| `UpdateOnChange` | every condition | nothing: your function changes the condition itself, see [Reporting other changes](#reporting-other-changes) |
 
 To evaluate an alarm that is already in the address space, for example one of an
 imported model or one you added with `Add`, get its builder with `AsAlarm`. The
@@ -295,6 +296,26 @@ response of `Acknowledge` before its event. The state-change sinks of the alarm 
 notified once per transition, after all of its nodes changed.
 
 The alarm uses the clock of the server for its events, its methods and its shelving.
+
+### Reporting other changes
+
+`ConditionState.ReportChangeAsync` is for changes no evaluation covers, for example of
+a condition without an active state or of the suppression. Your function changes the
+condition and returns whether to report it with one event:
+
+```csharp
+await alarm.ReportChangeAsync(context, () =>
+{
+    alarm.SetSuppressedState(context, true);
+    alarm.Message.Value = new LocalizedText("en", "The alarm is suppressed");
+    return alarm.ActiveState.Id.Value;
+});
+```
+
+The change is one transition: no method, timer or evaluation sees or reports a part of
+it, and its event follows those of earlier transitions. The function runs while the
+condition is locked, so it must not wait for anything. `UpdateOnChange` calls such a
+function for each value a variable publishes.
 
 ### Condition branches
 
@@ -470,10 +491,10 @@ transition is required.
 > `samples/Quickstarts.Servers/Alarms/AlarmNodeManager.cs` exposes an
 > `/Alarms/AnalogGroup` (`AlarmGroupType`) containing every analog-source
 > alarm and a writable `/Alarms/MaintenanceMode` boolean. Writing `true` to
-> `MaintenanceMode` runs `AlarmSuppressionEngine.Evaluate(...)` and
-> suppresses every group member. Writing `false` clears suppression on the
-> next evaluation. The node manager derives from `FluentNodeManagerBase` and
-> declares its nodes and alarms with the fluent builder.
+> `MaintenanceMode` suppresses every group member and writing `false` ends it.
+> The sample uses `ReportChangeAsync` instead of the engine, because it reports
+> the change of each active alarm with an event. The node manager derives from
+> `FluentNodeManagerBase` and declares its nodes and alarms with the fluent builder.
 
 ### Alarm metrics (rate tracking)
 

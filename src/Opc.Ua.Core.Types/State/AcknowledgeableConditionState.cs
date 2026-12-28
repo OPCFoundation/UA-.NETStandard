@@ -254,6 +254,7 @@ namespace Opc.Ua
                     context,
                     eventId,
                     comment,
+                    CheckAcknowledge,
                     branch => branch.OnAcknowledgeCalled(context, method, objectId, eventId, comment),
                     branch =>
                     {
@@ -325,6 +326,35 @@ namespace Opc.Ua
             ByteString eventId,
             LocalizedText comment)
         {
+            StatusCode check = CheckAcknowledge(eventId);
+            if (StatusCode.IsBad(check))
+            {
+                return check;
+            }
+
+            if (OnAcknowledge != null)
+            {
+                try
+                {
+                    return OnAcknowledge(context, this, eventId, comment);
+                }
+                catch (Exception e)
+                {
+                    return ServiceResult.Create(
+                        e,
+                        StatusCodes.BadUnexpectedError,
+                        "Unexpected error acknowledging a Condition.");
+                }
+            }
+
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Checks whether the state an event identifies can be acknowledged.
+        /// </summary>
+        private StatusCode CheckAcknowledge(ByteString eventId)
+        {
             if (eventId.IsEmpty)
             {
                 return StatusCodes.BadEventIdUnknown;
@@ -354,22 +384,7 @@ namespace Opc.Ua
                 return StatusCodes.BadEventIdUnknown;
             }
 
-            if (OnAcknowledge != null)
-            {
-                try
-                {
-                    return OnAcknowledge(context, this, eventId, comment);
-                }
-                catch (Exception e)
-                {
-                    return ServiceResult.Create(
-                        e,
-                        StatusCodes.BadUnexpectedError,
-                        "Unexpected error acknowledging a Condition.");
-                }
-            }
-
-            return ServiceResult.Good;
+            return StatusCodes.Good;
         }
 
         /// <summary>
@@ -436,6 +451,7 @@ namespace Opc.Ua
                     context,
                     eventId,
                     comment,
+                    CheckConfirm,
                     branch => branch.OnConfirmCalled(context, method, objectId, eventId, comment),
                     branch =>
                     {
@@ -498,6 +514,35 @@ namespace Opc.Ua
             ByteString eventId,
             LocalizedText comment)
         {
+            StatusCode check = CheckConfirm(eventId);
+            if (StatusCode.IsBad(check))
+            {
+                return check;
+            }
+
+            if (OnConfirm != null)
+            {
+                try
+                {
+                    return OnConfirm(context, this, eventId, comment);
+                }
+                catch (Exception e)
+                {
+                    return ServiceResult.Create(
+                        e,
+                        StatusCodes.BadUnexpectedError,
+                        "Unexpected error confirming a Condition.");
+                }
+            }
+
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Checks whether the state an event identifies can be confirmed.
+        /// </summary>
+        private StatusCode CheckConfirm(ByteString eventId)
+        {
             if (eventId.IsEmpty)
             {
                 return StatusCodes.BadEventIdUnknown;
@@ -527,22 +572,7 @@ namespace Opc.Ua
                 return StatusCodes.BadEventIdUnknown;
             }
 
-            if (OnConfirm != null)
-            {
-                try
-                {
-                    return OnConfirm(context, this, eventId, comment);
-                }
-                catch (Exception e)
-                {
-                    return ServiceResult.Create(
-                        e,
-                        StatusCodes.BadUnexpectedError,
-                        "Unexpected error confirming a Condition.");
-                }
-            }
-
-            return ServiceResult.Good;
+            return StatusCodes.Good;
         }
 
         /// <summary>
@@ -640,6 +670,7 @@ namespace Opc.Ua
         /// <param name="context">The system context.</param>
         /// <param name="eventId">The EventId passed to the method.</param>
         /// <param name="comment">The comment. It goes to both the branch and this condition.</param>
+        /// <param name="check">Checks again whether the state the EventId identifies can be updated.</param>
         /// <param name="callBranch">Calls the method on the branch the EventId identifies.</param>
         /// <param name="update">
         /// Updates this condition after the call of the branch, or without one if the EventId identifies this
@@ -650,6 +681,7 @@ namespace Opc.Ua
             ISystemContext context,
             ByteString eventId,
             LocalizedText comment,
+            Func<ByteString, StatusCode> check,
             Func<AcknowledgeableConditionState, ServiceResult> callBranch,
             Action<AcknowledgeableConditionState?> update)
         {
@@ -670,6 +702,16 @@ namespace Opc.Ua
                 {
                     // An evaluation made the state a branch in the meantime.
                     continue;
+                }
+                if (branch == null)
+                {
+                    // Another call can have acknowledged the event during the callback of the application, and
+                    // the condition can have a new state that this event does not identify.
+                    StatusCode status = check(eventId);
+                    if (StatusCode.IsBad(status))
+                    {
+                        return status;
+                    }
                 }
                 update(branch);
                 if (CanSetComment(comment))

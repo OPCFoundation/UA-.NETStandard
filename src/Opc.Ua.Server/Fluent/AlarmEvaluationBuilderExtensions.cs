@@ -218,6 +218,54 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
+        /// Lets a function update the condition for each value the monitored variable publishes, for conditions
+        /// without an active state and for changes the other methods do not cover.
+        /// </summary>
+        /// <typeparam name="TState">The condition type.</typeparam>
+        /// <param name="builder">The condition, with its monitored variable.</param>
+        /// <param name="update">
+        /// Changes the condition, for example its severity, acknowledgement and message, and returns whether to
+        /// report it with one event. Use the value, quality and timestamp of the sample: the variable can already
+        /// have a newer value. The function gets the samples in the order of their publication, each one after the
+        /// clients got it, and runs while the condition is locked: it must not wait for anything. See
+        /// <see cref="ConditionState.ReportChangeAsync"/>.
+        /// </param>
+        /// <returns>The builder.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="update"/> is <c>null</c>.</exception>
+        public static IAlarmBuilder<TState> UpdateOnChange<TState>(
+            this IAlarmBuilder<TState> builder,
+            Func<TState, DataValue, bool> update)
+            where TState : ConditionState
+        {
+            if (update == null)
+            {
+                throw new ArgumentNullException(nameof(update));
+            }
+            return builder.Reserve((owner, input) =>
+            {
+                TState condition = builder.Alarm;
+                condition.AutoReportStateChanges = true;
+                owner.RegisterNodeAttachment(NodeAttachRegistration.ForNode(
+                    condition,
+                    static (node, context, _, state) =>
+                    {
+                        var (input, update) = ((BaseVariableState, Func<DataValue, bool>))state;
+                        var monitor = new ConditionMonitor(
+                            context.SystemContext,
+                            (ConditionState)node,
+                            input,
+                            update,
+                            context.TimeProvider,
+                            context.Telemetry.CreateLogger<ConditionMonitor>(),
+                            context.NodeManager.ReleaseEvaluation);
+                        monitor.Start();
+                        return new ValueTask<IAsyncDisposable?>(monitor);
+                    },
+                    (input, (Func<DataValue, bool>)(sample => update(condition, sample)))));
+            });
+        }
+
+        /// <summary>
         /// Publishes the options on the alarm and registers its evaluation with the node manager.
         /// </summary>
         /// <typeparam name="TState">The alarm type.</typeparam>
@@ -226,6 +274,19 @@ namespace Opc.Ua.Server.Fluent
             Action<AlarmEvaluationOptions>? configure,
             Func<TState, AlarmEvaluationOptions, IAlarmRule> createRule)
             where TState : AlarmConditionState
+        {
+            return builder.Reserve((owner, input) => Register(builder, owner, input, configure, createRule));
+        }
+
+        /// <summary>
+        /// Registers the only evaluation of a condition with the node manager.
+        /// </summary>
+        /// <typeparam name="TState">The condition type.</typeparam>
+        /// <param name="builder">The condition, with its monitored variable.</param>
+        /// <param name="register">Registers the evaluation of the monitored variable.</param>
+        private static IAlarmBuilder<TState> Reserve<TState>(
+            this IAlarmBuilder<TState> builder, Action<NodeManagerBuilder, BaseVariableState> register)
+            where TState : ConditionState
         {
             if (builder == null)
             {
@@ -250,7 +311,7 @@ namespace Opc.Ua.Server.Fluent
             }
             try
             {
-                Register(builder, owner, input, configure, createRule);
+                register(owner, input);
             }
             catch
             {

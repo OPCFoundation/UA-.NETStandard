@@ -600,6 +600,147 @@ namespace Opc.Ua.Server.Tests.Alarms
         }
 
         [Test]
+        public async Task ReportedChangeFollowsTheEventsOfEarlierTransitionsAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Root.OnReportEventAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            Task delivery = reporter.ApplyAsync(High).AsTask();
+            ByteString active = alarm.EventId!.Value;
+
+            await alarm.ReportChangeAsync(manager.SystemContext, () =>
+            {
+                alarm.SetSeverity(manager.SystemContext, EventSeverity.Low);
+                alarm.Message!.Value = new LocalizedText("changed");
+                return true;
+            });
+            await alarm.ReportChangeAsync(manager.SystemContext, () => false);
+            release.SetResult(true);
+            await delivery;
+
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+            Assert.That(manager.Events[0].EventId, Is.EqualTo(active));
+            Assert.That(manager.Events[0].Message, Is.EqualTo("too high"));
+            Assert.That(manager.Events[1].EventId, Is.EqualTo(alarm.EventId.Value));
+            Assert.That(manager.Events[1].Message, Is.EqualTo("changed"));
+            Assert.That(manager.Events[1].Severity, Is.EqualTo((ushort)EventSeverity.Low));
+        }
+
+        [Test]
+        public async Task LateAcknowledgementDoesNotAcknowledgeTheNextStateAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+            ByteString active = alarm.EventId!.Value;
+            alarm.OnAcknowledge = (_, _, _, _) =>
+            {
+                // Another client is faster, and then the alarm gets a new state.
+                alarm.OnAcknowledge = null!;
+                Assert.That(
+                    AcknowledgeAsync(manager, alarm, active).GetAwaiter().GetResult(), Is.EqualTo(Good));
+                reporter.ApplyAsync(HighHigh).AsTask().GetAwaiter().GetResult();
+                return ServiceResult.Good;
+            };
+
+            StatusCode result = await AcknowledgeAsync(manager, alarm, active);
+
+            Assert.That(result, Is.EqualTo((StatusCode)StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False, "nobody acknowledged the new state");
+        }
+
+        [Test]
+        public async Task CommentBelongsToTheStateThatBecameABranchAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await reporter.ApplyAsync(High);
+            alarm.OnAddComment = (_, _, _, _) =>
+            {
+                alarm.OnAddComment = null!;
+                reporter.ApplyAsync(HighHigh).AsTask().GetAwaiter().GetResult();
+                return ServiceResult.Good;
+            };
+
+            Assert.That(await AddCommentAsync(manager, alarm, alarm.EventId!.Value, "seen"), Is.EqualTo(Good));
+
+            Assert.That(alarm.GetBranches().Values.Single().Comment!.Value.Text, Is.EqualTo("seen"));
+            Assert.That(alarm.Comment!.Value.Text, Is.Not.EqualTo("seen"));
+        }
+
+        [Test]
+        public async Task CommentsOfABranchDoNotFillTheQueueAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await reporter.ApplyAsync(High);
+            ByteString active = alarm.EventId!.Value;
+            await reporter.ApplyAsync(HighHigh);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int deliveries = 0;
+            manager.Root.OnReportEventAsync = async (_, _, _, _) =>
+            {
+                if (Interlocked.Increment(ref deliveries) == 1)
+                {
+                    await release.Task.ConfigureAwait(false);
+                }
+            };
+            int before = manager.Events.Count;
+            Task delivery = reporter.ApplyAsync(HighHigh with { Quality = StatusCodes.Uncertain }).AsTask();
+            for (int i = 0; i < 300; i++)
+            {
+                Assert.That(await AddCommentAsync(manager, alarm, active, "comment " + i), Is.EqualTo(Good));
+            }
+            release.SetResult(true);
+            await delivery;
+
+            ConditionState branch = alarm.GetBranches().Values.Single();
+            Assert.That(manager.Events.Count - before, Is.LessThanOrEqualTo(101));
+            Assert.That(manager.Events[^1].EventId, Is.EqualTo(branch.EventId!.Value), "the last comment is reported");
+            Assert.That(branch.Comment!.Value.Text, Is.EqualTo("comment 299"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LimitAndActiveStateChangeInOneTransitionAsync(bool clearChangeMasks)
+        {
+            using AlarmTestManager manager = CreateManager(out _);
+            var alarm = new LockCheckingAlarm(manager.Root);
+            alarm.Create(
+                manager.SystemContext,
+                new NodeId("Checked", 1),
+                new QualifiedName("Checked", 1),
+                new LocalizedText("Checked"),
+                assignNodeIds: true);
+            alarm.Unlocked = 0;
+
+            await alarm.SetLimitStateAsync(manager.SystemContext, LimitAlarmStates.High);
+            await alarm.SetActiveStateAsync(manager.SystemContext, false, clearChangeMasks, updateRetainState: false);
+            alarm.SetActiveState(manager.SystemContext, true, clearChangeMasks, updateRetainState: false);
+
+            Assert.That(alarm.Unlocked, Is.Zero);
+            Assert.That(
+                alarm.LimitState!.CurrentState!.Value.Text, Is.EqualTo("Low"), "the default without a high limit");
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
+        }
+
+        /// <summary>
+        /// Counts the changes of the limit state another thread could interrupt.
+        /// </summary>
+        private sealed class LockCheckingAlarm(NodeState parent) : ExclusiveLimitAlarmState(parent)
+        {
+            public int Unlocked { get; set; }
+
+            public override void SetActiveEffectiveSubState(
+                ISystemContext context, LocalizedText displayName, DateTime transitionTime)
+            {
+                Unlocked += TransitionLock.IsHeldByCurrentThread ? 0 : 1;
+                base.SetActiveEffectiveSubState(context, displayName, transitionTime);
+            }
+        }
+
+        [Test]
         public async Task RejectedEventOfAMethodDoesNotBlockLaterEventsAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
@@ -774,6 +915,17 @@ namespace Opc.Ua.Server.Tests.Alarms
                 alarm.NodeId,
                 eventId,
                 new LocalizedText("seen"))).ServiceResult.StatusCode;
+        }
+
+        private static async Task<StatusCode> AddCommentAsync(
+            AlarmTestManager manager, AlarmConditionState alarm, ByteString eventId, string comment)
+        {
+            return (await alarm.AddComment!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                alarm.AddComment,
+                alarm.NodeId,
+                eventId,
+                new LocalizedText(comment))).ServiceResult.StatusCode;
         }
 
         private static async Task<StatusCode> ConfirmAsync(

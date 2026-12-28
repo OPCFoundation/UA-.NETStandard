@@ -33,7 +33,9 @@ namespace Opc.Ua.Server.Alarms
         /// <param name="reference">The value of <see cref="Reference"/>.</param>
         /// <param name="elapsed">The time since the last sample; zero for the first one.</param>
         /// <param name="current">The current state of the alarm.</param>
-        /// <returns>The evaluation, or null if the sample is not enough for one.</returns>
+        /// <returns>
+        /// The evaluation with the time of the input, or null if the sample is not enough for one.
+        /// </returns>
         AlarmEvaluation? Evaluate(
             in DataValue input, in DataValue reference, TimeSpan elapsed, LimitAlarmStates current);
     }
@@ -76,7 +78,7 @@ namespace Opc.Ua.Server.Alarms
                 State = bad ? current : AlarmLimitEvaluator.GetState(m_alarm, value, current, m_activeAtLimit),
                 Value = bad ? Variant.Null : new Variant(value),
                 Quality = quality,
-                Time = AlarmInput.GetTime(input, reference)
+                Time = input.SourceTimestamp
             };
         }
 
@@ -191,7 +193,7 @@ namespace Opc.Ua.Server.Alarms
                 State = state,
                 Value = input.WrappedValue,
                 Quality = quality,
-                Time = AlarmInput.GetTime(input, reference)
+                Time = input.SourceTimestamp
             };
         }
 
@@ -334,16 +336,6 @@ namespace Opc.Ua.Server.Alarms
         public static StatusCode GetWorst(StatusCode first, StatusCode second)
         {
             return GetRank(second) > GetRank(first) ? second : first;
-        }
-
-        /// <summary>
-        /// Returns the time the input or the value it is compared with changed last.
-        /// </summary>
-        public static DateTimeUtc GetTime(in DataValue input, in DataValue reference)
-        {
-            return reference.SourceTimestamp > input.SourceTimestamp
-                ? reference.SourceTimestamp
-                : input.SourceTimestamp;
         }
 
         private static int GetRank(StatusCode quality)

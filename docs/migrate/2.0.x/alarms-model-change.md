@@ -52,8 +52,8 @@ The quickstart `AlarmNodeManager` itself was also modernized:
 * it now derives from `FluentNodeManagerBase` (was `CustomNodeManager2`)
   and declares its nodes, alarms and alarm evaluation with the fluent
   builder instead of overriding the lifecycle methods;
-* it demonstrates the new `AlarmGroup` + `AlarmSuppressionEngine`
-  helpers end-to-end with an `/Alarms/AnalogGroup` group and a
+* it demonstrates the new `AlarmGroup` and the suppression of its
+  members end-to-end with an `/Alarms/AnalogGroup` group and a
   writable `/Alarms/MaintenanceMode` boolean — clients can flip
   MaintenanceMode and watch every member alarm transition into
   `SuppressedState`. See

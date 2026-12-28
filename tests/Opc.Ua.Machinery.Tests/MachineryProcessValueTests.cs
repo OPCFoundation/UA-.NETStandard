@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -419,6 +420,37 @@ namespace Opc.Ua.Machinery.Tests
         }
 
         [Test]
+        public async Task EventsFollowTheReadingWhenAHandlerWritesTheSetpointAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var order = new List<string>();
+            handle.State.OnReportEvent = (_, _, _) => order.Add("event");
+            handle.Signal.StateChanged += (_, _, changes) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    Assert.That(handle.SetSetpointAsync(40.0).AsTask().IsCompleted, Is.True);
+                }
+            };
+            handle.Signal.OnStateChangedAsync = (_, _, changes, _) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    order.Add("value");
+                }
+                return default;
+            };
+
+            await handle.SetValueAsync(70.0);
+
+            Assert.That(order, Is.Not.Empty);
+            Assert.That(order[0], Is.EqualTo("value"));
+            Assert.That(order.Count(entry => entry == "value"), Is.EqualTo(1));
+            Assert.That(order, Has.Count.GreaterThanOrEqualTo(3), "the limit and the deviation alarm");
+            Assert.That(handle.Setpoint, Is.EqualTo(40.0));
+        }
+
+        [Test]
         [CancelAfter(30000)]
         public async Task OverlappingWritesPublishEachReadingAsync()
         {
@@ -436,8 +468,9 @@ namespace Opc.Ua.Machinery.Tests
                 }
             };
 
-            Task first = Task.Run(async () => await handle.SetValueAsync(50.0));
-            await entered.Task;
+            // The slow handler does not block the caller.
+            Task first = handle.SetValueAsync(50.0).AsTask();
+            Assert.That(entered.Task.IsCompleted, Is.True);
             Task second = handle.SetValueAsync(51.0).AsTask();
             Assert.That(second.IsCompleted, Is.False);
             release.SetResult(true);

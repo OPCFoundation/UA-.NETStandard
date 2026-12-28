@@ -926,7 +926,8 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// <summary>
         /// Changes values, notifies their handlers and evaluates the alarms with them. Another write waits until
         /// the handlers and the evaluation ran, so clients get every value. A handler can write too: the values it
-        /// sets are notified at once, and the alarms are evaluated with the values of this write before.
+        /// sets are notified at once, but the alarms are evaluated with them after the handlers of this write ran.
+        /// So the clients have a value before its event, and the events have the order of the writes.
         /// </summary>
         /// <remarks>
         /// The values are published, so nothing cancels their evaluation: the token only ends the wait for the
@@ -957,20 +958,21 @@ namespace Opc.Ua.Machinery.Server.Builders
                 gate.Release();
             }
 
-            Evaluation evaluation;
+            Task delivery;
             try
             {
                 change();
-                evaluation = CaptureEvaluation(
-                    limit: changed == null || !ReferenceEquals(changed, State.ProcessValueSetpoint));
-                m_evaluations.Enqueue(evaluation);
+                m_evaluations.Enqueue(CaptureEvaluation(
+                    limit: changed == null || !ReferenceEquals(changed, State.ProcessValueSetpoint)));
                 if (changed != null)
                 {
                     var publication = new Publication(outer);
                     m_publication.Value = publication;
                     try
                     {
-                        changed.ClearChangeMasks(m_scope.Context, includeChildren: ReferenceEquals(changed, Signal));
+                        await changed.ClearChangeMasksAsync(
+                            m_scope.Context, includeChildren: ReferenceEquals(changed, Signal), CancellationToken.None)
+                            .ConfigureAwait(false);
                     }
                     finally
                     {
@@ -980,13 +982,15 @@ namespace Opc.Ua.Machinery.Server.Builders
                         publication.Gate.Release();
                     }
                 }
-                StartEvaluations();
+
+                // The write whose handler wrote this value evaluates it: its own value has not reached the clients.
+                delivery = outer == null ? StartEvaluations() : Task.CompletedTask;
             }
             finally
             {
                 gate.Release();
             }
-            await evaluation.Delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1025,33 +1029,37 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// Captures what the alarms compare with their limits.
         /// </summary>
         /// <param name="limit">Whether the reading changed; otherwise only the deviation did.</param>
-        private Evaluation CaptureEvaluation(bool limit)
+        private (double? Reading, double? Deviation) CaptureEvaluation(bool limit)
         {
             if (Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
             {
-                return new Evaluation(null, null);
+                return (null, null);
             }
             double reported = Reported;
-            return new Evaluation(limit ? reported : null, reported - m_setpoint);
+            return (limit ? reported : null, reported - m_setpoint);
         }
 
         /// <summary>
-        /// Starts the captured evaluations. The caller holds the gate of its write, so the alarms see the writes
-        /// in their order, and awaits the delivery of the events after releasing it.
+        /// Starts the captured evaluations. The caller holds the write gate, so the alarms see the writes in their
+        /// order, and awaits the delivery of the events after releasing it.
         /// </summary>
-        private void StartEvaluations()
+        /// <returns>The delivery of the events.</returns>
+        private Task StartEvaluations()
         {
+            var deliveries = new List<Task>();
             while (m_evaluations.Count > 0)
             {
-                Evaluation evaluation = m_evaluations.Dequeue();
-                Task limitEvents = m_limitAlarm != null && evaluation.Reading is { } reading
-                    ? m_limitAlarm.EvaluateAsync(reading, CancellationToken.None).AsTask()
-                    : Task.CompletedTask;
-                Task deviationEvents = m_deviationAlarm != null && evaluation.Deviation is { } deviation
-                    ? m_deviationAlarm.EvaluateAsync(deviation, CancellationToken.None).AsTask()
-                    : Task.CompletedTask;
-                evaluation.Delivery = Task.WhenAll(limitEvents, deviationEvents);
+                (double? reading, double? deviation) = m_evaluations.Dequeue();
+                if (m_limitAlarm != null && reading != null)
+                {
+                    deliveries.Add(m_limitAlarm.EvaluateAsync(reading.Value, CancellationToken.None).AsTask());
+                }
+                if (m_deviationAlarm != null && deviation != null)
+                {
+                    deliveries.Add(m_deviationAlarm.EvaluateAsync(deviation.Value, CancellationToken.None).AsTask());
+                }
             }
+            return Task.WhenAll(deliveries);
         }
 
         /// <summary>
@@ -1124,17 +1132,6 @@ namespace Opc.Ua.Machinery.Server.Builders
         }
 
         /// <summary>
-        /// The values of one write the alarms are evaluated with.
-        /// </summary>
-        /// <param name="Reading">The reading, or null if the limit alarm does not depend on the write.</param>
-        /// <param name="Deviation">The distance to the setpoint, or null without one.</param>
-        private sealed record class Evaluation(double? Reading, double? Deviation)
-        {
-            /// <summary>The delivery of the events, once the evaluation started.</summary>
-            public Task Delivery { get; set; } = Task.CompletedTask;
-        }
-
-        /// <summary>
         /// The notification of the handlers of one write.
         /// </summary>
         /// <param name="outer">The notification whose handler writes, or null.</param>
@@ -1160,8 +1157,11 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// </summary>
         private readonly AsyncLocal<Publication?> m_publication = new();
 
-        /// <summary>The evaluations that wait for the handlers of their write, or start with the next one.</summary>
-        private readonly Queue<Evaluation> m_evaluations = new();
+        /// <summary>
+        /// The readings and deviations the alarms are evaluated with after the handlers of their write ran, or
+        /// with the next write if a handler failed. Null stands for a value the write does not change.
+        /// </summary>
+        private readonly Queue<(double? Reading, double? Deviation)> m_evaluations = new();
         private bool m_simulating;
         private double m_simulationValue;
         private readonly MachineryBuildScope m_scope;

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -98,16 +99,6 @@ namespace Alarms
         public const int DefaultSimulationInterval = 1000;
 
         /// <inheritdoc/>
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                m_suppressionEngine.Dispose();
-            }
-            base.Dispose(disposing);
-        }
-
-        /// <inheritdoc/>
         protected override ValueTask ConfigureAsync(
             INodeManagerBuilder builder, CancellationToken cancellationToken)
         {
@@ -186,12 +177,11 @@ namespace Alarms
             analog.OnWrite(value => Synchronized(() => analogController.ManualWrite(value)));
             boolean.OnWrite(value => Synchronized(() => booleanController.ManualWrite(value)));
             rate.OnWrite(OnWriteRateAsync);
-            maintenance.OnWrite(SetMaintenanceMode);
-            m_suppressionEngine.RegisterSuppressionGroup(group, () => m_maintenanceMode, m_alarms);
+            maintenance.OnWrite(SetMaintenanceModeAsync);
 
             // Looks more often than the sources step, so that all of them step on time.
             builder.Simulation(TimeSpan.FromMilliseconds(100)).OnTick((context, _) =>
-                Synchronized(() => Array.ForEach(controllers, controller => controller.Update(context))));
+                Synchronized(() => Array.ForEach(controllers, controller => controller.Update(context)), isTick: true));
             return default;
 
             LimitAlarmStates GetBooleanState(DataValue sample)
@@ -499,131 +489,107 @@ namespace Alarms
         }
 
         /// <summary>
-        /// Adds the AcknowledgeableCondition, which has no active state the SDK could evaluate: each new
-        /// level of its source has to be acknowledged.
+        /// Adds the AcknowledgeableCondition, which has no active state: each new level of its source has to be
+        /// acknowledged.
         /// </summary>
         private void AddAcknowledgeableCondition(INodeManagerBuilder builder, BaseVariableState source)
         {
-            AcknowledgeableConditionState condition = AddCondition(
-                builder, BrowseNames.AcknowledgeableConditionType, new AcknowledgeableConditionState(source)).Alarm;
-            // The synchronous handler captures the value before anybody is notified, the asynchronous one runs
-            // after the handler of the monitored items: clients get the value before the event. The lock is not
-            // the one of the simulation, which waits for this handler while it holds that.
-            var conditionLock = new Lock();
-            var published = new AsyncLocal<PublishedValue?>();
-            var waiting = new Queue<PublishedValue>();
-            source.StateChanged += (_, _, changes) =>
-            {
-                if ((changes & NodeStateChangeMasks.Value) != 0)
+            AddCondition(builder, BrowseNames.AcknowledgeableConditionType, new AcknowledgeableConditionState(source))
+                .UpdateOnChange((condition, sample) =>
                 {
-                    lock (conditionLock)
+                    LimitAlarmStates state = GetState(sample.WrappedValue);
+                    EventSeverity severity = GetSeverity(state);
+                    if ((EventSeverity)condition.Severity!.Value == severity)
                     {
-                        ValueReadRequest value = source.CreateValueReadRequest(default, default);
-                        published.Value = new PublishedValue(value.CachedValue, value.CachedTimestamp);
-                        waiting.Enqueue(published.Value);
+                        return false;
                     }
-                }
-            };
-            source.StateChangedAsync += (context, _, changes, _) =>
-            {
-                if ((changes & NodeStateChangeMasks.Value) == 0 || published.Value is not { } sample)
-                {
-                    return default;
-                }
-                published.Value = null;
-                lock (conditionLock)
-                {
-                    // The earlier values come first, also those whose notification did not end yet or failed:
-                    // clients have a newer value already, and each level has to be acknowledged. Nothing is left to
-                    // do if a newer value was notified first.
-                    while (waiting.Contains(sample))
+                    if (state != LimitAlarmStates.Inactive)
                     {
-                        Evaluate(context, waiting.Dequeue());
+                        condition.SetAcknowledgedState(SystemContext, false);
                     }
-                }
-                return default;
-            };
-
-            void Evaluate(ISystemContext context, PublishedValue sample)
-            {
-                LimitAlarmStates state = GetState(sample.Value);
-                EventSeverity severity = GetSeverity(state);
-                if ((EventSeverity)condition.Severity!.Value == severity)
-                {
-                    return;
-                }
-                if (state != LimitAlarmStates.Inactive)
-                {
-                    condition.SetAcknowledgedState(context, false);
-                }
-                condition.SetSeverity(context, severity);
-                Report(condition, "Alarm Event Value = " + sample.Value, sample.Time);
-            }
-        }
-
-        /// <summary>
-        /// A value of a source of the AcknowledgeableCondition that is being published.
-        /// </summary>
-        private sealed class PublishedValue(Variant value, DateTimeUtc time)
-        {
-            public Variant Value { get; } = value;
-
-            public DateTimeUtc Time { get; } = time;
+                    condition.SetSeverity(SystemContext, severity);
+                    condition.Message!.Value = new LocalizedText("en", "Alarm Event Value = " + sample.WrappedValue);
+                    return true;
+                });
         }
 
         /// <summary>
         /// Suppresses all alarms while the maintenance mode is on and reports the change of the active ones
         /// (Part 9 Table B.3).
         /// </summary>
-        private void SetMaintenanceMode(bool enabled)
+        private async ValueTask SetMaintenanceModeAsync(bool enabled, CancellationToken cancellationToken)
         {
-            Synchronized(() =>
-            {
-                m_maintenanceMode = enabled;
-                List<AlarmConditionState> changed = m_alarms.FindAll(alarm =>
-                    alarm.ActiveState!.Id!.Value && alarm.SuppressedState!.Id!.Value != enabled);
-                m_suppressionEngine.Evaluate(SystemContext);
-                changed.ForEach(alarm => Report(
-                    alarm, enabled ? "The alarm is suppressed" : "The alarm is no longer suppressed"));
-            });
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            m_maintenanceMode = enabled;
 
-        /// <summary>
-        /// Reports the current state of a condition that was not changed by the evaluation of the SDK.
-        /// </summary>
-        /// <param name="condition">The condition.</param>
-        /// <param name="message">The message of the event.</param>
-        /// <param name="sourceTime">
-        /// The time of the source change that caused the event. The current time replaces a time before the last
-        /// event of the condition.
-        /// </param>
-        private void Report(ConditionState condition, string message, DateTimeUtc sourceTime = default)
-        {
-            if (!condition.EnabledState!.Id!.Value)
+            // Changes every alarm, also when the event of one is rejected.
+            await Task.WhenAll(m_alarms.ConvertAll(alarm => alarm.ReportChangeAsync(
+                SystemContext, () => Suppress(alarm), cancellationToken: CancellationToken.None).AsTask()))
+                .ConfigureAwait(false);
+
+            bool Suppress(AlarmConditionState alarm)
             {
-                return;
+                // Another client can have changed the mode in the meantime: the last one counts.
+                bool suppressed = m_maintenanceMode;
+                if (alarm.SuppressedState!.Id!.Value == suppressed)
+                {
+                    return false;
+                }
+                alarm.SetSuppressedState(SystemContext, suppressed);
+                if (!alarm.ActiveState!.Id!.Value)
+                {
+                    return false;
+                }
+                alarm.Message!.Value = new LocalizedText(
+                    "en", suppressed ? "The alarm is suppressed" : "The alarm is no longer suppressed");
+                return true;
             }
-            condition.EventId!.Value = Uuid.NewUuid().ToByteString();
-            DateTimeUtc now = DateTimeUtc.Now;
-            DateTimeUtc last = condition.Time!.Value;
-            condition.Time.Value = sourceTime > last ? sourceTime : now >= last ? now : last;
-            condition.ReceiveTime!.Value = now;
-            condition.Message!.Value = new LocalizedText("en", message);
-            condition.ClearChangeMasks(SystemContext, true);
-            var snapshot = new InstanceStateSnapshot();
-            snapshot.Initialize(SystemContext, condition);
-            condition.ReportEvent(SystemContext, snapshot);
         }
 
         /// <summary>
-        /// Serializes the simulation with the methods and writes of the clients.
+        /// Serializes the simulation with the methods and writes of the clients. The actions publish values, so no
+        /// lock is held while they run: one that is requested in the meantime, also by a handler of the published
+        /// value, runs after the current one, on the same thread.
         /// </summary>
-        private ServiceResult Synchronized(Action action)
+        /// <param name="action">The action.</param>
+        /// <param name="isTick">Whether to skip the action while another one runs, because it is repeated.</param>
+        private ServiceResult Synchronized(Action action, bool isTick = false)
         {
             lock (m_lock)
             {
-                action();
+                if (m_running && isTick)
+                {
+                    return ServiceResult.Good;
+                }
+                m_actions.Enqueue(action);
+                if (m_running)
+                {
+                    return ServiceResult.Good;
+                }
+                m_running = true;
             }
+            ExceptionDispatchInfo? failure = null;
+            while (true)
+            {
+                lock (m_lock)
+                {
+                    if (m_actions.Count == 0)
+                    {
+                        m_running = false;
+                        break;
+                    }
+                    action = m_actions.Dequeue();
+                }
+                try
+                {
+                    action();
+                }
+                catch (Exception ex)
+                {
+                    failure ??= ExceptionDispatchInfo.Capture(ex);
+                }
+            }
+            failure?.Throw();
             return ServiceResult.Good;
         }
 
@@ -704,8 +670,11 @@ namespace Alarms
         private readonly int m_simulationInterval;
         private readonly Lock m_lock = new();
         private readonly List<AlarmConditionState> m_alarms = [];
-        private readonly AlarmSuppressionEngine m_suppressionEngine = new();
         private int m_conditionCount;
-        private bool m_maintenanceMode;
+        private volatile bool m_maintenanceMode;
+
+        /// <summary>The actions to run one after the other; protected by the lock.</summary>
+        private readonly Queue<Action> m_actions = new();
+        private bool m_running;
     }
 }

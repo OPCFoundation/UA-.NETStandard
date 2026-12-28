@@ -95,7 +95,7 @@ namespace Opc.Ua.Server.Tests
 
         [Test]
         [CancelAfter(30000)]
-        public async Task ConditionReportsAValueWhoseNotificationEndsAfterALaterOneAsync()
+        public async Task EventSinkOfTheConditionMayWriteTheSourceFromAnotherThreadAsync()
         {
             var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             using var manager = new AlarmNodeManager(
@@ -105,27 +105,68 @@ namespace Opc.Ua.Server.Tests
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>());
             BaseVariableState source = manager.FindPredefinedNode<BaseVariableState>(
                 new NodeId("Alarms.AnalogSource", manager.NamespaceIndexes[0]));
+            AcknowledgeableConditionState condition = GetCondition(manager, source);
+            var severities = new List<ushort>();
+            condition.OnReportEventAsync = async (_, _, _, _) =>
+            {
+                severities.Add(condition.Severity!.Value);
+                if (severities.Count == 1)
+                {
+                    await Task.Run(
+                        () => PublishAsync(manager, source, AlarmDefines.NORMAL_START_VALUE), CancellationToken.None);
+                }
+            };
+
+            Task high = Task.Run(() => PublishAsync(manager, source, AlarmDefines.HIGH_ALARM));
+
+            Assert.That(await Task.WhenAny(high, Task.Delay(10_000)), Is.SameAs(high), "deadlock");
+            await high;
+            Assert.That(() => severities, Has.Count.EqualTo(2).After(5000, 10));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        private static AcknowledgeableConditionState GetCondition(AlarmNodeManager manager, BaseVariableState source)
+        {
             var children = new List<BaseInstanceState>();
             source.GetChildren(manager.SystemContext, children);
-            AcknowledgeableConditionState condition = children.OfType<AcknowledgeableConditionState>()
+            return children.OfType<AcknowledgeableConditionState>()
                 .Single(c => c.GetType() == typeof(AcknowledgeableConditionState));
+        }
+
+        private static async Task PublishAsync(AlarmNodeManager manager, BaseVariableState source, int value)
+        {
+            source.WrappedValue = new Variant(value);
+            await source.ClearChangeMasksAsync(manager.SystemContext, false).ConfigureAwait(false);
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task ConditionReportsAValueAfterItsNotificationAsync()
+        {
+            var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new AlarmNodeManager(
+                AlarmTestManager.CreateServer(new FakeTimeProvider()).AsNodeProviderContext(),
+                configuration,
+                new AlarmNodeManagerFactory().NamespacesUris.ToArray()!);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>());
+            BaseVariableState source = manager.FindPredefinedNode<BaseVariableState>(
+                new NodeId("Alarms.AnalogSource", manager.NamespaceIndexes[0]));
+            AcknowledgeableConditionState condition = GetCondition(manager, source);
             var severities = new List<ushort>();
             condition.OnReportEvent = (_, _, _) => severities.Add(condition.Severity!.Value);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             source.OnStateChangedAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
 
-            source.WrappedValue = new Variant(AlarmDefines.HIGH_ALARM);
-            Task high = source.ClearChangeMasksAsync(manager.SystemContext, false).AsTask();
+            Task high = PublishAsync(manager, source, AlarmDefines.HIGH_ALARM);
             source.OnStateChangedAsync = null;
-            source.WrappedValue = new Variant((int)AlarmDefines.NORMAL_START_VALUE);
-            await source.ClearChangeMasksAsync(manager.SystemContext, false);
+            await PublishAsync(manager, source, AlarmDefines.NORMAL_START_VALUE);
 
-            Assert.That(severities, Has.Count.EqualTo(2));
-            Assert.That(severities[0], Is.GreaterThan(severities[1]));
-            Assert.That(condition.AckedState!.Id!.Value, Is.False, "nobody acknowledged the high level");
+            Assert.That(severities, Is.Empty, "the clients do not have the high value yet");
             release.SetResult(true);
             await high;
             Assert.That(severities, Has.Count.EqualTo(2));
+            Assert.That(severities[0], Is.GreaterThan(severities[1]));
+            Assert.That(condition.AckedState!.Id!.Value, Is.False, "nobody acknowledged the high level");
             await manager.DeleteAddressSpaceAsync();
         }
 
