@@ -435,6 +435,112 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// An event that is published after many later branches identifies the branch that keeps its state,
+        /// also when other branches were removed in between.
+        /// </summary>
+        [Test]
+        public void EventPublishedAfterManyBranchesIdentifiesItsBranch([Values] bool removeLaterBranches)
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            InstanceStateSnapshot late = Capture(alarm, out ByteString lateEventId);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(1000))!;
+
+            CreateBranches(alarm, 100, removeLaterBranches);
+            alarm.ReportEvent(m_context, late);
+
+            AssertAcknowledgesBranch(alarm, branch, lateEventId);
+        }
+
+        /// <summary>
+        /// An event whose branch was removed long ago does not identify the current state of the condition.
+        /// </summary>
+        [Test]
+        public void EventPublishedLongAfterItsBranchWasRemovedIsUnknown()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            InstanceStateSnapshot late = Capture(alarm, out ByteString lateEventId);
+            alarm.RemoveBranch(alarm.CreateBranch(m_context, new NodeId(1000))!);
+
+            CreateBranches(alarm, 100, remove: true);
+            ByteString current = Report(alarm);
+            alarm.ReportEvent(m_context, late);
+
+            Assert.That(alarm.GetReportedCondition(lateEventId), Is.Null);
+            Assert.That(
+                alarm.CallAcknowledge(m_context, lateEventId).StatusCode,
+                Is.EqualTo(StatusCodes.BadEventIdUnknown));
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
+            Assert.That(alarm.GetReportedCondition(current), Is.SameAs(alarm));
+        }
+
+        /// <summary>
+        /// A branch of a condition that cannot be acknowledged keeps all EventIds of its state as well, also
+        /// one that is published after the branch was created.
+        /// </summary>
+        [Test]
+        public void CommentOnAnEndedStateOfAPlainConditionGoesToTheBranch([Values] bool publishLate)
+        {
+            var condition = new TestCondition(null!);
+            condition.Create(m_context, new NodeId(1), QualifiedName.From("Condition"), default, true);
+            condition.SetEnableState(m_context, true);
+            MonitorEvents(condition);
+            InstanceStateSnapshot first = Capture(condition, out ByteString firstEventId);
+            if (!publishLate)
+            {
+                condition.ReportEvent(m_context, first);
+            }
+            Report(condition);
+
+            ConditionState branch = condition.CreateBranch(m_context, new NodeId(42))!;
+            ByteString current = Report(condition);
+            if (publishLate)
+            {
+                condition.ReportEvent(m_context, first);
+            }
+
+            ServiceResult result = condition.CallAddComment(m_context, firstEventId, LocalizedText.From("branch"));
+
+            Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
+            Assert.That(branch.Comment!.Value.Text, Is.EqualTo("branch"));
+            Assert.That(condition.Comment!.Value.Text, Is.Not.EqualTo("branch"));
+            Assert.That(condition.GetReportedCondition(current), Is.SameAs(condition));
+        }
+
+        /// <summary>
+        /// A timer that expired before the alarm was shelved again does not end the new shelving period.
+        /// </summary>
+        [Test]
+        public void ShelvingPeriodIsNotExpiredAfterTheAlarmWasShelvedAgain()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            var expired = new List<bool>();
+            alarm.OnTimedUnshelve = (context, a) =>
+            {
+                expired.Add(a.IsShelvingPeriodExpired);
+                a.SetShelvingState(context, false, false, 0);
+                expired.Add(a.IsShelvingPeriodExpired);
+                a.SetShelvingState(context, true, false, 5000);
+                expired.Add(a.IsShelvingPeriodExpired);
+                return ServiceResult.Good;
+            };
+
+            Assert.That(alarm.IsShelvingPeriodExpired, Is.False, "Not shelved");
+            alarm.SetShelvingState(m_context, true, false, 1000);
+            Assert.That(alarm.IsShelvingPeriodExpired, Is.False, "Shelved");
+            time.Advance(TimeSpan.FromSeconds(1));
+
+            Assert.That(expired, Has.Count.EqualTo(3));
+            Assert.That(expired[0], Is.True, "The timer expired.");
+            Assert.That(expired[1], Is.False, "Unshelved");
+            Assert.That(expired[2], Is.False, "Shelved again");
+        }
+
+        /// <summary>
         /// Setting an unacknowledged condition unacknowledged again does not start a new occurrence.
         /// </summary>
         [Test]
@@ -536,13 +642,31 @@ namespace Opc.Ua.Core.Tests.Stack.State
             Assert.That(alarm.AckedState!.Id!.Value, Is.False);
         }
 
-        private ByteString Report(TestAlarm alarm)
+        private ByteString Report(ConditionState condition)
         {
-            alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            condition.ReportEvent(m_context, Capture(condition, out ByteString eventId));
+            return eventId;
+        }
+
+        private InstanceStateSnapshot Capture(ConditionState condition, out ByteString eventId)
+        {
+            eventId = condition.EventId!.Value = Uuid.NewUuid().ToByteString();
             var snapshot = new InstanceStateSnapshot();
-            snapshot.Initialize(m_context, alarm);
-            alarm.ReportEvent(m_context, snapshot);
-            return alarm.EventId.Value;
+            snapshot.Initialize(m_context, condition);
+            return snapshot;
+        }
+
+        private void CreateBranches(ConditionState condition, uint count, bool remove)
+        {
+            for (uint ii = 1; ii <= count; ii++)
+            {
+                Report(condition);
+                ConditionState branch = condition.CreateBranch(m_context, new NodeId(ii))!;
+                if (remove)
+                {
+                    condition.RemoveBranch(branch);
+                }
+            }
         }
 
         /// <summary>
@@ -820,6 +944,22 @@ namespace Opc.Ua.Core.Tests.Stack.State
             public ServiceResult CallTimedShelve(ISystemContext context, double shelvingTime)
             {
                 return OnTimedShelve(context, ShelvingState!.TimedShelve ?? new MethodState(this), NodeId, shelvingTime);
+            }
+        }
+
+        /// <summary>
+        /// A condition that cannot be acknowledged.
+        /// </summary>
+        private sealed class TestCondition : ConditionState
+        {
+            public TestCondition(NodeState parent)
+                : base(parent)
+            {
+            }
+
+            public ServiceResult CallAddComment(ISystemContext context, ByteString eventId, LocalizedText comment)
+            {
+                return OnAddCommentCalled(context, AddComment!, NodeId, eventId, comment);
             }
         }
 

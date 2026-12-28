@@ -1190,17 +1190,24 @@ namespace Opc.Ua
             var (currentEventId, current) = CaptureReportedEvent();
             RecordEventId(currentEventId, current);
             var (_, branched) = branch.CaptureReportedEvent();
+            var liveBranches = new HashSet<ConditionState>(GetBranches().Values);
 
             lock (m_reportedEventIdsLock)
             {
-                if (this is AcknowledgeableConditionState)
+                m_branchedOccurrences ??= [];
+                m_branchedOccurrences.Add(new BranchedOccurrence(current, branched));
+                for (int ii = 0; ii < m_branchedOccurrences.Count &&
+                    m_branchedOccurrences.Count > kMaxReportedEventIds;)
                 {
-                    m_branchedOccurrences ??= new Queue<BranchedOccurrence>();
-                    m_branchedOccurrences.Enqueue(new BranchedOccurrence(current, branched));
-                    if (m_branchedOccurrences.Count > kMaxReportedEventIds)
+                    // a current branch keeps its occurrence; the oldest ones of removed branches expire.
+                    BranchedOccurrence occurrence = m_branchedOccurrences[ii];
+                    if (liveBranches.Contains(occurrence.Branched.Owner))
                     {
-                        m_branchedOccurrences.Dequeue();
+                        ii++;
+                        continue;
                     }
+                    m_expiredOccurrences = Math.Max(m_expiredOccurrences, occurrence.Ended.Occurrence + 1);
+                    m_branchedOccurrences.RemoveAt(ii);
                 }
                 m_occurrence++;
 
@@ -1220,8 +1227,7 @@ namespace Opc.Ua
                     {
                         m_reportedEventIds[entry.Key] = branched;
                     }
-                    else if (this is AcknowledgeableConditionState &&
-                        entry.Value.Occurrence == current.Occurrence)
+                    else if (entry.Value.Occurrence == current.Occurrence)
                     {
                         m_reportedEventIds[entry.Key] = entry.Value.MoveToBranch(current, branched);
                     }
@@ -1274,14 +1280,25 @@ namespace Opc.Ua
             {
                 if (m_branchedOccurrences != null && ReferenceEquals(reported.Owner, this))
                 {
-                    // the event was captured before its state became a branch.
+                    BranchedOccurrence? branched = null;
                     foreach (BranchedOccurrence occurrence in m_branchedOccurrences)
                     {
                         if (occurrence.Ended.Occurrence == reported.Occurrence)
                         {
-                            reported = reported.MoveToBranch(occurrence.Ended, occurrence.Branched);
+                            branched = occurrence;
                             break;
                         }
+                    }
+
+                    if (branched != null)
+                    {
+                        // the event was captured before its state became a branch.
+                        reported = reported.MoveToBranch(branched.Ended, branched.Branched);
+                    }
+                    else if (reported.Occurrence < m_expiredOccurrences)
+                    {
+                        // a removed branch may have kept the state, so the EventId stays unknown.
+                        return;
                     }
                 }
 
@@ -1463,7 +1480,13 @@ namespace Opc.Ua
         private readonly Lock m_reportedEventIdsLock = new();
         private Dictionary<ByteString, ReportedConditionEvent>? m_reportedEventIds;
         private Queue<ByteString>? m_reportedEventIdOrder;
-        private Queue<BranchedOccurrence>? m_branchedOccurrences;
+        private List<BranchedOccurrence>? m_branchedOccurrences;
+
+        /// <summary>
+        /// An event of an occurrence below this one that is published later has no known owner, unless
+        /// <see cref="m_branchedOccurrences"/> still holds the occurrence.
+        /// </summary>
+        private uint m_expiredOccurrences;
         private PropertyState<bool>? m_supportsFilteredRetain;
     }
 

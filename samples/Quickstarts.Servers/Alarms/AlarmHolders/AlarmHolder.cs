@@ -276,6 +276,14 @@ namespace Alarms
 
         public bool SupportsBranching => m_supportsBranching;
 
+        /// <summary>
+        /// Turns the branches of the alarm on or off, if the alarm supports it.
+        /// </summary>
+        [Obsolete("Alarms that support branches create them without this call.")]
+        public virtual void SetBranching(bool value)
+        {
+        }
+
         public PropertyState<NodeId> GetEventType()
         {
             return m_alarm.EventType!;

@@ -262,14 +262,11 @@ namespace Alarms
         /// </summary>
         private ServiceResult OnTimedUnshelve(ISystemContext context, AlarmConditionState alarm)
         {
-            DateTime expired = alarm.UnshelveTime;
-
             GetNodeManager().UpdateAlarmState(() =>
             {
                 // A method call may have unshelved the alarm or shelved it again before the timer got the
-                // lock. UnshelveTime is MinValue once a read has seen the period expire.
-                if (alarm.ShelvingState!.CurrentState!.Id!.Value == ObjectIds.ShelvedStateMachineType_Unshelved ||
-                    (alarm.UnshelveTime != DateTime.MinValue && alarm.UnshelveTime != expired))
+                // lock.
+                if (!alarm.IsShelvingPeriodExpired)
                 {
                     return;
                 }

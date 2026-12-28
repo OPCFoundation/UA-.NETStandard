@@ -595,9 +595,29 @@ namespace Opc.Ua.History.Tests
             NodeId condition = RequireCttAlarm(ConfirmAlarm);
             var alarm = (AlarmConditionState)(await ReferenceServer.CurrentInstance.NodeManager
                 .FindNodeInAddressSpaceAsync(condition).ConfigureAwait(false))!;
-            CallMethodResult result = await CallMethodOnAlarmAsync(
-                condition, MethodIds.ShelvedStateMachineType_TimedShelve, new Variant(30000.0)).ConfigureAwait(false);
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "TimedShelve");
+
+            // The test calls the handler itself, once the timer has ended the shelving period.
+            AlarmConditionTimedUnshelveEventHandler onTimedUnshelve = alarm.OnTimedUnshelve;
+            var expired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            alarm.OnTimedUnshelve = (_, _) =>
+            {
+                expired.TrySetResult(true);
+                return ServiceResult.Good;
+            };
+            try
+            {
+                CallMethodResult result = await CallMethodOnAlarmAsync(
+                    condition, MethodIds.ShelvedStateMachineType_TimedShelve, new Variant(50.0)).ConfigureAwait(false);
+                Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "TimedShelve");
+                Assert.That(
+                    await Task.WhenAny(expired.Task, Task.Delay(s_eventTimeout)).ConfigureAwait(false),
+                    Is.SameAs(expired.Task),
+                    "The shelving period ends.");
+            }
+            finally
+            {
+                alarm.OnTimedUnshelve = onTimedUnshelve;
+            }
 
             ConditionAddCommentEventHandler onAddComment = alarm.OnAddComment!;
             using var entered = new ManualResetEventSlim();
@@ -617,7 +637,7 @@ namespace Opc.Ua.History.Tests
                     new Variant(s_resetComment));
                 Assert.That(entered.Wait(s_eventTimeout), Is.True, "AddComment runs.");
 
-                Task unshelve = Task.Run(() => alarm.OnTimedUnshelve(
+                Task unshelve = Task.Run(() => onTimedUnshelve(
                     ReferenceServer.CurrentInstance.DefaultSystemContext, alarm));
                 await Task.WhenAny(unshelve, Task.Delay(500)).ConfigureAwait(false);
                 bool waited = !unshelve.IsCompleted;
@@ -635,6 +655,35 @@ namespace Opc.Ua.History.Tests
                 release.Set();
                 alarm.OnAddComment = onAddComment;
             }
+        }
+
+        /// <summary>
+        /// A timer that expired for an earlier shelving period does not unshelve an alarm that a client
+        /// shelved again in the meantime.
+        /// </summary>
+        [Test]
+        public async Task TimerOfAnEarlierPeriodDoesNotUnshelveTheAlarmAsync()
+        {
+            NodeId condition = RequireCttAlarm(ConfirmAlarm);
+            var alarm = (AlarmConditionState)(await ReferenceServer.CurrentInstance.NodeManager
+                .FindNodeInAddressSpaceAsync(condition).ConfigureAwait(false))!;
+            CallMethodResult result = await CallMethodOnAlarmAsync(
+                condition, MethodIds.ShelvedStateMachineType_TimedShelve, new Variant(300000.0)).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "TimedShelve");
+            try
+            {
+                alarm.OnTimedUnshelve(ReferenceServer.CurrentInstance.DefaultSystemContext, alarm);
+
+                Assert.That(
+                    alarm.ShelvingState!.CurrentState!.Id!.Value,
+                    Is.EqualTo(ObjectIds.ShelvedStateMachineType_TimedShelved));
+            }
+            finally
+            {
+                result = await CallMethodOnAlarmAsync(
+                    condition, MethodIds.ShelvedStateMachineType_Unshelve).ConfigureAwait(false);
+            }
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "Unshelve");
         }
 
         // ---------------------------------------------------------------

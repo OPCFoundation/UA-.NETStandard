@@ -120,6 +120,16 @@ namespace Opc.Ua
         public DateTime UnshelveTime { get; private set; }
 
         /// <summary>
+        /// Gets whether the current shelving period has ended, although the alarm is still shelved.
+        /// </summary>
+        /// <remarks>
+        /// A handler of <see cref="OnTimedUnshelve"/> has to check this under the lock that serializes changes
+        /// of the alarm, and leave the alarm unchanged if it is <c>false</c>: the alarm may have been unshelved
+        /// or shelved again after the timer expired. Steps of the wall clock do not affect the result.
+        /// </remarks>
+        public bool IsShelvingPeriodExpired => m_shelveTime > 0 && GetRemainingShelveTime() < 1;
+
+        /// <summary>
         /// Sets the active state of the condition.
         /// </summary>
         /// <param name="context">The system context.</param>
@@ -1029,8 +1039,7 @@ namespace Opc.Ua
                 // shelve times beyond the maximum timer due time are re-armed until reached.
                 if (m_shelveTime > 0)
                 {
-                    double remaining = m_shelveTime -
-                        m_timeProvider.GetElapsedTime(m_shelveStartTimestamp).TotalMilliseconds;
+                    double remaining = GetRemainingShelveTime();
                     if (remaining >= 1 && m_unshelveTimer is { } timer)
                     {
                         timer.Change(GetUnshelveTimerDueTime(remaining), Timeout.InfiniteTimeSpan);
@@ -1045,6 +1054,14 @@ namespace Opc.Ua
             {
                 m_logger.UnshelveError(e);
             }
+        }
+
+        /// <summary>
+        /// Returns the milliseconds left of the current shelving period, measured on the monotonic clock.
+        /// </summary>
+        private double GetRemainingShelveTime()
+        {
+            return m_shelveTime - m_timeProvider.GetElapsedTime(m_shelveStartTimestamp).TotalMilliseconds;
         }
 
         /// <summary>

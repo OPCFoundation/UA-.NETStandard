@@ -55,6 +55,13 @@ namespace Alarms
             base.Initialize(alarmTypeIdentifier, name, maxTimeShelved);
             m_logger.AlarmTypeDefinition(m_alarm.TypeDefinitionId);
         }
+
+        /// <inheritdoc/>
+        [Obsolete("Alarms that support branches create them without this call.")]
+        public override void SetBranching(bool value)
+        {
+            m_supportsBranching = value;
+        }
     }
 
     internal static partial class NonExclusiveLevelHolderLog

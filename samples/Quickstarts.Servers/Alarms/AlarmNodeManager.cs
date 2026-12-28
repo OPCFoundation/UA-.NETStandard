@@ -752,6 +752,15 @@ namespace Alarms
             return ServiceResult.Good;
         }
 
+        /// <summary>
+        /// Starts the alarms of a unit, like <see cref="OnStart"/>.
+        /// </summary>
+        [Obsolete("Use OnStart, which also starts the branches.")]
+        public ServiceResult OnStartBranch(NodeCallbackContext callContext, MethodCall call)
+        {
+            return OnStart(callContext, call);
+        }
+
         public ServiceResult OnEnd(NodeCallbackContext callContext, MethodCall call)
         {
             NodeState node = call.Method;
