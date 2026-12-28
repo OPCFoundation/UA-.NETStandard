@@ -211,6 +211,10 @@ replaces the oldest completed job. If all slots are busy, `InvokeAsync` returns
 `BadTooManyOperations` without starting more work. `Execute` accepts a transfer
 only in the `Building` state. A retry during or after execution returns `Good`
 with `Accepted` set to `false` and leaves the transfer unchanged.
+`AbortAsync` returns `true` when the server removes the owner's active transfer.
+If inference is already running, the server discards the result but does not
+stop the provider. For a terminal transfer, `AbortAsync` returns `false` and
+leaves the result available until expiry.
 
 Use `AIClient.EnumerateSourcesAsync` to find endpoints. A configured model is
 not a catalog import. `AIModelSnapshot.ImportedVersionId` refers to the exact

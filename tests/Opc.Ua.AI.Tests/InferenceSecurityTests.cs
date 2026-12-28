@@ -335,15 +335,15 @@ namespace Opc.Ua.AI.Tests
 
             ExecuteMethodStateResult refused = await transfer.Execute!.OnCall!(
                 new NodeCallbackContext(other.Context, CancellationToken.None), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
-            MethodState abort = transfer.Abort!;
-            ServiceResult abortRefused = await abort.OnCall!(
-                new NodeCallbackContext(other.Context, CancellationToken.None),
-                new MethodCall(abort, transfer.NodeId, [], [])).ConfigureAwait(false);
+            AbortMethodState abort = transfer.Abort!;
+            AbortMethodStateResult abortRefused = await abort.OnCall!(
+                new NodeCallbackContext(other.Context), abort, transfer.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(refused.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(refused.Accepted, Is.False);
-                Assert.That(abortRefused.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(abortRefused.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(abortRefused.Accepted, Is.False);
                 Assert.That(backend.InvocationCount, Is.Zero);
                 Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Building));
                 Assert.That(nm.IndexedNode(transfer.NodeId), Is.SameAs(transfer));
@@ -375,13 +375,14 @@ namespace Opc.Ua.AI.Tests
                 other.Context, transfer.Response.Open, transfer.Response.NodeId, 1, ref responseHandle).StatusCode,
                 Is.EqualTo(StatusCodes.BadUserAccessDenied));
 
-            ServiceResult aborted = await abort.OnCall!(
-                new NodeCallbackContext(owner.Context, CancellationToken.None),
-                new MethodCall(abort, transfer.NodeId, [], [])).ConfigureAwait(false);
+            AbortMethodStateResult aborted = await abort.OnCall!(
+                new NodeCallbackContext(owner.Context), abort, transfer.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
-                Assert.That(aborted.StatusCode, Is.EqualTo(StatusCodes.Good));
-                Assert.That(nm.IndexedNode(transfer.NodeId), Is.Null);
+                Assert.That(aborted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(aborted.Accepted, Is.False);
+                Assert.That(nm.IndexedNode(transfer.NodeId), Is.SameAs(transfer));
+                Assert.That(Read(owner, transfer.Response!), Is.EqualTo(ResponsePayload));
             });
         }
 

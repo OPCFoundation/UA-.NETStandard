@@ -172,5 +172,31 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(answer.Usage.TotalUnits, Is.EqualTo(metered ? 7UL : 0UL));
             }, configureServices: services => services.AddSingleton(new InferenceBackends(provider.Object)));
         }
+
+        /// <summary>
+        /// The owning client receives the acceptance flag when Abort removes its active transfer.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task SignedAbortAcceptsAndRemovesActiveTransferAsync()
+        {
+            return RunSignedAiFixtureAsync(async (session, _, telemetry, ct) =>
+            {
+                var client = new AIClient(session, telemetry);
+                ArrayOf<NodeId> deployments = await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false);
+                Assert.That(deployments.Count, Is.EqualTo(1));
+                AIBeginTransferResult begun = await client.Deployment(deployments[0])
+                    .BeginTransferAsync("application/json", 2, ct).ConfigureAwait(false);
+                Assert.That(begun.Accepted, Is.True);
+                Assert.That(begun.TransferId.IsNull, Is.False);
+
+                bool accepted = await client.Transfer(begun.TransferId).AbortAsync(ct).ConfigureAwait(false);
+                ReadResponse read = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                    [new ReadValueId { NodeId = begun.TransferId, AttributeId = Attributes.NodeClass }], ct)
+                    .ConfigureAwait(false);
+                Assert.That(read.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+                Assert.That(accepted, Is.True);
+            });
+        }
     }
 }

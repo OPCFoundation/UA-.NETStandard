@@ -163,7 +163,7 @@ namespace Opc.Ua.AI.Server
         }
 
         /// <summary>
-        /// Attaches the file handlers and the Execute method to a transfer.
+        /// Attaches the file handlers and the Execute and Abort methods to a transfer.
         /// </summary>
         private void WireTransfer(TransferEntry entry)
         {
@@ -178,11 +178,9 @@ namespace Opc.Ua.AI.Server
                 (context, method, objectId) =>
                     ExecuteTransferAsync(context.SystemContext, objectId, context.CancellationToken);
 
-            // Materialised rather than looked up. FindChild does not create, so an
-            // optional Method reached that way is silently absent: the sample would
-            // claim to support Abort and publish nothing.
-            Child<MethodState>(entry.Node, BrowseNames.Abort).OnCall = (context, call) =>
-                DiscardTransferAsync(context.SystemContext, call.ObjectId, context.CancellationToken);
+            Child<AbortMethodState>(entry.Node, BrowseNames.Abort).OnCall =
+                (context, method, objectId) =>
+                    AbortTransferAsync(context.SystemContext, objectId, context.CancellationToken);
         }
 
         /// <summary>
@@ -380,7 +378,7 @@ namespace Opc.Ua.AI.Server
         }
 
         /// <summary>
-        /// Removes a transfer and the memory it was holding.
+        /// Accepts cancellation only for the owner of an active transfer.
         /// </summary>
         /// <remarks>
         /// The dictionary entry goes under the lock and the node goes afterwards.
@@ -388,7 +386,7 @@ namespace Opc.Ua.AI.Server
         /// caller finds nothing and returns, rather than racing the first one to
         /// delete the same node.
         /// </remarks>
-        private async ValueTask<ServiceResult> DiscardTransferAsync(
+        private async ValueTask<AbortMethodStateResult> AbortTransferAsync(
             ISystemContext context,
             NodeId transferId,
             CancellationToken ct)
@@ -399,11 +397,16 @@ namespace Opc.Ua.AI.Server
             {
                 if (!m_transfers.TryGetValue(transferId, out entry))
                 {
-                    return ServiceResult.Good;
+                    return new AbortMethodStateResult { ServiceResult = ServiceResult.Good, Accepted = false };
                 }
                 if (!IsOwner(context, entry.Owner))
                 {
-                    return StatusCodes.BadUserAccessDenied;
+                    return new AbortMethodStateResult { ServiceResult = StatusCodes.BadUserAccessDenied };
+                }
+                if (Child<PropertyState<TransferStateEnum>>(entry.Node, BrowseNames.State).Value is not
+                    (TransferStateEnum.Building or TransferStateEnum.Ready or TransferStateEnum.Executing))
+                {
+                    return new AbortMethodStateResult { ServiceResult = ServiceResult.Good, Accepted = false };
                 }
 
                 m_transfers.Remove(transferId);
@@ -412,7 +415,7 @@ namespace Opc.Ua.AI.Server
 
             await AddressSpace.RemoveNodeAsync(transferId, ct).ConfigureAwait(false);
             entry.Dispose();
-            return ServiceResult.Good;
+            return new AbortMethodStateResult { ServiceResult = ServiceResult.Good, Accepted = true };
         }
 
         /// <summary>

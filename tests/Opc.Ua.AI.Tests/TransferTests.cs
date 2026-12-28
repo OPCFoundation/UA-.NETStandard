@@ -165,9 +165,14 @@ namespace Opc.Ua.AI.Tests
                 transfer.Execute,
                 transfer.NodeId).ConfigureAwait(false);
 
+            AbortMethodStateResult aborted = await transfer.Abort!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), transfer.Abort, transfer.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(executed.Accepted, Is.True);
+                Assert.That(aborted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(aborted.Accepted, Is.False);
+                Assert.That(nm.IndexedNode(transfer.NodeId), Is.SameAs(transfer));
                 Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Completed));
 
                 // The same output an inline call would have produced.
@@ -267,14 +272,14 @@ namespace Opc.Ua.AI.Tests
 
             // Abort while it is in flight. This removes the entry and disposes the
             // buffers the completing call is about to write into.
-            MethodState abort = transfer.Abort!;
+            AbortMethodState abort = transfer.Abort!;
             try
             {
-                ServiceResult discarded = await abort.OnCall!(
-                    new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
-                    new MethodCall(abort, transfer.NodeId, [], []))
+                AbortMethodStateResult discarded = await abort.OnCall!(
+                    new NodeCallbackContext(nm.SystemContext), abort, transfer.NodeId)
                     .AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                Assert.That(discarded.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(discarded.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(discarded.Accepted, Is.True);
             }
             finally
             {
