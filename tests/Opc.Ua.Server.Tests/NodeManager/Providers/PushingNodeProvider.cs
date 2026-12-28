@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -31,19 +30,30 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The value the provider reports while it creates an item.</summary>
         public double FirstValue { get; set; }
 
+        /// <summary>Runs after the provider reported the first value of an item.</summary>
+        public Action? AfterFirstValue { get; set; }
+
+        /// <summary>The sampling interval of the items it creates.</summary>
+        public double SamplingInterval { get; set; }
+
         /// <summary>Reports a value to every item.</summary>
         public void Push(double value)
         {
-            foreach (MonitoredItem item in m_items.Values)
+            Push(Variant.From(value));
+        }
+
+        /// <summary>Reports a value to every item.</summary>
+        public void Push(Variant value)
+        {
+            foreach (ISampledDataChangeMonitoredItem item in m_items.Values)
             {
-                item.DataChangeItem!.QueueValue(new DataValue(Variant.From(value)), null);
+                item.QueueValue(new DataValue(value), null);
             }
         }
 
         public ValueTask StartAsync(
             INodeProviderContext context, ExternalReferences references, CancellationToken cancellationToken)
         {
-            m_context = context;
             Sensor = new NodeId("Sensor", (ushort)context.NamespaceUris.GetIndexOrAppend(NamespaceUri));
             return default;
         }
@@ -101,40 +111,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         public ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
-            uint subscriptionId,
-            double publishingInterval,
-            TimestampsToReturn timestampsToReturn,
+            IProviderMonitoredItemFactory items,
             ReadOnlyMemory<MonitoredItemCreateOperation> operations,
-            bool createDurable,
-            MonitoredItemIdFactory monitoredItemIdFactory,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
-            IAsyncNodeManager host = m_context.AddressSpace.Providers
-                .First(manager => manager.NamespaceUris.Contains(NamespaceUri));
             foreach (MonitoredItemCreateOperation operation in operations.Span)
             {
-                MonitoringParameters parameters = operation.Request.RequestedParameters;
-                var item = MonitoredItem.Create(
-                    m_context.DefaultSystemContext.Server,
-                    host,
-                    operation.Handle!,
-                    subscriptionId,
-                    monitoredItemIdFactory.GetNextId(),
-                    operation.Request.ItemToMonitor,
-                    context.DiagnosticsMask,
-                    timestampsToReturn,
-                    operation.Request.MonitoringMode,
-                    parameters.ClientHandle,
-                    originalFilter: null,
-                    filterToUse: null,
-                    range: null,
-                    samplingInterval: 0,
-                    parameters.QueueSize,
-                    parameters.DiscardOldest,
-                    sourceSamplingInterval: 0);
-                item.DataChangeItem!.QueueValue(new DataValue(Variant.From(FirstValue)), null);
+                ISampledDataChangeMonitoredItem item = items.Create(
+                    operation, SamplingInterval, operation.Request.RequestedParameters.QueueSize);
+                item.QueueValue(new DataValue(Variant.From(FirstValue)), null);
+                AfterFirstValue?.Invoke();
                 m_items[item.Id] = item;
-                operation.SetResult(item);
             }
             return default;
         }
@@ -167,6 +154,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ReadOnlyMemory<MonitoredItemOperation> operations,
             CancellationToken cancellationToken = default)
         {
+            foreach (MonitoredItemOperation operation in operations.Span)
+            {
+                ((ISampledDataChangeMonitoredItem)operation.MonitoredItem).SetMonitoringMode(monitoringMode);
+                operation.SetError(ServiceResult.Good);
+            }
             return default;
         }
 
@@ -180,7 +172,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
-        private readonly ConcurrentDictionary<uint, MonitoredItem> m_items = new();
-        private INodeProviderContext m_context = null!;
+        private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_items = new();
     }
 }

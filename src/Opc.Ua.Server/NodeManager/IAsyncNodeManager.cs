@@ -932,7 +932,20 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Specifies the AccessRestrictions that apply to a Node.
         /// </summary>
-        public AccessRestrictionType AccessRestrictions { get; set; }
+        /// <remarks>
+        /// A value that is set, also <see cref="AccessRestrictionType.None"/>, replaces the default
+        /// of the namespace. The default applies to a node whose metadata does not set the property.
+        /// </remarks>
+        public AccessRestrictionType AccessRestrictions
+        {
+            get => m_accessRestrictions ?? AccessRestrictionType.None;
+            set => m_accessRestrictions = value;
+        }
+
+        /// <summary>
+        /// Whether the node has AccessRestrictions of its own.
+        /// </summary>
+        internal bool HasAccessRestrictions => m_accessRestrictions.HasValue;
 
         /// <summary>
         /// The value reflects the DefaultAccessRestrictions Property of the NamespaceMetadata Object for the Namespace
@@ -984,7 +997,7 @@ namespace Opc.Ua.Server
                 return this;
             }
             var copy = (NodeMetadata)MemberwiseClone();
-            if (defaults.HasDefaultAccessRestrictions)
+            if (defaults.HasDefaultAccessRestrictions && !HasAccessRestrictions)
             {
                 copy.DefaultAccessRestrictions = defaults.DefaultAccessRestrictions;
             }
@@ -998,5 +1011,7 @@ namespace Opc.Ua.Server
             }
             return copy;
         }
+
+        private AccessRestrictionType? m_accessRestrictions;
     }
 }

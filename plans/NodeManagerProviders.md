@@ -140,7 +140,7 @@ public interface INodeProvider : IAsyncDisposable
 // opt-in capabilities, each one routed slice:
 IWritableNodeProvider.WriteAsync, ICallableNodeProvider.CallAsync,
 IHistoryNodeProvider.HistoryReadAsync / HistoryUpdateAsync,
-IMonitoringNodeProvider (create / modify / delete / set mode / transfer slices),
+IMonitoringNodeProvider (create with a factory of the host / modify / delete / set mode / transfer slices),
 IEventNodeProvider (event notifiers, condition refresh),
 INodeManagementNodeProvider (AddNodes / DeleteNodes / Add/DeleteReferences slices)
 ```
@@ -264,7 +264,8 @@ to an unowned source, targets hidden by role permissions, the observers and the
 historian of a definition, the access the host enforces from the metadata, a node of
 a raw provider that another manager replaces, and the answers for capabilities a raw
 provider lacks. `ProviderTierTests.Access.cs` checks the access of the user of a
-request and of the subscriber of a monitored item.
+request, and `ProviderTierTests.Delivery.cs` how the values of a monitored item reach
+its subscriber.
 
 ## Measurements
 

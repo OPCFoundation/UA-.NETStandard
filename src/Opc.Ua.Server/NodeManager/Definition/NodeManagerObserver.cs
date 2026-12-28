@@ -73,7 +73,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// A session is closing.
+        /// A session is closing. All observers are called, also when one of them fails.
         /// </summary>
         public virtual ValueTask OnSessionClosingAsync(
             OperationContext context,

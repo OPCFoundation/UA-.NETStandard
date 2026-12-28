@@ -109,8 +109,12 @@ namespace Opc.Ua.Server
         /// These three attributes can depend on the user: with a <paramref name="context"/> they
         /// are the UserAccessLevel, UserWriteMask and UserExecutable of its user, and with a null
         /// context those of the node. A provider that does not distinguish users returns the same
-        /// for both. When the access is denied, the host asks again with a null context and
-        /// answers <c>Bad_UserAccessDenied</c> if the node itself allows it.
+        /// for both. The host asks for both, and an access needs both: it answers
+        /// <c>Bad_UserAccessDenied</c> when only the user is denied.
+        /// </para>
+        /// <para>
+        /// Set <see cref="NodeMetadata.AccessRestrictions"/> only when the node has restrictions of
+        /// its own: a value that is set, also none, replaces the default of the namespace.
         /// </para>
         /// <para>
         /// The host asks more than once per operation, so keep the metadata of a remote backend
@@ -127,6 +131,10 @@ namespace Opc.Ua.Server
         /// direction, reference type and view, pages the result and fills the target
         /// attributes.
         /// </summary>
+        /// <remarks>
+        /// The host does not copy the list. It keeps the list and a position in it while a client
+        /// pages through the references, so the list must not change after it was returned.
+        /// </remarks>
         ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
@@ -175,7 +183,9 @@ namespace Opc.Ua.Server
     /// when it does not, and sets a result or an error on every operation. The outputs count
     /// towards the size limit of the response: <see cref="CallOperation.Error"/> is
     /// <c>Bad_ResponseTooLarge</c> after a result that exceeds it. The whole Call then fails, so
-    /// the provider should not run the remaining methods.
+    /// the provider should not run the remaining methods. The host reports the audit event of a
+    /// call it refuses. The provider reports the one of a call it runs, because it knows which
+    /// input arguments are secret.
     /// </remarks>
     public interface ICallableNodeProvider : INodeProvider
     {
@@ -193,19 +203,18 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The members are the routed monitored-item slices of the node manager contract.
+    /// The members receive the routed monitored-item slices of the request.
     /// Without this capability the host answers data change monitored items on the
     /// provider's nodes with <c>Bad_NotSupported</c>.
     /// </para>
     /// <para>
-    /// The provider creates its items with
-    /// <see cref="MonitoredItem.Create(IServerInternal, IAsyncNodeManager, NodeHandle, uint, uint, ReadValueId, DiagnosticsMasks, TimestampsToReturn, MonitoringMode, uint, MonitoringFilter, MonitoringFilter, Range, double, uint, bool, double, bool, TimeProvider)"/>
-    /// and reports values with <see cref="ISampledDataChangeMonitoredItem"/>. The host checks the
-    /// permissions and the AccessLevel for the current user of the subscription before it
-    /// queues a value. A denied item reports the status only: an item on a Variable that is not
-    /// readable is created and reports <c>Bad_NotReadable</c> (OPC 10000-4 5.13.2.1). The host
-    /// cannot check items of another class, so it refuses them with <c>Bad_NotSupported</c> and
-    /// has the provider delete them.
+    /// The provider creates its items with the <see cref="IProviderMonitoredItemFactory"/> of the
+    /// request and reports values with <see cref="ISampledDataChangeMonitoredItem"/>, from the
+    /// moment an item exists. The host checks the permissions and the AccessLevel for the current
+    /// user of the subscription before it queues a value. A denied item reports the status only:
+    /// an item on a Variable that is not readable is created and reports <c>Bad_NotReadable</c>
+    /// (OPC 10000-4 5.13.2.1). The host cannot check an item that was created in another way, so
+    /// it refuses it with <c>Bad_NotSupported</c> and has the provider delete it.
     /// </para>
     /// <para>
     /// The items cannot leave the provider that created them. The host refuses items of a
@@ -216,12 +225,66 @@ namespace Opc.Ua.Server
     /// </remarks>
     public interface IMonitoringNodeProvider :
         INodeProvider,
-        ICreateMonitoredItemsAsyncNodeManager,
         IModifyMonitoredItemsAsyncNodeManager,
         IDeleteMonitoredItemsAsyncNodeManager,
         ISetMonitoringModeAsyncNodeManager,
         ITransferMonitoredItemsAsyncNodeManager
     {
+        /// <summary>
+        /// Creates data change monitored items on the provider's nodes.
+        /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="items">Creates the items of the request.</param>
+        /// <param name="operations">
+        /// The items to create; set an error on those the provider does not create.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the request.</param>
+        ValueTask CreateMonitoredItemsAsync(
+            OperationContext context,
+            IProviderMonitoredItemFactory items,
+            ReadOnlyMemory<MonitoredItemCreateOperation> operations,
+            CancellationToken cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates the monitored items of one request for an <see cref="IMonitoringNodeProvider"/>.
+    /// </summary>
+    /// <remarks>
+    /// The items belong to the node manager that hosts the provider, also when several node
+    /// managers share its namespace, and check the access of the subscriber for every value.
+    /// </remarks>
+    public interface IProviderMonitoredItemFactory
+    {
+        /// <summary>
+        /// The subscription the items are created for.
+        /// </summary>
+        uint SubscriptionId { get; }
+
+        /// <summary>
+        /// The publishing interval of the subscription in milliseconds.
+        /// </summary>
+        double PublishingInterval { get; }
+
+        /// <summary>
+        /// The timestamps the client wants; the items apply it.
+        /// </summary>
+        TimestampsToReturn TimestampsToReturn { get; }
+
+        /// <summary>
+        /// Creates the monitored item of an operation and sets it as the result of the operation.
+        /// </summary>
+        /// <param name="operation">The operation, which holds the parameters the client requests.</param>
+        /// <param name="samplingInterval">The revised sampling interval in milliseconds.</param>
+        /// <param name="queueSize">The revised queue size.</param>
+        /// <param name="filterToUse">The validated filter the item applies, or null for none.</param>
+        /// <param name="range">The EURange of the node, for a percent deadband.</param>
+        /// <returns>The item the provider reports its values to.</returns>
+        ISampledDataChangeMonitoredItem Create(
+            MonitoredItemCreateOperation operation,
+            double samplingInterval,
+            uint queueSize,
+            MonitoringFilter? filterToUse = null,
+            Range? range = null);
     }
 
     /// <summary>

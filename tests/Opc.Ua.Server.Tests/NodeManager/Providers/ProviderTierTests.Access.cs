@@ -65,6 +65,81 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.ClearOverlays();
+                await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// What the node does not allow stays denied when the metadata for the user allows it.
+        /// </summary>
+        [Test]
+        public async Task HostEnforcesTheAccessOfTheNodeForEveryUserAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id("Plant.Line.Station.Speed");
+            var status = new DataValue(Variant.From(3.0), StatusCodes.UncertainInitialValue);
+            try
+            {
+                raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
+                    metadata.AccessLevel = AccessLevels.CurrentWrite;
+                raw.UserOverlays["Plant.Line.Station.Speed"] = metadata =>
+                {
+                    metadata.AccessLevel = AccessLevels.CurrentReadOrWrite | AccessLevels.StatusWrite;
+                    metadata.WriteMask = AttributeWriteMask.DisplayName;
+                };
+                raw.Overlays["Tools.Echo"] = metadata => metadata.Executable = false;
+                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = true;
+                raw.ForgetReceived();
+
+                Assert.That(
+                    await ReadStatusAsync(speed).ConfigureAwait(false), Is.EqualTo(StatusCodes.BadNotReadable));
+                Assert.That(
+                    await WriteDataValueAsync(speed, status).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadWriteNotSupported));
+                Assert.That(
+                    await WriteAsync(speed, Attributes.DisplayName, Variant.From(LocalizedText.From("x")))
+                        .ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadNotWritable));
+                CallMethodResult call = await CallAsync(raw.Id("Tools"), raw.Id("Tools.Echo")).ConfigureAwait(false);
+                Assert.That(call.StatusCode, Is.EqualTo(StatusCodes.BadNotExecutable));
+                Assert.That(raw.Received, Is.Empty);
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// The references a provider returns count towards the work of a translation, also when no
+        /// target has the name.
+        /// </summary>
+        [Test]
+        public async Task TranslateOfTooManyReferencesIsTooComplexAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            for (int ii = 0; ii <= NodeManagerServiceDispatcher.MaxTranslateBrowsePathWork; ii++)
+            {
+                raw.Refer("Tools", ReferenceTypeIds.HasEffect, raw.Id("Plant.Line.Station"));
+            }
+            try
+            {
+                int reads = raw.MetadataReads;
+                BrowsePathResult result = await TranslateAsync(
+                    tools, Element(ReferenceTypeIds.HasEffect, "Unknown", raw.NamespaceIndex)).ConfigureAwait(false);
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadQueryTooComplex));
+                Assert.That(result.Targets.Count, Is.Zero);
+                Assert.That(raw.MetadataReads - reads, Is.GreaterThan(0));
+
+                // the reference type is matched before a target is looked up.
+                BrowsePathResult other = await TranslateAsync(
+                    tools, Element(ReferenceTypeIds.HasComponent, "Echo", raw.NamespaceIndex)).ConfigureAwait(false);
+                Assert.That(other.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                raw.ForgetReferences("Tools", ReferenceTypeIds.HasEffect);
             }
         }
 
@@ -290,109 +365,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// A provider reports the values of its items at any time, so the access is checked for
-        /// every value.
-        /// </summary>
-        [Test]
-        public async Task ReportedValuesFollowTheCurrentAccessOfTheSubscriberAsync()
-        {
-            PushingNodeProvider provider = m_server.PushingProvider;
-            provider.FirstValue = 1.0;
-            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
-            StatusCode created = await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
-            Assert.That(created, Is.EqualTo(StatusCodes.Good));
-            Assert.That(Value((await client.PublishAsync(1).ConfigureAwait(false))[0]), Is.EqualTo(1.0));
-
-            provider.Push(2.0);
-            Assert.That(Value((await client.PublishAsync(1).ConfigureAwait(false))[0]), Is.EqualTo(2.0));
-
-            await DeniedAsync(
-                metadata => metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions,
-                StatusCodes.BadUserAccessDenied).ConfigureAwait(false);
-            await DeniedAsync(
-                metadata => metadata.AccessLevel = AccessLevels.CurrentWrite,
-                StatusCodes.BadNotReadable).ConfigureAwait(false);
-            await DeniedAsync(
-                _ => throw new InvalidOperationException("The backend is gone."),
-                StatusCodes.BadUnexpectedError).ConfigureAwait(false);
-
-            provider.Push(4.0);
-            Assert.That(Value((await client.PublishAsync(1).ConfigureAwait(false))[0]), Is.EqualTo(4.0));
-
-            async Task DeniedAsync(Action<NodeMetadata> overlay, StatusCode expected)
-            {
-                provider.Overlay = overlay;
-                try
-                {
-                    provider.Push(3.0);
-                }
-                finally
-                {
-                    provider.Overlay = null;
-                }
-                DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
-                Assert.That(denied.StatusCode, Is.EqualTo(expected));
-                Assert.That(denied.WrappedValue.IsNull, Is.True);
-            }
-        }
-
-        /// <summary>
-        /// An item on a node that is not readable is created and reports why (OPC 10000-4 5.13.2.1).
-        /// </summary>
-        [Test]
-        public async Task ItemOnANodeThatIsNotReadableReportsTheStatusOnlyAsync()
-        {
-            PushingNodeProvider provider = m_server.PushingProvider;
-            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
-            provider.Overlay = metadata => metadata.AccessLevel = AccessLevels.CurrentWrite;
-            try
-            {
-                StatusCode created = await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
-                Assert.That(created, Is.EqualTo(StatusCodes.Good));
-            }
-            finally
-            {
-                provider.Overlay = null;
-            }
-            List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
-            Assert.That(values, Has.Count.EqualTo(1));
-            Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
-            Assert.That(values[0].WrappedValue.IsNull, Is.True);
-        }
-
-        /// <summary>
-        /// Values that wait for a check keep their order, also when the identity of the session
-        /// has to be checked again before they are delivered.
-        /// </summary>
-        [Test]
-        public async Task ValuesThatWaitForTheCheckKeepTheirOrderAsync()
-        {
-            PushingNodeProvider provider = m_server.PushingProvider;
-            provider.FirstValue = 1.0;
-            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
-            await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
-            await client.PublishAsync(1).ConfigureAwait(false);
-
-            var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            provider.MetadataGate = gate.Task;
-            try
-            {
-                for (int ii = 2; ii <= 5; ii++)
-                {
-                    provider.Push(ii);
-                }
-                Session.Resolve(client.Session)!.MarkIdentityStale();
-            }
-            finally
-            {
-                provider.MetadataGate = null;
-                gate.SetResult(true);
-            }
-            List<DataValue> values = await client.PublishAsync(4).ConfigureAwait(false);
-            Assert.That(values.Select(Value), Is.EqualTo(s_waitingValues));
-        }
-
-        /// <summary>
         /// Everything that asks the server for its historians knows the one of a definition too:
         /// the capabilities, the conformance units and the continuation points.
         /// </summary>
@@ -481,12 +453,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(((HistorianContinuationState)decoded!).Provider, Is.SameAs(historian));
         }
 
-        private static double Value(DataValue value)
-        {
-            Assert.That(value.WrappedValue.TryGetValue(out double number), Is.True, value.StatusCode.ToString());
-            return number;
-        }
-
         private IAsyncNodeManager RawHost()
         {
             return m_server.CurrentInstance.NodeManager.AsyncNodeManagers
@@ -526,91 +492,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// A session with a subscription that publishes fast.
-        /// </summary>
-        private sealed class PublishingClient : IAsyncDisposable
-        {
-            private PublishingClient(
-                ProviderTierTestServer server, RequestHeader header, SecureChannelContext channel, uint subscriptionId)
-            {
-                m_server = server;
-                m_header = header;
-                m_channel = channel;
-                m_subscriptionId = subscriptionId;
-            }
-
-            public ISession Session => m_server.CurrentInstance.SessionManager
-                .GetSession(m_header.AuthenticationToken)!;
-
-            public static async Task<PublishingClient> StartAsync(ProviderTierTests test)
-            {
-                (RequestHeader header, SecureChannelContext channel) = await test.m_server
-                    .CreateAndActivateSessionAsync(nameof(PublishingClient) + Guid.NewGuid().ToString("N"))
-                    .ConfigureAwait(false);
-                header.Timestamp = DateTimeUtc.Now;
-                CreateSubscriptionResponse response = await test.m_server.CreateSubscriptionAsync(
-                    channel, header, 50, 1000, 10, 0, true, 0, RequestLifetime.None).ConfigureAwait(false);
-                return new PublishingClient(test.m_server, header, channel, response.SubscriptionId);
-            }
-
-            public async Task<StatusCode> MonitorAsync(NodeId nodeId)
-            {
-                MonitoredItemCreateRequest request = Monitor(nodeId);
-                request.RequestedParameters.QueueSize = 10;
-                request.RequestedParameters.DiscardOldest = true;
-                m_header.Timestamp = DateTimeUtc.Now;
-                CreateMonitoredItemsResponse items = await m_server.CreateMonitoredItemsAsync(
-                    m_channel, m_header, m_subscriptionId, TimestampsToReturn.Both, [request], RequestLifetime.None)
-                    .ConfigureAwait(false);
-                return items.Results[0].StatusCode;
-            }
-
-            /// <summary>Publishes until the client received at least <paramref name="count"/> values.</summary>
-            public async Task<List<DataValue>> PublishAsync(int count)
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                var values = new List<DataValue>();
-                while (values.Count < count)
-                {
-                    m_header.Timestamp = DateTimeUtc.Now;
-                    PublishResponse response = await m_server.PublishAsync(
-                        m_channel, m_header, m_acknowledgements, new RequestLifetime(timeout.Token)).ConfigureAwait(false);
-                    m_acknowledgements =
-                    [
-                        new SubscriptionAcknowledgement
-                        {
-                            SubscriptionId = m_subscriptionId,
-                            SequenceNumber = response.NotificationMessage.SequenceNumber
-                        }
-                    ];
-                    foreach (ExtensionObject data in response.NotificationMessage.NotificationData)
-                    {
-                        if (data.TryGetValue(out DataChangeNotification? change))
-                        {
-                            foreach (MonitoredItemNotification item in change.MonitoredItems)
-                            {
-                                values.Add(item.Value);
-                            }
-                        }
-                    }
-                }
-                return values;
-            }
-
-            public async ValueTask DisposeAsync()
-            {
-                m_header.Timestamp = DateTimeUtc.Now;
-                await m_server.CloseSessionAsync(m_channel, m_header, true, RequestLifetime.None).ConfigureAwait(false);
-            }
-
-            private readonly ProviderTierTestServer m_server;
-            private readonly RequestHeader m_header;
-            private readonly SecureChannelContext m_channel;
-            private readonly uint m_subscriptionId;
-            private ArrayOf<SubscriptionAcknowledgement> m_acknowledgements = [];
-        }
-
-        /// <summary>
         /// A historian with a portable cursor that also returns a few events.
         /// </summary>
         private static IHistorianProvider CreateEventHistorian()
@@ -631,6 +512,5 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         private const uint kMaxReturnEventValues = 3;
-        private static readonly double[] s_waitingValues = [2.0, 3.0, 4.0, 5.0];
     }
 }

@@ -257,8 +257,46 @@ namespace Opc.Ua.Server
         /// <returns>true of overflow occured</returns>
         public bool QueueValue(in DataValue value, ServiceResult error)
         {
-            long now = m_timeProvider.GetTimestampMilliseconds();
+            return QueueValue(value, error, Now);
+        }
 
+        /// <summary>
+        /// The current time on the clock of the sampling interval.
+        /// </summary>
+        internal long Now => m_timeProvider.GetTimestampMilliseconds();
+
+        /// <summary>
+        /// When the next sample is due; zero before the first one.
+        /// </summary>
+        internal long NextSampleTime => m_nextSampleTime;
+
+        /// <summary>
+        /// When the sample after the one received at <paramref name="now"/> is due.
+        /// </summary>
+        /// <param name="nextSampleTime">When the sample received now was due, or zero for the first one.</param>
+        /// <param name="now">When the sample was received.</param>
+        internal long GetNextSampleTime(long nextSampleTime, long now)
+        {
+            if (nextSampleTime <= 0)
+            {
+                return now + m_samplingInterval;
+            }
+            long delta = now - nextSampleTime;
+            return m_samplingInterval > 0 && delta >= 0
+                ? nextSampleTime + (((delta / m_samplingInterval) + 1) * m_samplingInterval)
+                : nextSampleTime;
+        }
+
+        /// <summary>
+        /// Queues a value the source reported at the given time, which is earlier than the current
+        /// one when the access of the subscriber had to be checked first.
+        /// </summary>
+        /// <param name="value">The value.</param>
+        /// <param name="error">The error.</param>
+        /// <param name="now">The time, taken from <see cref="Now"/>.</param>
+        /// <returns>True if the queue overflowed.</returns>
+        internal bool QueueValue(in DataValue value, ServiceResult error, long now)
+        {
             if (m_dataValueQueue.ItemsInQueue > 0)
             {
                 // check if too soon for another sample.
@@ -300,19 +338,7 @@ namespace Opc.Ua.Server
             }
 
             // update next sample time.
-            if (m_nextSampleTime > 0)
-            {
-                long delta = now - m_nextSampleTime;
-
-                if (m_samplingInterval > 0 && delta >= 0)
-                {
-                    m_nextSampleTime += ((delta / m_samplingInterval) + 1) * m_samplingInterval;
-                }
-            }
-            else
-            {
-                m_nextSampleTime = now + m_samplingInterval;
-            }
+            m_nextSampleTime = GetNextSampleTime(m_nextSampleTime, now);
 
             // queue next value.
             return Enqueue(value, error);
@@ -691,7 +717,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="value">The value to update.</param>
         /// <param name="error">The error to update.</param>
-        private static void SetOverflowBit(ref DataValue value, ref ServiceResult error)
+        internal static void SetOverflowBit(ref DataValue value, ref ServiceResult error)
         {
             value = value.WithStatus(value.StatusCode.SetOverflow(true));
 

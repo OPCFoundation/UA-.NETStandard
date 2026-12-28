@@ -12229,10 +12229,33 @@ namespace Opc.Ua.Server
             bool deleteSubscriptions,
             CancellationToken cancellationToken)
         {
-            await InvokeSessionClosingHandlersAsync(sessionId, cancellationToken).ConfigureAwait(false);
-            await NotifyObserversAsync(
-                (observer, ct) => observer.OnSessionClosingAsync(context, sessionId, deleteSubscriptions, ct),
-                cancellationToken).ConfigureAwait(false);
+            // each of them releases resources of the session, so one that fails does not stop the others.
+            List<Exception>? errors = null;
+            try
+            {
+                await InvokeSessionClosingHandlersAsync(sessionId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AggregateException exception)
+            {
+                errors = [.. exception.InnerExceptions];
+            }
+            foreach (NodeManagerObserver observer in Definition.Observers)
+            {
+                try
+                {
+                    await observer
+                        .OnSessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    (errors ??= []).Add(exception);
+                }
+            }
+            if (errors != null)
+            {
+                throw new AggregateException("Session-resource cleanup failed.", errors);
+            }
         }
 
         private static async ValueTask NotifyMonitoredItemModifiedAsync(
@@ -12280,32 +12303,6 @@ namespace Opc.Ua.Server
                     .OnMonitoringModeChangedAsync(
                         context, handle, monitoredItem, previousMode, monitoringMode, cancellationToken)
                     .ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// Calls the observers of the definition in registration order.
-        /// </summary>
-        private ValueTask NotifyObserversAsync(
-            Func<NodeManagerObserver, CancellationToken, ValueTask> notify,
-            CancellationToken cancellationToken)
-        {
-            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
-            if (observers.Count == 0)
-            {
-                return default;
-            }
-            return NotifyAllAsync(observers, notify, cancellationToken);
-
-            static async ValueTask NotifyAllAsync(
-                IReadOnlyList<NodeManagerObserver> observers,
-                Func<NodeManagerObserver, CancellationToken, ValueTask> notify,
-                CancellationToken cancellationToken)
-            {
-                for (int ii = 0; ii < observers.Count; ii++)
-                {
-                    await notify(observers[ii], cancellationToken).ConfigureAwait(false);
-                }
             }
         }
 
