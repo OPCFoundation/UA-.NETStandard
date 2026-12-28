@@ -184,8 +184,8 @@ namespace Opc.Ua.Lds.Server
         {
             lock (m_pruneTimerLock)
             {
-                m_pruneTimerPinned = true;
                 StartPruneTimerCore(interval);
+                m_pruneTimerPinned = true;
             }
         }
 
@@ -198,8 +198,8 @@ namespace Opc.Ua.Lds.Server
         {
             lock (m_pruneTimerLock)
             {
-                m_pruneTimerLeases++;
                 StartPruneTimerCore(interval: null);
+                m_pruneTimerLeases++;
             }
             return new PruneTimerLease(this);
         }
@@ -219,8 +219,7 @@ namespace Opc.Ua.Lds.Server
         private void StartPruneTimerCore(TimeSpan? interval)
         {
             TimeSpan tick = interval ?? TimeSpan.FromSeconds(30);
-            m_pruneTimer?.Dispose();
-            m_pruneTimer = m_timeProvider.CreateTimer(_ =>
+            ITimer timer = m_timeProvider.CreateTimer(_ =>
             {
                 try
                 {
@@ -231,8 +230,9 @@ namespace Opc.Ua.Lds.Server
                     m_logger.RegisteredServerStorePruneFailed(ex);
                 }
             }, null, tick, tick);
+            m_pruneTimer?.Dispose();
+            m_pruneTimer = timer;
         }
-
 
         /// <summary>
         /// Adds, updates, or removes a registration based on
