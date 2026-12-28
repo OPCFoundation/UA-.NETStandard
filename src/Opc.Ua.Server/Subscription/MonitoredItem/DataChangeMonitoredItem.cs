@@ -1042,9 +1042,16 @@ namespace Opc.Ua.Server
         {
             if (QueueSize > 1)
             {
+                DataValue queued = value;
+                ServiceResult queuedError = error;
+                if (m_overflowPending)
+                {
+                    m_overflowPending = false;
+                    DataChangeQueueHandler.SetOverflowBit(ref queued, ref queuedError);
+                }
                 m_dataChangeQueueHandler?.QueueRequiredValue(
-                    value,
-                    error,
+                    queued,
+                    queuedError,
                     replaceExisting);
             }
             m_lastValue = value;

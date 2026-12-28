@@ -235,7 +235,12 @@ namespace Opc.Ua.Server
     /// request.
     /// </para>
     /// <para>
-    /// The values reach the client as the provider reports them. The provider applies the
+    /// The values reach the client as the provider reports them, except those of the
+    /// UserRolePermissions, UserAccessLevel, UserExecutable and UserWriteMask. These depend on the
+    /// user, whom the provider does not know when it reports a value, so for them a report only tells
+    /// that the attribute changed: the host then reads it with
+    /// <see cref="INodeProvider.ReadAsync"/> for the current user of the subscription. The provider
+    /// has to return the new value from there before it reports it. The provider applies the
     /// <see cref="ISampledDataChangeMonitoredItem.IndexRange"/> and the
     /// <see cref="ISampledDataChangeMonitoredItem.DataEncoding"/> of each item to its own copy of the
     /// value before it reports it, for example with
@@ -415,14 +420,32 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="create">Creates the provider for a host context.</param>
         /// <param name="namespaceUris">
-        /// The namespaces of the provider, known before it is created (routing needs them).
+        /// The namespaces of the provider, known before it is created (routing needs them). None when
+        /// only the provider knows them.
         /// </param>
-        /// <exception cref="ArgumentNullException"><paramref name="create"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException">A namespace URI is <c>null</c> or empty.</exception>
         public static IAsyncNodeManagerFactory CreateFactory(
             Func<INodeProviderContext, ApplicationConfiguration, INodeProvider> create,
             params string[] namespaceUris)
         {
-            return new NodeProviderFactory(create ?? throw new ArgumentNullException(nameof(create)), namespaceUris);
+            if (create == null)
+            {
+                throw new ArgumentNullException(nameof(create));
+            }
+            if (namespaceUris == null)
+            {
+                throw new ArgumentNullException(nameof(namespaceUris));
+            }
+            foreach (string namespaceUri in namespaceUris)
+            {
+                if (string.IsNullOrWhiteSpace(namespaceUri))
+                {
+                    throw new ArgumentException("A namespace URI must not be empty.", nameof(namespaceUris));
+                }
+            }
+            // the caller can change its array later.
+            return new NodeProviderFactory(create, [.. namespaceUris]);
         }
 
         /// <summary>

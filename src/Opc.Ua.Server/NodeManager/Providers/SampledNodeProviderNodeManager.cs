@@ -164,14 +164,20 @@ namespace Opc.Ua.Server
                         operation.SetError(errors[completed]);
                         continue;
                     }
-                    // the provider can change the access to a node while it reads the value.
+                    // the provider can change the access to a node while it reads the value. The check
+                    // reads a value that depends on the user again.
                     DeliveryAccess access = await CheckDeliveryAsync(
-                        context, item.ManagerHandle!, item.AttributeId, cancellationToken).ConfigureAwait(false);
+                        context, item.ManagerHandle!, item.GetReadValueId(), cancellationToken).ConfigureAwait(false);
                     bool isDenied = ServiceResult.IsBad(access.Status);
+                    if (!isDenied && MonitoredReadAuthorization.DependsOnUser(item.AttributeId))
+                    {
+                        values[completed] = access.Value;
+                        errors[completed] = access.Status;
+                    }
                     Queue(
                         context,
                         item,
-                        isDenied ? CreateDenial(access.Status) : access.Restrict(values[completed]),
+                        isDenied ? CreateDenial(access.Status) : values[completed],
                         isDenied ? access.Status : errors[completed],
                         ignoreFilters: false,
                         initialValue: true);
@@ -576,16 +582,16 @@ namespace Opc.Ua.Server
                     writeDetails: 0,
                     cancellationToken).ConfigureAwait(false);
             }
-            return ServiceResult.IsBad(access)
-                ? Deny()
-                : (ServiceResult.Good, new AdoptedSource(
-                    context,
-                    handle,
-                    ServiceResult.IsBad(errors[0])
-                        ? values[0].WithWrappedValue(default).WithStatus(errors[0].StatusCode)
-                        : values[0],
-                    ServiceResult.Good,
-                    validation.Range));
+            if (ServiceResult.IsBad(access))
+            {
+                return Deny();
+            }
+            DataValue value = ServiceResult.IsBad(errors[0])
+                ? values[0].WithWrappedValue(default).WithStatus(errors[0].StatusCode)
+                : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    this, context, handle.NodeId, item.AttributeId, values[0], cancellationToken).ConfigureAwait(false);
+            return (ServiceResult.Good, new AdoptedSource(
+                context, handle, value, ServiceResult.Good, validation.Range));
 
             (ServiceResult, AdoptedSource?) Deny()
             {

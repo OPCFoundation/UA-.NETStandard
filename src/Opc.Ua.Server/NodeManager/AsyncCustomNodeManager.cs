@@ -1231,15 +1231,18 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Called after an existing monitored item attaches to this manager.
         /// </summary>
-        protected virtual ValueTask OnMonitoredItemAttachedAsync(
+        protected virtual async ValueTask OnMonitoredItemAttachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
             IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            return NotifyObserversAsync(
-                (observer, ct) => observer.OnMonitoredItemAttachedAsync(context, handle, monitoredItem, ct),
-                cancellationToken);
+            // an observer that fails refuses the item, unlike for what has happened already.
+            foreach (NodeManagerObserver observer in Definition.Observers)
+            {
+                await observer.OnMonitoredItemAttachedAsync(context, handle, monitoredItem, cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -1252,7 +1255,9 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             return NotifyObserversAsync(
-                (observer, ct) => observer.OnMonitoredItemDetachedAsync(context, handle, monitoredItem, ct),
+                (context, handle, monitoredItem),
+                static (observer, item, ct) => observer.OnMonitoredItemDetachedAsync(
+                    item.context, item.handle, item.monitoredItem, ct),
                 cancellationToken);
         }
 
@@ -11514,7 +11519,14 @@ namespace Opc.Ua.Server
             IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
             for (int ii = 0; ii < observers.Count; ii++)
             {
-                observers[ii].OnMonitoredItemCreated(context, handle, monitoredItem);
+                try
+                {
+                    observers[ii].OnMonitoredItemCreated(context, handle, monitoredItem);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    m_logger.ObserverFailed(exception, observers[ii].GetType().Name);
+                }
             }
         }
 
@@ -12262,10 +12274,11 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
-            return observers.Count == 0
-                ? default
-                : NotifyMonitoredItemModifiedAsync(observers, context, handle, monitoredItem, cancellationToken);
+            return NotifyObserversAsync(
+                (context, handle, monitoredItem),
+                static (observer, item, ct) => observer.OnMonitoredItemModifiedAsync(
+                    item.context, item.handle, item.monitoredItem, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -12371,10 +12384,11 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
-            return observers.Count == 0
-                ? default
-                : NotifyMonitoredItemDeletedAsync(observers, context, handle, monitoredItem, cancellationToken);
+            return NotifyObserversAsync(
+                (context, handle, monitoredItem),
+                static (observer, item, ct) => observer.OnMonitoredItemDeletedAsync(
+                    item.context, item.handle, item.monitoredItem, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -12444,7 +12458,9 @@ namespace Opc.Ua.Server
             }
             IReadOnlyList<IMonitoredItem> transferred = [.. monitoredItems];
             return NotifyObserversAsync(
-                (observer, ct) => observer.OnMonitoredItemsTransferredAsync(context, transferred, ct),
+                (context, transferred),
+                static (observer, items, ct) => observer.OnMonitoredItemsTransferredAsync(
+                    items.context, items.transferred, ct),
                 cancellationToken);
         }
 
@@ -12579,11 +12595,11 @@ namespace Opc.Ua.Server
             MonitoringMode monitoringMode,
             CancellationToken cancellationToken = default)
         {
-            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
-            return observers.Count == 0
-                ? default
-                : NotifyMonitoringModeChangedAsync(
-                    observers, context, handle, monitoredItem, previousMode, monitoringMode, cancellationToken);
+            return NotifyObserversAsync(
+                (context, handle, monitoredItem, previousMode, monitoringMode),
+                static (observer, item, ct) => observer.OnMonitoringModeChangedAsync(
+                    item.context, item.handle, item.monitoredItem, item.previousMode, item.monitoringMode, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -12641,76 +12657,38 @@ namespace Opc.Ua.Server
             }
         }
 
-        private static async ValueTask NotifyMonitoredItemModifiedAsync(
-            IReadOnlyList<NodeManagerObserver> observers,
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            CancellationToken cancellationToken)
-        {
-            for (int ii = 0; ii < observers.Count; ii++)
-            {
-                await observers[ii]
-                    .OnMonitoredItemModifiedAsync(context, handle, monitoredItem, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-        }
-
-        private static async ValueTask NotifyMonitoredItemDeletedAsync(
-            IReadOnlyList<NodeManagerObserver> observers,
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            CancellationToken cancellationToken)
-        {
-            for (int ii = 0; ii < observers.Count; ii++)
-            {
-                await observers[ii]
-                    .OnMonitoredItemDeletedAsync(context, handle, monitoredItem, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-        }
-
-        private static async ValueTask NotifyMonitoringModeChangedAsync(
-            IReadOnlyList<NodeManagerObserver> observers,
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            MonitoringMode previousMode,
-            MonitoringMode monitoringMode,
-            CancellationToken cancellationToken)
-        {
-            for (int ii = 0; ii < observers.Count; ii++)
-            {
-                await observers[ii]
-                    .OnMonitoringModeChangedAsync(
-                        context, handle, monitoredItem, previousMode, monitoringMode, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-        }
-
         /// <summary>
-        /// Calls the observers of the definition in registration order.
+        /// Calls the observers of the definition in registration order. What they are told about has
+        /// happened already, so one that fails stops neither the others nor the request.
         /// </summary>
-        private ValueTask NotifyObserversAsync(
-            Func<NodeManagerObserver, CancellationToken, ValueTask> notify,
+        /// <typeparam name="TEvent">What happened; passed on, so the callback needs no closure.</typeparam>
+        private ValueTask NotifyObserversAsync<TEvent>(
+            TEvent reported,
+            Func<NodeManagerObserver, TEvent, CancellationToken, ValueTask> notify,
             CancellationToken cancellationToken)
         {
             IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
-            if (observers.Count == 0)
-            {
-                return default;
-            }
-            return NotifyAllAsync(observers, notify, cancellationToken);
+            return observers.Count == 0
+                ? default
+                : NotifyAllAsync(m_logger, observers, reported, notify, cancellationToken);
 
             static async ValueTask NotifyAllAsync(
+                ILogger logger,
                 IReadOnlyList<NodeManagerObserver> observers,
-                Func<NodeManagerObserver, CancellationToken, ValueTask> notify,
+                TEvent reported,
+                Func<NodeManagerObserver, TEvent, CancellationToken, ValueTask> notify,
                 CancellationToken cancellationToken)
             {
                 for (int ii = 0; ii < observers.Count; ii++)
                 {
-                    await notify(observers[ii], cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await notify(observers[ii], reported, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        logger.ObserverFailed(exception, observers[ii].GetType().Name);
+                    }
                 }
             }
         }
@@ -14325,6 +14303,13 @@ namespace Opc.Ua.Server
             Message = "Rolling back the failed add of node {NodeId} failed; the add failed with: {Error}")]
         public static partial void AddRollbackFailed(
             this ILogger logger, Exception exception, NodeId nodeId, string error);
+
+        /// <summary>
+        /// Reports an observer that failed without aborting the request or the other observers.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 7, Level = LogLevel.Error,
+            Message = "The observer {Observer} of the node manager failed.")]
+        public static partial void ObserverFailed(this ILogger logger, Exception exception, string observer);
 
         /// <summary>
         /// Reports an item-level restoration failure without aborting the remaining stored items.

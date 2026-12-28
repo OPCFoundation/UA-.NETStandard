@@ -22,6 +22,11 @@ namespace Opc.Ua.Server
     /// The members run on the request path of the operation that caused them; keep
     /// them short and do not call back into the manager's services.
     /// </para>
+    /// <para>
+    /// The manager reports what has happened already. When an observer fails, it logs the failure,
+    /// calls the other observers and goes on with the request. Only
+    /// <see cref="OnMonitoredItemAttachedAsync"/> can refuse what it is told about.
+    /// </para>
     /// </remarks>
     public abstract class NodeManagerObserver
     {
@@ -79,7 +84,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The item was not created again: <see cref="OnMonitoredItemCreated"/> is not called.
-        /// An exception refuses the item.
+        /// An exception refuses the item: the manager releases it again and tells the observers with
+        /// <see cref="OnMonitoredItemDetachedAsync"/>. The server can offer the item once more.
         /// </remarks>
         public virtual ValueTask OnMonitoredItemAttachedAsync(
             ServerSystemContext context,
@@ -115,7 +121,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// A session is closing. All observers are called, also when one of them fails.
+        /// A session is closing. All observers are called, also when one of them fails; the failures
+        /// are then reported to the server together.
         /// </summary>
         public virtual ValueTask OnSessionClosingAsync(
             OperationContext context,

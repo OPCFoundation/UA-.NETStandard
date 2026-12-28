@@ -732,6 +732,82 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// An item has left the old manager when its observers are told, so one that fails changes
+        /// nothing. The observers of the new manager can refuse the item, which then ends.
+        /// </summary>
+        [Test]
+        public async Task ObserversThatFailWhileAnItemMovesAsync([Values] bool refused)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var first = new CountingObserver();
+            var second = new CountingObserver();
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync(
+                    [LifecycleChange.Add(CreateObservedFactory([new RefusingObserver(false, true), first]))],
+                    timeout.Token)
+                .ConfigureAwait(false);
+            NodeManagerSlot slot = added.Registrations[0].Slot;
+            NodeId variable = NodeId.Create(
+                "Variable", ReloadNamespaceUri, m_server.CurrentInstance.NamespaceUris);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                await client.MonitorAsync(variable).ConfigureAwait(false);
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(1.0));
+
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync(
+                        [
+                            LifecycleChange.Replace(
+                                slot, CreateObservedFactory([second, new RefusingObserver(refused, false)]))
+                        ],
+                        timeout.Token)
+                    .ConfigureAwait(false);
+
+                Assert.That(first.Detached, Is.EqualTo(1));
+                // the server can offer an item that was refused once more.
+                Assert.That(second.Attached, refused ? Is.Positive : Is.EqualTo(1));
+                Assert.That(second.Detached, Is.EqualTo(refused ? second.Attached : 0));
+                if (refused)
+                {
+                    DataValue ended = await client.NextAsync().ConfigureAwait(false);
+                    Assert.That(StatusCode.IsBad(ended.StatusCode), Is.True);
+                }
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Fails when an item arrives or leaves.
+        /// </summary>
+        private sealed class RefusingObserver(bool refusesItems, bool failsForDetachedItems) : NodeManagerObserver
+        {
+            public override ValueTask OnMonitoredItemAttachedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                IMonitoredItem monitoredItem,
+                CancellationToken cancellationToken)
+            {
+                return refusesItems ? throw new InvalidOperationException("The observer refuses the item.") : default;
+            }
+
+            public override ValueTask OnMonitoredItemDetachedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                IMonitoredItem monitoredItem,
+                CancellationToken cancellationToken)
+            {
+                return failsForDetachedItems
+                    ? throw new InvalidOperationException("The observer cannot release the item.")
+                    : default;
+            }
+        }
+
+        /// <summary>
         /// The validator of the in-memory manager refuses the trigger on the timestamp.
         /// </summary>
         [Test]
@@ -794,7 +870,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             CountingObserver observer,
             StatusCode filterStatus = default)
         {
-            return new ReloadableManagerFactory(observer, filterStatus);
+            return new ReloadableManagerFactory([observer], filterStatus);
+        }
+
+        private static ReloadableManagerFactory CreateObservedFactory(NodeManagerObserver[] observers)
+        {
+            return new ReloadableManagerFactory(observers, StatusCodes.Good);
         }
 
         private static StoredMonitoredItem StoreItem(NodeId nodeId, uint id)
@@ -1028,7 +1109,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             private ArrayOf<SubscriptionAcknowledgement> m_acknowledgements = [];
         }
 
-        private sealed class ReloadableManagerFactory(CountingObserver observer, StatusCode filterStatus)
+        private sealed class ReloadableManagerFactory(NodeManagerObserver[] observers, StatusCode filterStatus)
             : IAsyncNodeManagerFactory
         {
             public ArrayOf<string> NamespacesUris => [ReloadNamespaceUri];
@@ -1039,7 +1120,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new ReloadableManager(context, configuration, observer, filterStatus));
+                    new ReloadableManager(context, configuration, observers, filterStatus));
             }
         }
 
@@ -1051,11 +1132,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             public ReloadableManager(
                 INodeProviderContext context,
                 ApplicationConfiguration configuration,
-                CountingObserver observer,
+                NodeManagerObserver[] observers,
                 StatusCode filterStatus)
                 : base(context, configuration, ReloadNamespaceUri)
             {
-                m_observer = observer;
+                m_observers = observers;
                 m_filterStatus = filterStatus;
             }
 
@@ -1085,12 +1166,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                             Value = Variant.From(1.0)
                         }
                     ])
-                    .Observe(m_observer)
                     .ValidateMonitoringFilter((_, _, _, filter, _) => new ValueTask<StatusCode>(
                         filter.IsNull ? StatusCodes.Good : m_filterStatus));
+                foreach (NodeManagerObserver observer in m_observers)
+                {
+                    definition.Observe(observer);
+                }
             }
 
-            private readonly CountingObserver m_observer;
+            private readonly NodeManagerObserver[] m_observers;
             private readonly StatusCode m_filterStatus;
         }
     }

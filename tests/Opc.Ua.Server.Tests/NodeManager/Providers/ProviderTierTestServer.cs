@@ -381,6 +381,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The context the host passed to <see cref="StartAsync"/>.</summary>
         public INodeProviderContext Context { get; private set; } = null!;
 
+        /// <summary>
+        /// The UserWriteMask the provider returns for every node itself, whoever the user is; the host
+        /// answers it while this is not set.
+        /// </summary>
+        public AttributeWriteMask? UserWriteMask { get; set; }
+
         /// <summary>The namespace index of the provider.</summary>
         public ushort NamespaceIndex { get; private set; }
 
@@ -657,6 +663,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     MinimumSamplingIntervals.TryGetValue(path, out double interval))
                 {
                     operation.SetResult(new DataValue(Variant.From(interval)));
+                }
+                else if (operation.Request.AttributeId == Attributes.UserWriteMask && UserWriteMask is { } mask)
+                {
+                    operation.SetResult(new DataValue(Variant.From((uint)mask)));
                 }
                 // the host answers the other attributes with the metadata.
             }

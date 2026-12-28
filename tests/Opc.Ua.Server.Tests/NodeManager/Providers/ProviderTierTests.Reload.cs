@@ -217,6 +217,49 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The first UserWriteMask of an item is restricted to the permissions of the subscriber like
+        /// every sample, when the item is created and when a replacement takes it over.
+        /// </summary>
+        [Test]
+        public async Task FirstUserWriteMaskIsRestrictedToThePermissionsOfTheSubscriberAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = Create(AttributeWriteMask.DisplayName), timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Id(SpeedPath), attributeId: Attributes.UserWriteMask)
+                .ConfigureAwait(false);
+            Assert.That(
+                await client.NextAsync<uint>().ConfigureAwait(false), Is.EqualTo((uint)AttributeWriteMask.DisplayName));
+
+            await ReplaceProviderAsync(
+                slot, () => provider = Create(AttributeWriteMask.Description), timeout.Token).ConfigureAwait(false);
+
+            Assert.That(
+                await client.NextAsync<uint>().ConfigureAwait(false), Is.EqualTo((uint)AttributeWriteMask.Description));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            static DictionaryNodeProvider Create(AttributeWriteMask visible)
+            {
+                var created = new DictionaryNodeProvider(ReloadNamespaceUri)
+                {
+                    UserWriteMask = visible | AttributeWriteMask.RolePermissions
+                };
+                // allows to write the attributes, but not the permissions.
+                created.Overlays[SpeedPath] = metadata => metadata.RolePermissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_Anonymous,
+                        Permissions = (uint)(PermissionType.Browse | PermissionType.WriteAttribute)
+                    }
+                ];
+                return created;
+            }
+        }
+
+        /// <summary>
         /// The subscriber gets the first value of a replacement only with access to its node.
         /// </summary>
         [Test]

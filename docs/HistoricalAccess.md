@@ -303,7 +303,9 @@ When the node manager has its own historian, from `definition.UseHistorian(provi
 or a `GetHistorianProvider` override, `Historize()` registers and captures the
 variable with that historian, because the History services read from it. Another
 provider for the variable, with the `provider` argument or `WithHistorian`, throws an
-`InvalidOperationException`.
+`InvalidOperationException`. An override can also select a historian for some variables
+only and return `null` for the others: these use the registry or the default provider
+as in the table above.
 
 Apply per-call overrides inside the published callback as well:
 

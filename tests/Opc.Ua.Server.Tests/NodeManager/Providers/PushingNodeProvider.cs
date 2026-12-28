@@ -46,6 +46,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>A change to the metadata of the variable.</summary>
         public Action<NodeMetadata>? Overlay { get; set; }
 
+        /// <summary>
+        /// What the variable returns for an attribute whose value depends on the user. Reports of such
+        /// an attribute only tell that it changed.
+        /// </summary>
+        public Func<OperationContext, Variant>? UserValue { get; set; }
+
         /// <summary>Holds back the metadata while it is set.</summary>
         public Task? MetadataGate { get; set; }
 
@@ -148,6 +154,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 if (operation.Request.NodeId == RangeId && operation.Request.AttributeId == Attributes.Value)
                 {
                     operation.SetResult(new DataValue(Variant.FromStructure(EURange!)));
+                    continue;
+                }
+                if (operation.Request.NodeId == Sensor &&
+                    UserValue is { } userValue &&
+                    MonitoredReadAuthorization.DependsOnUser(operation.Request.AttributeId))
+                {
+                    operation.SetResult(new DataValue(userValue(context)));
                     continue;
                 }
                 operation.SetError(StatusCodes.BadAttributeIdInvalid);

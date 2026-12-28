@@ -143,15 +143,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task ReportedUserWriteMaskIsRestrictedToThePermissionsOfTheSubscriberAsync()
         {
             PushingNodeProvider provider = m_server.PushingProvider;
-            provider.FirstValue = 1.0;
-            const uint mask = (uint)(AttributeWriteMask.DisplayName | AttributeWriteMask.RolePermissions);
+            uint mask = 0;
+            provider.UserValue = _ => Variant.From(mask);
             await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
             provider.Overlay = Allow(PermissionType.Browse | PermissionType.WriteAttribute);
             try
             {
                 await client.MonitorAsync(provider.Sensor, attributeId: Attributes.UserWriteMask).ConfigureAwait(false);
-                await client.PublishAsync(1).ConfigureAwait(false);
+                DataValue first = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(first.WrappedValue, Is.EqualTo(Variant.From(0u)));
 
+                mask = (uint)(AttributeWriteMask.DisplayName | AttributeWriteMask.RolePermissions);
                 provider.Push(Variant.From(mask));
                 DataValue writable = (await client.PublishAsync(1).ConfigureAwait(false))[0];
                 Assert.That(writable.WrappedValue, Is.EqualTo(Variant.From((uint)AttributeWriteMask.DisplayName)));
@@ -164,6 +166,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 provider.Overlay = null;
+                provider.UserValue = null;
             }
 
             static Action<NodeMetadata> Allow(PermissionType permissions)
@@ -177,6 +180,101 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }
                 ];
             }
+        }
+
+        /// <summary>
+        /// A provider reports an attribute whose value depends on the user without knowing who the
+        /// user is when the value is delivered. The client gets what that user reads.
+        /// </summary>
+        [TestCase(Attributes.UserWriteMask)]
+        [TestCase(Attributes.UserAccessLevel)]
+        [TestCase(Attributes.UserRolePermissions)]
+        public async Task ValueOfAnEarlierUserIsReadAgainForTheCurrentOneAsync(uint attributeId)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            Variant ofFirst = UserValue(attributeId, PermissionType.Browse | PermissionType.Read);
+            Variant ofSecond = UserValue(attributeId, PermissionType.Browse);
+            Variant current = ofFirst;
+            provider.Overlay = metadata => metadata.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse |
+                        PermissionType.Read |
+                        PermissionType.ReadRolePermissions |
+                        PermissionType.WriteAttribute)
+                }
+            ];
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            int reads = 0;
+            provider.UserValue = context =>
+            {
+                Assert.That(context.Session, Is.SameAs(client.Session));
+                Variant value = current;
+                if (Interlocked.Increment(ref reads) == 1)
+                {
+                    // the user of the session changes before the check completes.
+                    current = ofSecond;
+                    Session.Resolve(client.Session)!.MarkIdentityStale();
+                }
+                return value;
+            };
+            try
+            {
+                Assert.That(
+                    await client.MonitorAsync(provider.Sensor, attributeId: attributeId).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+
+                List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                Assert.That(values, Has.Count.EqualTo(1));
+                Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(values[0].WrappedValue, Is.EqualTo(ofSecond));
+                Assert.That(reads, Is.GreaterThanOrEqualTo(2));
+            }
+            finally
+            {
+                provider.UserValue = null;
+                provider.Overlay = null;
+            }
+
+            static Variant UserValue(uint attributeId, PermissionType permissions)
+            {
+                return attributeId switch
+                {
+                    Attributes.UserWriteMask => Variant.From((uint)(permissions.HasFlag(PermissionType.Read)
+                        ? AttributeWriteMask.DisplayName
+                        : AttributeWriteMask.Description)),
+                    Attributes.UserAccessLevel => Variant.From(permissions.HasFlag(PermissionType.Read)
+                        ? AccessLevels.CurrentRead
+                        : AccessLevels.None),
+                    _ => Variant.FromStructure<RolePermissionType>(
+                    [
+                        new RolePermissionType
+                        {
+                            RoleId = ObjectIds.WellKnownRole_Anonymous,
+                            Permissions = (uint)permissions
+                        }
+                    ])
+                };
+            }
+        }
+
+        /// <summary>
+        /// A provider that cannot read an attribute it reports for the user causes a Bad status, not
+        /// the value it reported.
+        /// </summary>
+        [Test]
+        public async Task UserAttributeTheProviderCannotReadReportsTheErrorAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+
+            await client.MonitorAsync(provider.Sensor, attributeId: Attributes.UserWriteMask).ConfigureAwait(false);
+
+            DataValue value = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+            Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.BadAttributeIdInvalid));
+            Assert.That(value.WrappedValue.IsNull, Is.True);
         }
 
         /// <summary>
