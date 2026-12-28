@@ -1355,6 +1355,9 @@ namespace Opc.Ua
                 utf8StringLength--;
             }
             string xmlString = Encoding.UTF8.GetString(bytes.ToArray(), 0, utf8StringLength);
+            EncodingLimits.CheckXmlElementDepth(
+                xmlString,
+                EncodingLimits.GetMaxXmlElementDepth(Context, m_nestingLevel));
             return XmlElement.From(xmlString);
         }
 

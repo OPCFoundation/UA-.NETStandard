@@ -188,8 +188,8 @@ namespace Opc.Ua.Interop.LegacyPeer
         }
 
         /// <summary>
-        /// Read a structure value with DataEncoding "Default Binary"; an
-        /// unknown encoding name is rejected.
+        /// Read a structure value with DataEncoding "Default Binary" and with an
+        /// unknown encoding name, which the server ignores (Part 4 7.28).
         /// </summary>
         private static async Task ReadDataEncodingAsync(ClientContext c)
         {
@@ -210,7 +210,8 @@ namespace Opc.Ua.Interop.LegacyPeer
             }, c.Ct).ConfigureAwait(false);
             Require(StatusCode.IsGood(read.Results[0].StatusCode), "Default Binary returned " + read.Results[0].StatusCode);
             Require(read.Results[0].Value is ExtensionObject, "Default Binary did not return a structure");
-            Require(StatusCode.IsBad(read.Results[1].StatusCode), "an unknown encoding returned " + read.Results[1].StatusCode);
+            Require(StatusCode.IsGood(read.Results[1].StatusCode), "an unknown encoding returned " + read.Results[1].StatusCode);
+            Require(read.Results[1].Value is ExtensionObject, "an unknown encoding did not return a structure");
         }
 
         /// <summary>

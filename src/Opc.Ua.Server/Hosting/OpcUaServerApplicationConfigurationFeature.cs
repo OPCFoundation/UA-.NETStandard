@@ -92,7 +92,7 @@ namespace Opc.Ua.Server.Hosting
             if (options.ReverseConnect is ServerReverseConnectOptions reverseConnect)
             {
                 optionsBuilder = optionsBuilder.SetReverseConnect(
-                    ToReverseConnectConfiguration(reverseConnect));
+                    reverseConnect.ToReverseConnectConfiguration());
             }
             if (!string.IsNullOrEmpty(options.RegistrationEndpointUrl))
             {
@@ -102,29 +102,6 @@ namespace Opc.Ua.Server.Hosting
 
             options.ConfigureBuilder?.Invoke(serverBuilder);
             return optionsBuilder;
-        }
-
-        private static ReverseConnectServerConfiguration ToReverseConnectConfiguration(
-            ServerReverseConnectOptions options)
-        {
-            var clients = new ReverseConnectClient[options.Clients.Count];
-            for (int i = 0; i < options.Clients.Count; i++)
-            {
-                ServerReverseConnectClientOptions client = options.Clients[i];
-                clients[i] = new ReverseConnectClient
-                {
-                    EndpointUrl = client.EndpointUrl,
-                    Timeout = client.Timeout,
-                    Enabled = client.Enabled
-                };
-            }
-            return new ReverseConnectServerConfiguration
-            {
-                ConnectInterval = options.ConnectIntervalMs,
-                ConnectTimeout = options.ConnectTimeoutMs,
-                RejectTimeout = options.RejectTimeoutMs,
-                Clients = new ArrayOf<ReverseConnectClient>(clients)
-            };
         }
 
         private readonly OpcUaServerOptions m_options;

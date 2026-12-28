@@ -743,13 +743,24 @@ On this path, the file is authoritative and takes precedence over any
 application registered with `ConfigureApplication(...)`. The file also
 overrides configuration-builder settings from `OpcUaServerOptions`, including:
 
-- `ApplicationName`, `EndpointUrls`, and `PkiRoot`
-- Security-policy toggles and transport quotas
-- `ReverseConnect` and `ConfigureBuilder`
+- `ApplicationName`, `ApplicationUri`, `ProductUri`, `SubjectName`,
+  `EndpointUrls`, and `PkiRoot`
+- Security-policy toggles, `UserTokenPolicies`, certificate-validation
+  settings, `DiagnosticsEnabled`, and transport quotas
+- `ReverseConnect`, `OperationLimits`, `RegistrationEndpointUrl`, and
+  `ConfigureBuilder`
 
-Hosted-server settings such as `Identity` and `ConfigureRateLimits` still
-apply, as do runtime registrations such as node managers, startup tasks,
-authenticators, metadata, resources, and alias settings. Configuration
+At startup the server logs one warning that names every such option that was
+changed from its default. The option still has no effect: move the setting
+into the file, or set it in `ConfigureLoadedConfiguration`. An option that is
+explicitly set to its default value is not reported, because it cannot be
+told apart from one that was never set.
+
+Hosted-server settings still apply: `Identity`, `AnonymousAccess`,
+`ConfigureRateLimits`, `ResourceIsolation`, and
+`ServeClientsDuringStartupTasks`. So do runtime registrations such as node
+managers, startup tasks, authenticators, metadata, resources, and alias
+settings. Configuration
 shortcuts such as `AddReverseConnect` and `ConfigureOperationLimits` do not
 override file settings.
 
@@ -885,6 +896,7 @@ properties (bindable from `IConfiguration` or set via the
 | `IncludeEccPolicies` | `AddEccSignAndEncryptPolicies()` | Add ECC sign-and-encrypt security policies. Off by default. |
 | `UserTokenPolicies` | `AddUserTokenPolicy(UserTokenType)` | List of user-token policies advertised on every endpoint. Defaults to `Anonymous` when empty. |
 | `MaxByteStringLength` | `SetMaxByteStringLength(int)` | Transport byte-string quota; defaults to 4 MiB. |
+| `MaxStringLength` | `SetMaxStringLength(int)` | Code-only: transport string quota, reported as `ServerCapabilities.MaxStringLength`; defaults to `DefaultEncodingLimits.MaxStringLength`. Not bound from `IConfiguration`. |
 | `MaxArrayLength` | `SetMaxArrayLength(int)` | Transport array-element quota; defaults to 1 Mi elements. |
 | `MaxMessageSize` | `SetMaxMessageSize(int)` | Transport quota in bytes; `null` keeps the stack default. |
 | `OperationTimeoutMs` | `SetOperationTimeout(int)` | Transport operation timeout in ms; `null` keeps the stack default. |
@@ -1785,6 +1797,16 @@ conflicts when multiple servers coexist in one process. `AddServer` /
 calling `AddApplicationInstance()` explicitly is only needed when you
 want the factory available outside the hosted-server context.
 
+The three hosted servers run the same startup sequence: build the
+configuration, check the application certificates, start the server, run the
+startup tasks (regular server and GDS), and only then serve clients. A failure or a host shutdown
+during any of these steps ends the startup without serving clients, and the
+application instance is stopped and disposed. After a failure this happens at
+once, also when the host keeps running because of
+`BackgroundServiceExceptionBehavior.Ignore`. Only the regular server can
+load its configuration from an XML file or stream; the GDS and the LDS always
+build it from their options.
+
 ## GDS Client
 
 ```csharp
@@ -1967,8 +1989,9 @@ Throws on a second `.AddLdsServer(...)`. The server is advertised as
 — intended for in-process tests where LDS-ME traffic must stay local.
 `ServerCapabilities` is additive — `LDS` is always included, plus
 `LDS-ME` when `EnableMulticast` is `true`.
-`RegistrationStorePath` is the file that keeps registrations with a semaphore
-file across a restart; it defaults to `registrations.json` in the PKI root.
+`RegistrationStorePath` is the file that keeps the registrations across a
+restart (see [LDS / LDS-ME](GDS.md#lds--lds-me-45)); it defaults to
+`registrations.json` in the PKI root.
 
 ## WoT Connectivity Server
 

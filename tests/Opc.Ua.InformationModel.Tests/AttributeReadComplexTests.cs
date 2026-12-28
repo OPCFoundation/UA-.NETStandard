@@ -195,14 +195,12 @@ namespace Opc.Ua.InformationModel.Tests
 
             Assert.That(response.Results.Count, Is.EqualTo(1));
             Assert.That(
-                StatusCode.IsGood(response.Results[0].StatusCode) ||
-                response.Results[0].StatusCode.Code ==
-                    StatusCodes.BadDataEncodingUnsupported,
+                StatusCode.IsGood(response.Results[0].StatusCode),
                 Is.True,
-                "Default Binary encoding should return Good or unsupported.");
+                "The Default Binary encoding should be ignored.");
         }
 
-        [Description("Read a structured type node with DataEncoding set to \"Default XML\". Expect Good or BadDataEncodingUnsupported since XML encoding is optional.")]
+        [Description("Read a structured type node with DataEncoding set to \"Default XML\". Expect Good since the server ignores the parameter.")]
         [Test]
         public async Task ReadWithDataEncodingDefaultXmlAsync()
         {
@@ -220,16 +218,12 @@ namespace Opc.Ua.InformationModel.Tests
 
             Assert.That(response.Results.Count, Is.EqualTo(1));
             Assert.That(
-                StatusCode.IsGood(response.Results[0].StatusCode) ||
-                response.Results[0].StatusCode.Code ==
-                    StatusCodes.BadDataEncodingUnsupported ||
-                response.Results[0].StatusCode.Code ==
-                    StatusCodes.BadDataEncodingInvalid,
+                StatusCode.IsGood(response.Results[0].StatusCode),
                 Is.True,
-                "Default XML encoding should return Good or unsupported.");
+                "The Default XML encoding should be ignored.");
         }
 
-        [Description("Read with an invalid DataEncoding name. Expect BadDataEncodingInvalid or BadDataEncodingUnsupported.")]
+        [Description("Read with an unknown DataEncoding name. Expect Good since the server ignores the parameter.")]
         [Test]
         public async Task ReadWithInvalidDataEncodingAsync()
         {
@@ -248,13 +242,9 @@ namespace Opc.Ua.InformationModel.Tests
 
             Assert.That(response.Results.Count, Is.EqualTo(1));
             Assert.That(
-                response.Results[0].StatusCode.Code ==
-                    StatusCodes.BadDataEncodingInvalid ||
-                response.Results[0].StatusCode.Code ==
-                    StatusCodes.BadDataEncodingUnsupported,
+                StatusCode.IsGood(response.Results[0].StatusCode),
                 Is.True,
-                "Invalid DataEncoding should return BadDataEncodingInvalid " +
-                "or BadDataEncodingUnsupported.");
+                "An unknown encoding should be ignored.");
         }
 
         [Description("Read all standard attributes of a Variable node in a single call. Verify each attribute returns Good status.")]
