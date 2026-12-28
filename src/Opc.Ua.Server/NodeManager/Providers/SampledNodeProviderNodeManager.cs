@@ -24,11 +24,10 @@ namespace Opc.Ua.Server
             INodeProviderContext context,
             INodeProvider provider,
             ApplicationConfiguration? configuration)
-            : base(context, provider)
+            : base(context, provider, configuration)
         {
             if (configuration?.ServerConfiguration is { } limits)
             {
-                m_maxQueueSize = (uint)limits.MaxNotificationQueueSize;
                 m_maxDurableQueueSize = (uint)limits.MaxDurableNotificationQueueSize;
                 m_minSamplingInterval = limits.MinSupportedSamplingInterval;
                 m_samplingRates = limits.AvailableSamplingRates.ToArray() ?? [];
@@ -495,65 +494,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Validates the filter of an item. A deadband in percent uses the EURange property of the
-        /// node; aggregates are not supported.
-        /// </summary>
-        private async ValueTask<AsyncCustomNodeManager.ValidateMonitoringFilterResult> ValidateFilterAsync(
-            OperationContext context,
-            NodeHandle handle,
-            NodeMetadata metadata,
-            uint attributeId,
-            ExtensionObject filter,
-            CancellationToken cancellationToken)
-        {
-            IEncodeable? requested = ExtensionObject.ToEncodeable(filter);
-            if (requested is AggregateFilter)
-            {
-                return new AsyncCustomNodeManager.ValidateMonitoringFilterResult
-                {
-                    StatusCode = StatusCodes.BadMonitoredItemFilterUnsupported
-                };
-            }
-            // the shared validation reads the data type and the EURange from a variable.
-            BaseDataVariableState? variable = null;
-            if (requested is DataChangeFilter deadband && metadata.NodeClass == NodeClass.Variable)
-            {
-                variable = new BaseDataVariableState(null)
-                {
-                    DataType = metadata.DataType,
-                    ValueRank = metadata.ValueRank
-                };
-                if (deadband.DeadbandType == (uint)DeadbandType.Percent &&
-                    attributeId == Attributes.Value &&
-                    await FindChildAsync(
-                        context,
-                        handle,
-                        ReferenceTypeIds.HasProperty,
-                        QualifiedName.From(BrowseNames.EURange),
-                        NodeClass.Variable,
-                        cancellationToken).ConfigureAwait(false) is { Handle: { } range })
-                {
-                    (DataValue[] values, ServiceResult[] errors) = await ReadAsync(
-                        context,
-                        [new ReadValueId { NodeId = range.NodeId, AttributeId = Attributes.Value }],
-                        [range],
-                        null,
-                        cancellationToken).ConfigureAwait(false);
-                    if (!ServiceResult.IsBad(errors[0]))
-                    {
-                        variable.AddChild(new PropertyState(variable)
-                        {
-                            BrowseName = QualifiedName.From(BrowseNames.EURange),
-                            Value = values[0].WrappedValue
-                        });
-                    }
-                }
-            }
-            return MonitoredItemFilterValidation.Validate(
-                Server, GetSystemContext(context), variable, attributeId, filter);
-        }
-
-        /// <summary>
         /// Reads the values of items for the user of the context.
         /// </summary>
         private ValueTask<(DataValue[] Values, ServiceResult[] Errors)> ReadItemsAsync(
@@ -655,7 +595,7 @@ namespace Opc.Ua.Server
         private uint ReviseQueueSize(bool isDurable, uint requested)
         {
             return SubscriptionManager.CalculateRevisedQueueSize(
-                isDurable, requested, m_maxQueueSize, m_maxDurableQueueSize);
+                isDurable, requested, MaxQueueSize, m_maxDurableQueueSize);
         }
 
         private SamplingGroupMonitoredItemManager GetItems()
@@ -666,7 +606,7 @@ namespace Opc.Ua.Server
                     this,
                     Server,
                     new SamplingGroupManager(
-                        Server, this, m_maxQueueSize, m_maxDurableQueueSize, m_samplingRates));
+                        Server, this, MaxQueueSize, m_maxDurableQueueSize, m_samplingRates));
             }
         }
 
@@ -688,7 +628,6 @@ namespace Opc.Ua.Server
 
         private readonly SemaphoreSlim m_registrationLock = new(1, 1);
         private readonly Lock m_itemsLock = new();
-        private readonly uint m_maxQueueSize = 1000;
         private readonly uint m_maxDurableQueueSize = 200000;
         private readonly double m_minSamplingInterval;
         private readonly SamplingRateGroup[] m_samplingRates = [];

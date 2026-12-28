@@ -10,6 +10,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Historian;
+using Opc.Ua.Server.Historian.InMemory;
 using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager.Providers
@@ -331,6 +332,43 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
+        /// <summary>
+        /// A target that several references lead to, or that was found before, is returned once.
+        /// </summary>
+        [Test]
+        public async Task TranslateReturnsATargetOnceAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            NodeId station = raw.Id("Plant.Line.Station");
+            NodeId[] types = [ReferenceTypeIds.Organizes, ReferenceTypeIds.HasComponent];
+            foreach (NodeId type in types)
+            {
+                raw.Refer("Tools", type, station);
+            }
+            try
+            {
+                RelativePathElement element = Element(
+                    ReferenceTypeIds.HierarchicalReferences, "Station", raw.NamespaceIndex);
+                element.IncludeSubtypes = true;
+                var targets = new List<ExpandedNodeId>();
+                using OperationContext context = CreateContext(RequestType.TranslateBrowsePathsToNodeIds);
+                for (int ii = 0; ii < 2; ii++)
+                {
+                    await RawHost().TranslateBrowsePathAsync(
+                        context, new NodeHandle { NodeId = tools }, element, targets, []).ConfigureAwait(false);
+                    Assert.That(targets, Is.EqualTo(new ExpandedNodeId[] { station }));
+                }
+            }
+            finally
+            {
+                foreach (NodeId type in types)
+                {
+                    await raw.RemoveReferenceAsync(tools, type, false, station, default).ConfigureAwait(false);
+                }
+            }
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public async Task DeletedReferencesOfAProviderCanLoseBothDirectionsAsync(bool deleteBidirectional)
@@ -417,6 +455,66 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             Assert.That(ServerHistorians.GetAll(server).ToList(), Does.Not.Contain(historian));
             Assert.That(capabilities.MaxReturnEventValues.Value, Is.EqualTo(before));
+        }
+
+        /// <summary>
+        /// A variable that the fluent builder historizes is captured by the historian of the
+        /// definition, from which its history is read. It cannot use another one.
+        /// </summary>
+        [Test]
+        public async Task HistorizedVariablesUseTheHistorianOfTheDefinitionAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var historian = new InMemoryHistorianProvider();
+            using var other = new InMemoryHistorianProvider();
+            const string namespaceUri = "urn:opcfoundation.org:tests:providers:historized";
+            BaseVariableState level = null!;
+            INodeManagerBuilder builder = null!;
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(new FluentNodeManagerFactory(
+                        definition => definition
+                            .UseHistorian(historian)
+                            .ConfigureFluent(nodes =>
+                            {
+                                IVariableBuilder<double> variable = nodes.AddVariable<double>("Level");
+                                Assert.That(
+                                    () => variable.Historize(provider: other), Throws.InvalidOperationException);
+                                Assert.That(
+                                    () => variable.WithHistorian(other), Throws.InvalidOperationException);
+                                variable.WithHistorian(historian).Historize();
+                                level = variable.Node;
+                                builder = nodes;
+                            }),
+                        namespaceUri))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                var registry = (IHistorianRegistryProvider)m_server.CurrentInstance;
+                Assert.That(registry.HistorianRegistry.Providers.ToList(), Does.Not.Contain(historian));
+
+                level.Value = Variant.From(7.5);
+                level.Timestamp = DateTimeUtc.Now;
+                level.ClearChangeMasks(builder.Context, false);
+
+                List<double> archived = [];
+                while (!archived.Contains(7.5))
+                {
+                    await Task.Delay(20, timeout.Token).ConfigureAwait(false);
+                    HistoryReadResult result = await HistoryReadAsync(level.NodeId).ConfigureAwait(false);
+                    Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+                    archived = result.HistoryData.TryGetValue(out HistoryData? data)
+                        ? data.DataValues.ToList().ConvertAll(Value)
+                        : [];
+                }
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
         }
 
         /// <summary>

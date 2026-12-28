@@ -7584,7 +7584,16 @@ namespace Opc.Ua.Server
         /// </summary>
         internal IHistorianProvider? ResolveHistorianProvider(NodeState node)
         {
-            return HistorianDispatcher.ResolveProvider(Server, node, GetHistorianProvider(node));
+            return HistorianDispatcher.ResolveProvider(Server, node, SelectHistorianProvider(node));
+        }
+
+        /// <summary>
+        /// The historian the manager itself selects for one of its nodes; null leaves the choice to
+        /// the historian registry of the server.
+        /// </summary>
+        internal IHistorianProvider? SelectHistorianProvider(NodeState node)
+        {
+            return GetHistorianProvider(node);
         }
 
         /// <summary>

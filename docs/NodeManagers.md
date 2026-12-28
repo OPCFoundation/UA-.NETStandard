@@ -528,7 +528,9 @@ The server includes the historian of `UseHistorian(historian)` in its
 `new HistorianConformanceContributor(server)` claims its profiles. It is not added
 to the registry. A historian selected per node is used for the requests of its
 nodes only, so register it with the server as well when the capabilities have to
-include it.
+include it. `Historize()` of the fluent builder captures values into the historian
+of the manager, which has to exist when `Historize()` runs; another provider for a
+variable of the manager throws an `InvalidOperationException`.
 
 ### Which override becomes what
 
@@ -616,7 +618,7 @@ the methods of the condition find the branch by the EventId.
 - The host owns the data change monitored items. It samples the nodes with
   `ReadAsync` at the sampling rates and queue limits of the server configuration,
   in one call for all items with the same rate, and applies deadbands (a deadband in
-  percent uses the `EURange` property of the node). It restores the items of durable
+  percent needs an `EURange` property that the provider returns with `HasProperty`). It restores the items of durable
   subscriptions, and the items continue when the provider is reloaded at runtime.
   Aggregate filters answer `Bad_MonitoredItemFilterUnsupported`.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
@@ -626,10 +628,16 @@ the methods of the condition find the branch by the EventId.
   and the `AccessLevel` for the current user of the subscription before every value,
   and reports `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the
   access is denied. When the check takes long, the reported values wait for it in
-  their order. The sampling interval still applies to the time you reported a value,
-  and when too many wait, the discard policy of the item applies. The host refuses an
-  item that was created in another way with `Bad_NotSupported`, because it cannot
-  check its values.
+  their order: the filter, the sampling interval and the discard policy of the item
+  apply as if there were no wait, so no more values wait than its queue holds. The
+  host refuses an item that was created in another way with `Bad_NotSupported`,
+  because it cannot check its values.
+- The host validates the filter of a monitored item before an
+  `IMonitoringNodeProvider` gets the request, and the item applies it. To modify an
+  item, pass the requested filter to `ModifyAttributes` and set the result as the
+  error of the operation.
+- The queue of an item is never larger than `MaxNotificationQueueSize` of the server
+  configuration, whatever size the provider passes on.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
   of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
   removal of the provider fails with a `NotSupportedException` while clients

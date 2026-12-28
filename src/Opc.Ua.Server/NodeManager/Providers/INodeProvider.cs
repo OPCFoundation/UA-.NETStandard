@@ -233,6 +233,14 @@ namespace Opc.Ua.Server
     /// it refuses it with <c>Bad_NotSupported</c> and has the provider delete it.
     /// </para>
     /// <para>
+    /// The host validates the filters of the requests, so the provider only gets valid ones. A new
+    /// item applies its filter; to modify an item, pass the requested filter to
+    /// <see cref="ISampledDataChangeMonitoredItem.ModifyAttributes"/> and set the result as the
+    /// error of the operation. The host answers an aggregate with
+    /// <c>Bad_MonitoredItemFilterUnsupported</c>, because nothing calculates it from the values a
+    /// provider reports.
+    /// </para>
+    /// <para>
     /// The items cannot leave the provider that created them. The host refuses items of a
     /// durable subscription with <c>Bad_NotSupported</c>, because they could not be restored
     /// after a restart. The server refuses to reload or remove the provider at runtime with a
@@ -289,18 +297,19 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Creates the monitored item of an operation and sets it as the result of the operation.
         /// </summary>
+        /// <remarks>
+        /// The item applies the filter the client requests, which the host validated before.
+        /// </remarks>
         /// <param name="operation">The operation, which holds the parameters the client requests.</param>
         /// <param name="samplingInterval">The revised sampling interval in milliseconds.</param>
-        /// <param name="queueSize">The revised queue size.</param>
-        /// <param name="filterToUse">The validated filter the item applies, or null for none.</param>
-        /// <param name="range">The EURange of the node, for a percent deadband.</param>
+        /// <param name="queueSize">
+        /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
+        /// </param>
         /// <returns>The item the provider reports its values to.</returns>
         ISampledDataChangeMonitoredItem Create(
             MonitoredItemCreateOperation operation,
             double samplingInterval,
-            uint queueSize,
-            MonitoringFilter? filterToUse = null,
-            Range? range = null);
+            uint queueSize);
     }
 
     /// <summary>
@@ -387,7 +396,7 @@ namespace Opc.Ua.Server
             ApplicationConfiguration? configuration)
         {
             return provider is IMonitoringNodeProvider
-                ? new NodeProviderNodeManager(context, provider)
+                ? new NodeProviderNodeManager(context, provider, configuration)
                 : new SampledNodeProviderNodeManager(context, provider, configuration);
         }
 
