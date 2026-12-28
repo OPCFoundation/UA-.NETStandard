@@ -2308,7 +2308,7 @@ namespace Opc.Ua.Server
                 ? new AuthenticationLockoutKey(
                     GetClientLockoutKey(null, secureChannelContext),
                     UserTokenType.UserName,
-                    GetLockoutAccount(Encoding.UTF8.GetBytes(credentials.UserName)))
+                    HashForLockoutKey(Encoding.UTF8.GetBytes(credentials.UserName)))
                 : null;
             ThrowIfAuthenticationLockedOut(lockoutKey);
 
@@ -3881,13 +3881,12 @@ namespace Opc.Ua.Server
                 (Utils.IsUriHttpsScheme(endpointUrl) ||
                     (Utils.IsUriWssScheme(endpointUrl) && channelContext.MessageEncoding == RequestEncoding.Json)))
             {
-                using Certificate certificate = Certificate.FromRawData(channelContext.ClientChannelCertificate);
-                return certificate.Thumbprint;
+                return HashForLockoutKey(channelContext.ClientChannelCertificate.ToArray());
             }
 
             if (session?.ClientCertificate != null)
             {
-                return session.ClientCertificate.Thumbprint;
+                return HashForLockoutKey(session.ClientCertificate.RawData);
             }
 
             if (channelContext?.PeerAddress != null)
@@ -3902,9 +3901,9 @@ namespace Opc.Ua.Server
                 : "channel:" + channelContext?.SecureChannelId;
         }
 
-        private static string GetLockoutAccount(byte[] account)
+        private static string HashForLockoutKey(byte[] identity)
         {
-            return CoreUtils.ToHexString(SHA256.HashData(account));
+            return CoreUtils.ToHexString(SHA256.HashData(identity));
         }
 
         /// <summary>
@@ -3939,7 +3938,7 @@ namespace Opc.Ua.Server
             return new AuthenticationLockoutKey(
                 GetClientLockoutKey(session, channelContext),
                 identity.TokenType,
-                account == null ? null : GetLockoutAccount(account));
+                account == null ? null : HashForLockoutKey(account));
         }
 
         private bool RequiresUserCertificateSignature(ISession session, UserTokenPolicy? policy)
