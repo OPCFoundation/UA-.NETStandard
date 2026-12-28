@@ -1001,7 +1001,20 @@ namespace Opc.Ua.Gds.Server
 
             static bool IsIssuer(X509Certificate2 issuer, X509Certificate2 subject)
             {
-                return NamesIssuer(subject, issuer) && new X509Signature(subject.RawData).Verify(issuer);
+                if (!NamesIssuer(subject, issuer))
+                {
+                    return false;
+                }
+                try
+                {
+                    return new X509Signature(subject.RawData).Verify(issuer);
+                }
+                catch (CryptographicException)
+                {
+                    // X509Signature does not support all algorithms, e.g. RSA-PSS.
+                    // The chain is no trust decision, the key identifiers are sufficient.
+                    return NamesIssuer(subject, issuer, requireKeyIdentifier: true);
+                }
             }
         }
 
@@ -1009,7 +1022,10 @@ namespace Opc.Ua.Gds.Server
         /// Whether the issuer name and the authority key identifier of
         /// <paramref name="certificate"/> match <paramref name="issuer"/>.
         /// </summary>
-        private static bool NamesIssuer(X509Certificate2 certificate, X509Certificate2 issuer)
+        private static bool NamesIssuer(
+            X509Certificate2 certificate,
+            X509Certificate2 issuer,
+            bool requireKeyIdentifier = false)
         {
             if (!X509Utils.CompareDistinguishedName(certificate.IssuerName, issuer.SubjectName))
             {
@@ -1024,9 +1040,11 @@ namespace Opc.Ua.Gds.Server
             }
             string? issuerKey = issuer.Extensions
                 .FindExtension<X509SubjectKeyIdentifierExtension>()?.SubjectKeyIdentifier;
-            return string.IsNullOrEmpty(authority?.KeyIdentifier) ||
-                issuerKey == null ||
-                authority!.KeyIdentifier == issuerKey;
+            if (string.IsNullOrEmpty(authority?.KeyIdentifier) || string.IsNullOrEmpty(issuerKey))
+            {
+                return !requireKeyIdentifier;
+            }
+            return authority!.KeyIdentifier == issuerKey;
         }
 
         /// <summary>

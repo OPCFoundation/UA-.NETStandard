@@ -126,17 +126,50 @@ namespace Opc.Ua.Gds.Tests
             await AddAsync("issuers", root).ConfigureAwait(false);
             using RSA publicKey = root.GetRSAPublicKey()!;
             using RSA privateKey = root.GetRSAPrivateKey()!;
-            // without a serial number both roots match; the raw data starts with the tag and the length.
-            byte[] keyIdentifier = root.FindExtension<X509SubjectKeyIdentifierExtension>()!.RawData
-                .AsSpan(2).ToArray();
             using Certificate publicCa = CertificateBuilder
                 .Create($"CN=Subordinate, O={Guid.NewGuid():N}")
-                .AddExtension(new X509AuthorityKeyIdentifierExtension(keyIdentifier))
+                // without a serial number both roots match.
+                .AddExtension(new X509AuthorityKeyIdentifierExtension(GetKeyIdentifier(root)))
                 .SetCAConstraint()
                 .SetIssuer(root)
                 .SetRSAPublicKey(publicKey)
                 .CreateForRSA();
             using Certificate ca = publicCa.CopyWithPrivateKey(privateKey);
+            using Certificate leaf = CreateLeaf(ca);
+
+            ArrayOf<ByteString> chain = await BuildAsync(ca, leaf).ConfigureAwait(false);
+
+            Assert.That(chain.ToArray(), Is.EqualTo(new[]
+            {
+                ByteString.From(ca.RawData),
+                ByteString.From(root.RawData)
+            }));
+        }
+
+        [Test]
+        public async Task ChainOfSubordinateCaWithPssSignatureAndTheKeyOfItsRootContainsTheRootAsync()
+        {
+            using Certificate template = CreateCa("Root");
+            using Certificate root = RenewWithSameKey(
+                template, DateTimeOffset.UtcNow.AddYears(1), RSASignaturePadding.Pss);
+            await AddAsync("issuers", root).ConfigureAwait(false);
+            using RSA key = template.GetRSAPrivateKey()!;
+            var request = new CertificateRequest(
+                $"CN=Subordinate, O={Guid.NewGuid():N}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+            foreach (X509Extension extension in root.Extensions)
+            {
+                request.CertificateExtensions.Add(extension);
+            }
+            request.CertificateExtensions.Add(
+                new X509AuthorityKeyIdentifierExtension(GetKeyIdentifier(root)));
+            using X509Certificate2 signedCa = request.Create(
+                root.SubjectName,
+                X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pss),
+                DateTimeOffset.UtcNow.AddDays(-1),
+                DateTimeOffset.UtcNow.AddMonths(6),
+                [1, 2, 3, 4]);
+            using Certificate publicCa = Certificate.FromRawData(signedCa.RawData);
+            using Certificate ca = publicCa.CopyWithPrivateKey(key);
             using Certificate leaf = CreateLeaf(ca);
 
             ArrayOf<ByteString> chain = await BuildAsync(ca, leaf).ConfigureAwait(false);
@@ -229,11 +262,21 @@ namespace Opc.Ua.Gds.Tests
                 : builder.SetIssuer(issuer).SetRSAKeySize(2048).CreateForRSA();
         }
 
-        private static Certificate RenewWithSameKey(Certificate certificate, DateTimeOffset notAfter)
+        private static byte[] GetKeyIdentifier(Certificate certificate)
+        {
+            // the raw data starts with the tag and the length.
+            return certificate.FindExtension<X509SubjectKeyIdentifierExtension>()!.RawData
+                .AsSpan(2).ToArray();
+        }
+
+        private static Certificate RenewWithSameKey(
+            Certificate certificate,
+            DateTimeOffset notAfter,
+            RSASignaturePadding? padding = null)
         {
             using RSA key = certificate.GetRSAPrivateKey()!;
             var request = new CertificateRequest(
-                certificate.SubjectName, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                certificate.SubjectName, key, HashAlgorithmName.SHA256, padding ?? RSASignaturePadding.Pkcs1);
             foreach (X509Extension extension in certificate.Extensions)
             {
                 // the authority key identifier contains the previous serial number.
