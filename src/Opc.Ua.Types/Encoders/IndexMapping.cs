@@ -64,8 +64,7 @@ namespace Opc.Ua
             ushort[]? namespaceMappings,
             ushort[]? serverMappings)
         {
-            if (ChangesIndexes(namespaceMappings, context.NamespaceUris.Count) ||
-                ChangesIndexes(serverMappings, context.ServerUris.Count))
+            if (ChangesIndexes(context, namespaceMappings, serverMappings))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadDataTypeIdUnknown,
@@ -73,6 +72,21 @@ namespace Opc.Ua
                     "translated, because the body cannot be decoded.",
                     typeId);
             }
+        }
+
+        /// <summary>
+        /// Whether a mapping changes the meaning of a namespace or server index for a context.
+        /// </summary>
+        /// <param name="context">The context with the tables the mappings are for.</param>
+        /// <param name="namespaceMappings">The new index for each namespace index.</param>
+        /// <param name="serverMappings">The new index for each server index.</param>
+        public static bool ChangesIndexes(
+            IServiceMessageContext context,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings)
+        {
+            return ChangesIndexes(namespaceMappings, context.NamespaceUris.Count) ||
+                ChangesIndexes(serverMappings, context.ServerUris.Count);
         }
 
         /// <summary>
