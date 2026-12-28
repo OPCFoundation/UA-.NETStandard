@@ -247,7 +247,7 @@ namespace Opc.Ua.Server.Alarms
                     return null;
                 }
                 sample = CreateSample(kind);
-                dropped = Enqueue(m_captured, sample);
+                dropped = Add(m_captured, sample);
             }
             WarnIf(dropped);
             return sample;
@@ -281,10 +281,11 @@ namespace Opc.Ua.Server.Alarms
                 }
                 for (int i = 0; i < ready; i++)
                 {
-                    Sample next = m_captured.Dequeue();
+                    Sample next = m_captured.First!.Value;
+                    m_captured.RemoveFirst();
                     if (next.Kind != SampleKind.Publication)
                     {
-                        dropped |= Enqueue(m_samples, next);
+                        dropped |= Add(m_samples, next);
                     }
                 }
             }
@@ -310,25 +311,39 @@ namespace Opc.Ua.Server.Alarms
         private Sample CreateSample(SampleKind kind)
         {
             return new Sample(
-                kind,
                 Read(m_input),
                 m_rule.Reference is { } reference ? Read(reference) : default,
-                m_timeProvider.GetTimestamp());
+                m_timeProvider.GetTimestamp())
+            {
+                Kind = kind
+            };
         }
 
         /// <summary>
-        /// Adds a sample and removes the oldest one of too many. The evaluation does not wait for event sinks,
-        /// so this only happens when a function of the application or a value notification hangs.
+        /// Adds a sample. It replaces the newest waiting one if there are too many: the older changes and the last
+        /// values are always evaluated. A value that is being published stays, because the later samples wait for
+        /// its notification. The evaluation does not wait for event sinks, so this only happens when a function of
+        /// the application or a value notification hangs.
         /// </summary>
-        /// <returns>Whether a sample was removed.</returns>
-        private static bool Enqueue(Queue<Sample> samples, Sample sample)
+        /// <returns>Whether a sample was replaced.</returns>
+        private static bool Add(LinkedList<Sample> samples, Sample sample)
         {
-            samples.Enqueue(sample);
-            if (samples.Count <= kMaxPending)
+            LinkedListNode<Sample>? newest = samples.Count < kMaxPending ? null : samples.Last;
+            while (newest?.Value.State == SampleState.Notifying)
+            {
+                newest = newest.Previous;
+            }
+            samples.AddLast(sample);
+            if (newest == null)
             {
                 return false;
             }
-            samples.Dequeue();
+            if (sample.Kind < newest.Value.Kind)
+            {
+                // The rule has not seen the values of the replaced sample or the end of its delay.
+                sample.Kind = newest.Value.Kind;
+            }
+            samples.Remove(newest);
             return true;
         }
 
@@ -383,7 +398,8 @@ namespace Opc.Ua.Server.Alarms
                         CompleteDisposal();
                         return;
                     }
-                    sample = m_samples.Dequeue();
+                    sample = m_samples.First!.Value;
+                    m_samples.RemoveFirst();
                 }
                 try
                 {
@@ -523,8 +539,11 @@ namespace Opc.Ua.Server.Alarms
 
             if (remaining > TimeSpan.Zero)
             {
-                // Timers have a resolution of 1 ms and a longest time; an early one is started again.
-                double milliseconds = Math.Min(Math.Ceiling(remaining.TotalMilliseconds), MaxTimerDueTime);
+                // A part of the delay is over if the sample waited for a notification. Timers have a resolution
+                // of 1 ms and a longest time; an early one is started again.
+                TimeSpan due = remaining - m_timeProvider.GetElapsedTime(sample.Timestamp);
+                double milliseconds = Math.Min(
+                    Math.Max(Math.Ceiling(due.TotalMilliseconds), 0), MaxTimerDueTime);
                 m_delayTimer!.Change(TimeSpan.FromMilliseconds(milliseconds), Timeout.InfiniteTimeSpan);
                 evaluation = evaluation with { State = m_state };
             }
@@ -600,23 +619,23 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// What caused an evaluation.
+        /// What caused an evaluation. A greater kind includes what a smaller one does.
         /// </summary>
         private enum SampleKind
         {
-            /// <summary>The input changed or was sampled.</summary>
-            Input,
-
-            /// <summary>The setpoint, normal value or target changed.</summary>
-            Reference,
+            /// <summary>
+            /// The input changed but is sampled by a timer. The sample only makes the timer wait for the notification.
+            /// </summary>
+            Publication,
 
             /// <summary>A delay ended.</summary>
             Delay,
 
-            /// <summary>
-            /// The input changed but is sampled by a timer. The sample only makes the timer wait for the notification.
-            /// </summary>
-            Publication
+            /// <summary>The setpoint, normal value or target changed.</summary>
+            Reference,
+
+            /// <summary>The input changed or was sampled.</summary>
+            Input
         }
 
         /// <summary>
@@ -637,8 +656,11 @@ namespace Opc.Ua.Server.Alarms
         /// <summary>
         /// The values of the variables at one time.
         /// </summary>
-        private sealed record class Sample(SampleKind Kind, DataValue Input, DataValue Reference, long Timestamp)
+        private sealed record class Sample(DataValue Input, DataValue Reference, long Timestamp)
         {
+            /// <summary>What caused the evaluation. Protected by the lock of the monitor while the sample waits.</summary>
+            public SampleKind Kind { get; set; }
+
             /// <summary>Protected by the lock of the monitor.</summary>
             public SampleState State { get; set; }
 
@@ -652,7 +674,8 @@ namespace Opc.Ua.Server.Alarms
         internal const double MaxTimerDueTime = 4294967294.0;
 
         /// <summary>
-        /// The largest number of captured samples, of samples to evaluate and of transitions to report.
+        /// The largest number of captured samples, apart from the values being published, of samples to evaluate
+        /// and of transitions to report.
         /// </summary>
         private const int kMaxPending = 100;
 
@@ -675,10 +698,10 @@ namespace Opc.Ua.Server.Alarms
         private readonly Lock m_lock = new();
 
         /// <summary>The samples that wait for the end of a notification.</summary>
-        private readonly Queue<Sample> m_captured = new();
+        private readonly LinkedList<Sample> m_captured = new();
 
         /// <summary>The samples to evaluate.</summary>
-        private readonly Queue<Sample> m_samples = new();
+        private readonly LinkedList<Sample> m_samples = new();
         private readonly LinkedList<AlarmTransition> m_transitions = new();
         private TaskCompletionSource<bool>? m_idle;
         private bool m_evaluating;

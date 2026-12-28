@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Machinery.ProcessValues;
@@ -461,7 +462,8 @@ namespace Opc.Ua.Machinery.Server.Builders
             m_simulationValue = simulationValue;
             m_simulating = simulationState;
             m_scope.RecordFacet(MachineryFacet.ProcessValuesSimulation);
-            PublishReading(context);
+            UpdateReading();
+            Signal.ClearChangeMasks(context, includeChildren: true);
             m_scope.PostRegistrationActions.Add(EvaluateAlarmsAsync);
             return this;
         }
@@ -840,26 +842,20 @@ namespace Opc.Ua.Machinery.Server.Builders
             return SetValueAsync(value, numericValue, cancellationToken);
         }
 
-        private async ValueTask SetValueAsync(
-            DataValue value, double? numericValue, CancellationToken cancellationToken)
+        private ValueTask SetValueAsync(DataValue value, double? numericValue, CancellationToken cancellationToken)
         {
-            Task delivery;
-            await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                m_value = numericValue ?? m_value;
-                m_reading = value;
-                PublishReading(m_scope.Context);
-                delivery = StartEvaluation(limit: true);
-            }
-            finally
-            {
-                m_writeGate.Release();
-            }
-            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return WriteAsync(
+                () =>
+                {
+                    m_value = numericValue ?? m_value;
+                    m_reading = value;
+                    UpdateReading();
+                },
+                Signal,
+                cancellationToken);
         }
 
-        public async ValueTask SetSetpointAsync(
+        public ValueTask SetSetpointAsync(
             double setpoint,
             CancellationToken cancellationToken = default)
         {
@@ -871,21 +867,14 @@ namespace Opc.Ua.Machinery.Server.Builders
                     "The process value '{0}' publishes no setpoint.",
                     State.BrowseName);
             }
-            ISystemContext context = m_scope.Context;
-            Task delivery;
-            await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                m_setpoint = setpoint;
-                State.ProcessValueSetpoint.WrappedValue = Variant.From(setpoint);
-                State.ProcessValueSetpoint.ClearChangeMasks(context, includeChildren: false);
-                delivery = StartEvaluation(limit: false);
-            }
-            finally
-            {
-                m_writeGate.Release();
-            }
-            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return WriteAsync(
+                () =>
+                {
+                    m_setpoint = setpoint;
+                    State.ProcessValueSetpoint.WrappedValue = Variant.From(setpoint);
+                },
+                State.ProcessValueSetpoint,
+                cancellationToken);
         }
 
         public ValueTask SetStatusAsync(
@@ -905,7 +894,7 @@ namespace Opc.Ua.Machinery.Server.Builders
             return default;
         }
 
-        public async ValueTask SetSimulationAsync(
+        public ValueTask SetSimulationAsync(
             bool simulationState,
             double? simulationValue = null,
             CancellationToken cancellationToken = default)
@@ -918,40 +907,97 @@ namespace Opc.Ua.Machinery.Server.Builders
                     "The process value '{0}' publishes no simulation members.",
                     State.BrowseName);
             }
-            ISystemContext context = m_scope.Context;
-            Task delivery;
-            await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                if (simulationValue.HasValue)
+            return WriteAsync(
+                () =>
                 {
-                    m_simulationValue = simulationValue.Value;
-                    Signal.SimulationValue!.WrappedValue = Variant.From(m_simulationValue);
-                    Signal.SimulationValue.ClearChangeMasks(context, includeChildren: false);
-                }
-                m_simulating = simulationState;
-                Signal.SimulationState.Value = simulationState;
-                Signal.SimulationState.ClearChangeMasks(context, includeChildren: false);
-                PublishReading(context);
-                delivery = StartEvaluation(limit: true);
-            }
-            finally
-            {
-                m_writeGate.Release();
-            }
-            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    if (simulationValue.HasValue)
+                    {
+                        m_simulationValue = simulationValue.Value;
+                        Signal.SimulationValue!.WrappedValue = Variant.From(m_simulationValue);
+                    }
+                    m_simulating = simulationState;
+                    Signal.SimulationState.Value = simulationState;
+                    UpdateReading();
+                },
+                Signal,
+                cancellationToken);
         }
 
         /// <summary>
-        /// Writes the reading a client sees and the values derived from it. The
-        /// caller evaluates the alarms afterwards.
+        /// Changes values, notifies their handlers and evaluates the alarms with them. Another write waits until
+        /// the handlers and the evaluation ran, so clients get every value. A handler can write too: the values it
+        /// sets are notified at once, and the alarms are evaluated with the values of this write before.
+        /// </summary>
+        /// <remarks>
+        /// The values are published, so nothing cancels their evaluation: the token only ends the wait for the
+        /// earlier writes and for the delivery of the events.
+        /// </remarks>
+        /// <param name="change">Changes the values without notifying anybody.</param>
+        /// <param name="changed">The variable to notify, or null.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        private async ValueTask WriteAsync(
+            Action change, BaseVariableState? changed, CancellationToken cancellationToken)
+        {
+            Publication? outer;
+            SemaphoreSlim gate;
+            while (true)
+            {
+                outer = m_publication.Value;
+                while (outer is { IsEnded: true })
+                {
+                    outer = outer.Outer;
+                }
+                gate = outer?.Gate ?? m_writeGate;
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (outer is not { IsEnded: true })
+                {
+                    break;
+                }
+                // The handler that began this write ended without waiting for it.
+                gate.Release();
+            }
+
+            Evaluation evaluation;
+            try
+            {
+                change();
+                evaluation = CaptureEvaluation(
+                    limit: changed == null || !ReferenceEquals(changed, State.ProcessValueSetpoint));
+                m_evaluations.Enqueue(evaluation);
+                if (changed != null)
+                {
+                    var publication = new Publication(outer);
+                    m_publication.Value = publication;
+                    try
+                    {
+                        changed.ClearChangeMasks(m_scope.Context, includeChildren: ReferenceEquals(changed, Signal));
+                    }
+                    finally
+                    {
+                        // Waits for a write of a handler that did not wait for it.
+                        await publication.Gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                        publication.IsEnded = true;
+                        publication.Gate.Release();
+                    }
+                }
+                StartEvaluations();
+            }
+            finally
+            {
+                gate.Release();
+            }
+            await evaluation.Delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Sets the reading a client sees and the values derived from it without notifying anybody.
         /// </summary>
         /// <remarks>
         /// The reported value is the simulated one while OPC 30081 simulation
         /// is active and the measured one otherwise; <c>ActualValue</c>, when
         /// present, always carries the measured one.
         /// </remarks>
-        private void PublishReading(ISystemContext context)
+        private void UpdateReading()
         {
             DataValue reading = m_reading;
             if (Signal.ActualValue != null)
@@ -965,48 +1011,47 @@ namespace Opc.Ua.Machinery.Server.Builders
             Signal.StatusCode = reading.StatusCode;
             Signal.Timestamp = m_simulating ? m_timeProvider.GetUtcNow().UtcDateTime : reading.SourceTimestamp;
             UpdatePercentage();
-            Signal.ClearChangeMasks(context, includeChildren: true);
         }
 
         /// <summary>
         /// Compares the published reading with the limits of the alarms.
         /// </summary>
-        private async ValueTask EvaluateAlarmsAsync(CancellationToken cancellationToken)
+        private ValueTask EvaluateAlarmsAsync(CancellationToken cancellationToken)
         {
-            Task delivery;
-            await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                delivery = StartEvaluation(limit: true);
-            }
-            finally
-            {
-                m_writeGate.Release();
-            }
-            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return WriteAsync(static () => { }, changed: null, cancellationToken);
         }
 
         /// <summary>
-        /// Starts to evaluate the alarms with the values of this write. The caller holds the write gate, so the
-        /// alarms see the writes in their order, and awaits the delivery of the events after releasing it. The
-        /// values are published already, so nothing cancels the evaluation: the token of a write only ends its
-        /// wait for the delivery.
+        /// Captures what the alarms compare with their limits.
         /// </summary>
         /// <param name="limit">Whether the reading changed; otherwise only the deviation did.</param>
-        private Task StartEvaluation(bool limit)
+        private Evaluation CaptureEvaluation(bool limit)
         {
             if (Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
             {
-                return Task.CompletedTask;
+                return new Evaluation(null, null);
             }
             double reported = Reported;
-            Task limitEvents = limit && m_limitAlarm != null
-                ? m_limitAlarm.EvaluateAsync(reported, CancellationToken.None).AsTask()
-                : Task.CompletedTask;
-            Task deviationEvents = m_deviationAlarm != null && m_setpoint is { } setpoint
-                ? m_deviationAlarm.EvaluateAsync(reported - setpoint, CancellationToken.None).AsTask()
-                : Task.CompletedTask;
-            return Task.WhenAll(limitEvents, deviationEvents);
+            return new Evaluation(limit ? reported : null, reported - m_setpoint);
+        }
+
+        /// <summary>
+        /// Starts the captured evaluations. The caller holds the gate of its write, so the alarms see the writes
+        /// in their order, and awaits the delivery of the events after releasing it.
+        /// </summary>
+        private void StartEvaluations()
+        {
+            while (m_evaluations.Count > 0)
+            {
+                Evaluation evaluation = m_evaluations.Dequeue();
+                Task limitEvents = m_limitAlarm != null && evaluation.Reading is { } reading
+                    ? m_limitAlarm.EvaluateAsync(reading, CancellationToken.None).AsTask()
+                    : Task.CompletedTask;
+                Task deviationEvents = m_deviationAlarm != null && evaluation.Deviation is { } deviation
+                    ? m_deviationAlarm.EvaluateAsync(deviation, CancellationToken.None).AsTask()
+                    : Task.CompletedTask;
+                evaluation.Delivery = Task.WhenAll(limitEvents, deviationEvents);
+            }
         }
 
         /// <summary>
@@ -1078,8 +1123,45 @@ namespace Opc.Ua.Machinery.Server.Builders
             });
         }
 
-        /// <summary>Serializes the writes. Handlers of the process value must not wait for another write.</summary>
+        /// <summary>
+        /// The values of one write the alarms are evaluated with.
+        /// </summary>
+        /// <param name="Reading">The reading, or null if the limit alarm does not depend on the write.</param>
+        /// <param name="Deviation">The distance to the setpoint, or null without one.</param>
+        private sealed record class Evaluation(double? Reading, double? Deviation)
+        {
+            /// <summary>The delivery of the events, once the evaluation started.</summary>
+            public Task Delivery { get; set; } = Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// The notification of the handlers of one write.
+        /// </summary>
+        /// <param name="outer">The notification whose handler writes, or null.</param>
+        private sealed class Publication(Publication? outer)
+        {
+            public Publication? Outer { get; } = outer;
+
+            /// <summary>Serializes the writes of the handlers.</summary>
+            public SemaphoreSlim Gate { get; } = new(1, 1);
+
+            /// <summary>Whether the handlers ran. Set while the gate is held.</summary>
+            public bool IsEnded { get; set; }
+        }
+
+        /// <summary>
+        /// Serializes the writes, except those of the handlers of a write. A handler must not wait for a write
+        /// that another flow of execution began.
+        /// </summary>
         private readonly SemaphoreSlim m_writeGate = new(1, 1);
+
+        /// <summary>
+        /// Leads from a write to the writes of its handlers; the node handlers carry no token of the write.
+        /// </summary>
+        private readonly AsyncLocal<Publication?> m_publication = new();
+
+        /// <summary>The evaluations that wait for the handlers of their write, or start with the next one.</summary>
+        private readonly Queue<Evaluation> m_evaluations = new();
         private bool m_simulating;
         private double m_simulationValue;
         private readonly MachineryBuildScope m_scope;

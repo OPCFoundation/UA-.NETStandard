@@ -307,7 +307,7 @@ namespace Opc.Ua.Pumps.Tests
                 {
                     Assert.That(observed, Is.SameAs(failure));
                     Assert.That(binding.Alarm.Severity!.Value, Is.EqualTo((ushort)EventSeverity.High));
-                    Assert.That(binding.Alarm.ActiveState!.Id!.Value, Is.False);
+                    Assert.That(binding.Alarm.ActiveState!.Id!.Value, Is.True, "changed in one step");
                     Assert.That(reported, Is.False);
                 });
             }
@@ -321,11 +321,11 @@ namespace Opc.Ua.Pumps.Tests
         }
 
         /// <summary>
-        /// A failed notification leaves live mutations visible but does not suppress the next input evaluation.
+        /// A failed notification leaves the complete new state, whose event the next evaluation delivers.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task EvaluationRetriesIncompleteStateAfterNotificationFailureAsync(bool returnToNormal)
+        public async Task EvaluationReportsCompleteStateAfterNotificationFailureAsync(bool returnToNormal)
         {
             IPumpGroupBuilder group = m_pump.Supervision(BrowseNames.SupervisionMechanics);
             group.SetDiscrete(BrowseNames.BearingFault, false);
@@ -355,7 +355,7 @@ namespace Opc.Ua.Pumps.Tests
                 await binding.EvaluateAsync());
             Assert.That(observed, Is.SameAs(failure));
             Assert.That(binding.Alarm.Severity!.Value, Is.EqualTo((ushort)EventSeverity.High));
-            Assert.That(binding.Alarm.ActiveState!.Id!.Value, Is.False);
+            Assert.That(binding.Alarm.ActiveState!.Id!.Value, Is.True);
             Assert.That(reports, Is.Zero);
             if (returnToNormal)
             {
@@ -370,9 +370,10 @@ namespace Opc.Ua.Pumps.Tests
                 Assert.That(binding.Alarm.AckedState!.Id!.Value, Is.False);
             }
             Assert.That(notifications, Is.GreaterThanOrEqualTo(2));
-            Assert.That(reports, Is.EqualTo(1));
+            int expected = returnToNormal ? 2 : 1;
+            Assert.That(reports, Is.EqualTo(expected), "the active state is not lost");
             await binding.EvaluateAsync();
-            Assert.That(reports, Is.EqualTo(1), "only a completed update may suppress duplicates");
+            Assert.That(reports, Is.EqualTo(expected), "no duplicates");
         }
 
         /// <summary>

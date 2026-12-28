@@ -389,6 +389,65 @@ namespace Opc.Ua.Machinery.Tests
         }
 
         [Test]
+        [CancelAfter(30000)]
+        public async Task HandlerOfAReadingMayWriteTheSetpointAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            double? seen = null;
+            handle.Signal.OnStateChangedAsync = async (_, _, changes, ct) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    await Task.Yield();
+                    await handle.SetSetpointAsync(70.0, ct).ConfigureAwait(false);
+                    seen = handle.Setpoint;
+                }
+            };
+
+            Task write = Task.Run(async () => await handle.SetValueAsync(70.0));
+
+            Assert.That(await Task.WhenAny(write, Task.Delay(10_000)), Is.SameAs(write), "deadlock");
+            await write;
+            Assert.That(seen, Is.EqualTo(70.0));
+            Assert.That(((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value, Is.True);
+            Assert.That(
+                ((ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!).ActiveState!.Id!.Value,
+                Is.False,
+                "evaluated with the reading before the new setpoint and with both after it");
+            Assert.That(events, Has.Count.EqualTo(3), "the deviation alarm became active and normal again");
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task OverlappingWritesPublishEachReadingAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var published = new List<Variant>();
+            handle.Signal.OnStateChangedAsync = async (_, _, changes, _) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    published.Add(handle.Signal.WrappedValue);
+                    entered.TrySetResult(true);
+                    await release.Task.ConfigureAwait(false);
+                }
+            };
+
+            Task first = Task.Run(async () => await handle.SetValueAsync(50.0));
+            await entered.Task;
+            Task second = handle.SetValueAsync(51.0).AsTask();
+            Assert.That(second.IsCompleted, Is.False);
+            release.SetResult(true);
+            await first;
+            await second;
+
+            Assert.That(published, Is.EqualTo(new[] { new Variant(50.0), new Variant(51.0) }));
+        }
+
+        [Test]
         public async Task ThePercentageValueTracksTheInstrumentRangeAsync()
         {
             IProcessValueHandle handle = await BuildAsync();

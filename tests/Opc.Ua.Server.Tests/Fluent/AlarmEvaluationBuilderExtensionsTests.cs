@@ -633,6 +633,84 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task ManySamplesDoNotOvertakeAPublishedValueAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateRateOfChange(TimeSpan.FromSeconds(1));
+            await manager.StartAsync();
+            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 80.0);
+
+            for (int i = 0; i < 250; i++)
+            {
+                clock.Advance(TimeSpan.FromSeconds(1));
+            }
+            Assert.That(manager.Events, Is.Empty, "the clients do not have the value yet");
+            release.SetResult(true);
+            await write;
+
+            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task ManyPublicationsKeepAnEarlierActivationAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            CreateLimitAlarm(manager).EvaluateLimits();
+            await manager.StartAsync();
+            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 60.0);
+
+            manager.Write(manager.Input, new Variant(75.0));
+            for (int i = 0; i < 250; i++)
+            {
+                manager.Write(manager.Input, new Variant(i % 50.0));
+            }
+            Assert.That(manager.Events, Is.Empty, "the first value is not notified yet");
+            release.SetResult(true);
+            await write;
+
+            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task DelayStartsWithTheValueNotWithTheEndOfItsNotificationAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateLimits(o => o.OnDelay = TimeSpan.FromSeconds(5));
+            await manager.StartAsync();
+            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 75.0);
+            clock.Advance(TimeSpan.FromSeconds(4));
+            release.SetResult(true);
+            await write;
+            Assert.That(manager.Events, Is.Empty, "the delay is not over");
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task DelayThatEndsDuringTheNotificationIsNotRepeatedAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateLimits(o => o.OnDelay = TimeSpan.FromSeconds(5));
+            await manager.StartAsync();
+            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 75.0);
+            clock.Advance(TimeSpan.FromSeconds(6));
+            release.SetResult(true);
+            await write;
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
         public async Task EvaluationEndsWithTheRemovalOfTheAlarmAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());

@@ -540,6 +540,122 @@ namespace Opc.Ua.Server.Tests.Alarms
         }
 
         [Test]
+        public async Task QueuedEventsKeepTheirEventIdsWhenTheirStateBecomesABranchAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = CreateBranchingReporter(manager, alarm);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Root.OnReportEventAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            Task delivery = reporter.ApplyAsync(High).AsTask();
+            var queued = new List<ByteString>();
+            for (int i = 0; i < 80; i++)
+            {
+                await reporter.ApplyAsync(High with
+                {
+                    Quality = i % 2 == 0 ? StatusCodes.Uncertain : StatusCodes.Good
+                });
+                queued.Add(alarm.EventId!.Value);
+            }
+
+            await reporter.ApplyAsync(HighHigh);
+            release.SetResult(true);
+            await delivery;
+
+            Assert.That(manager.Events.Select(e => e.EventId), Is.SupersetOf(queued));
+            Assert.That(await AcknowledgeAsync(manager, alarm, queued[0]), Is.EqualTo(Good));
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False, "the current state is still to be acknowledged");
+            Assert.That(
+                alarm.GetBranches().Values.Cast<AlarmConditionState>().Single().AckedState!.Id!.Value, Is.True);
+        }
+
+        [Test]
+        public async Task EventOfAMethodFollowsTheEventsOfEarlierTransitionsAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int deliveries = 0;
+            manager.Root.OnReportEventAsync = async (_, _, _, _) =>
+            {
+                // The audit events of the methods do not wait for the events of the condition.
+                if (Interlocked.Increment(ref deliveries) == 1)
+                {
+                    await release.Task.ConfigureAwait(false);
+                }
+            };
+            Task delivery = reporter.ApplyAsync(High).AsTask();
+            ByteString active = alarm.EventId!.Value;
+            await reporter.ApplyAsync(Normal);
+            ByteString normal = alarm.EventId.Value;
+
+            Assert.That(await AcknowledgeAsync(manager, alarm, active), Is.EqualTo(Good), "does not wait");
+            Assert.That(await ConfirmAsync(manager, alarm, alarm.EventId.Value), Is.EqualTo(Good));
+            release.SetResult(true);
+            await delivery;
+
+            Assert.That(
+                manager.ReportedStates, Is.EqualTo("trunk TFFT, trunk FFFT, trunk FTFT, trunk FTTF"));
+            Assert.That(manager.Events[1].EventId, Is.EqualTo(normal));
+            Assert.That(manager.Events[^1].EventId, Is.EqualTo(alarm.EventId.Value));
+        }
+
+        [Test]
+        public async Task RejectedEventOfAMethodDoesNotBlockLaterEventsAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+            manager.BeforeReport = () => throw new InvalidOperationException("rejected");
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await AcknowledgeAsync(manager, alarm, alarm.EventId!.Value));
+            manager.BeforeReport = null;
+
+            await reporter.ApplyAsync(Normal);
+
+            Assert.That(manager.ReportedStates, Is.EqualTo("trunk TFFT, trunk FTFT"));
+        }
+
+        [Test]
+        public async Task EndOfAShelvingShowsNoPartOfATransitionAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            manager.Builder.Node<ExclusiveLimitAlarmState>(alarm.NodeId).AsAlarm().WithShelving(TimeSpan.FromHours(1));
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { TimeProvider = manager.Clock });
+            alarm.SetShelvingState(manager.SystemContext, true, false, 10_000);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            alarm.Severity!.OnStateChangedAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            Task transition = reporter.ApplyAsync(High).AsTask();
+
+            manager.Clock.Advance(TimeSpan.FromSeconds(10));
+            release.SetResult(true);
+            await transition;
+
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+            Assert.That(manager.ReportedStates, Is.EqualTo("trunk TFFT, trunk TFFT"));
+            Assert.That(manager.Events[1].Severity, Is.EqualTo(manager.Events[0].Severity));
+            Assert.That(manager.Events[1].Message, Is.EqualTo("The shelving time expired."));
+        }
+
+        [Test]
+        public async Task MethodsAndShelvingUseTheClockOfTheServerAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            manager.Builder.Node<ExclusiveLimitAlarmState>(alarm.NodeId).AsAlarm().WithShelving(TimeSpan.FromHours(1));
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+
+            manager.Clock.Advance(TimeSpan.FromSeconds(1));
+            await AcknowledgeAsync(manager, alarm, alarm.EventId!.Value);
+            alarm.SetShelvingState(manager.SystemContext, true, false, 10_000);
+            manager.Clock.Advance(TimeSpan.FromSeconds(10));
+
+            DateTimeUtc now = manager.Clock.GetUtcNow();
+            Assert.That(manager.Events, Has.Count.EqualTo(3));
+            Assert.That(manager.Events.Select(e => (now - e.Time).TotalSeconds), Is.EqualTo(s_eventAges));
+        }
+
+        [Test]
         public async Task SlowSinkGetsALimitedNumberOfEventsAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
@@ -615,6 +731,8 @@ namespace Opc.Ua.Server.Tests.Alarms
             Severity = EventSeverity.Medium,
             Message = new LocalizedText("too high")
         };
+
+        private static readonly double[] s_eventAges = [11.0, 10.0, 0.0];
 
         private static AlarmTransition HighHigh => High with { State = LimitAlarmStates.HighHigh };
 

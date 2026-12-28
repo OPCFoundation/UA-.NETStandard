@@ -74,21 +74,7 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (acknowledged)
-            {
-                UpdateStateAfterAcknowledge(context);
-                m_acknowledgeCount++;
-            }
-            else
-            {
-                UpdateStateAfterUnacknowledge(context);
-            }
-
-            AckedState!.Timestamp = DateTimeUtc.Now;
-            if (updateRetainState)
-            {
-                UpdateRetainState();
-            }
+            SetAcknowledgedState(context, acknowledged, clearChangeMasks: false, updateRetainState);
             if (clearChangeMasks)
             {
                 await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
@@ -111,6 +97,7 @@ namespace Opc.Ua
         public void SetAcknowledgedState(
             ISystemContext context, bool acknowledged, bool clearChangeMasks, bool updateRetainState)
         {
+            using TransitionScope transition = EnterTransition(context);
             if (acknowledged)
             {
                 UpdateStateAfterAcknowledge(context);
@@ -121,14 +108,14 @@ namespace Opc.Ua
                 UpdateStateAfterUnacknowledge(context);
             }
 
-            AckedState!.Timestamp = DateTimeUtc.Now; // ConditionState.Initialize creates AckedState
+            AckedState!.Timestamp = UtcNow; // ConditionState.Initialize creates AckedState
             if (updateRetainState)
             {
                 UpdateRetainState();
             }
             if (clearChangeMasks)
             {
-                ClearChangeMasks(context, includeChildren: true);
+                NotifyStateChange(context);
             }
         }
 
@@ -138,6 +125,16 @@ namespace Opc.Ua
         /// <param name="context">The context.</param>
         /// <param name="confirmed">if set to <c>true</c> the condition is confirmed.</param>
         public virtual void SetConfirmedState(ISystemContext context, bool confirmed)
+        {
+            using TransitionScope transition = EnterTransition(context);
+            UpdateConfirmedState(context, confirmed);
+            NotifyStateChange(context);
+        }
+
+        /// <summary>
+        /// Changes the confirmed state without notifying anybody.
+        /// </summary>
+        private void UpdateConfirmedState(ISystemContext context, bool confirmed)
         {
             if (confirmed)
             {
@@ -149,10 +146,8 @@ namespace Opc.Ua
                 UpdateStateAfterUnconfirm(context);
             }
 
-            ConfirmedState?.Timestamp = DateTimeUtc.Now;
-
+            ConfirmedState?.Timestamp = UtcNow;
             UpdateRetainState();
-            ClearChangeMasks(context, includeChildren: true);
         }
 
         /// <summary>
@@ -172,18 +167,10 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (confirmed)
+            using (EnterTransition(context))
             {
-                UpdateStateAfterConfirm(context);
-                m_confirmCount++;
+                UpdateConfirmedState(context, confirmed);
             }
-            else
-            {
-                UpdateStateAfterUnconfirm(context);
-            }
-
-            ConfirmedState?.Timestamp = DateTimeUtc.Now;
-            UpdateRetainState();
             await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
                 .ConfigureAwait(false);
         }
@@ -263,15 +250,23 @@ namespace Opc.Ua
 
             if (ServiceResult.IsGood(error))
             {
-                AcknowledgeableConditionState? branch = GetAcknowledgeableBranch(eventId);
-
-                if (branch != null)
-                {
-                    error = branch.OnAcknowledgeCalled(context, method, objectId, eventId, comment);
-
-                    if (ServiceResult.IsGood(error))
+                error = ApplyToEvent(
+                    context,
+                    eventId,
+                    comment,
+                    branch => branch.OnAcknowledgeCalled(context, method, objectId, eventId, comment),
+                    branch =>
                     {
-                        if (SupportsConfirm())
+                        if (branch == null)
+                        {
+                            SetAcknowledgedState(context, true);
+
+                            if (SupportsConfirm())
+                            {
+                                SetConfirmedState(context, false);
+                            }
+                        }
+                        else if (SupportsConfirm())
                         {
                             RekeyBranch(branch);
                         }
@@ -279,38 +274,11 @@ namespace Opc.Ua
                         {
                             RemoveBranch(branch);
                         }
-                    }
-                }
-                else
-                {
-                    SetAcknowledgedState(context, true);
-
-                    if (SupportsConfirm())
-                    {
-                        SetConfirmedState(context, false);
-                    }
-                }
-            }
-
-            if (ServiceResult.IsGood(error))
-            {
-                // If this is a branch, the comment goes to both the branch and the original event
-                if (CanSetComment(comment))
-                {
-                    SetComment(context, NormalizeMethodComment(comment), GetCurrentUserId(context) ?? string.Empty);
-                }
-
-                UpdateRetainState();
+                    });
             }
 
             if (EventsMonitored())
             {
-                // report a state change event.
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, false);
-                }
-
                 // raise the audit event.
                 var e = new AuditConditionAcknowledgeEventState(null);
 
@@ -325,7 +293,7 @@ namespace Opc.Ua
                     EventSeverity.Low,
                     new LocalizedText(info),
                     ServiceResult.IsGood(error),
-                    DateTime.UtcNow);
+                    UtcNow.ToDateTime());
 
                 e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                 e.SetChildValue(context, BrowseNames.SourceName, "Method/Acknowledge", false);
@@ -419,7 +387,7 @@ namespace Opc.Ua
             ackedState.Value = new LocalizedText(state);
             ackedState.Id!.Value = true;
 
-            ackedState.TransitionTime?.Value = DateTimeUtc.Now;
+            ackedState.TransitionTime?.Value = UtcNow;
 
             UpdateEffectiveState(context);
         }
@@ -439,7 +407,7 @@ namespace Opc.Ua
             ackedState.Value = new LocalizedText(state);
             ackedState.Id!.Value = false;
 
-            ackedState.TransitionTime?.Value = DateTimeUtc.Now;
+            ackedState.TransitionTime?.Value = UtcNow;
 
             UpdateEffectiveState(context);
         }
@@ -464,42 +432,26 @@ namespace Opc.Ua
 
             if (ServiceResult.IsGood(error))
             {
-                AcknowledgeableConditionState? branch = GetAcknowledgeableBranch(eventId);
-
-                if (branch != null)
-                {
-                    error = branch.OnConfirmCalled(context, method, objectId, eventId, comment);
-
-                    if (ServiceResult.IsGood(error))
+                error = ApplyToEvent(
+                    context,
+                    eventId,
+                    comment,
+                    branch => branch.OnConfirmCalled(context, method, objectId, eventId, comment),
+                    branch =>
                     {
-                        RemoveBranch(branch);
-                    }
-                }
-                else
-                {
-                    SetConfirmedState(context, true);
-                }
-            }
-
-            if (ServiceResult.IsGood(error))
-            {
-                // If this is a branch, the comment goes to both the branch and the original event
-                if (CanSetComment(comment))
-                {
-                    SetComment(context, NormalizeMethodComment(comment), GetCurrentUserId(context) ?? string.Empty);
-                }
-
-                UpdateRetainState();
+                        if (branch == null)
+                        {
+                            SetConfirmedState(context, true);
+                        }
+                        else
+                        {
+                            RemoveBranch(branch);
+                        }
+                    });
             }
 
             if (EventsMonitored())
             {
-                // report a state change event.
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, false);
-                }
-
                 // raise the audit event.
                 var e = new AuditConditionConfirmEventState(null);
 
@@ -514,7 +466,7 @@ namespace Opc.Ua
                     EventSeverity.Low,
                     new LocalizedText(info),
                     ServiceResult.IsGood(error),
-                    DateTime.UtcNow);
+                    UtcNow.ToDateTime());
 
                 e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                 e.SetChildValue(context, BrowseNames.SourceName, "Method/Confirm", false);
@@ -609,7 +561,7 @@ namespace Opc.Ua
                 confirmedState.Value = new LocalizedText(state);
                 confirmedState.Id!.Value = true; // Id is created with ConfirmedState
 
-                confirmedState.TransitionTime?.Value = DateTimeUtc.Now;
+                confirmedState.TransitionTime?.Value = UtcNow;
 
                 UpdateEffectiveState(context);
             }
@@ -631,7 +583,7 @@ namespace Opc.Ua
                 confirmedState.Value = new LocalizedText(state);
                 confirmedState.Id!.Value = false; // Id is created with ConfirmedState
 
-                confirmedState.TransitionTime?.Value = DateTimeUtc.Now;
+                confirmedState.TransitionTime?.Value = UtcNow;
 
                 UpdateEffectiveState(context);
             }
@@ -680,6 +632,58 @@ namespace Opc.Ua
             }
 
             return supportsConfirm;
+        }
+
+        /// <summary>
+        /// Acknowledges or confirms the state an EventId identifies and reports the change.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="eventId">The EventId passed to the method.</param>
+        /// <param name="comment">The comment. It goes to both the branch and this condition.</param>
+        /// <param name="callBranch">Calls the method on the branch the EventId identifies.</param>
+        /// <param name="update">
+        /// Updates this condition after the call of the branch, or without one if the EventId identifies this
+        /// condition.
+        /// </param>
+        /// <returns>The result of the branch, or good.</returns>
+        private ServiceResult ApplyToEvent(
+            ISystemContext context,
+            ByteString eventId,
+            LocalizedText comment,
+            Func<AcknowledgeableConditionState, ServiceResult> callBranch,
+            Action<AcknowledgeableConditionState?> update)
+        {
+            while (true)
+            {
+                AcknowledgeableConditionState? branch = GetAcknowledgeableBranch(eventId);
+                if (branch != null)
+                {
+                    ServiceResult error = callBranch(branch);
+                    if (!ServiceResult.IsGood(error))
+                    {
+                        return error;
+                    }
+                }
+
+                using TransitionScope transition = EnterTransition(context);
+                if (branch == null && GetAcknowledgeableBranch(eventId) != null)
+                {
+                    // An evaluation made the state a branch in the meantime.
+                    continue;
+                }
+                update(branch);
+                if (CanSetComment(comment))
+                {
+                    SetComment(context, NormalizeMethodComment(comment), GetCurrentUserId(context) ?? string.Empty);
+                }
+                UpdateRetainState();
+                if (EventsMonitored())
+                {
+                    // report a state change event.
+                    ReportStateChange(context, false);
+                }
+                return ServiceResult.Good;
+            }
         }
 
         /// <summary>

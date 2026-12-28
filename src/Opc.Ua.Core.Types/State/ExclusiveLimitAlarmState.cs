@@ -150,6 +150,7 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         public virtual void SetLimitState(ISystemContext context, LimitAlarmStates limit)
         {
+            using TransitionScope transition = EnterTransition(context);
             UpdateLimitState(context, limit);
             base.SetActiveState(
                 context, limit != LimitAlarmStates.Inactive, clearChangeMasks: true, updateRetainState: true);
@@ -225,7 +226,7 @@ namespace Opc.Ua
                         $"Invalid limit state {limit} specified.");
             }
 
-            SetActiveEffectiveSubState(context, limitState.CurrentState!.Value, DateTime.UtcNow);
+            SetActiveEffectiveSubState(context, limitState.CurrentState!.Value, UtcNow.ToDateTime());
         }
     }
 }

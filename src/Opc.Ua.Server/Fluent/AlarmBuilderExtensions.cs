@@ -298,6 +298,7 @@ namespace Opc.Ua.Server.Fluent
                 StatusCodes.BadInvalidState,
                 "Alarm '{0}' has no parent that could report its events.",
                 state.BrowseName);
+            UseTimeProvider(alarm.Builder, state);
             bool enabledByUs = Enable(alarm.Builder, state);
             InitializeAlarmSource(parent, state);
             RegisterEventSource(alarm.Builder, parent, state, enabledByUs);
@@ -381,6 +382,7 @@ namespace Opc.Ua.Server.Fluent
             string symbolicName = browseName.Name ?? string.Empty;
             TState alarm = factory(parent.Node)
                 ?? throw new InvalidOperationException("The alarm factory returned no alarm.");
+            UseTimeProvider(parent.Builder, alarm);
             alarm.SymbolicName = symbolicName;
             alarm.BrowseName = browseName;
             alarm.DisplayName = new LocalizedText(symbolicName);
@@ -423,6 +425,17 @@ namespace Opc.Ua.Server.Fluent
             FluentNodeRegistration.RegisterCreatedNode(parent.Builder, alarm);
             RegisterEventSource(parent.Builder, parent.Node, alarm, enabledByUs);
             return alarm;
+        }
+
+        /// <summary>
+        /// Gives the alarm the clock of the server, for its events and its shelving, unless it has its own.
+        /// </summary>
+        private static void UseTimeProvider(INodeManagerBuilder builder, ConditionState alarm)
+        {
+            if (((builder.Context as ServerSystemContext)?.Server as ITimeProviderProvider)?.TimeProvider is { } clock)
+            {
+                alarm.UseTimeProvider(clock);
+            }
         }
 
         /// <summary>

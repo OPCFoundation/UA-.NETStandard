@@ -510,14 +510,18 @@ namespace Alarms
             // after the handler of the monitored items: clients get the value before the event. The lock is not
             // the one of the simulation, which waits for this handler while it holds that.
             var conditionLock = new Lock();
-            var published = new AsyncLocal<DataValue?>();
-            DateTimeUtc last = default;
+            var published = new AsyncLocal<PublishedValue?>();
+            var waiting = new Queue<PublishedValue>();
             source.StateChanged += (_, _, changes) =>
             {
                 if ((changes & NodeStateChangeMasks.Value) != 0)
                 {
-                    ValueReadRequest value = source.CreateValueReadRequest(default, default);
-                    published.Value = new DataValue(value.CachedValue, value.CachedStatusCode, value.CachedTimestamp);
+                    lock (conditionLock)
+                    {
+                        ValueReadRequest value = source.CreateValueReadRequest(default, default);
+                        published.Value = new PublishedValue(value.CachedValue, value.CachedTimestamp);
+                        waiting.Enqueue(published.Value);
+                    }
                 }
             };
             source.StateChangedAsync += (context, _, changes, _) =>
@@ -529,27 +533,42 @@ namespace Alarms
                 published.Value = null;
                 lock (conditionLock)
                 {
-                    if (sample.SourceTimestamp < last)
+                    // The earlier values come first, also those whose notification did not end yet or failed:
+                    // clients have a newer value already, and each level has to be acknowledged. Nothing is left to
+                    // do if a newer value was notified first.
+                    while (waiting.Contains(sample))
                     {
-                        // A newer value was notified first and decides about the state.
-                        return default;
+                        Evaluate(context, waiting.Dequeue());
                     }
-                    last = sample.SourceTimestamp;
-                    LimitAlarmStates state = GetState(sample.WrappedValue);
-                    EventSeverity severity = GetSeverity(state);
-                    if ((EventSeverity)condition.Severity!.Value == severity)
-                    {
-                        return default;
-                    }
-                    if (state != LimitAlarmStates.Inactive)
-                    {
-                        condition.SetAcknowledgedState(context, false);
-                    }
-                    condition.SetSeverity(context, severity);
-                    Report(condition, "Alarm Event Value = " + sample.WrappedValue, sample.SourceTimestamp);
                 }
                 return default;
             };
+
+            void Evaluate(ISystemContext context, PublishedValue sample)
+            {
+                LimitAlarmStates state = GetState(sample.Value);
+                EventSeverity severity = GetSeverity(state);
+                if ((EventSeverity)condition.Severity!.Value == severity)
+                {
+                    return;
+                }
+                if (state != LimitAlarmStates.Inactive)
+                {
+                    condition.SetAcknowledgedState(context, false);
+                }
+                condition.SetSeverity(context, severity);
+                Report(condition, "Alarm Event Value = " + sample.Value, sample.Time);
+            }
+        }
+
+        /// <summary>
+        /// A value of a source of the AcknowledgeableCondition that is being published.
+        /// </summary>
+        private sealed class PublishedValue(Variant value, DateTimeUtc time)
+        {
+            public Variant Value { get; } = value;
+
+            public DateTimeUtc Time { get; } = time;
         }
 
         /// <summary>

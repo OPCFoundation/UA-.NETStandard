@@ -141,7 +141,7 @@ namespace Opc.Ua
                 }
                 else
                 {
-                    enabledState.EffectiveTransitionTime.Value = DateTime.UtcNow;
+                    enabledState.EffectiveTransitionTime.Value = UtcNow;
                 }
             }
         }
@@ -154,6 +154,7 @@ namespace Opc.Ua
         /// <remarks>This method ensures all related variables are set correctly.</remarks>
         public virtual void SetEnableState(ISystemContext context, bool enabled)
         {
+            using TransitionScope transition = EnterTransition(context);
             if (enabled)
             {
                 UpdateStateAfterEnable(context);
@@ -163,8 +164,8 @@ namespace Opc.Ua
                 UpdateStateAfterDisable(context);
             }
 
-            EnabledState!.Timestamp = DateTime.UtcNow; // condition states always have EnabledState after construction
-            ClearChangeMasks(context, includeChildren: true);
+            EnabledState!.Timestamp = UtcNow; // condition states always have EnabledState after construction
+            NotifyStateChange(context);
         }
 
         /// <summary>
@@ -186,16 +187,19 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (enabled)
+            using (EnterTransition(context))
             {
-                UpdateStateAfterEnable(context);
-            }
-            else
-            {
-                UpdateStateAfterDisable(context);
-            }
+                if (enabled)
+                {
+                    UpdateStateAfterEnable(context);
+                }
+                else
+                {
+                    UpdateStateAfterDisable(context);
+                }
 
-            EnabledState!.Timestamp = DateTime.UtcNow;
+                EnabledState!.Timestamp = UtcNow;
+            }
             await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
                 .ConfigureAwait(false);
         }
@@ -221,18 +225,19 @@ namespace Opc.Ua
         /// </param>
         public void SetSeverity(ISystemContext context, EventSeverity severity, bool clearChangeMasks)
         {
+            using TransitionScope transition = EnterTransition(context);
             ConditionVariableState<ushort> lastSeverity = LastSeverity!; // condition states always have LastSeverity after construction
             PropertyState<ushort> severityProp = Severity!; // condition states always have Severity after construction
             lastSeverity.Value = severityProp.Value;
             severityProp.Value = (ushort)severity;
 
-            lastSeverity.SourceTimestamp?.Value = DateTime.UtcNow;
+            lastSeverity.SourceTimestamp?.Value = UtcNow;
 
-            lastSeverity.Timestamp = DateTime.UtcNow;
-            severityProp.Timestamp = DateTime.UtcNow;
+            lastSeverity.Timestamp = UtcNow;
+            severityProp.Timestamp = UtcNow;
             if (clearChangeMasks)
             {
-                ClearChangeMasks(context, includeChildren: true);
+                NotifyStateChange(context);
             }
         }
 
@@ -302,8 +307,9 @@ namespace Opc.Ua
         {
             if (Comment != null)
             {
+                using TransitionScope transition = EnterTransition(context);
                 Comment.Value = comment;
-                Comment.SourceTimestamp?.Value = DateTime.UtcNow;
+                Comment.SourceTimestamp?.Value = UtcNow;
 
                 ClientUserId?.Value = clientUserId;
             }
@@ -377,22 +383,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Gives the condition the EventId of its next state before that state is set. The previous EventId keeps
-        /// identifying the previous state: a method that uses it while the new state is set cannot change that
-        /// one if the previous state was acknowledged.
-        /// </summary>
-        internal void ReserveEventId()
-        {
-            ConditionState root = GetRootCondition();
-            lock (root.m_reportedEventIdsLock)
-            {
-                PropertyState<ByteString> eventId = EventId!; // ConditionState.Initialize creates EventId
-                root.RecordEventId(this, eventId.Value);
-                eventId.Value = Uuid.NewUuid().ToByteString();
-            }
-        }
-
-        /// <summary>
         /// Returns whether a branch still exists.
         /// </summary>
         internal bool HasBranch(ConditionState branch)
@@ -415,6 +405,7 @@ namespace Opc.Ua
                 branch.BranchId!.Value = branchId; // ConditionState.Initialize creates BranchId
                 branch.AutoReportStateChanges = AutoReportStateChanges;
                 branch.RetainStateProvider = RetainStateProvider;
+                branch.TimeProvider = TimeProvider;
                 // SupportsFilteredRetain is not an instance child, so Initialize does not
                 // carry it over with the rest of the condition. Copy it here, otherwise
                 // filtered retain would be silently off for every branch.
@@ -706,12 +697,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Reports the state change for the condition.
+        /// Reports the state change for the condition. The event is delivered after those of earlier changes, by
+        /// this call unless another one delivers events of the condition at the moment.
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="ignoreDisabledState">if set to <c>true</c> the event is reported event if the condition is in the disabled state.</param>
         protected void ReportStateChange(ISystemContext context, bool ignoreDisabledState)
         {
+            using TransitionScope transition = EnterTransition(context);
+
             // check the disabled state.
             if (!ignoreDisabledState && !EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
             {
@@ -721,41 +715,137 @@ namespace Opc.Ua
             if (AutoReportStateChanges)
             {
                 StartNewEvent();
-                ClearChangeMasks(context, includeChildren: true);
+                NotifyStateChange(context);
 
                 // report a state change event.
                 if (EventsMonitored())
                 {
-                    var snapshot = new InstanceStateSnapshot();
-                    snapshot.Initialize(context, this);
-                    ReportEvent(context, snapshot);
+                    QueueEvent(context, isRepeated: false);
+                    GetRootCondition().m_deliverEvents = true;
                 }
             }
         }
 
         /// <summary>
-        /// Captures the event <see cref="ReportStateChange"/> would report, without notifying anybody. The
-        /// caller clears the change masks and reports the event.
+        /// Lets the EventId identify the current state after the condition got another EventId.
         /// </summary>
-        /// <param name="context">The system context.</param>
-        /// <param name="message">The message of the event.</param>
-        /// <returns>The event, or null if there is none to report.</returns>
-        private protected InstanceStateSnapshot? CaptureStateChange(ISystemContext context, LocalizedText message)
+        internal void RecordEventId()
         {
-            if (!AutoReportStateChanges || !EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
-            {
-                return null;
-            }
-            Message!.Value = message; // ConditionState.Initialize creates Message
-            StartNewEvent();
-            if (!EventsMonitored())
-            {
-                return null;
-            }
+            GetRootCondition().RecordEventId(this, EventId!.Value); // ConditionState.Initialize creates EventId
+        }
+
+        /// <summary>
+        /// Captures the current state as an event that is delivered after those of earlier changes. The caller is
+        /// in the transition that changed the state and gave the condition its EventId.
+        /// </summary>
+        /// <param name="context">The context to report the event with.</param>
+        /// <param name="isRepeated">Whether an event that a sink rejected is delivered again.</param>
+        internal void QueueEvent(ISystemContext context, bool isRepeated)
+        {
             var snapshot = new InstanceStateSnapshot();
             snapshot.Initialize(context, this);
-            return snapshot;
+            ConditionState root = GetRootCondition();
+            (root.m_eventQueue ??= new ConditionEventQueue(root)).Enqueue(context, this, snapshot, isRepeated);
+
+            // The state can become a branch before the event is delivered: its EventId is known from now on.
+            RecordReportedEvent(snapshot);
         }
+
+        /// <summary>
+        /// Whether captured events of the condition or its branches wait for their delivery.
+        /// </summary>
+        internal bool HasQueuedEvents => m_eventQueue?.HasEvents == true;
+
+        /// <summary>
+        /// Delivers the captured events of the condition and its branches in their order.
+        /// </summary>
+        /// <param name="wait">Whether to wait for a delivery that is running.</param>
+        /// <param name="cancellationToken">Cancels the delivery.</param>
+        internal ValueTask DeliverEventsAsync(bool wait, CancellationToken cancellationToken)
+        {
+            return m_eventQueue?.DeliverAsync(wait, cancellationToken) ?? default;
+        }
+
+        /// <summary>
+        /// Begins a change of the condition or its branches. No other thread changes or captures their state
+        /// until it ends, so an event never shows a part of a change.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is reported or notified in the meantime: see <see cref="NotifyStateChange"/>. Do not await or
+        /// call the application within a transition.
+        /// </remarks>
+        /// <param name="context">The context for the notifications of the change.</param>
+        /// <returns>Ends the transition, notifies the state observers and delivers the captured events.</returns>
+        internal TransitionScope EnterTransition(ISystemContext context)
+        {
+            ConditionState root = GetRootCondition();
+            root.m_transitionLock.Enter();
+            root.m_transitionDepth++;
+            return new TransitionScope(root, context);
+        }
+
+        /// <summary>
+        /// Ends a transition.
+        /// </summary>
+        /// <param name="deliver">Whether the caller has to deliver events.</param>
+        /// <returns>The condition and branches whose observers the caller has to notify, or null.</returns>
+        internal List<ConditionState>? LeaveTransition(out bool deliver)
+        {
+            deliver = false;
+            List<ConditionState>? changed = null;
+            if (--m_transitionDepth == 0)
+            {
+                (changed, m_changed) = (m_changed, null);
+                (deliver, m_deliverEvents) = (m_deliverEvents, false);
+            }
+            m_transitionLock.Exit();
+            return changed;
+        }
+
+        /// <summary>
+        /// Notifies the state observers of the changed nodes, after the transition if one is in progress.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        private protected void NotifyStateChange(ISystemContext context)
+        {
+            ConditionState root = GetRootCondition();
+            if (!root.m_transitionLock.IsHeldByCurrentThread)
+            {
+                ClearChangeMasks(context, includeChildren: true);
+                return;
+            }
+            root.m_changed ??= [];
+            if (!root.m_changed.Contains(this))
+            {
+                root.m_changed.Add(this);
+            }
+        }
+
+        /// <summary>
+        /// The lock of <see cref="EnterTransition"/>, for a short access without notifications.
+        /// </summary>
+        private protected Lock TransitionLock => GetRootCondition().m_transitionLock;
+
+        /// <summary>
+        /// Gets the clock for the times of the condition and its events.
+        /// </summary>
+        internal TimeProvider TimeProvider { get; private protected set; } = TimeProvider.System;
+
+        /// <summary>
+        /// Uses a clock unless the condition was given another one than that of the system before.
+        /// </summary>
+        internal void UseTimeProvider(TimeProvider timeProvider)
+        {
+            if (ReferenceEquals(TimeProvider, TimeProvider.System))
+            {
+                TimeProvider = timeProvider;
+            }
+        }
+
+        /// <summary>
+        /// The current time of the clock of the condition.
+        /// </summary>
+        private protected DateTimeUtc UtcNow => TimeProvider.GetUtcNow();
 
         /// <summary>
         /// Gives the condition the identity and the times of a new event.
@@ -780,7 +870,7 @@ namespace Opc.Ua
 
             // The Time of the events of a condition never goes back, also when the clock does or when the last
             // event has the later time of its cause.
-            DateTimeUtc now = DateTimeUtc.Now;
+            DateTimeUtc now = UtcNow;
             time.Value = now >= time.Value ? now : time.Value;
             ReceiveTime!.Value = now; // ConditionState.Initialize creates ReceiveTime
         }
@@ -830,18 +920,19 @@ namespace Opc.Ua
                     return branch.OnAddCommentCalled(context, method, objectId, eventId, comment);
                 }
 
-                string? currentUserId = GetCurrentUserId(context);
-                SetComment(context, comment, currentUserId ?? string.Empty);
+                using (EnterTransition(context))
+                {
+                    SetComment(context, comment, GetCurrentUserId(context) ?? string.Empty);
+                    if (EventsMonitored())
+                    {
+                        // report a state change event.
+                        ReportStateChange(context, false);
+                    }
+                }
             }
 
             if (EventsMonitored())
             {
-                // report a state change event.
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, false);
-                }
-
                 // raise the audit event.
                 var e = new AuditConditionCommentEventState(null);
 
@@ -856,7 +947,7 @@ namespace Opc.Ua
                     EventSeverity.Low,
                     new LocalizedText(info),
                     ServiceResult.IsGood(error),
-                    DateTime.UtcNow);
+                    UtcNow.ToDateTime());
 
                 e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                 e.SetChildValue(context, BrowseNames.SourceName, "Method/AddComment", false);
@@ -952,17 +1043,19 @@ namespace Opc.Ua
                     branch.OnEnableCalled(context, method);
                 }
 
-                UpdateStateAfterEnable(context);
+                using (EnterTransition(context))
+                {
+                    UpdateStateAfterEnable(context);
+                    if (AreEventsMonitored)
+                    {
+                        // report a state change event.
+                        ReportStateChange(context, false);
+                    }
+                }
             }
 
             if (AreEventsMonitored)
             {
-                // report a state change event.
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, false);
-                }
-
                 // raise the audit event.
                 var e = new AuditConditionEnableEventState(null);
 
@@ -977,7 +1070,7 @@ namespace Opc.Ua
                     EventSeverity.Low,
                     new LocalizedText(info),
                     ServiceResult.IsGood(error),
-                    DateTime.UtcNow);
+                    UtcNow.ToDateTime());
 
                 e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                 e.SetChildValue(context, BrowseNames.SourceName, "Method/Enable", false);
@@ -1008,18 +1101,19 @@ namespace Opc.Ua
                     branch.OnDisableCalled(context, method);
                 }
 
-                UpdateStateAfterDisable(context);
+                using (EnterTransition(context))
+                {
+                    UpdateStateAfterDisable(context);
+                    if (AreEventsMonitored)
+                    {
+                        // report a state change event.
+                        ReportStateChange(context, true);
+                    }
+                }
             }
 
-            // raise the audit event.
             if (AreEventsMonitored)
             {
-                // report a state change event.
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, true);
-                }
-
                 // raise the audit event.
                 var e = new AuditConditionEnableEventState(null);
 
@@ -1034,7 +1128,7 @@ namespace Opc.Ua
                     EventSeverity.Low,
                     new LocalizedText(info),
                     ServiceResult.IsGood(error),
-                    DateTime.UtcNow);
+                    UtcNow.ToDateTime());
 
                 e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                 e.SetChildValue(context, BrowseNames.SourceName, "Method/Disable", false);
@@ -1113,7 +1207,7 @@ namespace Opc.Ua
             enabledState.Value = new LocalizedText(state);
             enabledState.Id!.Value = true;
 
-            enabledState.TransitionTime?.Value = DateTime.UtcNow;
+            enabledState.TransitionTime?.Value = UtcNow;
 
             EvaluateRetainStateOnEnable(context);
 
@@ -1136,7 +1230,7 @@ namespace Opc.Ua
             enabledState.Value = new LocalizedText(state);
             enabledState.Id!.Value = false;
 
-            enabledState.TransitionTime?.Value = DateTime.UtcNow;
+            enabledState.TransitionTime?.Value = UtcNow;
 
             UpdateEffectiveState(context);
         }
@@ -1195,16 +1289,6 @@ namespace Opc.Ua
                 this, false, false, m_acknowledgeCount, m_confirmCount,
                 acknowledgeable?.AckedState?.Id?.Value == true,
                 acknowledgeable?.ConfirmedState?.Id?.Value == true));
-        }
-
-        /// <summary>
-        /// Makes the EventId of a captured event known before the event is reported, so that it identifies the
-        /// captured state when that state becomes a branch in the meantime.
-        /// </summary>
-        /// <param name="snapshot">The event captured from this condition.</param>
-        internal void RegisterCapturedEvent(InstanceStateSnapshot snapshot)
-        {
-            RecordReportedEvent(snapshot);
         }
 
         /// <summary>
@@ -1313,7 +1397,8 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Adds an EventId unless it is known and evicts the oldest ones. The caller holds the EventIds lock.
+        /// Adds an EventId unless it is known and evicts the oldest ones, but none of an event that waits for its
+        /// delivery: a client can only use it afterwards. The caller holds the EventIds lock.
         /// </summary>
         private void AddReportedEventId(ByteString eventId, ReportedConditionEvent reported)
         {
@@ -1324,9 +1409,17 @@ namespace Opc.Ua
             }
 
             (m_reportedEventIdOrder ??= new Queue<ByteString>()).Enqueue(eventId);
-            while (m_reportedEventIdOrder.Count > kMaxReportedEventIds)
+            for (int i = m_reportedEventIdOrder.Count; i > 0 && m_reportedEventIdOrder.Count > kMaxReportedEventIds; i--)
             {
-                m_reportedEventIds.Remove(m_reportedEventIdOrder.Dequeue());
+                ByteString oldest = m_reportedEventIdOrder.Dequeue();
+                if (m_eventQueue?.Contains(oldest) == true)
+                {
+                    m_reportedEventIdOrder.Enqueue(oldest);
+                }
+                else
+                {
+                    m_reportedEventIds.Remove(oldest);
+                }
             }
         }
 
@@ -1466,6 +1559,36 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Ends a transition when it is disposed.
+        /// </summary>
+        /// <param name="root">The condition, not a branch.</param>
+        /// <param name="context">The context for the notifications.</param>
+        internal readonly struct TransitionScope(ConditionState root, ISystemContext context) : IDisposable
+        {
+            /// <summary>
+            /// Ends the transition. The outermost one then notifies the state observers and delivers the events.
+            /// </summary>
+            public void Dispose()
+            {
+                List<ConditionState>? changed = root.LeaveTransition(out bool deliver);
+                try
+                {
+                    foreach (ConditionState condition in changed ?? [])
+                    {
+                        condition.ClearChangeMasks(context, includeChildren: true);
+                    }
+                }
+                finally
+                {
+                    if (deliver)
+                    {
+                        root.m_eventQueue!.Deliver();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// Branches
         /// </summary>
         protected Dictionary<string, ConditionState>? m_branches;
@@ -1484,6 +1607,22 @@ namespace Opc.Ua
         /// The number of times this condition was confirmed.
         /// </summary>
         private protected uint m_confirmCount;
+
+        /// <summary>
+        /// Guards the state of the condition and its branches, see <see cref="EnterTransition"/>. Nothing is
+        /// reported or notified while it is held. Taken before the other locks.
+        /// </summary>
+        private readonly Lock m_transitionLock = new();
+        private int m_transitionDepth;
+
+        /// <summary>The condition and branches to notify after the transition in progress.</summary>
+        private List<ConditionState>? m_changed;
+
+        /// <summary>Whether events have to be delivered after the transition in progress.</summary>
+        private bool m_deliverEvents;
+
+        /// <summary>The events that wait for their delivery; created with the first one.</summary>
+        private ConditionEventQueue? m_eventQueue;
 
         private const int kMaxReportedEventIds = 64;
         private readonly Lock m_reportedEventIdsLock = new();

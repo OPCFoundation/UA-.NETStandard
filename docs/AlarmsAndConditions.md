@@ -272,8 +272,8 @@ await reporter.ApplyAsync(new AlarmTransition
 - Transitions are serialized and their events are delivered in order. If a sink
   fails, the caller gets the exception and the next call delivers the event again.
 - Up to 100 events wait for a slow or failing sink. Then a new event of the alarm
-  replaces its newest waiting one, and events of branches that ended are dropped. The
-  last state and each existing branch are always reported.
+  replaces its newest waiting one, and all but the last events of branches that ended are
+  dropped. The last state of the alarm and of each branch is always reported.
 - Create one reporter per alarm. It continues from the state the alarm has at the
   first transition.
 - The cancellation token cancels a call until its evaluation starts, and after that
@@ -287,6 +287,14 @@ Transitions are applied and their events delivered in order. If another call is
 delivering events at the moment, it also delivers yours, and your call returns at
 once. Set `WaitForDelivery` in `AlarmReporterOptions` when a call must not end
 before its own events are delivered.
+
+The events of the condition methods and of an expired shelving take the same path.
+They follow the events of earlier transitions and never show a part of a transition.
+A method does not wait for a delivery that is running, so a client can get the
+response of `Acknowledge` before its event. The state-change sinks of the alarm are
+notified once per transition, after all of its nodes changed.
+
+The alarm uses the clock of the server for its events, its methods and its shelving.
 
 ### Condition branches
 

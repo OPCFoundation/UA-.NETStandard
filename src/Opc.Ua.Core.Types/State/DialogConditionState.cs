@@ -37,7 +37,7 @@ namespace Opc.Ua
             dialogState.Value = new LocalizedText(state);
             dialogState.Id!.Value = true;
 
-            dialogState.TransitionTime?.Value = DateTime.UtcNow;
+            dialogState.TransitionTime?.Value = UtcNow;
 
             UpdateEffectiveState(context);
         }
@@ -60,7 +60,7 @@ namespace Opc.Ua
             dialogState.Value = new LocalizedText(state);
             dialogState.Id!.Value = false;
 
-            dialogState.TransitionTime?.Value = DateTime.UtcNow;
+            dialogState.TransitionTime?.Value = UtcNow;
 
             UpdateEffectiveState(context);
         }
@@ -170,7 +170,7 @@ namespace Opc.Ua
                         EventSeverity.Low,
                         new LocalizedText(info),
                         ServiceResult.IsGood(error),
-                        DateTime.UtcNow);
+                        UtcNow.ToDateTime());
 
                     e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                     e.SetChildValue(context, BrowseNames.SourceName, "Method/Respond", false);

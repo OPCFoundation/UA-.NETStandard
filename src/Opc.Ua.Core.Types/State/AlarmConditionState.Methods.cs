@@ -80,20 +80,11 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (SilenceState is not { } silenceState)
+            if (SilenceState == null)
             {
                 return;
             }
-
-            TranslationInfo state = silenced
-                ? new TranslationInfo("ConditionStateSilenced", "en-US", ConditionStateNames.Silenced)
-                : new TranslationInfo("ConditionStateNotSilenced", "en-US", ConditionStateNames.NotSilenced);
-
-            silenceState.Value = new LocalizedText(state);
-            silenceState.Id!.Value = silenced;
-            silenceState.TransitionTime?.Value = DateTimeUtc.Now;
-            silenceState.Timestamp = DateTimeUtc.Now;
-            UpdateEffectiveState(context);
+            SetSilenceState(context, silenced, clearChangeMasks: false);
             if (clearChangeMasks)
             {
                 await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
@@ -113,6 +104,7 @@ namespace Opc.Ua
             {
                 return;
             }
+            using TransitionScope transition = EnterTransition(context);
 
             TranslationInfo state = silenced
                 ? new TranslationInfo("ConditionStateSilenced", "en-US", ConditionStateNames.Silenced)
@@ -121,13 +113,13 @@ namespace Opc.Ua
             silenceState.Value = new LocalizedText(state);
             silenceState.Id!.Value = silenced; // Id is created with SilenceState
 
-            silenceState.TransitionTime?.Value = DateTimeUtc.Now;
-            silenceState.Timestamp = DateTimeUtc.Now;
+            silenceState.TransitionTime?.Value = UtcNow;
+            silenceState.Timestamp = UtcNow;
 
             UpdateEffectiveState(context);
             if (clearChangeMasks)
             {
-                ClearChangeMasks(context, includeChildren: true);
+                NotifyStateChange(context);
             }
         }
 
@@ -142,6 +134,7 @@ namespace Opc.Ua
             {
                 return;
             }
+            using TransitionScope transition = EnterTransition(context);
 
             TranslationInfo state = outOfService
                 ? new TranslationInfo("ConditionStateOutOfService", "en-US", ConditionStateNames.OutOfService)
@@ -150,8 +143,8 @@ namespace Opc.Ua
             outOfServiceState.Value = new LocalizedText(state);
             outOfServiceState.Id!.Value = outOfService; // Id is created with OutOfServiceState
 
-            outOfServiceState.TransitionTime?.Value = DateTimeUtc.Now;
-            outOfServiceState.Timestamp = DateTimeUtc.Now;
+            outOfServiceState.TransitionTime?.Value = UtcNow;
+            outOfServiceState.Timestamp = UtcNow;
 
             // OutOfServiceState participates in SuppressedOrShelved (Part 9 §5.8.2)
             if (outOfService)
@@ -170,7 +163,7 @@ namespace Opc.Ua
             }
 
             UpdateEffectiveState(context);
-            ClearChangeMasks(context, includeChildren: true);
+            NotifyStateChange(context);
         }
 
         /// <summary>
@@ -219,20 +212,11 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (LatchedState is not { } latchedState)
+            if (LatchedState == null)
             {
                 return;
             }
-
-            TranslationInfo state = latched
-                ? new TranslationInfo("ConditionStateLatched", "en-US", ConditionStateNames.Latched)
-                : new TranslationInfo("ConditionStateUnlatched", "en-US", ConditionStateNames.Unlatched);
-
-            latchedState.Value = new LocalizedText(state);
-            latchedState.Id!.Value = latched;
-            latchedState.TransitionTime?.Value = DateTimeUtc.Now;
-            latchedState.Timestamp = DateTimeUtc.Now;
-            UpdateEffectiveState(context);
+            SetLatchedState(context, latched, clearChangeMasks: false);
             if (clearChangeMasks)
             {
                 await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
@@ -252,6 +236,7 @@ namespace Opc.Ua
             {
                 return;
             }
+            using TransitionScope transition = EnterTransition(context);
 
             TranslationInfo state = latched
                 ? new TranslationInfo("ConditionStateLatched", "en-US", ConditionStateNames.Latched)
@@ -260,13 +245,13 @@ namespace Opc.Ua
             latchedState.Value = new LocalizedText(state);
             latchedState.Id!.Value = latched; // Id is created with LatchedState
 
-            latchedState.TransitionTime?.Value = DateTimeUtc.Now;
-            latchedState.Timestamp = DateTimeUtc.Now;
+            latchedState.TransitionTime?.Value = UtcNow;
+            latchedState.Timestamp = UtcNow;
 
             UpdateEffectiveState(context);
             if (clearChangeMasks)
             {
-                ClearChangeMasks(context, includeChildren: true);
+                NotifyStateChange(context);
             }
         }
 
@@ -657,11 +642,14 @@ namespace Opc.Ua
                         return result;
                     }
 
-                    SetLatchedState(c, false);
-                    // The latch retained the inactive alarm; nothing else may do so any more.
-                    UpdateRetainState();
-                    ClearChangeMasks(c, includeChildren: true);
-                    ApplyComment(c, cmt);
+                    using (EnterTransition(c))
+                    {
+                        SetLatchedState(c, false);
+                        // The latch retained the inactive alarm; nothing else may do so any more.
+                        UpdateRetainState();
+                        NotifyStateChange(c);
+                        ApplyComment(c, cmt);
+                    }
                     return ServiceResult.Good;
                 },
                 createAuditEvent: () => new AuditConditionResetEventState(null));
@@ -786,7 +774,7 @@ namespace Opc.Ua
                         EventSeverity.Low,
                         new LocalizedText(info),
                         ServiceResult.IsGood(error),
-                        DateTime.UtcNow);
+                        UtcNow.ToDateTime());
 
                     e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                     e.SetChildValue(context, BrowseNames.SourceName, sourceName, false);
@@ -817,6 +805,7 @@ namespace Opc.Ua
         /// </remarks>
         public virtual void ProcessReAlarm(ISystemContext context)
         {
+            using TransitionScope transition = EnterTransition(context);
             if (!EnabledState!.Id!.Value || !ActiveState!.Id!.Value)
             {
                 return;
@@ -835,11 +824,11 @@ namespace Opc.Ua
             if (ReAlarmRepeatCount != null)
             {
                 ReAlarmRepeatCount.Value++;
-                ReAlarmRepeatCount.Timestamp = DateTimeUtc.Now;
+                ReAlarmRepeatCount.Timestamp = UtcNow;
             }
 
             ReportStateChange(context, false);
-            ClearChangeMasks(context, includeChildren: true);
+            NotifyStateChange(context);
         }
 
         /// <summary>
@@ -852,7 +841,7 @@ namespace Opc.Ua
             if (ReAlarmRepeatCount != null && ReAlarmRepeatCount.Value != 0)
             {
                 ReAlarmRepeatCount.Value = 0;
-                ReAlarmRepeatCount.Timestamp = DateTimeUtc.Now;
+                ReAlarmRepeatCount.Timestamp = UtcNow;
                 ClearChangeMasks(context, includeChildren: true);
             }
         }
@@ -891,7 +880,7 @@ namespace Opc.Ua
                 if (AudibleSound != null && !soundData.IsNull)
                 {
                     AudibleSound.Value = soundData;
-                    AudibleSound.Timestamp = DateTimeUtc.Now;
+                    AudibleSound.Timestamp = UtcNow;
                 }
 
                 // Activating an audible alarm clears the silence state
