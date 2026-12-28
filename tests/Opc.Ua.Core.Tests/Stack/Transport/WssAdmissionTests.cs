@@ -723,6 +723,48 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 "The listener stays on the shared host.");
             await AssertHealthyUpgradeAsync(listener).ConfigureAwait(false);
         }
+
+        /// <summary>
+        /// Another listener of the shared host rotated the TLS certificate already.
+        /// This listener follows with its pinned certificate and keeps the
+        /// connections that were accepted with the new one.
+        /// </summary>
+        [Test]
+        public async Task SharedHostRotatedByAnotherListenerKeepsNewWssChannelsAsync()
+        {
+            using Certificate previous = CertificateBuilder.Create("CN=WssPreviousTls").CreateForRSA();
+            using Certificate current = CertificateBuilder.Create("CN=WssCurrentTls").CreateForRSA();
+            await using HttpsTransportListener listener = CreateListener();
+            var registry = new Mock<ICertificateRegistry>();
+            registry.Setup(value => value.AcquireApplicationCertificateBySecurityPolicy(It.IsAny<string>()))
+                .Returns(() => new CertificateEntry(
+                    current, new CertificateCollection(), ObjectTypeIds.RsaSha256ApplicationCertificateType));
+            SetField(listener, "m_serverCertProvider", registry.Object);
+            var key = new SharedHostKey($"wss-rotated-{Guid.NewGuid():N}", 4843);
+            typeof(HttpsTransportListener).GetProperty(nameof(HttpsTransportListener.EndpointUrl))!
+                .SetValue(listener, new Uri($"opc.wss://{key.Host}:{key.Port}/a"));
+            SharedHostLease hostLease = await SharedKestrelHostRegistry.Instance.AcquireAsync(
+                key, listener, "/a", _ => new HostBuilder().Build(), current.Thumbprint)
+                .ConfigureAwait(false);
+            SetField(listener, "m_sharedHostLease", hostLease);
+            SetField(listener, "m_pinnedServerCert", previous.AddRef());
+
+            using var request = new UpgradeRequest();
+            Task handler = listener.AcceptWebSocketAsync(request.Context);
+            await request.ReceiveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            await listener.CloseChannelsForCertificateAsync(previous).ConfigureAwait(false);
+
+            request.Socket.Verify(value => value.Abort(), Times.Never);
+            Assert.That(handler.IsCompleted, Is.False);
+            var pinned = (Certificate)typeof(HttpsTransportListener)
+                .GetField("m_pinnedServerCert", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(listener)!;
+            Assert.That(pinned.Thumbprint, Is.EqualTo(current.Thumbprint));
+
+            request.Context.Abort();
+            await handler.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
 #endif
 
         private static async Task AssertHealthyUpgradeAsync(HttpsTransportListener listener)

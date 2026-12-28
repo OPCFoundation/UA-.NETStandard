@@ -705,6 +705,10 @@ namespace Opc.Ua.Bindings
         /// own <see cref="UaSCUaBinaryChannel.ServerCertificate"/>
         /// thumbprint.
         /// </param>
+        /// <param name="serverCertificates">
+        /// The registry the listener presents its certificates from now. It can
+        /// differ from the one the channel was created with.
+        /// </param>
         /// <param name="globalChannelId">
         /// On <c>true</c> return, the
         /// <see cref="UaSCUaBinaryChannel.GlobalChannelId"/> of the
@@ -720,6 +724,7 @@ namespace Opc.Ua.Bindings
         /// </returns>
         internal bool TryCloseForCertificateRotation(
             string oldThumbprint,
+            ICertificateRegistry? serverCertificates,
             out string? globalChannelId)
         {
             globalChannelId = null;
@@ -745,9 +750,16 @@ namespace Opc.Ua.Bindings
                 // The certificate may be current again, or still be current for
                 // the security policy of this channel (another certificate slot
                 // was rotated). A new channel would then get the same one.
-                if (IsServerCertificateCurrent())
+                using (CertificateEntry? current = serverCertificates?
+                    .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicyUri))
                 {
-                    return false;
+                    if (string.Equals(
+                        current?.Certificate.Thumbprint,
+                        currentThumbprint,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
                 }
 
                 globalChannelId = GlobalChannelId;

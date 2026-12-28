@@ -249,6 +249,31 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// Whether the shared host of the listener serves the TLS certificate with the given thumbprint.
+        /// </summary>
+        internal async ValueTask<bool> IsServingCertificateAsync(
+            SharedHostKey key,
+            HttpsTransportListener listener,
+            string serverCertificateThumbprint,
+            CancellationToken ct = default)
+        {
+            await m_lock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                return m_hosts.TryGetValue(key, out SharedKestrelHost? host) &&
+                    host.ContainsListener(listener) &&
+                    string.Equals(
+                        host.ServerCertificateThumbprint,
+                        serverCertificateThumbprint,
+                        StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                m_lock.Release();
+            }
+        }
+
+        /// <summary>
         /// Moves the shared host for <paramref name="key"/> to a new TLS
         /// certificate (Part 12 certificate rotation). The TLS certificate is
         /// a property of the whole <c>(host, port)</c>, so the host is rebuilt

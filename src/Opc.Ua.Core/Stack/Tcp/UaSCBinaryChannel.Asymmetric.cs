@@ -1530,21 +1530,6 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Whether the certificate registry still presents the server certificate of
-        /// this channel for its security policy. Called with the channel gate held.
-        /// </summary>
-        private protected bool IsServerCertificateCurrent()
-        {
-            using CertificateEntry? current = m_serverCertificates?
-                .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicyUri);
-            return current != null &&
-                string.Equals(
-                    current.Certificate.Thumbprint,
-                    ServerCertificate?.Thumbprint,
-                    StringComparison.OrdinalIgnoreCase);
-        }
-
-        /// <summary>
         /// Checks if it is possible to revise the security mode.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>

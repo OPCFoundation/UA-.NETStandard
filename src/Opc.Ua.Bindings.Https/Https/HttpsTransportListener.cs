@@ -1354,9 +1354,25 @@ namespace Opc.Ua.Bindings
             // for the other listeners and could not rebind the port.
             if (m_sharedHostLease != null && m_pinnedServerCert != null && EndpointUrl != null)
             {
-                // Another listener may have rotated the host already, so the WSS
-                // SecureChannels and the outbound reverse-connect channels of
-                // this listener are cut here rather than by a host restart.
+                var hostKey = new SharedHostKey(EndpointUrl.Host, EndpointUrl.Port);
+                using (CertificateEntry? current = m_serverCertProvider
+                    .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Https))
+                {
+                    if (current != null &&
+                        await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
+                            hostKey, this, current.Certificate.Thumbprint, ct).ConfigureAwait(false))
+                    {
+                        // Another listener rotated the host already, and clients may
+                        // have connected to it since. Only follow with the pinned
+                        // certificate. The outbound connections still present the
+                        // previous one and are closed before it is released.
+                        CloseReverseConnections();
+                        PrepareTlsCertificate();
+                        m_tlsRotationIncomplete = false;
+                        return CloseSecureChannelsForCertificate(oldCertificate.Thumbprint);
+                    }
+                }
+
                 // Closed before PrepareTlsCertificate releases the pinned
                 // certificate the reverse transports present.
                 CloseActiveConnections();
@@ -1367,7 +1383,7 @@ namespace Opc.Ua.Bindings
                 m_tlsRotationIncomplete = true;
                 PrepareTlsCertificate();
                 bool rotated = await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
-                    new SharedHostKey(EndpointUrl.Host, EndpointUrl.Port),
+                    hostKey,
                     this,
                     BuildSharedHostInstance,
                     m_pinnedServerCertX509!.Thumbprint,
@@ -1419,7 +1435,8 @@ namespace Opc.Ua.Bindings
             {
                 try
                 {
-                    if (channel.TryCloseForCertificateRotation(oldThumbprint, out string? globalChannelId) &&
+                    if (channel.TryCloseForCertificateRotation(
+                            oldThumbprint, m_serverCertProvider, out string? globalChannelId) &&
                         !string.IsNullOrEmpty(globalChannelId))
                     {
                         closed.Add(globalChannelId!);
@@ -1563,7 +1580,14 @@ namespace Opc.Ua.Bindings
                     m_logger.WssAdmissionStopFailed(ex);
                 }
             }
+            CloseReverseConnections();
+        }
 
+        /// <summary>
+        /// Disposes the outbound reverse-connect channels of this listener.
+        /// </summary>
+        private void CloseReverseConnections()
+        {
             // Snapshot the set under the concurrent dictionary's enumerator
             // contract; status callbacks of the disposed channels no longer
             // find them in the set and so do not dispose them twice.

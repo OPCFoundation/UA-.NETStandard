@@ -152,13 +152,22 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     [1] = rotated,
                     [2] = other
                 });
+            FieldInfo listenerRegistry = typeof(TcpTransportListener)
+                .GetField("m_serverCertificates", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            listenerRegistry.SetValue(listener, registry);
 
             Assert.That(
                 await CallCloseChannelsForCertificateAsync(listener, shared).ConfigureAwait(false),
                 Is.Empty,
                 "The certificate is current for both slots.");
 
-            slots[SecurityPolicies.Basic256Sha256] = renewed;
+            // The listener gets a new registry; the one the channels were created
+            // with still holds the old certificate.
+            listenerRegistry.SetValue(listener, CreateRegistry(new Dictionary<string, Certificate>
+            {
+                [SecurityPolicies.Basic256Sha256] = renewed,
+                [SecurityPolicies.Aes256_Sha256_RsaPss] = shared
+            }));
             IReadOnlyList<string> closed =
                 await CallCloseChannelsForCertificateAsync(listener, shared).ConfigureAwait(false);
 
