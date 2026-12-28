@@ -715,6 +715,132 @@ namespace Opc.Ua.Core.Tests.Stack.State
             Assert.That(withoutTime.Time!.Value > change, Is.True);
         }
 
+        /// <summary>
+        /// Whoever handles the first event of a new branch finds the branch by the EventId of this event, and
+        /// by the EventId of the state that it keeps once the condition reported again.
+        /// </summary>
+        [Test]
+        public void HandlerOfTheFirstBranchEventFindsTheBranch()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            Report(alarm);
+            var found = new List<ConditionState?>();
+            alarm.OnReportEvent = (_, _, e) => found.Add(
+                alarm.GetReportedCondition(((InstanceStateSnapshot)e).ConditionEventId));
+
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+
+            Assert.That(found, Is.EqualTo(new[] { branch }));
+            Assert.That(alarm.GetBranchCount(), Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// The EventIds of an ended state identify its branch as long as the branch exists, however many events
+        /// the condition and its other branches report.
+        /// </summary>
+        [Test]
+        public void EventsOfOthersDoNotDisplaceTheEventIdsOfABranch([Values] bool removeOthers)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString first = Report(alarm);
+            ByteString last = Report(alarm);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(1000))!;
+
+            CreateBranches(alarm, 100, removeOthers);
+            for (int ii = 0; ii < 100; ii++)
+            {
+                Report(alarm);
+            }
+
+            Assert.That(alarm.GetReportedCondition(last), Is.SameAs(branch));
+            AssertAcknowledgesBranch(alarm, branch, first);
+        }
+
+        /// <summary>
+        /// The current EventId of the condition keeps its history while a branch reports many events, so it does
+        /// not acknowledge the branch of a later state that was not reported.
+        /// </summary>
+        [Test]
+        public void CurrentEventIdKeepsItsHistoryWhileABranchReportsManyEvents([Values] bool sharedWithBranch)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString current = Report(alarm);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            if (!sharedWithBranch)
+            {
+                alarm.SetAcknowledgedState(m_context, true);
+                current = Report(alarm);
+                alarm.SetAcknowledgedState(m_context, false);
+            }
+            for (int ii = 0; ii < 100; ii++)
+            {
+                Report(branch);
+            }
+
+            var later = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(43))!;
+            Report(alarm);
+
+            Assert.That(alarm.GetReportedCondition(current), Is.Not.SameAs(later));
+            Assert.That(ServiceResult.IsBad(alarm.CallAcknowledge(m_context, current)), Is.True);
+            Assert.That(later.AckedState!.Id!.Value, Is.False);
+            AssertAcknowledgesBranch(alarm, later, later.EventId!.Value);
+        }
+
+        /// <summary>
+        /// Branches of a state that was reported only once do not share its EventId.
+        /// </summary>
+        [Test]
+        public void BranchesOfAnUnchangedStateHaveTheirOwnEventIds()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString reported = Report(alarm);
+
+            ConditionState first = alarm.CreateBranch(m_context, new NodeId(42))!;
+            ConditionState second = alarm.CreateBranch(m_context, new NodeId(43))!;
+            Report(alarm);
+
+            Assert.That(second.EventId!.Value, Is.Not.EqualTo(reported));
+            AssertAcknowledgesBranch(alarm, first, reported);
+        }
+
+        /// <summary>
+        /// An EventId that was reported as confirmed does not confirm the branch when the confirmation was reset
+        /// without another event before the branch was created.
+        /// </summary>
+        [Test]
+        public void ConfirmationResetWithoutAnEventKeepsTheEventIdConfirmed()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            alarm.ConfirmedState = new TwoStateVariableState(alarm);
+            alarm.ConfirmedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, true);
+            alarm.SetConfirmedState(m_context, true);
+            ByteString confirmed = Report(alarm);
+            alarm.SetConfirmedState(m_context, false);
+
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
+            Report(alarm);
+
+            Assert.That(
+                alarm.CallConfirm(m_context, confirmed).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
+            Assert.That(branch.ConfirmedState!.Id!.Value, Is.False);
+            Assert.That(ServiceResult.IsGood(alarm.CallConfirm(m_context, branch.EventId!.Value)), Is.True);
+        }
+
         private void AssertAcknowledgesBranch(TestAlarm alarm, ConditionState branch, ByteString eventId)
         {
             Assert.That(alarm.GetReportedCondition(eventId), Is.SameAs(branch));
