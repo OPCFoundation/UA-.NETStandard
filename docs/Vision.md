@@ -1045,10 +1045,12 @@ into a `VisionInlineClipState` enum so a caller can branch cleanly:
 
 `GetClip` returns the by-reference descriptor and includes bytes only when requested and the still
 fits the effective cap. The builder bounds its advertised `MaxInlineClipSize` by the server's
-ByteString limits, and the dispatcher reapplies those limits at delivery. The Binary TCP response
-also has to fit the negotiated channel limit, including the other results in the same response.
-`GetClip` keeps the descriptor without bytes when the reference fits and retains the size error
-when no usable reference fits. A Read or a new Publish can omit oversized inline values with
+ByteString limits, and the dispatcher reapplies those limits at delivery. The complete Binary TCP
+response must fit both the negotiated message size and the payload capacity of the allowed chunks.
+In a batch of `GetClip` calls, the server can omit bytes from an earlier result with a usable
+reference to make room for a later result that needs its bytes. It does not repeat the acquisition.
+If the batch still cannot fit, the server returns `Bad_ResponseTooLarge`.
+A Read or a new Publish can omit oversized inline values with
 `Bad_EncodingLimitsExceeded`, without modifying the stored clip or dropping its separately
 requested metadata. An envelope is never returned with bytes that do not match its digest.
 Disabling inline publication does not prevent an otherwise eligible method response from
