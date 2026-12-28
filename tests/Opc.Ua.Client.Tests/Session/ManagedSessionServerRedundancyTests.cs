@@ -1097,6 +1097,109 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// Sessions that share one channel fail over while the channel manager recovers it:
+        /// all at once from a lost Server, or one of them from a Server that still runs, which
+        /// leaves the other sessions where they are.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task FailoverAsyncOfSessionsSharingAChannelAsync(bool serverLost)
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            await using var channels = new ClientChannelManager(set.Client.Config, set.Telemetry);
+            var options = new ServerRedundancyOptions
+            {
+                ProbeMemberServiceLevel = false,
+                ServiceLevelMonitoringInterval = null
+            };
+            var sessions = new List<UaManagedSession>();
+            try
+            {
+                for (int ii = 0; ii < 3; ii++)
+                {
+                    sessions.Add(await set.ConnectAsync(
+                        options,
+                        timeout.Token,
+                        channelManager: channels,
+                        redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)
+                        {
+                            Active = set.Backup
+                        }).ConfigureAwait(false));
+                }
+                Assert.That(ShareOneChannel(), Is.True, "The sessions share one channel.");
+
+                // Several rounds with the running Server vary how far the recovery is.
+                List<UaManagedSession> leaving = serverLost ? sessions : sessions.GetRange(0, 1);
+                List<UaManagedSession> staying = serverLost ? [] : sessions.GetRange(1, 2);
+                if (serverLost)
+                {
+                    await set.Primary.DisposeAsync().ConfigureAwait(false);
+                }
+                int rounds = serverLost ? 1 : 10;
+                for (int round = 0; round < rounds; round++)
+                {
+                    IManagedTransportChannel shared = sessions[^1].InnerSession.ManagedChannel!;
+                    Task recovery = channels.ReconnectAsync(shared, timeout.Token).AsTask();
+                    await Task.Delay(round * 3, timeout.Token).ConfigureAwait(false);
+                    await Task.WhenAll(leaving.Select(session => Task.Run(
+                        () => session.FailoverAsync(set.Backup.Endpoint, timeout.Token), timeout.Token)))
+                        .ConfigureAwait(false);
+                    if (!serverLost)
+                    {
+                        await recovery.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    }
+                    await AssertSessionsOnAsync(leaving, set.Backup, timeout.Token).ConfigureAwait(false);
+                    await AssertSessionsOnAsync(staying, set.Primary, timeout.Token).ConfigureAwait(false);
+                    if (!serverLost)
+                    {
+                        await leaving[0].FailoverAsync(set.Primary.Endpoint, timeout.Token).ConfigureAwait(false);
+                        await AssertSessionsOnAsync(sessions, set.Primary, timeout.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _ = recovery.ContinueWith(
+                            static task => _ = task.Exception,
+                            CancellationToken.None,
+                            TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                    }
+                }
+                await WaitUntilAsync(ShareOneChannel, timeout.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                foreach (UaManagedSession session in sessions)
+                {
+                    await session.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+
+            bool ShareOneChannel()
+            {
+                IReadOnlyList<ManagedChannelDiagnostic> open = channels.GetChannelDiagnostics();
+                return open.Count == 1 && open[0].ParticipantCount == sessions.Count;
+            }
+
+            static async Task AssertSessionsOnAsync(
+                List<UaManagedSession> sessions,
+                RedundantMember member,
+                CancellationToken ct)
+            {
+                foreach (UaManagedSession session in sessions)
+                {
+                    await session.StateMachine.WaitForConnectedAsync(ct).ConfigureAwait(false);
+                    DataValue state = await session.ReadValueAsync(
+                        VariableIds.Server_ServerStatus_State, ct).ConfigureAwait(false);
+                    Assert.That(StatusCode.IsGood(state.StatusCode), Is.True);
+                    Assert.That(ServerUriOf(session), Is.EqualTo(member.ApplicationUri));
+                }
+            }
+        }
+
+        /// <summary>
         /// A recovery callback of the channel the session left that starts only after the
         /// switch leaves the session on the target alone.
         /// </summary>
