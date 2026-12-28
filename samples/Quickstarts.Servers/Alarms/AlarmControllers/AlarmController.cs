@@ -217,7 +217,8 @@ namespace Alarms
                 return false;
             }
             m_reset = false;
-            if (now <= m_nextTime)
+            // Start asks for a value at once, and the clock can show the same time as in Start.
+            if (now < m_nextTime)
             {
                 return false;
             }
