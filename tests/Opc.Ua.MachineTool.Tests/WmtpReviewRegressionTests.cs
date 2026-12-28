@@ -267,7 +267,7 @@ namespace Opc.Ua.MachineTool.Tests
             WmtpPeripheralBuilder builder = equipment.Builder(m_fixture.Context, name)
                 .WithOwnedResource(resource.Object);
             using var cancellation = new CancellationTokenSource();
-            var server = (IConformanceUnitsManagerProvider)m_fixture.Context.Manager.Server;
+            var server = m_fixture.Context.Manager.Context.Services.GetService<IConformanceUnitsManagerProvider>()!;
             ConformanceUnitsManager catalog = server.ConformanceUnitsManager!;
             var contributor = new Mock<IConformanceContributor>(MockBehavior.Strict);
             bool armed = true;

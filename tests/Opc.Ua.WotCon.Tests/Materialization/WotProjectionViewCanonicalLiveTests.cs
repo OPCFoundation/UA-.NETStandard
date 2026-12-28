@@ -2276,7 +2276,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 var manager = new Mock<AsyncCustomNodeManager>(
@@ -2309,10 +2309,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                Created = new BlockingSource(server, configuration);
+                Created = new BlockingSource(server.GetServer(), configuration);
                 return new ValueTask<IAsyncNodeManager>(Created);
             }
         }
@@ -2328,7 +2328,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// <param name="server">The server used to initialize the instance.</param>
             /// <param name="configuration">The configuration used to initialize the instance.</param>
             public BlockingSource(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, server.Telemetry.CreateLogger<BlockingSource>(), "urn:c2:blocked-source")
+                : base(server.AsNodeProviderContext(), configuration, server.Telemetry.CreateLogger<BlockingSource>(), "urn:c2:blocked-source")
             {
             }
 

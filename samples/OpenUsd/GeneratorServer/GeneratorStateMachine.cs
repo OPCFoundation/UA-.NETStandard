@@ -85,7 +85,7 @@ namespace Generators
                 id.Value = NodeId.Create(
                     stateNodeId,
                     Opc.Ua.Generators.Namespaces.Generators,
-                    Server.NamespaceUris);
+                    Context.NamespaceUris);
                 id.ClearChangeMasks(SystemContext, false);
             }
             machine.CurrentState.ClearChangeMasks(SystemContext, false);

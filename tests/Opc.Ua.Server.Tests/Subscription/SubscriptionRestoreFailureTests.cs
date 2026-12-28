@@ -999,7 +999,7 @@ namespace Opc.Ua.Server.Tests
         {
             public AsyncCreationFailingNodeManager(IServerInternal server)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     CreationFailingVariable.Configuration,
                     NullLogger.Instance,
                     DeterministicServerMock.TestNamespaceUri)

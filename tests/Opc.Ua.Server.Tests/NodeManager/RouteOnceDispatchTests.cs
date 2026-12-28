@@ -145,6 +145,91 @@ namespace Opc.Ua.Server.Tests.NodeManager
             });
         }
 
+        /// <summary>
+        /// A Server shall ignore the data encoding (Part 4 5.11.3.2 and 7.28), so no node manager
+        /// receives one, and the caller's array of the Read keeps its own.
+        /// </summary>
+        [Test]
+        public async Task OwnersNeverReceiveADataEncodingAsync()
+        {
+            using var harness = new Harness();
+            var encoding = new QualifiedName("Modbus", 250);
+            ReadValueId encoded = harness.Read(harness.A, "a1");
+            encoded.DataEncoding = encoding;
+            ReadValueId[] nodesToRead = [harness.Read(harness.A, "a2"), encoded];
+            HistoryReadValueId historyRead = harness.HistoryRead(harness.A, "a1");
+            historyRead.DataEncoding = encoding;
+            MonitoredItemCreateRequest create = harness.Create(harness.A, "a1");
+            create.ItemToMonitor = encoded;
+
+            (ArrayOf<DataValue> values, _) = await harness.Master.ReadAsync(
+                harness.Internal(RequestType.Read),
+                0,
+                TimestampsToReturn.Neither,
+                nodesToRead.ToArrayOf()).ConfigureAwait(false);
+            (ArrayOf<HistoryReadResult> history, _) = await harness.Master.HistoryReadAsync(
+                harness.Client(RequestType.HistoryRead),
+                new ExtensionObject(new ReadRawModifiedDetails { NumValuesPerNode = 1 }),
+                TimestampsToReturn.Source,
+                false,
+                new[] { historyRead }.ToArrayOf()).ConfigureAwait(false);
+            var errors = new ServiceResult[1];
+            await harness.Master.CreateMonitoredItemsAsync(
+                harness.Internal(RequestType.CreateMonitoredItems),
+                1,
+                1000,
+                TimestampsToReturn.Both,
+                new[] { create }.ToArrayOf(),
+                errors,
+                new MonitoringFilterResult[1],
+                new IMonitoredItem[1],
+                false).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Values(values), Is.EqualTo(new[] { "A/a2", "A/a1" }));
+                Assert.That(history[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+                Assert.That(harness.A.DataEncodings, Has.Count.EqualTo(4));
+                Assert.That(harness.A.DataEncodings.All(received => received.IsNull), Is.True);
+                Assert.That(nodesToRead[1].DataEncoding, Is.EqualTo(encoding));
+            });
+        }
+
+        /// <summary>
+        /// The data encoding of a monitored item that an older version stored is dropped.
+        /// </summary>
+        [Test]
+        public async Task RestoredMonitoredItemLosesItsDataEncodingAsync()
+        {
+            using var harness = new Harness();
+            var stored = new StoredMonitoredItem
+            {
+                SubscriptionId = 1,
+                Id = 41,
+                TypeMask = MonitoredItemTypeMask.DataChange,
+                NodeId = harness.A.Node("a1"),
+                AttributeId = Attributes.Value,
+                TimestampsToReturn = TimestampsToReturn.Both,
+                MonitoringMode = MonitoringMode.Disabled,
+                SamplingInterval = 1000,
+                SourceSamplingInterval = 1000,
+                QueueSize = 1,
+                DiscardOldest = true,
+                Encoding = new QualifiedName("Default XML"),
+                LastValue = new DataValue(new Variant(1), StatusCodes.Good),
+                LastError = ServiceResult.Good
+            };
+            var restored = new IMonitoredItem[1];
+            harness.SetStarting();
+
+            await harness.Master.RestoreMonitoredItemsAsync(
+                new IStoredMonitoredItem[] { stored }, restored, new UserIdentity()).ConfigureAwait(false);
+
+            using IMonitoredItem item = restored[0];
+            Assert.That(item.DataChangeItem!.DataEncoding.IsNull, Is.True);
+        }
+
         [Test]
         public async Task HistoryReadProcessedWithAnAggregateListMismatchCallsNoOwnerAsync()
         {
@@ -517,6 +602,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public MasterNodeManager Master { get; }
 
+            /// <summary>
+            /// Reports the server as not running yet, as it is while subscriptions are restored.
+            /// </summary>
+            public void SetStarting()
+            {
+                m_server.SetupGet(s => s.IsRunning).Returns(false);
+            }
+
             public OperationContext Internal(RequestType requestType)
             {
                 return Track(new OperationContext(new RequestHeader(), null, requestType, RequestLifetime.None));
@@ -709,6 +802,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public int ForeignOperations => Volatile.Read(ref m_foreignOperations);
 
+            /// <summary>
+            /// The data encodings of the received Read, HistoryRead and CreateMonitoredItems operations.
+            /// </summary>
+            public ConcurrentQueue<QualifiedName> DataEncodings { get; } = new();
+
             public NodeId Node(string name)
             {
                 return new NodeId(name, NamespaceIndex);
@@ -773,6 +871,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ConfigureAwait(false);
                 foreach (ReadOperation operation in items)
                 {
+                    DataEncodings.Enqueue(operation.Request.DataEncoding);
                     if (!IsLeftAlone(operation.Request.NodeId))
                     {
                         operation.SetResult(new DataValue(new Variant(Tag + "/" + Name(operation.Request.NodeId))));
@@ -819,6 +918,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ConfigureAwait(false);
                 foreach (HistoryReadOperation operation in items)
                 {
+                    DataEncodings.Enqueue(operation.Request.DataEncoding);
                     var data = new HistoryData
                     {
                         DataValues = [new DataValue(new Variant(Tag + "/" + Name(operation.Request.NodeId)))]
@@ -842,6 +942,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ConfigureAwait(false);
                 foreach (MonitoredItemCreateOperation operation in items)
                 {
+                    DataEncodings.Enqueue(operation.Request.ItemToMonitor.DataEncoding);
                     var item = new Mock<IMonitoredItem>();
                     item.SetupGet(i => i.NodeManager).Returns(m_mock.Object);
                     item.SetupGet(i => i.Id).Returns((uint)(operation.Index + 1));

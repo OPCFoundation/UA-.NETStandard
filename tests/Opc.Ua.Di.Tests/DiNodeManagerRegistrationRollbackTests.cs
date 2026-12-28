@@ -194,7 +194,7 @@ namespace Opc.Ua.Di.Tests
             // A detach that threw during the rollback escaped and replaced the
             // exception that failed the creation.
             using var logs = new RecordingLoggerProvider(LogLevel.Error);
-            m_manager.Server.Telemetry.LoggerFactory.AddProvider(logs);
+            m_manager.Context.Telemetry.LoggerFactory.AddProvider(logs);
             var parent = new DetachRefusingState(Name("DetachRefusingParent"));
             BaseObjectState? extension = null;
             m_manager.Registering = node =>
@@ -242,7 +242,7 @@ namespace Opc.Ua.Di.Tests
                 NodeId.Create(
                     Opc.Ua.Di.ObjectTypes.DeviceType,
                     DiNodeManager.DiNamespaceUri,
-                    m_manager.Server.NamespaceUris),
+                    m_manager.Context.NamespaceUris),
                 parent =>
                 {
                     DeviceState device = m_manager.SystemContext.CreateInstanceOfDeviceType(parent, name);
@@ -267,7 +267,7 @@ namespace Opc.Ua.Di.Tests
             return m_manager.FindPredefinedNode(NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNodeManager.DiNamespaceUri,
-                m_manager.Server.NamespaceUris))!;
+                m_manager.Context.NamespaceUris))!;
         }
 
         private async Task AssertTheNameCanBeUsedAgainAsync(NodeState deviceSet, QualifiedName name)
@@ -292,7 +292,7 @@ namespace Opc.Ua.Di.Tests
             public RollbackProbeNodeManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
-                : base(server, configuration)
+                : base(server.AsNodeProviderContext(), configuration)
             {
             }
 

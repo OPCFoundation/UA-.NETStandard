@@ -43,4 +43,15 @@
   </KnownHostNames>
   <DatabaseStorePath>%LocalApplicationData%/OPC/GDS/gdsdb.json</DatabaseStorePath>
   <UsersDatabaseStorePath>%LocalApplicationData%/OPC/GDS/gdsusersdb.json</UsersDatabaseStorePath>
+  <LdsImport>
+    <DiscoveryServerUrls>
+      <ua:String>opc.tcp://localhost:4840</ua:String>
+    </DiscoveryServerUrls>
+    <IncludeRegisteredDiscoveryServers>true</IncludeRegisteredDiscoveryServers>
+    <PollingInterval>30</PollingInterval>
+    <AutoApprove>true</AutoApprove>
+    <MaxRecordsPerDiscoveryServer>50</MaxRecordsPerDiscoveryServer>
+    <QueryTimeout>5000</QueryTimeout>
+    <StateStorePath>%LocalApplicationData%/OPC/GDS/ldsimport.json</StateStorePath>
+  </LdsImport>
 </GlobalDiscoveryServerConfiguration>

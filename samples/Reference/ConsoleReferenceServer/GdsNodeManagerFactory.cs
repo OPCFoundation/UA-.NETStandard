@@ -45,7 +45,7 @@ namespace Quickstarts.ReferenceServer
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -86,6 +86,7 @@ namespace Quickstarts.ReferenceServer
             // GDS AliasName Server facet (OPC 10000-17 Annex C), enabled in
             // the CTT configuration.
             nodeManager.AliasNameAggregationEnabled |= m_gdsConfiguration.EnableAliasNameAggregation;
+            nodeManager.LdsImport ??= m_gdsConfiguration.LdsImport;
             return new ValueTask<IAsyncNodeManager>(nodeManager);
         }
     }

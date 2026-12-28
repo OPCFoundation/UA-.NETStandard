@@ -313,7 +313,7 @@ namespace Opc.Ua.Server.Tests.Programs
             public ArrayOf<string> NamespacesUris => inner.NamespacesUris;
 
             public async ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

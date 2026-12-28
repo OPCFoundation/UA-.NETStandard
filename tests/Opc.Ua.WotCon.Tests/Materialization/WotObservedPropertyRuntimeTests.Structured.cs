@@ -23,7 +23,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// Verifies that structured observations compose every field without using separate read forms.
         /// </summary>
         /// <param name="separateRead">The separate-read flag for this test case.</param>
-        /// <param name="xmlEncoding">The XML-encoding flag for this test case.</param>
+        /// <param name="xmlEncoding">Whether the item asks for the XML encoding, which the server ignores (Part 4 7.28).</param>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
@@ -131,7 +131,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     {
                         Assert.That(first.WrappedValue.TryGetValue(out ExtensionObject encoded), Is.True);
                         Assert.That(ExpandedNodeId.ToNodeId(encoded.TypeId, session.NamespaceUris),
-                            Is.EqualTo(ExpandedNodeId.Parse("nsu=urn:wot-observe;i=9104", session.NamespaceUris)));
+                            Is.EqualTo(ExpandedNodeId.Parse("nsu=urn:wot-observe;i=9103", session.NamespaceUris)));
                     }
                     Assert.That(lowReader.ReadCount, Is.Zero);
                     Assert.That(highReader.ReadCount, Is.Zero);

@@ -113,6 +113,13 @@ namespace Opc.Ua
         /// the transport's dispatch path returns.
         /// </remarks>
         public IUserIdentity? UpstreamIdentity { get; set; }
+
+        /// <summary>
+        /// The default identity established by a validated OpenAPI bearer offer over TLS.
+        /// Unlike <see cref="UpstreamIdentity"/>, this is set only by the WSS transport
+        /// and cannot be replaced after the upgrade.
+        /// </summary>
+        internal IUserIdentity? WssBearerIdentity { get; init; }
     }
 
     /// <summary>

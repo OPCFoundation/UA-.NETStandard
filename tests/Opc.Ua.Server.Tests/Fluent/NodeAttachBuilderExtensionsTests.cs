@@ -856,7 +856,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             public static readonly NodeId UnmatchedTypeId = new(5002u);
 
             public TestBehaviorManager()
-                : base(CreateMockServer(), TestNamespaceUri)
+                : base(CreateMockServer().AsNodeProviderContext(), TestNamespaceUri)
             {
             }
 

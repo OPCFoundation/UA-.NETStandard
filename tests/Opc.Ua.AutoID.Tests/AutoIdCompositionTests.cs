@@ -690,7 +690,7 @@ namespace Opc.Ua.AutoID.Tests
             /// Creates the owner.
             /// </summary>
             public ApplicationOwner(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, AutoIdModel.NamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, AutoIdModel.NamespaceUri)
             {
             }
 
@@ -786,7 +786,7 @@ namespace Opc.Ua.AutoID.Tests
                 }
                 providers.Add(new MachineryModelProvider(MachineryParts.BuildingBlocks));
                 Manager = new MachineryNodeManager(
-                    server.CurrentInstance,
+                    server.CurrentInstance.AsNodeProviderContext(),
                     m_fixture.Config,
                     providers.ToArray(),
                     new MachineryServerOptions

@@ -350,7 +350,7 @@ namespace Opc.Ua.Pumps.Server
                         (annotations as BaseVariableState)?.AccessLevel ?? 0,
                         (annotations as BaseVariableState)?.UserAccessLevel ?? 0);
                 }
-                Builder = new HistorianBuilder(runtime.Manager.Server);
+                Builder = new HistorianBuilder(runtime.Manager.Context);
                 m_capture = new HistoryCapture(DisposeCaptureAsync);
             }
 
@@ -413,7 +413,7 @@ namespace Opc.Ua.Pumps.Server
             public void RegisterForNode(NodeId nodeId)
             {
                 IHistorianProviderRegistry registry =
-                    ((IHistorianRegistryProvider)m_runtime.Manager.Server).HistorianRegistry;
+                    m_runtime.Manager.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry;
                 IHistorianProvider? existing = registry.Resolve(nodeId);
                 if (existing is not null)
                 {
@@ -440,7 +440,7 @@ namespace Opc.Ua.Pumps.Server
                 finally
                 {
                     IHistorianProviderRegistry registry =
-                        ((IHistorianRegistryProvider)m_runtime.Manager.Server).HistorianRegistry;
+                        m_runtime.Manager.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry;
                     foreach (NodeId nodeId in m_routes)
                     {
                         if (ReferenceEquals(registry.Resolve(nodeId), m_provider))

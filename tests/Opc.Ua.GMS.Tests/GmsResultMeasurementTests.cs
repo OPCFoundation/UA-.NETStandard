@@ -625,7 +625,7 @@ namespace Opc.Ua.GMS.Tests
                 Parts = MachineryParts.BuildingBlocks | MachineryParts.Result,
                 InstanceNamespaceUri = "urn:gms-tests:application"
             };
-            var owner = new MachineryNodeManager(server.Object, new ApplicationConfiguration
+            var owner = new MachineryNodeManager(server.Object.AsNodeProviderContext(), new ApplicationConfiguration
             {
                 ApplicationUri = options.InstanceNamespaceUri,
                 ServerConfiguration = new ServerConfiguration()

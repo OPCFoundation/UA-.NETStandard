@@ -1119,7 +1119,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             public NullSuccessRootNodeManager(IServerInternal server, bool samplingGroups, bool failSecondSubscription)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     new ApplicationConfiguration
                     {
                         ServerConfiguration = new ServerConfiguration

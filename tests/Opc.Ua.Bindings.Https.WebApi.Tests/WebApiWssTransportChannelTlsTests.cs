@@ -59,6 +59,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         private Uri m_baseUri = null!;
         private ServiceMessageContext? m_messageContext;
         private X509Certificate2? m_serverCert;
+        private string[]? m_offeredProtocols;
 
         [SetUp]
         public async Task SetUpAsync()
@@ -69,6 +70,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 .Commit();
 
             m_serverCert = CreateSelfSignedTlsCertificate("127.0.0.1");
+            m_offeredProtocols = null;
 
             IHostBuilder hostBuilder = new HostBuilder()
                 .ConfigureWebHost(webHost =>
@@ -90,16 +92,22 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                                     Microsoft.AspNetCore.Http.StatusCodes.Status400BadRequest;
                                 return;
                             }
-                            string? sub = context.WebSockets.WebSocketRequestedProtocols
-                                .FirstOrDefault();
+                            m_offeredProtocols = [.. context.WebSockets.WebSocketRequestedProtocols];
+                            string? sub = m_offeredProtocols.FirstOrDefault();
                             if (sub == null)
                             {
                                 context.Response.StatusCode =
                                     Microsoft.AspNetCore.Http.StatusCodes.Status400BadRequest;
                                 return;
                             }
+                            string? selected = context.Request.Path.Value switch
+                            {
+                                "/omit-protocol" => null,
+                                "/unoffered-protocol" => Profiles.OpcUaWsSubProtocolUaJson,
+                                _ => sub
+                            };
                             using WebSocket ws = await context.WebSockets
-                                .AcceptWebSocketAsync(sub)
+                                .AcceptWebSocketAsync(selected)
                                 .ConfigureAwait(false);
                             await ws.CloseAsync(
                                 WebSocketCloseStatus.NormalClosure,
@@ -166,6 +174,51 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 .ConfigureAwait(false);
 
             await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OpenAsyncOffersBothOpenApiProtocolsOnlyWhenOptedInAsync(bool companionOffer)
+        {
+            const string token = "test.jwt.value";
+            var options = new WebApiClientOptions { BearerToken = token };
+            if (companionOffer)
+            {
+                options.OfferWssBearerAsCompanion = true;
+            }
+            using var channel = new WebApiWssTransportChannel(new TelemetryStub(), options);
+            TransportChannelSettings settings = CreateSettings(new PermissiveCertificateValidator());
+
+            await channel.OpenAsync(m_baseUri, settings, CancellationToken.None).ConfigureAwait(false);
+
+            string companion = Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token;
+            Assert.That(m_offeredProtocols, Is.EqualTo(companionOffer
+                ? new[] { Profiles.OpcUaWsSubProtocolOpenApi, companion }
+                : new[] { companion }));
+        }
+
+        [TestCase(false, false, "/omit-protocol")]
+        [TestCase(true, false, "/omit-protocol")]
+        [TestCase(true, true, "/omit-protocol")]
+        [TestCase(true, false, "/unoffered-protocol")]
+        [TestCase(true, true, "/unoffered-protocol")]
+        public async Task OpenAsyncRequiresASelectedProtocolAsync(bool bearer, bool dualOffer, string path)
+        {
+            var options = new WebApiClientOptions
+            {
+                BearerToken = bearer ? "test.jwt.value" : null,
+                OfferWssBearerAsCompanion = dualOffer
+            };
+            using var channel = new WebApiWssTransportChannel(new TelemetryStub(), options);
+            TransportChannelSettings settings = CreateSettings(new PermissiveCertificateValidator());
+            var endpoint = new Uri(m_baseUri, path);
+
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel.OpenAsync(endpoint, settings, CancellationToken.None).ConfigureAwait(false));
+
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadNotConnected));
+            Assert.That(error.Message, Does.Contain("subprotocol").IgnoreCase);
+            Assert.That(error.ToString(), Does.Not.Contain("test.jwt.value"));
         }
 
         private TransportChannelSettings CreateSettings(ICertificateValidatorEx? certificateValidator)

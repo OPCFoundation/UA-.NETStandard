@@ -138,7 +138,7 @@ namespace Opc.Ua.Di.Tests
                 };
                 m_core = new BaseModelNodeManager(server.Object, configuration);
                 m_manager = new RoboticsNodeManager(
-                    server.Object,
+                    server.Object.AsNodeProviderContext(),
                     configuration,
                     [
                         new RoboticsModelProvider(),
@@ -286,7 +286,7 @@ namespace Opc.Ua.Di.Tests
             /// Creates a manager without any namespace of its own.
             /// </summary>
             public BaseModelNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, samplingPolicy: ValueSamplingPolicy.Always)
+                : base(server.AsNodeProviderContext(), configuration, samplingPolicy: ValueSamplingPolicy.Always)
             {
             }
 

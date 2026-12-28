@@ -238,7 +238,7 @@ namespace Opc.Ua.XRegistry.Tests
 
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var nm = new XRegistryRegistrationNodeManager(server.Object, null!, options);
+            var nm = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);
@@ -255,7 +255,7 @@ namespace Opc.Ua.XRegistry.Tests
             };
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var nm = new XRegistryRegistrationNodeManager(server.Object, null!, options);
+            var nm = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);

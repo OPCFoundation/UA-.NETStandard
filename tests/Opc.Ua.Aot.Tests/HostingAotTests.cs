@@ -222,7 +222,7 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(factory.NamespacesUris[0]).IsEqualTo(namespaceUri);
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                fixture.ServerFixture.Server.CurrentInstance,
+                fixture.ServerFixture.Server.CurrentInstance.AsNodeProviderContext(),
                 fixture.ServerFixture.Config,
                 CancellationToken.None).ConfigureAwait(false);
 
@@ -371,15 +371,15 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(observations.HistoryLimitAtDelegate).IsEqualTo(67u);
             await Assert.That(observations.ResourceDependency).IsSameReferenceAs(observations);
             await Assert.That(observations.DefaultStatusText).IsEqualTo("BadNodeIdUnknown");
-            LocalizedText greeting = observations.Server.ResourceManager.Translate(
+            LocalizedText greeting = observations.Server.Services.ResourceManager.Translate(
                 ["de-DE"], "AotComposition.Greeting", "fallback");
             await Assert.That(greeting.Text).IsEqualTo("Hallo aus AOT");
             await Assert.That(greeting.Locale).IsEqualTo("de-DE");
-            await Assert.That(observations.Server.ResourceManager.Translate(
+            await Assert.That(observations.Server.Services.ResourceManager.Translate(
                 ["en-US"], "AotComposition.Greeting", "fallback").Text).IsEqualTo("Hello from AOT");
             var fallback = new LocalizedText("AotComposition.Fallback", "en-US", "Hello {0}", "AOT");
-            LocalizedText german = observations.Server.ResourceManager.Translate(["de-DE"], fallback);
-            LocalizedText english = observations.Server.ResourceManager.Translate(["en-US"], german);
+            LocalizedText german = observations.Server.Services.ResourceManager.Translate(["de-DE"], fallback);
+            LocalizedText english = observations.Server.Services.ResourceManager.Translate(["en-US"], german);
             await Assert.That(german.Locale).IsEqualTo("de-DE");
             await Assert.That(german.Text).IsEqualTo("Hallo AOT");
             await Assert.That(german.TranslationInfo).IsEqualTo(fallback.TranslationInfo);
@@ -394,7 +394,7 @@ namespace Opc.Ua.Aot.Tests
                 token, new UserTokenPolicy { TokenType = UserTokenType.UserName },
                 new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt },
                 host.Context.MessageContext);
-            Identity.AuthenticationResult identity = await observations.Server.IdentityRegistry
+            Identity.AuthenticationResult identity = await observations.Server.Services.IdentityRegistry
                 .AuthenticateAsync(authenticationContext, CancellationToken.None).ConfigureAwait(false);
             await Assert.That(identity.Outcome).IsEqualTo(Identity.AuthenticationOutcome.Accepted);
             await Assert.That(identity.Identity).IsSameReferenceAs(expectedIdentity);
@@ -519,7 +519,7 @@ namespace Opc.Ua.Aot.Tests
             /// <summary>
             /// Assigned by the registered startup hooks before the post-start assertions use them.
             /// </summary>
-            public IServerInternal Server { get; set; } = null!;
+            public INodeProviderContext Server { get; set; } = null!;
             public IServerContext? DelegateContext { get; set; }
             public ApplicationConfiguration Configuration { get; set; } = null!;
             public ICertificateValidatorEx? CertificateValidator { get; set; }
@@ -577,7 +577,7 @@ namespace Opc.Ua.Aot.Tests
             public ArrayOf<string> NamespacesUris => ["urn:aot:composition:generic"];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -597,7 +597,7 @@ namespace Opc.Ua.Aot.Tests
             public AotValueNodeManager? Manager { get; private set; }
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -608,7 +608,7 @@ namespace Opc.Ua.Aot.Tests
         }
 
         public sealed class AotValueNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string namespaceUri,
             int marker) : AsyncCustomNodeManager(server, configuration, namespaceUri)

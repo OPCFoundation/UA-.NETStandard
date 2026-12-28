@@ -1177,6 +1177,12 @@ namespace Opc.Ua.Server
                                 context, cp.Manager, cp.NodeToBrowse, PermissionType.Browse,
                                 null, true, cancellationToken).ConfigureAwait(false);
                         }
+                        // the ReferenceType can be deleted between the Browse and the BrowseNext.
+                        if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null &&
+                            !IsValidReferenceType(cp.ReferenceTypeId))
+                        {
+                            error = StatusCodes.BadReferenceTypeIdInvalid;
+                        }
 
                         if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null)
                         {
@@ -1271,6 +1277,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether a Browse can use the ReferenceType: it exists in the address space, or it is
+        /// null or the base type to browse all References.
+        /// </summary>
+        private bool IsValidReferenceType(NodeId referenceTypeId)
+        {
+            return referenceTypeId.IsNull ||
+                referenceTypeId == ReferenceTypeIds.References ||
+                (Server.TypeTree.IsKnown(referenceTypeId) &&
+                    Server.TypeTree.IsTypeOf(referenceTypeId, ReferenceTypeIds.References));
+        }
+
+        /// <summary>
         /// Validates a single browse request and fetches its first page through the owning node manager.
         /// </summary>
         internal async ValueTask<ServiceResult> BrowseAsync(
@@ -1296,9 +1314,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadNodeIdUnknown;
             }
 
-            if (!nodeToBrowse.ReferenceTypeId.IsNull &&
-                (!Server.TypeTree.IsKnown(nodeToBrowse.ReferenceTypeId) ||
-                    !Server.TypeTree.IsTypeOf(nodeToBrowse.ReferenceTypeId, ReferenceTypeIds.References)))
+            if (!IsValidReferenceType(nodeToBrowse.ReferenceTypeId))
             {
                 return StatusCodes.BadReferenceTypeIdInvalid;
             }
@@ -1407,7 +1423,8 @@ namespace Opc.Ua.Server
                         currentCp.ShareOverrideDependencies(cp);
                     }
 
-                    var referencesToKeep = new List<ReferenceDescription>(referenceList.Count);
+                    // the references to keep move to the front of the list.
+                    int kept = 0;
                     for (int ii = 0; ii < referenceList.Count; ii++)
                     {
                         ReferenceDescription reference = referenceList[ii];
@@ -1428,9 +1445,9 @@ namespace Opc.Ua.Server
                                 continue;
                             }
                         }
-                        referencesToKeep.Add(reference);
+                        referenceList[kept++] = reference;
                     }
-                    referenceList = referencesToKeep;
+                    referenceList.RemoveRange(kept, referenceList.Count - kept);
                     if (currentCp != null && referenceList.Count >= currentCp.MaxResultsToReturn)
                     {
                         ISession? session = context.Session;
@@ -1573,9 +1590,30 @@ namespace Opc.Ua.Server
             try
             {
                 // find node manager that owns the node.
-                (NodeHandle? handle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
-                    context, targetId, cancellationToken)
-                    .ConfigureAwait(false);
+                (NodeHandle? handle, IAsyncNodeManager? nodeManager, NodeState? node) =
+                    await ResolveNodeForValidationAsync(context, targetId, cancellationToken)
+                        .ConfigureAwait(false);
+
+                if (node != null)
+                {
+                    // the attributes a Browse returns are those of the in-memory node, unless the
+                    // node manager supplies the metadata itself or reading it could fail.
+                    if (await ((AsyncCustomNodeManager)nodeManager!)
+                        .IsNodeMetadataInMemoryAsync(context, node, cancellationToken)
+                        .ConfigureAwait(false))
+                    {
+                        return UpdateReferenceDescription(
+                            description,
+                            nodeClassMask,
+                            resultMask,
+                            node.NodeId,
+                            node.NodeClass,
+                            node.BrowseName,
+                            node.DisplayName,
+                            (node as BaseInstanceState)?.TypeDefinitionId ?? default);
+                    }
+                    handle = new NodeHandle(targetId, node);
+                }
 
                 // dangling reference - nothing more to do.
                 if (handle == null)
@@ -1592,26 +1630,15 @@ namespace Opc.Ua.Server
                     return false;
                 }
 
-                // check nodeclass filter.
-                if (nodeClassMask != NodeClass.Unspecified &&
-                    ((int)metadata.NodeClass & (int)nodeClassMask) == 0)
-                {
-                    return false;
-                }
-
-                // update attributes.
-                description.NodeId = metadata.NodeId;
-
-                description.SetTargetAttributes(
+                return UpdateReferenceDescription(
+                    description,
+                    nodeClassMask,
                     resultMask,
+                    metadata.NodeId,
                     metadata.NodeClass,
                     metadata.BrowseName,
                     metadata.DisplayName,
                     metadata.TypeDefinition);
-
-                description.Unfiltered = false;
-
-                return true;
             }
             catch (ServiceResultException exception)
             {
@@ -1619,6 +1646,34 @@ namespace Opc.Ua.Server
                 m_logger.BrowseReferenceTargetFailed(exception, targetId);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Applies the node class filter and sets the target attributes of a reference description.
+        /// </summary>
+        /// <returns><c>false</c> when the filter excludes the target.</returns>
+        private static bool UpdateReferenceDescription(
+            ReferenceDescription description,
+            NodeClass nodeClassMask,
+            BrowseResultMask resultMask,
+            NodeId nodeId,
+            NodeClass nodeClass,
+            QualifiedName browseName,
+            LocalizedText displayName,
+            ExpandedNodeId typeDefinition)
+        {
+            // check nodeclass filter.
+            if (nodeClassMask != NodeClass.Unspecified &&
+                ((int)nodeClass & (int)nodeClassMask) == 0)
+            {
+                return false;
+            }
+
+            // update attributes.
+            description.NodeId = nodeId;
+            description.SetTargetAttributes(resultMask, nodeClass, browseName, displayName, typeDefinition);
+            description.Unfiltered = false;
+            return true;
         }
 
         /// <summary>
@@ -1716,6 +1771,63 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Clears the data encoding of the nodes to read, so that no node manager evaluates it:
+        /// the parameter is no longer used and a Server shall ignore it (Part 4 7.28). The
+        /// values are copied only if a node has a data encoding.
+        /// </summary>
+        /// <param name="nodesToRead">The nodes to read, which are not changed.</param>
+        /// <returns>The nodes to read without a data encoding.</returns>
+        private static ArrayOf<ReadValueId> IgnoreDataEncoding(ArrayOf<ReadValueId> nodesToRead)
+        {
+            foreach (ref readonly ReadValueId nodeToRead in nodesToRead.Span)
+            {
+                if (!nodeToRead.DataEncoding.IsNull)
+                {
+                    return nodesToRead.ConvertAll(node =>
+                    {
+                        node.DataEncoding = QualifiedName.Null;
+                        return node;
+                    });
+                }
+            }
+            return nodesToRead;
+        }
+
+        /// <summary>
+        /// Clears the data encoding of the history nodes to read (Part 4 5.11.3.2).
+        /// </summary>
+        /// <param name="nodesToRead">The history nodes to read, which are changed.</param>
+        private static void IgnoreDataEncoding(ArrayOf<HistoryReadValueId> nodesToRead)
+        {
+            foreach (HistoryReadValueId nodeToRead in nodesToRead)
+            {
+                // a missing element is rejected by the validation.
+                if (nodeToRead != null)
+                {
+                    nodeToRead.DataEncoding = QualifiedName.Null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Clears the data encoding of the monitored items to create (Part 4 7.28).
+        /// </summary>
+        /// <param name="itemsToCreate">The items to create, which are changed.</param>
+        private static void IgnoreDataEncoding(ArrayOf<MonitoredItemCreateRequest> itemsToCreate)
+        {
+            foreach (MonitoredItemCreateRequest itemToCreate in itemsToCreate)
+            {
+                // a missing element is rejected by the validation.
+                if (itemToCreate != null && !itemToCreate.ItemToMonitor.DataEncoding.IsNull)
+                {
+                    ReadValueId itemToMonitor = itemToCreate.ItemToMonitor;
+                    itemToMonitor.DataEncoding = QualifiedName.Null;
+                    itemToCreate.ItemToMonitor = itemToMonitor;
+                }
+            }
+        }
+
+        /// <summary>
         /// Validates and dispatches attribute reads, applying timestamp selection and
         /// collecting diagnostics, into exact arrays or into <paramref name="buffer"/>.
         /// </summary>
@@ -1754,6 +1866,7 @@ namespace Opc.Ua.Server
                 // storage and become the response arrays without a copy, or the response carries
                 // the pooled buffer. The diagnostics array is only allocated for the first
                 // operation diagnostic.
+                nodesToRead = IgnoreDataEncoding(nodesToRead);
                 int count = nodesToRead.Count;
                 bool diagnosticsExist = false;
                 DataValue[] values;
@@ -2071,6 +2184,7 @@ namespace Opc.Ua.Server
             }
 
             // create result lists.
+            IgnoreDataEncoding(nodesToRead);
             int count = nodesToRead.Count;
             bool diagnosticsExist = false;
             var diagnosticInfos = new List<DiagnosticInfo>(count);
@@ -3090,6 +3204,7 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadTimestampsToReturnInvalid);
             }
 
+            IgnoreDataEncoding(itemsToCreate);
             int count = itemsToCreate.Count;
             bool validItems = false;
             bool[] done = new bool[count];
@@ -3418,13 +3533,6 @@ namespace Opc.Ua.Server
                     if (!string.IsNullOrEmpty(itemToCreate.ItemToMonitor.IndexRange))
                     {
                         errors[ii] = StatusCodes.BadIndexRangeInvalid;
-                        continue;
-                    }
-
-                    // the data encoding has no meaning for event subscriptions.
-                    if (!itemToCreate.ItemToMonitor.DataEncoding.IsNull)
-                    {
-                        errors[ii] = StatusCodes.BadDataEncodingInvalid;
                         continue;
                     }
 
@@ -3789,6 +3897,9 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < itemsToRestore.Count; ii++)
             {
                 IStoredMonitoredItem storedItem = itemsToRestore[ii];
+
+                // an item stored before the data encoding was ignored can still have one.
+                storedItem.Encoding = QualifiedName.Null;
                 if (storedItem is not IStoredMonitoredItemInvalidation { IsTerminal: true })
                 {
                     continue;
@@ -5507,14 +5618,16 @@ namespace Opc.Ua.Server
         /// returns the in-memory node of an <see cref="AsyncCustomNodeManager"/> with the default
         /// handle lookup without allocating a handle.
         /// </summary>
-        private async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> ResolveNodeForValidationAsync(
+        internal async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> ResolveNodeForValidationAsync(
             OperationContext context,
             NodeId nodeId,
             CancellationToken cancellationToken)
         {
             NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
             INodeManagerHandleLookup? lookup = HandleLookup;
-            if (lookup is null)
+            // like GetManagerHandleAsync: a node override comes before the custom lookup, which may
+            // still return the node it replaces.
+            if (lookup is null || snapshot.NodeOverrides.ContainsKey(nodeId))
             {
                 return await ResolveNodeOrHandleAsync(nodeId, snapshot, context.Execution.Readiness, findNode: true,
                         cancellationToken)

@@ -295,6 +295,41 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
+        /// Imports the Servers registered with LocalDiscoveryServers (LDS or
+        /// LDS-ME) into the hosted GDS. Resolve
+        /// <see cref="ILdsRegistrationImporter"/> to approve them.
+        /// </summary>
+        /// <param name="gdsBuilder">The GDS server builder.</param>
+        /// <param name="configure">Callback used to populate
+        /// <see cref="LdsImportConfiguration"/>.</param>
+        /// <returns>The same <see cref="IGdsServerBuilder"/> for chaining.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="gdsBuilder"/>
+        /// or <paramref name="configure"/> is <c>null</c>.</exception>
+        public static IGdsServerBuilder AddLdsImport(
+            this IGdsServerBuilder gdsBuilder,
+            Action<LdsImportConfiguration> configure)
+        {
+            if (gdsBuilder is null)
+            {
+                throw new ArgumentNullException(nameof(gdsBuilder));
+            }
+            if (configure is null)
+            {
+                throw new ArgumentNullException(nameof(configure));
+            }
+
+            var configuration = new LdsImportConfiguration();
+            configure(configuration);
+            gdsBuilder.Services.TryAddSingleton(provider => new LdsRegistrationImporter(
+                configuration,
+                provider.GetRequiredService<IApplicationsDatabase>(),
+                provider.GetRequiredService<ITelemetryContext>()));
+            gdsBuilder.Services.TryAddSingleton<ILdsRegistrationImporter>(
+                provider => provider.GetRequiredService<LdsRegistrationImporter>());
+            return gdsBuilder;
+        }
+
+        /// <summary>
         /// Registers a singleton task the hosted GDS runs once it has
         /// started. Tasks run in registration order and a failing task stops
         /// the GDS startup. Repeated registration of the same task type is

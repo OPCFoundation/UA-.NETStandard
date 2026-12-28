@@ -267,7 +267,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                     : m_scope.BuildContext.GetService<IIsa95JobResponseChangeSource>();
             if (catalogChanges != null || statusSource != null || responseChanges != null)
             {
-                m_logger = m_scope.BuildContext.Manager.Server.Telemetry
+                m_logger = m_scope.BuildContext.Manager.Context.Telemetry
                     .CreateLogger<JobManagementBuilder>();
 
                 // Only created when a pump runs, so a machine without change

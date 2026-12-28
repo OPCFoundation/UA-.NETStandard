@@ -574,11 +574,11 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The IAsyncNodeManager factory.
         /// </summary>
-        /// <param name="server">The server instance.</param>
+        /// <param name="server">The context the host created for the node manager.</param>
         /// <param name="configuration">The application configuration.</param>
         /// <param name="cancellationToken">The cancellation token</param>
         ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default);
 
@@ -672,7 +672,7 @@ namespace Opc.Ua.Server
         IEnumerable<string> NamespaceUris { get; }
 
         /// <summary>
-        /// Creates the address space by loading any configuration information an connecting to an underlying system (if applicable).
+        /// Creates the address space by loading any configuration information and connecting to an underlying system (if applicable).
         /// </summary>
         /// <param name="externalReferences">
         /// Receives the references the node manager needs on nodes of other node managers. Every node

@@ -1922,6 +1922,25 @@ container, so a task meant for the regular server does not run twice.
 
 See [Identity Providers](IdentityProviders.md) for the full reference.
 
+### Import servers from an LDS
+
+`AddLdsImport` lets the hosted GDS read LocalDiscoveryServers. Servers found there
+wait for approval; resolve `ILdsRegistrationImporter` to approve or reject them.
+
+```csharp
+services
+    .AddOpcUa()
+    .AddGdsServer(opt => opt.ApplicationName = "MyGds")
+    .AddLdsImport(import =>
+    {
+        import.DiscoveryServerUrls = ["opc.tcp://line1:4840"];
+        import.StateStorePath = "ldsimport.json";
+    });
+```
+
+See [Import servers from an LDS or LDS-ME](GDS.md#import-servers-from-an-lds-or-lds-me)
+for the options, the approval, and the security notes.
+
 ## LDS Server
 
 ```csharp
@@ -1947,8 +1966,9 @@ Throws on a second `.AddLdsServer(...)`. The server is advertised as
 — intended for in-process tests where LDS-ME traffic must stay local.
 `ServerCapabilities` is additive — `LDS` is always included, plus
 `LDS-ME` when `EnableMulticast` is `true`.
-`RegistrationStorePath` is the file that keeps registrations with a semaphore
-file across a restart; it defaults to `registrations.json` in the PKI root.
+`RegistrationStorePath` is the file that keeps the registrations across a
+restart (see [LDS / LDS-ME](GDS.md#lds--lds-me-45)); it defaults to
+`registrations.json` in the PKI root.
 
 ## WoT Connectivity Server
 

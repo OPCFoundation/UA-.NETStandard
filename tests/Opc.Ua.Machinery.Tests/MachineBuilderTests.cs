@@ -234,7 +234,7 @@ namespace Opc.Ua.Machinery.Tests
         }
 
         private ushort MachineryNamespaceIndex =>
-            (ushort)m_fixture!.Manager.Server.NamespaceUris.GetIndex(Namespaces.Machinery);
+            (ushort)m_fixture!.Manager.Context.NamespaceUris.GetIndex(Namespaces.Machinery);
 
         private ValueTask<IMachineHandle<BaseObjectState>> BuildPressAsync()
         {
@@ -285,7 +285,7 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(
                 deviceHealth!.BrowseName.NamespaceIndex,
                 Is.EqualTo(
-                    (ushort)m_fixture!.Manager.Server.NamespaceUris.GetIndex(
+                    (ushort)m_fixture!.Manager.Context.NamespaceUris.GetIndex(
                         Opc.Ua.Di.Namespaces.OpcUaDi)),
                 "DeviceHealth belongs to the Device Integration namespace.");
             Assert.That(
@@ -293,7 +293,7 @@ namespace Opc.Ua.Machinery.Tests
                 Is.EqualTo(NodeId.Create(
                     Opc.Ua.Di.DataTypes.DeviceHealthEnumeration,
                     Opc.Ua.Di.Namespaces.OpcUaDi,
-                    m_fixture.Manager.Server.NamespaceUris)));
+                    m_fixture.Manager.Context.NamespaceUris)));
             Assert.That(
                 deviceHealth.WrappedValue.TryGetValue(
                     out Opc.Ua.Di.DeviceHealthEnumeration value),

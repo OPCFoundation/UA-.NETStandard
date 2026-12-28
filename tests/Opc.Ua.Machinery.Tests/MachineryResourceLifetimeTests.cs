@@ -248,14 +248,14 @@ namespace Opc.Ua.Machinery.Tests
 
         private static DiNodeManager CreateDiManager()
         {
-            return new DiNodeManager(CreateServer().Object, Configuration());
+            return new DiNodeManager(CreateServer().Object.AsNodeProviderContext(), Configuration());
         }
 
         private static MachineryNodeManager CreateMachineryManager()
         {
             var options = new MachineryServerOptions { Parts = MachineryParts.BuildingBlocks };
             return new MachineryNodeManager(
-                CreateServer().Object,
+                CreateServer().Object.AsNodeProviderContext(),
                 Configuration(),
                 new IMachineryModelProvider[]
                 {

@@ -59,9 +59,9 @@ namespace Opc.Ua.AMB.Server
             }
 
             m_aliasIndex = new AssetAliasIndex(assets, m_byProductInstanceUri, m_byAssetId);
-            m_aliasIndex.Wire(assets, Server.TypeTree);
-            m_aliasIndex.Wire(m_byProductInstanceUri, Server.TypeTree);
-            m_aliasIndex.Wire(m_byAssetId, Server.TypeTree);
+            m_aliasIndex.Wire(assets, Context.TypeTree);
+            m_aliasIndex.Wire(m_byProductInstanceUri, Context.TypeTree);
+            m_aliasIndex.Wire(m_byAssetId, Context.TypeTree);
 
             // Assets registered before this address space existed - by a
             // Device Integration manager created earlier - are listed now.
@@ -395,7 +395,7 @@ namespace Opc.Ua.AMB.Server
 
         private AliasNameCategoryState Category(ExpandedNodeId nodeId)
         {
-            return FindPredefinedNode<AliasNameCategoryState>(ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris)) ??
+            return FindPredefinedNode<AliasNameCategoryState>(ExpandedNodeId.ToNodeId(nodeId, Context.NamespaceUris)) ??
                 throw new InvalidOperationException($"The AMB model does not provide the alias category {nodeId}.");
         }
 

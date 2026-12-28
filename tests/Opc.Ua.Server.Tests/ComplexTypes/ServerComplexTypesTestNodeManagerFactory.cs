@@ -18,13 +18,13 @@ namespace Opc.Ua.Server.Tests
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
             // Ownership of the node manager is transferred to the server.
 #pragma warning disable CA2000 // Ownership of the node manager is transferred to the server.
-            return new ValueTask<IAsyncNodeManager>(new ServerComplexTypesTestNodeManager(server, configuration));
+            return new ValueTask<IAsyncNodeManager>(new ServerComplexTypesTestNodeManager(server.GetServer(), configuration));
 #pragma warning restore CA2000
         }
     }

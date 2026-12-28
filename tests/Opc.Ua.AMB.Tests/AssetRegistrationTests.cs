@@ -366,7 +366,7 @@ namespace Opc.Ua.AMB.Tests
             IAssetManagementSetupContext context,
             string productInstanceUri)
         {
-            ushort di = (ushort)context.Manager.Server.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
+            ushort di = (ushort)context.Manager.Context.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
             ushort ns = context.Manager.InstanceNamespaceIndex;
             INodeBuilder<BaseObjectState> machine = context.Builder.AddObject(
                 new QualifiedName("Press", ns),
@@ -377,7 +377,7 @@ namespace Opc.Ua.AMB.Tests
                 DisplayName = new LocalizedText("Identification"),
                 TypeDefinitionId = ExpandedNodeId.ToNodeId(
                     Opc.Ua.Di.ObjectTypeIds.FunctionalGroupType,
-                    context.Manager.Server.NamespaceUris),
+                    context.Manager.Context.NamespaceUris),
                 ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent
             };
             identification.NodeId = context.Manager.New(context.Manager.SystemContext, identification);

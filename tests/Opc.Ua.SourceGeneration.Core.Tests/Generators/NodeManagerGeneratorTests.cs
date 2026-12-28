@@ -306,7 +306,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 kv => kv.Key.EndsWith(".NodeManager.g.cs", StringComparison.Ordinal)).Value;
 
             Assert.That(mgr, Does.Match(@"public\s+\w+NodeManager\(\s*" +
-                @"global::Opc\.Ua\.Server\.IServerInternal\s+server,\s*" +
+                @"global::Opc\.Ua\.Server\.INodeProviderContext\s+server,\s*" +
                 @"global::Opc\.Ua\.ApplicationConfiguration\s+configuration\)"));
             Assert.That(mgr, Does.Contain(": this(server, configuration, null)"),
                 "The default constructor must delegate to the namespace-set constructor");
@@ -329,7 +329,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
             Assert.That(mgr, Does.Not.Contain(": this(server, configuration, null)"));
             Assert.That(mgr, Does.Not.Match(@"public\s+\w+NodeManager\(\s*" +
-                @"global::Opc\.Ua\.Server\.IServerInternal\s+server,\s*" +
+                @"global::Opc\.Ua\.Server\.INodeProviderContext\s+server,\s*" +
                 @"global::Opc\.Ua\.ApplicationConfiguration\s+configuration\)"));
 
             // The protected form stays: it is what a hand-written

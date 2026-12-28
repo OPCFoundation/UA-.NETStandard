@@ -244,7 +244,7 @@ namespace Opc.Ua.AutoID.Tests
         /// </summary>
         private sealed class ModelOnlyNodeManager : AsyncCustomNodeManager
         {
-            public ModelOnlyNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+            public ModelOnlyNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
                 : base(server, configuration, Di.Namespaces.OpcUaDi, AutoIdModel.NamespaceUri)
             {
             }
@@ -264,7 +264,7 @@ namespace Opc.Ua.AutoID.Tests
             public ArrayOf<string> NamespacesUris => AutoIdModel.GetNamespaceUris();
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

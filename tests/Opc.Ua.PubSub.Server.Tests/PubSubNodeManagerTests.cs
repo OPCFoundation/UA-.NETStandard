@@ -1058,13 +1058,13 @@ namespace Opc.Ua.PubSub.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(() => new PubSubNodeManager(
-                    harness.MockServer.Object, config, null!, null, options, telemetry),
+                    harness.MockServer.Object.AsNodeProviderContext(), config, null!, null, options, telemetry),
                     Throws.ArgumentNullException);
                 Assert.That(() => new PubSubNodeManager(
-                    harness.MockServer.Object, config, app, null, null!, telemetry),
+                    harness.MockServer.Object.AsNodeProviderContext(), config, app, null, null!, telemetry),
                     Throws.ArgumentNullException);
                 Assert.That(() => new PubSubNodeManager(
-                    harness.MockServer.Object, config, app, null, options, null!),
+                    harness.MockServer.Object.AsNodeProviderContext(), config, app, null, options, null!),
                     Throws.ArgumentNullException);
             });
         }
@@ -1080,7 +1080,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                 NUnitTelemetryContext.Create());
 
             Assert.That(factory.NamespacesUris, Is.Not.Empty);
-            IAsyncNodeManager nm = await factory.CreateAsync(harness.MockServer.Object, harness.Configuration)
+            IAsyncNodeManager nm = await factory.CreateAsync(harness.MockServer.Object.AsNodeProviderContext(), harness.Configuration)
                 .ConfigureAwait(false);
 
             Assert.That(nm, Is.InstanceOf<PubSubNodeManager>());
@@ -1327,7 +1327,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                 configure?.Invoke(Options);
 
                 Manager = new PubSubNodeManager(
-                    MockServer.Object,
+                    MockServer.Object.AsNodeProviderContext(),
                     Configuration,
                     Application,
                     includeSks ? keyService ?? SksServer : null,

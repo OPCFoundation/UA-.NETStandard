@@ -93,7 +93,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal serverInternal = server.CurrentInstance;
                 Assert.That(serverInternal.NamespaceMetadata, Is.InstanceOf<NamespaceMetadataService>(),
                     "NamespaceMetadataService not found or not of expected type");
-                using var serverNodeManager = new ServerNodeManager(serverInternal, fixture.Config);
+                using var serverNodeManager = new ServerNodeManager(serverInternal.AsNodeProviderContext(), fixture.Config);
                 NamespaceMetadataService configManager = serverNodeManager.NamespaceMetadata;
                 Assert.That(configManager, Is.Not.SameAs(serverInternal.NamespaceMetadata));
 

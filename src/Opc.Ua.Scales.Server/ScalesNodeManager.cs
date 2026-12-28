@@ -31,7 +31,7 @@ namespace Opc.Ua.Scales.Server
         /// <summary>
         /// Creates a standalone manager with default options.
         /// </summary>
-        public ScalesNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+        public ScalesNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
             : this(server, configuration, postSetupRunner: null, options: null)
         {
         }
@@ -40,7 +40,7 @@ namespace Opc.Ua.Scales.Server
         /// Creates a standalone manager with explicit options.
         /// </summary>
         public ScalesNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ScalesServerOptions options)
             : this(server, configuration, null, new OptionsWrapper<ScalesServerOptions>(
@@ -52,7 +52,7 @@ namespace Opc.Ua.Scales.Server
         /// Creates a manager participating in the DI post-setup pipeline.
         /// </summary>
         public ScalesNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<ScalesServerOptions>? options = null)
@@ -64,7 +64,7 @@ namespace Opc.Ua.Scales.Server
         /// Creates a Scales owner with additional DI companion models.
         /// </summary>
         public ScalesNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<ScalesServerOptions>? options,

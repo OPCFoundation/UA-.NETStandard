@@ -377,7 +377,7 @@ namespace Opc.Ua.Di.Tests
                 SecurityNone = true
             };
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
-            m_manager = new PumpNodeManager(server.CurrentInstance, m_fixture.Config);
+            m_manager = new PumpNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await m_manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
             await m_manager.OnServerReadyAsync().ConfigureAwait(false);
@@ -620,7 +620,7 @@ namespace Opc.Ua.Di.Tests
                 NodeId.Create(
                     global::Opc.Ua.Di.Objects.DeviceSet,
                     global::Opc.Ua.Di.Namespaces.OpcUaDi,
-                    m_manager.Server.NamespaceUris));
+                    m_manager.Context.NamespaceUris));
             // Deliberately not registered with the manager - this asserts the
             // state the source-generated factory produces on its own.
             PumpState pump = m_manager.SystemContext.CreateInstanceOfPumpType(
@@ -655,7 +655,7 @@ namespace Opc.Ua.Di.Tests
             return NodeId.Create(
                 global::Opc.Ua.Di.Objects.DeviceSet,
                 global::Opc.Ua.Di.Namespaces.OpcUaDi,
-                m_manager!.Server.NamespaceUris);
+                m_manager!.Context.NamespaceUris);
         }
 
         /// <summary>
@@ -674,7 +674,7 @@ namespace Opc.Ua.Di.Tests
                 parentNodeId,
                 browseName,
                 m_manager.InstanceNamespaceIndex,
-                m_manager.Server.NamespaceUris);
+                m_manager.Context.NamespaceUris);
         }
 
         /// <summary>

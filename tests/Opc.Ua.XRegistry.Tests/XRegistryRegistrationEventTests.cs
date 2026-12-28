@@ -586,7 +586,7 @@ namespace Opc.Ua.XRegistry.Tests
             };
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var manager = new XRegistryRegistrationNodeManager(server.Object, null!, options);
+            var manager = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(
                 externalReferences,

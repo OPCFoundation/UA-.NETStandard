@@ -30,7 +30,7 @@ namespace Opc.Ua.Server.Network
         /// <param name="provider">The application-owned network model provider.</param>
         /// <param name="authorizeMappingEdits">The application mapping-edit policy.</param>
         public NetworkModelNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             INetworkModelProvider provider,
             Func<ISystemContext, bool> authorizeMappingEdits)

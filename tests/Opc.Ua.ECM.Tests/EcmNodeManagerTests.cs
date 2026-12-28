@@ -494,7 +494,7 @@ namespace Opc.Ua.ECM.Tests
             server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(queues);
             server.SetupGet(value => value.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-            return new EcmNodeManager(server.Object, new ApplicationConfiguration
+            return new EcmNodeManager(server.Object.AsNodeProviderContext(), new ApplicationConfiguration
             {
                 ApplicationUri = "urn:ecm-tests:lifetime",
                 ApplicationName = "EcmLifetime",

@@ -24,7 +24,7 @@ namespace Opc.Ua.ECM.Server
         /// Creates an ECM owner for direct construction or fluent hosting.
         /// </summary>
         public EcmNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner = null,
             ArrayOf<IDiModelProvider> providers = default)

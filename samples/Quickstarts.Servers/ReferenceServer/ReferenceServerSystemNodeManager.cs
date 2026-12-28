@@ -33,7 +33,7 @@ namespace Quickstarts.ReferenceServer
         /// example <c>InApplicationSetup</c> while the server runs in provisioning mode).
         /// </summary>
         public ReferenceServerSystemNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ServerConfigurationOptions? serverConfigurationOptions)
             : base(
@@ -60,7 +60,7 @@ namespace Quickstarts.ReferenceServer
             AddressSpaceActivationContext activation,
             CancellationToken cancellationToken)
         {
-            ushort diagnosticsNamespaceIndex = Server.NamespaceUris
+            ushort diagnosticsNamespaceIndex = Context.NamespaceUris
                 .GetIndexOrAppend(ReferenceServer.DiagnosticsNamespaceUri);
 
             // CTT: populate RolePermissions / UserRolePermissions /
@@ -205,7 +205,7 @@ namespace Quickstarts.ReferenceServer
                 .ConfigureAwait(false);
             foreach (KeyValuePair<NodeId, IList<IReference>> entry in externalReferences)
             {
-                await Server.NodeManager.AddReferencesAsync(entry.Key, entry.Value, cancellationToken)
+                await Context.AddressSpace.AddReferencesAsync(entry.Key, entry.Value, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -239,7 +239,7 @@ namespace Quickstarts.ReferenceServer
                 return created;
             }
 
-            ushort diagnosticsNamespaceIndex = Server.NamespaceUris
+            ushort diagnosticsNamespaceIndex = Context.NamespaceUris
                 .GetIndexOrAppend(ReferenceServer.DiagnosticsNamespaceUri);
 
             PublishedDataItemsState dataItems = SystemContext
@@ -250,7 +250,7 @@ namespace Quickstarts.ReferenceServer
             // actually contributed its namespace — in provisioning mode it
             // does not, and appending the namespace just to build a NodeId
             // would advertise a namespace with no nodes behind it.
-            int referenceServerNamespaceIndex = Server.NamespaceUris
+            int referenceServerNamespaceIndex = Context.NamespaceUris
                 .GetIndex(Namespaces.ReferenceServer);
             if (dataItems.PublishedData != null && referenceServerNamespaceIndex >= 0)
             {
@@ -293,7 +293,7 @@ namespace Quickstarts.ReferenceServer
             // Index-form ExpandedNodeIds keep FindAlias results directly
             // comparable with the NodeIds a client obtains by browsing
             // PublishedDataSets (the tag aliases are seeded the same way).
-            if ((Server as Opc.Ua.Server.AliasNames.IAliasNameStoreRegistryProvider)?
+            if (Context.Services.GetService<Opc.Ua.Server.AliasNames.IAliasNameStoreRegistryProvider>()?
                     .AliasNameStoreRegistry
                     .GetStoreForCategory(Opc.Ua.ObjectIds.Topics)
                 is Opc.Ua.Server.AliasNames.InMemoryAliasNameStore aliasStore)

@@ -33,8 +33,8 @@ namespace Opc.Ua.Lds.Server
         private IMulticastDiscovery? m_multicast;
 
         /// <summary>
-        /// Creates a new LDS server with an in-memory registration store. To keep
-        /// registrations with a semaphore file across a restart (Part 4 §7.31), pass a
+        /// Creates a new LDS server with an in-memory registration store. To keep the
+        /// registrations across a restart (Part 4 §7.31), pass a
         /// <see cref="RegisteredServerStore"/> with a persistence path to the other constructor.
         /// </summary>
         /// <param name="telemetry">Telemetry context for logging.</param>

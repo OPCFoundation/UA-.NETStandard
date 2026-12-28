@@ -36,7 +36,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <param name="previous">The previous used to initialize the instance.</param>
         /// <param name="sources">The sources used to initialize the instance.</param>
         internal WotProjectionViewNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger,
             WotCanonicalViewState state,

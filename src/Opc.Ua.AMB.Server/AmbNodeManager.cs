@@ -61,7 +61,7 @@ namespace Opc.Ua.AMB.Server
         /// <paramref name="assetManagement"/> already serves another manager.
         /// </exception>
         public AmbNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             AssetManagement assetManagement)
             : this(server, configuration, assetManagement, setupRunner: null)
@@ -69,7 +69,7 @@ namespace Opc.Ua.AMB.Server
         }
 
         internal AmbNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             AssetManagement assetManagement,
             AmbSetupRunner? setupRunner)
@@ -99,19 +99,19 @@ namespace Opc.Ua.AMB.Server
         /// Gets the index of the application-owned instance namespace.
         /// </summary>
         public ushort InstanceNamespaceIndex =>
-            (ushort)Server.NamespaceUris.GetIndex(m_assetManagement.Options.InstanceNamespaceUri);
+            (ushort)Context.NamespaceUris.GetIndex(m_assetManagement.Options.InstanceNamespaceUri);
 
         /// <summary>
         /// Gets the index of the AMB model namespace.
         /// </summary>
-        public ushort AmbNamespaceIndex => (ushort)Server.NamespaceUris.GetIndex(Namespaces.AMB);
+        public ushort AmbNamespaceIndex => (ushort)Context.NamespaceUris.GetIndex(Namespaces.AMB);
 
         /// <inheritdoc/>
         public ArrayOf<QualifiedName> ConformanceUnits => AmbConformance.EvaluateUnits(
             m_assetManagement.Snapshot(),
             m_assetManagement.Store.IsPersistent,
             UseServerDefinedAlarmTypes,
-            Server.TypeTree,
+            Context.TypeTree,
             IsDictionaryEntry);
 
         /// <inheritdoc/>
@@ -174,7 +174,7 @@ namespace Opc.Ua.AMB.Server
         /// </remarks>
         internal async ValueTask OnAssetsChangedAsync(CancellationToken cancellationToken)
         {
-            if (Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } conformance })
+            if (Context.Services.GetService<IConformanceUnitsManagerProvider>() is { ConformanceUnitsManager: { } conformance })
             {
                 await conformance.PublishAsync(cancellationToken).ConfigureAwait(false);
                 m_ambLogger.ConformanceRepublished();

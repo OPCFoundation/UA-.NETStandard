@@ -390,7 +390,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out _);
             server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
-            return new FileSystemNodeManager(server.Object, new ApplicationConfiguration(), provider);
+            return new FileSystemNodeManager(server.Object.AsNodeProviderContext(), new ApplicationConfiguration(), provider);
         }
 
         /// <summary>

@@ -32,7 +32,7 @@ namespace Opc.Ua.Robotics.Server.Hosting
             "CA2000:Dispose objects before losing scope",
             Justification = "Ownership is transferred to the server.")]
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {

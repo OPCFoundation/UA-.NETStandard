@@ -26,5 +26,6 @@ namespace Opc.Ua
         public const int AliasNameAggregation = 80;
         public const int OnboardingIdentityTrustProvider = 90;
         public const int DeviceRegistrarPushScheduler = 100;
+        public const int LdsRegistrationImporter = 110;
     }
 }

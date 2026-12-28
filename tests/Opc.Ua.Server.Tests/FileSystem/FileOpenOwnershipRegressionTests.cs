@@ -555,7 +555,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Provider.Setup(value => value.OpenWriteAsync(
                         "file", It.IsAny<FileWriteMode>(), It.IsAny<CancellationToken>()))
                     .Returns(() => new ValueTask<Stream>(new MemoryStream(new byte[4], writable: true)));
-                Manager = new FileSystemNodeManager(server.Object, new ApplicationConfiguration(), Provider.Object);
+                Manager = new FileSystemNodeManager(server.Object.AsNodeProviderContext(), new ApplicationConfiguration(), Provider.Object);
                 Manager.SystemContext.SessionId = SessionId;
                 File = new FileObjectState(
                     Manager.SystemContext, FileSystemNodeId.BuildFile("file", Manager.NamespaceIndex), "file", "file");

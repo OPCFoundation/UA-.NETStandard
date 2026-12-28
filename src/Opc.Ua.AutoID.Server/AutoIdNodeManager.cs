@@ -28,7 +28,7 @@ namespace Opc.Ua.AutoID.Server
         /// <summary>
         /// Creates a manager with default options.
         /// </summary>
-        public AutoIdNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+        public AutoIdNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
             : this(server, configuration, postSetupRunner: null, options: null)
         {
         }
@@ -37,7 +37,7 @@ namespace Opc.Ua.AutoID.Server
         /// Creates a manager with explicit options.
         /// </summary>
         public AutoIdNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             AutoIdServerOptions options)
             : this(server, configuration, null, new OptionsWrapper<AutoIdServerOptions>(
@@ -49,7 +49,7 @@ namespace Opc.Ua.AutoID.Server
         /// Creates a manager participating in the DI post-setup pipeline.
         /// </summary>
         public AutoIdNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<AutoIdServerOptions>? options = null)
@@ -61,7 +61,7 @@ namespace Opc.Ua.AutoID.Server
         /// Creates an AutoID owner with additional DI companion models.
         /// </summary>
         public AutoIdNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<AutoIdServerOptions>? options,
@@ -74,7 +74,7 @@ namespace Opc.Ua.AutoID.Server
         /// Creates an AutoID owner with an injectable image FileType binder.
         /// </summary>
         public AutoIdNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<AutoIdServerOptions>? options,

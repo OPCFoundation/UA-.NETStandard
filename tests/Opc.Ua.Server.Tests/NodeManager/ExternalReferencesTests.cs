@@ -207,7 +207,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
-                var manager = new RootNodeManager(server.CurrentInstance, fixture.Config, kFirstUri);
+                var manager = new RootNodeManager(server.CurrentInstance.AsNodeProviderContext(), fixture.Config, kFirstUri);
                 var master = new MasterNodeManager(server.CurrentInstance, fixture.Config, manager);
                 await using (master.ConfigureAwait(false))
                 {
@@ -299,7 +299,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public RootNodeManager Manager { get; private set; } = null!;
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -309,7 +309,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         private sealed class RootNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string namespaceUri) : AsyncCustomNodeManager(server, configuration, namespaceUri)
         {
