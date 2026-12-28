@@ -3,8 +3,10 @@
 
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Tests;
 
 #pragma warning disable CA1861 // literal arrays in assertions are clearer than shared fields
 
@@ -25,52 +27,12 @@ namespace Opc.Ua.Server.Tests.Compliance
         private NodeId EuRange => N("DataAccess_AnalogType_DataAccess_AnalogType_Int16_EURange");
 
         /// <summary>
-        /// The Value of a structure Variable is returned in the DefaultBinary and the DefaultXML
-        /// encoding (OPC 10000-4 §7.24 DataEncoding).
+        /// A data encoding of an attribute that is not the Value is ignored.
         /// </summary>
         [Test]
-        [Property("Compliance", "Attribute Alternate Encoding | 001")]
-        [Property("Compliance", "Attribute Alternate Encoding | 002")]
-        public async Task ReadStructureInStandardEncodingsAsync(
-            [Values(BrowseNames.DefaultBinary, BrowseNames.DefaultXml)] string encoding)
-        {
-            ArrayOf<DataValue> results = await m_session.ReadAsync(new ReadValueId
-            {
-                NodeId = EuRange,
-                AttributeId = Attributes.Value,
-                DataEncoding = new QualifiedName(encoding)
-            }).ConfigureAwait(false);
-
-            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(results[0].WrappedValue.TryGetValue(out ExtensionObject extension), Is.True);
-            Assert.That(extension.TryGetValue(out Range? range, m_server.MessageContext), Is.True);
-            Assert.That(range, Is.Not.Null);
-        }
-
-        /// <summary>
-        /// An unknown encoding name, an encoding of a namespace that does not exist, or an
-        /// encoding for an attribute that is not the Value are rejected.
-        /// </summary>
-        [Test]
-        [Property("Compliance", "Attribute Alternate Encoding | Err-001")]
-        [Property("Compliance", "Attribute Alternate Encoding | Err-003")]
-        [Property("Compliance", "Attribute Alternate Encoding | Err-005")]
-        [Property("Compliance", "Attribute Alternate Encoding | Err-006")]
-        public async Task ReadWithInvalidDataEncodingIsRejectedAsync()
+        public async Task ReadIgnoresTheDataEncodingOfOtherAttributesAsync()
         {
             ArrayOf<DataValue> results = await m_session.ReadAsync(
-                new ReadValueId
-                {
-                    NodeId = EuRange,
-                    AttributeId = Attributes.Value,
-                    DataEncoding = new QualifiedName("Modbus")
-                },
-                new ReadValueId
-                {
-                    NodeId = EuRange,
-                    AttributeId = Attributes.Value,
-                    DataEncoding = new QualifiedName(BrowseNames.DefaultBinary, 250)
-                },
                 new ReadValueId
                 {
                     NodeId = EuRange,
@@ -81,14 +43,13 @@ namespace Opc.Ua.Server.Tests.Compliance
                 {
                     NodeId = EuRange,
                     AttributeId = Attributes.DisplayName,
-                    DataEncoding = new QualifiedName(BrowseNames.DefaultXml)
+                    DataEncoding = new QualifiedName("Modbus", 250)
                 }).ConfigureAwait(false);
 
-            // an encoding the node does not have: the server reports it as invalid.
-            Assert.That(results[0].StatusCode, Is.AnyOf(StatusCodes.BadDataEncodingUnsupported, StatusCodes.BadDataEncodingInvalid));
-            Assert.That(results[1].StatusCode, Is.AnyOf(StatusCodes.BadDataEncodingUnsupported, StatusCodes.BadDataEncodingInvalid));
-            Assert.That(results[2].StatusCode, Is.EqualTo(StatusCodes.BadDataEncodingInvalid));
-            Assert.That(results[3].StatusCode, Is.EqualTo(StatusCodes.BadDataEncodingInvalid));
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(results[0].WrappedValue.TryGetValue(out QualifiedName browseName), Is.True);
+            Assert.That(browseName.Name, Is.EqualTo(BrowseNames.EURange));
+            Assert.That(results[1].StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
         /// <summary>
@@ -205,6 +166,77 @@ namespace Opc.Ua.Server.Tests.Compliance
             Assert.That(definition.WrappedValue.TryGetValue(out ExtensionObject extension), Is.True);
             Assert.That(extension.TryGetValue(out StructureDefinition? structure, m_server.MessageContext), Is.True);
             Assert.That(structure!.Fields.ToArray()!.Select(f => f.Name), Is.EqualTo(new[] { "Low", "High" }));
+        }
+
+        /// <summary>
+        /// The Value of a structure Variable has the encoding of the message it is sent in,
+        /// whatever DataEncoding the Client asks for.
+        /// </summary>
+        /// <remarks>
+        /// OPC 10000-4 §7.28 (1.05.07): the dataEncoding parameter is no longer used and the
+        /// Server shall ignore it. The step of the case that expects another encoding on
+        /// request therefore gets the encoding of the message as well.
+        /// </remarks>
+        [Test]
+        [Property("Compliance", "Attribute Alternate Encoding | 001")]
+        [Property("Compliance", "Attribute Read Complex | 002")]
+        public async Task ReadStructureInTheDefaultEncodingAsync()
+        {
+            ExtensionObject byDefault = await ReadEncodedAsync(default).ConfigureAwait(false);
+            Assert.That(byDefault.TypeId, Is.EqualTo((ExpandedNodeId)ObjectIds.Range_Encoding_DefaultBinary));
+            Assert.That(byDefault.TryGetAsBinary(out ByteString body), Is.True);
+            Assert.That(body.Length, Is.EqualTo(2 * sizeof(double)));
+
+            QualifiedName[] encodings =
+            [
+                new QualifiedName(string.Empty),
+                new QualifiedName(BrowseNames.DefaultBinary),
+                new QualifiedName(BrowseNames.DefaultXml),
+                new QualifiedName("Modbus"),
+                new QualifiedName(BrowseNames.DefaultBinary, 250)
+            ];
+            foreach (QualifiedName encoding in encodings)
+            {
+                ExtensionObject other = await ReadEncodedAsync(encoding).ConfigureAwait(false);
+                Assert.That(other.TypeId, Is.EqualTo(byDefault.TypeId));
+                Assert.That(other.TryGetAsBinary(out ByteString otherBody), Is.True);
+                Assert.That(otherBody.ToArray(), Is.EqualTo(body.ToArray()));
+            }
+
+            // sends the request as a binary message and keeps the structure as it was received
+            async Task<ExtensionObject> ReadEncodedAsync(QualifiedName dataEncoding)
+            {
+                InvokeServiceResponseMessage message = await new SessionEndpoint(m_server).InvokeServiceAsync(
+                    new InvokeServiceMessage
+                    {
+                        InvokeServiceRequest = BinaryEncoder.EncodeMessage(
+                            new ReadRequest
+                            {
+                                RequestHeader = m_session.H(),
+                                NodesToRead =
+                                [
+                                    new ReadValueId
+                                    {
+                                        NodeId = EuRange,
+                                        AttributeId = Attributes.Value,
+                                        DataEncoding = dataEncoding
+                                    }
+                                ]
+                            },
+                            m_server.MessageContext)
+                    },
+                    m_session.Channel,
+                    CancellationToken.None).ConfigureAwait(false);
+
+                // a context that does not know Range leaves the body encoded
+                var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+                context.Factory.Builder.AddEncodeableType(typeof(ReadResponse)).Commit();
+                ReadResponse response = BinaryDecoder.DecodeMessage<ReadResponse>(
+                    message.InvokeServiceResponse!, context);
+                Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(response.Results[0].WrappedValue.TryGetValue(out ExtensionObject value), Is.True);
+                return value;
+            }
         }
 
         /// <summary>
