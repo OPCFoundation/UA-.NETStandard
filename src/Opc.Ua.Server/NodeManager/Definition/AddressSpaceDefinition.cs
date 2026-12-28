@@ -193,6 +193,17 @@ namespace Opc.Ua.Server
         internal IReadOnlyList<Func<ValueTask>> DisposeSteps { get; init; } = [];
 
         /// <summary>
+        /// The steps that stop what the manager runs, in registration order.
+        /// </summary>
+        internal IReadOnlyList<Func<ValueTask>> DeactivatingSteps { get; init; } = [];
+
+        /// <summary>
+        /// The steps that run once the manager is published and the server is ready, in
+        /// registration order.
+        /// </summary>
+        internal IReadOnlyList<AddressSpaceActivationStep> ServerReadySteps { get; init; } = [];
+
+        /// <summary>
         /// Whether any instance hook is registered.
         /// </summary>
         internal bool HasInstanceHooks => InstanceHooks.Count > 0;
@@ -470,6 +481,44 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Adds a step that runs once the manager is published and the subsystems of the server
+        /// are ready, in registration order.
+        /// </summary>
+        /// <remarks>
+        /// For work that needs the running server, such as the registration of a historian or of
+        /// dependent node managers. The server awaits the steps before clients can use the
+        /// manager, at startup and when the manager is added or replaced at runtime. A class that
+        /// implements <see cref="INodeManagerReadinessNotification"/> completes its callback
+        /// first. When a step fails, a retry continues with that step.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="step"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder OnServerReady(AddressSpaceActivationStep step)
+        {
+            ThrowIfBuilt();
+            m_serverReadySteps.Add(step ?? throw new ArgumentNullException(nameof(step)));
+            return this;
+        }
+
+        /// <summary>
+        /// Adds a step that stops what the manager runs, such as a timer or a simulation, before
+        /// its nodes are released.
+        /// </summary>
+        /// <remarks>
+        /// The steps run once, in reverse registration order, when the address space is deleted
+        /// or, if that never happened, when the manager is disposed. They also run when the
+        /// activation failed, so a step must accept that what it stops was never started. The
+        /// nodes are released once the steps have completed, also when a step fails. Release
+        /// resources the nodes still use with <see cref="OnDispose"/>.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="stop"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder OnDeactivating(Func<ValueTask> stop)
+        {
+            ThrowIfBuilt();
+            m_deactivatingSteps.Add(stop ?? throw new ArgumentNullException(nameof(stop)));
+            return this;
+        }
+
+        /// <summary>
         /// Adds an observer of the manager's monitoring and session events.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="observer"/> is <c>null</c>.</exception>
@@ -546,7 +595,8 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// The steps run in reverse registration order, once no service uses the manager any more
         /// and its nodes and monitored items are released. They also run when the activation
-        /// failed.
+        /// failed. Stop a timer or a simulation that uses the nodes with
+        /// <see cref="OnDeactivating"/>.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="release"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder OnDispose(Func<ValueTask> release)
@@ -576,7 +626,9 @@ namespace Opc.Ua.Server
                 AllowsNodeManagement = m_allowsNodeManagement,
                 HistorianSelector = m_historianSelector ?? (m_historian is { } historian ? _ => historian : null),
                 FilterValidators = [.. m_filterValidators],
-                DisposeSteps = [.. m_disposeSteps]
+                DisposeSteps = [.. m_disposeSteps],
+                DeactivatingSteps = [.. m_deactivatingSteps],
+                ServerReadySteps = [.. m_serverReadySteps]
             };
         }
 
@@ -597,6 +649,8 @@ namespace Opc.Ua.Server
         private readonly List<NodeManagerObserver> m_observers = [];
         private readonly List<MonitoringFilterValidator> m_filterValidators = [];
         private readonly List<Func<ValueTask>> m_disposeSteps = [];
+        private readonly List<Func<ValueTask>> m_deactivatingSteps = [];
+        private readonly List<AddressSpaceActivationStep> m_serverReadySteps = [];
         private IHistorianProvider? m_historian;
         private Func<NodeState, IHistorianProvider?>? m_historianSelector;
         private bool m_allowsNodeManagement;

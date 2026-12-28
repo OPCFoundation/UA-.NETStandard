@@ -618,7 +618,8 @@ namespace Opc.Ua.Server.Fluent
             CancellationToken cancellationToken = default)
         {
             using NodeManagerOperation operation = BeginNodeManagerOperation();
-            List<Exception> failures = await ReleaseNodeBehaviorsAsync().ConfigureAwait(false);
+            List<Exception> failures = await DeactivateAsync().ConfigureAwait(false);
+            failures.AddRange(await ReleaseNodeBehaviorsAsync().ConfigureAwait(false));
             try
             {
                 await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
@@ -627,7 +628,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 failures.Add(error);
             }
-            ThrowNodeBehaviorReleaseFailures(failures);
+            ThrowReleaseFailures(failures);
         }
 
         /// <summary>
@@ -646,7 +647,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 failures.Add(error);
             }
-            ThrowNodeBehaviorReleaseFailures(failures);
+            ThrowReleaseFailures(failures);
         }
 
         /// <summary>
@@ -686,25 +687,6 @@ namespace Opc.Ua.Server.Fluent
             }
 
             return failures;
-        }
-
-        /// <summary>
-        /// Preserves all release failures after every owned resource has had a cleanup attempt.
-        /// </summary>
-        private static void ThrowNodeBehaviorReleaseFailures(List<Exception> failures)
-        {
-            if (failures.Count == 1)
-            {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo
-                    .Capture(failures[0])
-                    .Throw();
-            }
-            if (failures.Count > 1)
-            {
-                throw new AggregateException(
-                    "One or more node behaviors failed to release.",
-                    failures);
-            }
         }
 
         /// <summary>
@@ -1012,8 +994,9 @@ namespace Opc.Ua.Server.Fluent
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,
-                    "{0} requires {1} to implement INodeManagerReadinessNotification.OnServerReadyAsync " +
-                    "and call CompletePublishedConfigurationAsync from that callback.",
+                    "{0} requires {1} to define an OnServerReady step, or to implement " +
+                    "INodeManagerReadinessNotification.OnServerReadyAsync and call " +
+                    "CompletePublishedConfigurationAsync from that callback.",
                     feature,
                     builder.NodeManager.GetType().FullName ?? "(unknown)");
             }
@@ -1043,6 +1026,12 @@ namespace Opc.Ua.Server.Fluent
             await pending.RunAsync(readiness, cancellationToken).ConfigureAwait(false);
             await SealConfigurationAsync(pending.Builder, cancellationToken).ConfigureAwait(false);
             pending.CompleteSeal();
+        }
+
+        /// <inheritdoc/>
+        private protected override ValueTask CompleteDeferredConfigurationAsync(CancellationToken cancellationToken)
+        {
+            return CompletePublishedConfigurationAsync(null, cancellationToken);
         }
 
         /// <summary>

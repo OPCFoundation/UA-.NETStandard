@@ -19,6 +19,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed partial class AddressSpaceDefinitionTests
     {
         private static readonly string[] s_releaseOrder = ["second", "first"];
+        private static readonly string[] s_readyOrder = ["first", "second", "second"];
 
         [Test]
         public void HooksRejectNullAndAFrozenDefinition()
@@ -27,10 +28,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(() => builder.UseHistorian((Func<NodeState, IHistorianProvider?>)null!), Throws.ArgumentNullException);
             Assert.That(() => builder.ValidateMonitoringFilter(null!), Throws.ArgumentNullException);
             Assert.That(() => builder.OnDispose(null!), Throws.ArgumentNullException);
+            Assert.That(() => builder.OnDeactivating(null!), Throws.ArgumentNullException);
+            Assert.That(() => builder.OnServerReady(null!), Throws.ArgumentNullException);
 
             builder.Build();
             Assert.That(() => builder.AllowNodeManagement(), Throws.InvalidOperationException);
             Assert.That(() => builder.OnDispose(() => default), Throws.InvalidOperationException);
+            Assert.That(() => builder.OnDeactivating(() => default), Throws.InvalidOperationException);
+            Assert.That(() => builder.OnServerReady((_, _) => default), Throws.InvalidOperationException);
         }
 
         [Test]
@@ -128,6 +133,200 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(nodes, Is.Zero);
         }
 
+        /// <summary>
+        /// The deletion of the address space stops what the manager runs while its nodes exist,
+        /// and the disposal that follows does not stop it again.
+        /// </summary>
+        [Test]
+        public async Task DeactivatingStepsRunOnceBeforeTheNodesAreReleasedAsync()
+        {
+            var stopped = new List<string>();
+            var nodes = new List<int>();
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .AddNodes(context => [CreateTree(context, 0)])
+                .OnDeactivating(() => StopAsync("first"))
+                .OnDeactivating(() => StopAsync("second"));
+            await h.ActivateAsync().ConfigureAwait(false);
+            int activated = h.Manager.PredefinedNodes.Count;
+            Assert.That(stopped, Is.Empty);
+
+            await h.Manager.DeleteAddressSpaceAsync().ConfigureAwait(false);
+
+            Assert.That(stopped, Is.EqualTo(s_releaseOrder));
+            Assert.That(activated, Is.Not.Zero);
+            Assert.That(nodes, Is.EqualTo(new[] { activated, activated }));
+            Assert.That(h.Manager.PredefinedNodes, Has.Count.Zero);
+            await h.Manager.DisposeAsync().ConfigureAwait(false);
+            Assert.That(stopped, Has.Count.EqualTo(2));
+
+            async ValueTask StopAsync(string name)
+            {
+                await Task.Yield();
+                stopped.Add(name);
+                nodes.Add(h.Manager.PredefinedNodes.Count);
+            }
+        }
+
+        /// <summary>
+        /// A manager that is disposed without the deletion of its address space stops first: the
+        /// drain of the disposal waits for operations that only end once they are stopped.
+        /// </summary>
+        [Test]
+        public async Task DisposalRunsTheDeactivatingStepsBeforeItWaitsForOperationsAsync()
+        {
+            var running = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NodeState? found = null;
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .AddNodes(context => [CreateTree(context, 0)])
+                .OnDeactivating(async () =>
+                {
+                    found = h.Manager.Find(new NodeId("Root", h.Namespace));
+                    await h.Manager.RunAsync(() => default).ConfigureAwait(false);
+                    running.SetResult(true);
+                });
+            await h.ActivateAsync().ConfigureAwait(false);
+            Task operation = h.Manager.RunAsync(() => new ValueTask(running.Task)).AsTask();
+
+            await h.Manager.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            Assert.That(found, Is.Not.Null);
+            await operation.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// What a configure step started is stopped before the rollback removes the nodes.
+        /// </summary>
+        [Test]
+        public async Task FailedActivationRunsTheDeactivatingStepsAsync()
+        {
+            var nodes = new List<int>();
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .AddNodes(context => [CreateTree(context, 0)])
+                .Configure((_, _) => throw new InvalidOperationException("The device is gone."))
+                .OnDeactivating(() =>
+                {
+                    nodes.Add(h.Manager.PredefinedNodes.Count);
+                    throw new NotSupportedException("Nothing runs.");
+                });
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await h.ActivateAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(nodes, Has.Count.EqualTo(1));
+            Assert.That(nodes[0], Is.Not.Zero);
+            Assert.That(h.Manager.PredefinedNodes, Has.Count.Zero);
+            await h.Manager.DisposeAsync().ConfigureAwait(false);
+            Assert.That(nodes, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task FailingDeactivatingStepKeepsNeitherStepsNorNodesAsync()
+        {
+            bool stopped = false;
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .AddNodes(context => [CreateTree(context, 0)])
+                .OnDeactivating(() =>
+                {
+                    stopped = true;
+                    return default;
+                })
+                .OnDeactivating(() => throw new NotSupportedException("The device is gone."));
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            await Assert.ThrowsAsync<NotSupportedException>(
+                async () => await h.Manager.DeleteAddressSpaceAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(stopped, Is.True);
+            Assert.That(h.Manager.PredefinedNodes, Has.Count.Zero);
+
+            // the host repeats a failed deletion.
+            await h.Manager.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            await h.Manager.DisposeAsync().ConfigureAwait(false);
+        }
+
+        [Test]
+        public async Task ConcurrentReleaseWaitsForTheDeactivatingStepsAsync()
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int runs = 0;
+            int nodes = 0;
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .AddNodes(context => [CreateTree(context, 0)])
+                .OnDeactivating(async () =>
+                {
+                    runs++;
+                    entered.SetResult(true);
+                    await release.Task.ConfigureAwait(false);
+                    nodes = h.Manager.PredefinedNodes.Count;
+                });
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            Task delete = h.Manager.DeleteAddressSpaceAsync().AsTask();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Task dispose = h.Manager.DisposeAsync().AsTask();
+            Assert.That(dispose.IsCompleted, Is.False);
+            Assert.That(h.Manager.PredefinedNodes, Has.Count.Not.Zero);
+            release.SetResult(true);
+            await Task.WhenAll(delete, dispose).WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            Assert.That(runs, Is.EqualTo(1));
+            Assert.That(nodes, Is.Not.Zero);
+        }
+
+        [Test]
+        public async Task ManagerThatWasNeverActivatedHasNothingToStopAsync()
+        {
+            bool stopped = false;
+            using Harness h = CreateHarness(definition => definition.OnDeactivating(() =>
+            {
+                stopped = true;
+                return default;
+            }));
+            Assert.That(h.Manager.Definition.DeactivatingSteps, Has.Count.EqualTo(1));
+
+            await h.Manager.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            await h.Manager.DisposeAsync().ConfigureAwait(false);
+
+            Assert.That(stopped, Is.False);
+        }
+
+        [Test]
+        public async Task ServerReadyStepsContinueWithTheStepThatFailedAsync()
+        {
+            var ready = new List<string>();
+            using Harness plain = CreateHarness();
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .OnServerReady((activation, _) =>
+                {
+                    Assert.That(activation.NodeManager, Is.SameAs(h.Manager));
+                    ready.Add("first");
+                    return default;
+                })
+                .OnServerReady((_, _) =>
+                {
+                    ready.Add("second");
+                    return ready.Count == 2 ? throw new InvalidOperationException("Not yet.") : default;
+                });
+            Assert.That(NodeManagerReadiness.IsParticipant(plain.Manager), Is.False);
+            Assert.That(NodeManagerReadiness.IsParticipant(h.Manager), Is.True);
+            await h.ActivateAsync().ConfigureAwait(false);
+            Assert.That(ready, Is.Empty);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await h.Manager.RunServerReadyStepsAsync().ConfigureAwait(false)).ConfigureAwait(false);
+            await h.Manager.RunServerReadyStepsAsync().ConfigureAwait(false);
+            await h.Manager.RunServerReadyStepsAsync().ConfigureAwait(false);
+
+            Assert.That(ready, Is.EqualTo(s_readyOrder));
+        }
+
         [Test]
         public async Task DisposingAnUnusedManagerDoesNotBuildItsDefinitionAsync()
         {
@@ -144,6 +343,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public IHistorianProvider? HistorianOf(NodeState node)
             {
                 return GetHistorianProvider(node);
+            }
+
+            /// <summary>
+            /// Runs an operation that keeps the resources of the manager until it ends.
+            /// </summary>
+            public async ValueTask RunAsync(Func<ValueTask> operation)
+            {
+                await ExecuteNodeManagerOperationAsync(async _ =>
+                {
+                    await operation().ConfigureAwait(false);
+                    return true;
+                }).ConfigureAwait(false);
             }
         }
 

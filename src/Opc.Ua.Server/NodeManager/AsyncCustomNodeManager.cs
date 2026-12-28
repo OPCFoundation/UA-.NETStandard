@@ -448,15 +448,21 @@ namespace Opc.Ua.Server
         {
             try
             {
+                // before the drain: what the steps stop can hold an operation.
+                EnterTeardownCallback();
+                List<Exception> errors;
+                try
+                {
+                    errors = await DeactivateAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    ExitTeardownCallback();
+                }
                 await m_operationsDrained.Task.ConfigureAwait(false);
                 DisposeSessionClosingHandlers();
                 DisposeValueReadAuthorizations();
-                var errors = new List<Exception>();
-                lock (m_operationLifetimeLock)
-                {
-                    m_disposeAsyncCoreActive = true;
-                }
-                m_disposeAsyncCoreContext.Value = true;
+                EnterTeardownCallback();
                 try
                 {
                     await DisposeAsyncCore().ConfigureAwait(false);
@@ -468,11 +474,7 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
-                    m_disposeAsyncCoreContext.Value = false;
-                    lock (m_operationLifetimeLock)
-                    {
-                        m_disposeAsyncCoreActive = false;
-                    }
+                    ExitTeardownCallback();
                 }
                 // admitted operations (writes included) have drained: no node lock is held.
                 try
@@ -503,7 +505,8 @@ namespace Opc.Ua.Server
                 m_valuePublicationShutdown.Dispose();
                 await DisposeOwnedResourceAsync(m_componentCacheSemaphore,
                     () => m_componentCache?.Clear(), errors).ConfigureAwait(false);
-                await RunDisposeStepsAsync(errors).ConfigureAwait(false);
+                // a manager whose definition was never built owns nothing yet.
+                await RunReleaseStepsAsync(BuiltDefinition?.DisposeSteps ?? [], errors).ConfigureAwait(false);
                 if (errors.Count > 0)
                 {
                     m_disposalCompleted.TrySetException(
@@ -522,12 +525,36 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Runs the release steps of the definition in reverse registration order. A manager whose
-        /// definition was never built owns nothing yet.
+        /// Admits the calls a callback of the disposal makes to the manager from this flow.
         /// </summary>
-        private async ValueTask RunDisposeStepsAsync(List<Exception> errors)
+        private void EnterTeardownCallback()
         {
-            IReadOnlyList<Func<ValueTask>> steps = BuiltDefinition?.DisposeSteps ?? [];
+            lock (m_operationLifetimeLock)
+            {
+                m_disposeAsyncCoreActive = true;
+            }
+            m_disposeAsyncCoreContext.Value = true;
+        }
+
+        /// <summary>
+        /// Ends the admission of <see cref="EnterTeardownCallback"/>.
+        /// </summary>
+        private void ExitTeardownCallback()
+        {
+            m_disposeAsyncCoreContext.Value = false;
+            lock (m_operationLifetimeLock)
+            {
+                m_disposeAsyncCoreActive = false;
+            }
+        }
+
+        /// <summary>
+        /// Runs steps of the definition in reverse registration order and collects their failures.
+        /// </summary>
+        private async ValueTask RunReleaseStepsAsync(
+            IReadOnlyList<Func<ValueTask>> steps,
+            List<Exception> errors)
+        {
             for (int ii = steps.Count - 1; ii >= 0; ii--)
             {
                 try
@@ -4664,7 +4691,33 @@ namespace Opc.Ua.Server
         public virtual async ValueTask DeleteAddressSpaceAsync(
             CancellationToken cancellationToken = default)
         {
-            await DeletePredefinedNodesAsync(cancellationToken).ConfigureAwait(false);
+            List<Exception> failures = await DeactivateAsync().ConfigureAwait(false);
+            try
+            {
+                await DeletePredefinedNodesAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (failures.Count > 0 && error is not OutOfMemoryException)
+            {
+                failures.Add(error);
+            }
+            ThrowReleaseFailures(failures);
+        }
+
+        /// <summary>
+        /// Preserves all release failures after every owned resource has had a cleanup attempt.
+        /// </summary>
+        private protected static void ThrowReleaseFailures(List<Exception> failures)
+        {
+            if (failures.Count == 1)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+            }
+            if (failures.Count > 1)
+            {
+                throw new AggregateException(
+                    "One or more resources of the node manager failed to release.",
+                    failures);
+            }
         }
 
         /// <summary>

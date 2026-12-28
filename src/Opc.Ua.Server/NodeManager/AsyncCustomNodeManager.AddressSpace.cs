@@ -153,6 +153,13 @@ namespace Opc.Ua.Server
                 throw new InvalidOperationException("The address space is already being activated.");
             }
 
+            if (definition.DeactivatingSteps.Count > 0)
+            {
+                Volatile.Write(ref m_deactivationStarted, 0);
+                Volatile.Write(
+                    ref m_deactivation,
+                    new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+            }
             var activation = new AddressSpaceActivationContext(this, definition);
             var provisionalTypes = new List<ProvisionalType>();
             try
@@ -201,9 +208,11 @@ namespace Opc.Ua.Server
             catch (Exception activationError)
             {
                 // roll back: a failed or cancelled activation leaves no node indexed. A
-                // failing rollback must not hide the activation's own error.
+                // failing rollback must not hide the activation's own error; the failures of
+                // the deactivating steps are logged where they occur.
                 try
                 {
+                    await DeactivateAsync().ConfigureAwait(false);
                     try
                     {
                         await DeletePredefinedNodesAsync(CancellationToken.None).ConfigureAwait(false);
@@ -229,6 +238,78 @@ namespace Opc.Ua.Server
             {
                 await definition.ActivatedSteps[ii](activation, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Whether the definition has steps for the ready server, which makes the manager take
+        /// part in the readiness the lifecycle awaits.
+        /// </summary>
+        internal bool HasServerReadySteps => Definition.ServerReadySteps.Count > 0;
+
+        /// <summary>
+        /// Runs the steps the definition adds with
+        /// <see cref="AddressSpaceDefinitionBuilder.OnServerReady"/>, in registration order.
+        /// </summary>
+        /// <remarks>
+        /// <c>StandardServer</c> does this itself. Only a host that initializes the managers on its
+        /// own calls it, once the subsystems of the server are ready. A call after a failure
+        /// continues with the step that failed. Do not call it concurrently.
+        /// </remarks>
+        /// <param name="cancellationToken">Cancels the steps that have not completed.</param>
+        public async ValueTask RunServerReadyStepsAsync(CancellationToken cancellationToken = default)
+        {
+            AddressSpaceDefinition definition = Definition;
+            if (m_completedServerReadySteps == definition.ServerReadySteps.Count)
+            {
+                return;
+            }
+            await CompleteDeferredConfigurationAsync(cancellationToken).ConfigureAwait(false);
+            var activation = new AddressSpaceActivationContext(this, definition);
+            while (m_completedServerReadySteps < definition.ServerReadySteps.Count)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await definition.ServerReadySteps[m_completedServerReadySteps](activation, cancellationToken)
+                    .ConfigureAwait(false);
+                m_completedServerReadySteps++;
+            }
+        }
+
+        /// <summary>
+        /// Completes the configuration the manager deferred to the ready server, unless the host
+        /// did so already. The fluent base completes its published configuration here.
+        /// </summary>
+        private protected virtual ValueTask CompleteDeferredConfigurationAsync(CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Runs the deactivating steps of the definition while the nodes still exist, once per
+        /// activation. A concurrent caller waits for them.
+        /// </summary>
+        /// <returns>The failures of the steps this call ran.</returns>
+        private protected async ValueTask<List<Exception>> DeactivateAsync()
+        {
+            var failures = new List<Exception>();
+            TaskCompletionSource<bool>? deactivation = Volatile.Read(ref m_deactivation);
+            if (deactivation == null)
+            {
+                return failures;
+            }
+            if (Interlocked.Exchange(ref m_deactivationStarted, 1) != 0)
+            {
+                await deactivation.Task.ConfigureAwait(false);
+                return failures;
+            }
+            try
+            {
+                await RunReleaseStepsAsync(Definition.DeactivatingSteps, failures).ConfigureAwait(false);
+            }
+            finally
+            {
+                deactivation.TrySetResult(true);
+            }
+            return failures;
         }
 
         /// <summary>
@@ -1776,6 +1857,11 @@ namespace Opc.Ua.Server
         private readonly SemaphoreSlim m_editGate = new(1, 1);
         private readonly object m_definitionLock = new();
         private AddressSpaceDefinition? m_definition;
+
+        // set by an activation whose definition has deactivating steps; completed when they ran.
+        private TaskCompletionSource<bool>? m_deactivation;
+        private int m_deactivationStarted;
+        private int m_completedServerReadySteps;
         private bool m_definingAddressSpace;
         private CompiledInstanceHook[]? m_compiledInstanceHooks;
         private IDictionary<NodeId, IList<IReference>>? m_activationExternalReferences;
