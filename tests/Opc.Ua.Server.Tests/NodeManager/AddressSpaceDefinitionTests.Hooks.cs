@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -269,6 +270,68 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(stopped, Is.EqualTo(fails ? 1 : 0));
             await h.Manager.DisposeAsync().ConfigureAwait(false);
             Assert.That(stopped, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Other managers get no reference before the last activated step succeeded: a step can add
+        /// one, take one back that the definition staged, and a later step can still fail.
+        /// </summary>
+        [Test]
+        public async Task ActivatedStepsStageTheReferencesToOtherManagersAsync([Values] bool fails)
+        {
+            var references = new Dictionary<NodeId, IList<IReference>>();
+            using Harness h = CreateHarness();
+            var root = new NodeId("Root", h.Namespace);
+            var kept = new NodeId("Kept", h.Namespace);
+            var late = new NodeId("Late", h.Namespace);
+            h.Master
+                .Setup(m => m.GetManagerHandleAsync(ObjectIds.ObjectsFolder, It.IsAny<CancellationToken>()))
+                .Returns((NodeId id, CancellationToken _) => new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
+                    (new NodeHandle { NodeId = id }, new Mock<IAsyncNodeManager>().Object)));
+            h.Define = definition => definition
+                .AddNodes(context =>
+                {
+                    BaseObjectState tree = CreateTree(context, 0);
+                    tree.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
+                    return [tree, CreateObject(context, "Kept", 0, ObjectTypeIds.BaseObjectType)];
+                })
+                .OnActivated(async (_, ct) =>
+                {
+                    IAddressSpaceEditor editor = h.Manager.AddressSpace;
+                    Assert.That(await editor.RemoveNodeAsync(root, ct).ConfigureAwait(false), Is.True);
+                    await editor.AddReferenceAsync(
+                        ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, kept, ct).ConfigureAwait(false);
+                    await editor.AddNodeAsync(
+                        CreateObject(h.Context, "Late", 0, ObjectTypeIds.BaseObjectType),
+                        new AddNodeOptions
+                        {
+                            ParentId = ObjectIds.ObjectsFolder,
+                            ReferenceTypeId = ReferenceTypeIds.Organizes
+                        },
+                        ct).ConfigureAwait(false);
+                    Assert.That(references, Is.Empty);
+                })
+                .OnActivated((_, _) => fails ? throw new InvalidOperationException("The device is gone.") : default);
+
+            Task activation = h.Manager.CreateAddressSpaceAsync(references).AsTask();
+
+            if (fails)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await activation.ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(references, Is.Empty);
+            }
+            else
+            {
+                await activation.ConfigureAwait(false);
+                Assert.That(
+                    references[ObjectIds.ObjectsFolder].Select(reference => reference.TargetId),
+                    Is.EquivalentTo(new ExpandedNodeId[] { kept, late }));
+            }
+            h.Master.Verify(
+                m => m.AddReferencesAsync(
+                    It.IsAny<NodeId>(), It.IsAny<IList<IReference>>(), It.IsAny<CancellationToken>()),
+                Times.Never);
         }
 
         [Test]

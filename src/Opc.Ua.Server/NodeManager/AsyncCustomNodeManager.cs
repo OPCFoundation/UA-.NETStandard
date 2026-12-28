@@ -863,6 +863,15 @@ namespace Opc.Ua.Server
                 NodeProviderNodeManager.EnsureKeepsExternalReferences(sourceManager, sourceId);
             }
             var reference = new LocalReference(sourceId, referenceTypeId, isInverse, target.NodeId);
+            if (stagingServer?.IsStaging != true &&
+                TryStageReference(sourceId, referenceTypeId, isInverse, target.NodeId))
+            {
+                // an activated step runs: a later one can still fail the activation, so other
+                // managers get the reference from the host once every step succeeded.
+                target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
+                localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId);
+                return;
+            }
             if (stagingServer?.IsStaging == true)
             {
                 target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
@@ -1718,7 +1727,7 @@ namespace Opc.Ua.Server
                 monitoredItem.QueueSize,
                 filter,
                 cancellationToken).ConfigureAwait(false);
-            return result.StatusCode;
+            return MonitoredItemFilterValidation.ToAttachResult(result.StatusCode);
         }
 
         private static bool CanSubscribeToEvents(NodeState source)

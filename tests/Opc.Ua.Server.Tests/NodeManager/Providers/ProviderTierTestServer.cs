@@ -408,6 +408,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Runs before every read of the provider.</summary>
         public Func<ValueTask>? BeforeRead { get; set; }
 
+        /// <summary>Runs before every change of a reference another provider makes.</summary>
+        public Func<ValueTask>? BeforeReferenceChange { get; set; }
+
+        /// <summary>The MinimumSamplingInterval of the variables that have one, by path.</summary>
+        public ConcurrentDictionary<string, double> MinimumSamplingIntervals { get; } = new();
+
         /// <summary>The path of a node the provider does not have, or nothing.</summary>
         public string? Omitted { get; init; }
 
@@ -646,6 +652,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     operation.SetResult(new DataValue(node.Value));
                 }
+                else if (operation.Request.AttributeId == Attributes.MinimumSamplingInterval &&
+                    operation.Handle.NodeId.TryGetValue(out string path) &&
+                    MinimumSamplingIntervals.TryGetValue(path, out double interval))
+                {
+                    operation.SetResult(new DataValue(Variant.From(interval)));
+                }
                 // the host answers the other attributes with the metadata.
             }
         }
@@ -693,8 +705,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
-        public ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken)
+        public async ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken)
         {
+            if (BeforeReferenceChange is { } beforeChange)
+            {
+                await beforeChange().ConfigureAwait(false);
+            }
             foreach (ExternalReference reference in references.Declared)
             {
                 if (reference.SourceId.NamespaceIndex == NamespaceIndex &&
@@ -711,24 +727,26 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }
                 }
             }
-            return default;
         }
 
-        public ValueTask<bool> RemoveReferenceAsync(
+        public async ValueTask<bool> RemoveReferenceAsync(
             NodeId sourceId,
             NodeId referenceTypeId,
             bool isInverse,
             ExpandedNodeId targetId,
             CancellationToken cancellationToken)
         {
+            if (BeforeReferenceChange is { } beforeChange)
+            {
+                await beforeChange().ConfigureAwait(false);
+            }
             if (!sourceId.TryGetValue(out string path) || !m_nodes.TryGetValue(path, out Node? node))
             {
-                return new ValueTask<bool>(false);
+                return false;
             }
             lock (node.References)
             {
-                return new ValueTask<bool>(
-                    node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId)));
+                return node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId));
             }
         }
 

@@ -484,7 +484,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// When a step fails, the activation fails: the <see cref="OnDeactivating"/> steps run and
-        /// the nodes are removed again.
+        /// the nodes are removed again. So other managers get the references a step adds to their
+        /// nodes once the last step succeeded.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="step"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder OnActivated(AddressSpaceActivationStep step)

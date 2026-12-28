@@ -620,6 +620,10 @@ the methods of the condition find the branch by the EventId.
   in one call for all items with the same rate, and applies deadbands. It restores the
   items of durable subscriptions, and the items continue when the provider is reloaded
   at runtime.
+- To limit how fast the host samples the Value of a variable, answer the
+  `MinimumSamplingInterval` attribute in `ReadAsync`. The host reads it when an item is
+  created or modified. Without an answer, or with one that is not positive, only the
+  limits of the server apply.
 - An item on an attribute that the `NodeClass` of the metadata does not have answers
   `Bad_AttributeIdInvalid`. An `AggregateFilter` answers
   `Bad_MonitoredItemFilterUnsupported`.
@@ -628,7 +632,10 @@ the methods of the condition find the branch by the EventId.
   or replace the property, and a user who may not read it gets
   `Bad_DeadbandFilterInvalid`.
 - Nothing tells the host that a provider changed a permission, so the host asks for the
-  metadata of a sampled node and checks the permissions before it reports a sample.
+  metadata of a sampled node after every read, the first one included, and checks the
+  permissions before it reports a sample.
+- A durable item is restored with the `EURange` the provider returns now. An item whose
+  filter does not fit any more is not restored.
 - An item continues with the replacement of its provider under the terms of the replacement: the
   host checks the access of the subscriber before it reads the first value, and the item
   reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
@@ -674,6 +681,10 @@ the methods of the condition find the branch by the EventId.
   a handle alone does not prove that the node exists, and the reload fails when the metadata cannot
   be read. When there are such references, the replacement has to implement
   `IExternalReferenceTarget`; without it the reload fails with a `NotSupportedException`.
+  The old provider serves until the replacement is published, so both get the references that
+  change in between.
+- The host changes the references of a provider one at a time, and names a target on
+  this server with its namespace index.
 - A provider that is no `IExternalReferenceTarget` cannot keep references other node
   managers add to its nodes. The server logs a warning for those declared at startup.
   Adding one at runtime fails with `Bad_NotSupported`, and the other end does not keep
@@ -1522,12 +1533,15 @@ its definition. The steps run in this order:
 5. **Node hooks and bindings**, in registration order (see below).
 6. **References to other managers**: the reverse-reference pass stages
    references to nodes of other managers. They reach the host's
-   `externalReferences` only once the activation is sealed; the host publishes
-   them once every manager is activated.
+   `externalReferences` only once the last activated step succeeded; the host
+   publishes them once every manager is activated.
 7. **Seal** (fluent): no more graph authoring, `NotifyNodeAdded` replay,
    staged root notifiers and simulations start.
 8. **Activated steps**, only when every earlier step succeeded. The editor is
-   in runtime mode from here: edits emit model change events.
+   in runtime mode from here: edits emit model change events. The references to
+   nodes of other managers are still staged: other managers do not see one that a
+   step adds before the last step succeeded, and removing a node or a reference
+   drops the staged entry.
 
 A failure in any step propagates out of `CreateAddressSpaceAsync`; the
 lifecycle's abort path disposes the candidate manager. A failure or
@@ -1670,8 +1684,8 @@ The contract, for every operation:
 - **Consistency.** Added subtrees run the registration pipeline, instance hooks
   included. The parent's forward reference is added locally, or through the
   owning manager when the parent belongs to another manager (staged into
-  `externalReferences` during activation; removing the reference during
-  activation drops the staged entry again). Removal releases monitored items
+  `externalReferences` during activation and its activated steps; removing the
+  reference before they completed drops the staged entry again). Removal releases monitored items
   (final values first), root notifiers, NodeId reservations and the references
   other managers hold, exactly as the DeleteNodes service does, and raises
   `OnPredefinedNodeRemoved` for every removed node. Fluent managers see

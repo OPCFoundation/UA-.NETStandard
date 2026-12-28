@@ -63,6 +63,8 @@ namespace Opc.Ua.Server
             {
                 AsyncCustomNodeManager asyncCustomNodeManager =>
                     asyncCustomNodeManager.GetRemovedExternalReferences(),
+                NodeProviderNodeManager host =>
+                    await host.GetRemovedExternalReferencesAsync(ct).ConfigureAwait(false),
                 _ => []
             };
             if (!m_destroyedReferenceCleanup.TryGetValue(nodeManager, out DestroyedReferenceCleanupPlan? cleanup))

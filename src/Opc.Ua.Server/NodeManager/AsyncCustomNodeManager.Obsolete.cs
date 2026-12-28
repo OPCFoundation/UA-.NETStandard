@@ -409,18 +409,11 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
-            IDictionary<NodeId, IList<IReference>>? externalReferences = m_activationExternalReferences;
-            if (externalReferences != null)
+            // during activation the external end is staged for the host, so a failed
+            // activation leaves no reference to a rolled-back node in other managers.
+            if (IsActivatingAddressSpace &&
+                TryStageReferenceFromNode(target, sourceId, referenceTypeId, isInverse, requireExternalSource))
             {
-                // during activation the external end is staged for the host, so a failed
-                // activation leaves no reference to a rolled-back node in other managers.
-                StageReferenceFromNode(
-                    target,
-                    sourceId,
-                    referenceTypeId,
-                    isInverse,
-                    requireExternalSource,
-                    externalReferences);
                 return;
             }
 
@@ -433,13 +426,12 @@ namespace Opc.Ua.Server
                 cancellationToken).ConfigureAwait(false);
         }
 
-        private void StageReferenceFromNode(
+        private bool TryStageReferenceFromNode(
             NodeState target,
             NodeId sourceId,
             NodeId referenceTypeId,
             bool isInverse,
-            bool requireExternalSource,
-            IDictionary<NodeId, IList<IReference>> externalReferences)
+            bool requireExternalSource)
         {
             if (target is null)
             {
@@ -466,15 +458,14 @@ namespace Opc.Ua.Server
                 throw new ArgumentException("The source node must be owned by another node manager.", nameof(sourceId));
             }
 
+            if (localSource == null &&
+                !TryStageReference(sourceId, referenceTypeId, isInverse, target.NodeId))
+            {
+                return false;
+            }
             target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
-            if (localSource != null)
-            {
-                localSource.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId);
-            }
-            else
-            {
-                AddExternalReference(sourceId, referenceTypeId, isInverse, target.NodeId, externalReferences);
-            }
+            localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId);
+            return true;
         }
 
         private static readonly AddNodeOptions s_noModelChange = new() { EmitModelChange = false };

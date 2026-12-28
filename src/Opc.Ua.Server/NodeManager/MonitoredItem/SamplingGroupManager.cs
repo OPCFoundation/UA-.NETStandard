@@ -115,6 +115,7 @@ namespace Opc.Ua.Server
                 List<ISampledDataChangeMonitoredItem>? monitoredItems;
                 lock (m_lock)
                 {
+                    m_isStopped = true;
                     samplingGroups = [.. m_samplingGroups];
                     m_samplingGroups.Clear();
 
@@ -541,6 +542,7 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// It will use the external source for monitoring if the source accepts the item.
         /// The changes will not take affect until the ApplyChanges() method is called.
+        /// A disposed manager samples no item: nothing would stop that sampling.
         /// </remarks>
         public virtual void StartMonitoring(
             OperationContext context,
@@ -550,6 +552,10 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 bool initialValueQueued = m_initialValueQueued.Remove(monitoredItem);
+                if (m_isStopped)
+                {
+                    return;
+                }
 
                 // do nothing for disabled or exception based items.
                 if (monitoredItem.MonitoringMode == MonitoringMode.Disabled ||
@@ -720,6 +726,7 @@ namespace Opc.Ua.Server
         private readonly BackgroundTaskScope m_samplingWork;
         private readonly Dictionary<long, TaskCompletionSource<bool>> m_semanticResamples = [];
         private long m_nextSemanticResampleId;
+        private bool m_isStopped;
         private readonly uint m_maxQueueSize;
         private readonly uint m_maxDurableQueueSize;
 

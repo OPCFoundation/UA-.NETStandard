@@ -376,6 +376,12 @@ namespace Opc.Ua.Server
     /// declared to the replacement. Without this capability the host logs a warning for the
     /// references other providers declare on the provider's nodes at startup, and refuses those
     /// added later with <c>Bad_NotSupported</c>.
+    /// <para>
+    /// The host names a target on this server with its namespace index. It makes one call at a time,
+    /// so a call must not wait for another change of a reference on a node of the provider. From the
+    /// preparation of a reload until the last request of the replaced provider has completed, both
+    /// providers get every change.
+    /// </para>
     /// </remarks>
     public interface IExternalReferenceTarget
     {
