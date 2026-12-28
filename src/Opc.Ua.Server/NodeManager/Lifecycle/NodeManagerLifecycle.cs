@@ -1494,6 +1494,10 @@ namespace Opc.Ua.Server
                         includeChildren: false,
                         CancellationToken.None)).ConfigureAwait(false);
             }
+
+            // with a store it is raised and reported once it is saved; the model change
+            // reported next makes Clients read it.
+            await ServerUrisVersion.WhenSavedAsync(server, CancellationToken.None).ConfigureAwait(false);
         }
 
         private async ValueTask DisposeNodeManagerAsync(

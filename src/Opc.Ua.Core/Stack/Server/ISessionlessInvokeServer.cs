@@ -22,5 +22,13 @@ namespace Opc.Ua
         IServiceRequest ValidateSessionlessInvoke(
             SessionlessInvokeRequest envelope,
             SecureChannelContext secureChannelContext);
+
+        /// <summary>
+        /// Whether the UrisVersion of an envelope is still that of the server. The server
+        /// accepted it before it ran the Service, which may have added a namespace or server
+        /// since then, or may have returned one that was added meanwhile.
+        /// </summary>
+        /// <param name="urisVersion">The version, which is not 0.</param>
+        bool IsCurrentUrisVersion(uint urisVersion);
     }
 }

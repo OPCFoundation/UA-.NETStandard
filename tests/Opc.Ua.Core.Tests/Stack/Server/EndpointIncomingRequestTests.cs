@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.IO;
 using System.Reflection;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -28,6 +30,11 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             /// </summary>
             public StatusCode EnvelopeResult { get; set; } = StatusCodes.Good;
 
+            /// <summary>
+            /// The UrisVersion of the server.
+            /// </summary>
+            public uint UrisVersion { get; set; } = 7;
+
             IServiceRequest ISessionlessInvokeServer.ValidateSessionlessInvoke(
                 SessionlessInvokeRequest envelope,
                 SecureChannelContext secureChannelContext)
@@ -35,6 +42,11 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 return StatusCode.IsGood(EnvelopeResult)
                     ? envelope.Request!
                     : throw new ServiceResultException(EnvelopeResult);
+            }
+
+            bool ISessionlessInvokeServer.IsCurrentUrisVersion(uint urisVersion)
+            {
+                return urisVersion == UrisVersion;
             }
 
             /// <summary>
@@ -234,6 +246,49 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             result = await endpoint.ProcessRequestAsync(context, read).ConfigureAwait(false);
             Assert.That(result, Is.SameAs(mutated));
             Assert.That(invokedContext, Is.SameAs(context));
+        }
+
+        /// <summary>
+        /// The response leaves the URIs out for a client that has them. It does not have those
+        /// of a table that changed while the Service ran.
+        /// </summary>
+        [TestCase(0u, false, true)]
+        [TestCase(7u, false, false)]
+        [TestCase(7u, true, true)]
+        public async Task EnvelopeOfTheResponseHasTheUrisTheClientDoesNotKnowAsync(
+            uint urisVersion, bool tableChanges, bool expected)
+        {
+            using var server = new TestServer();
+            var endpoint = new TestEndpointBase(server);
+            var context = new SecureChannelContext("1", new EndpointDescription(), RequestEncoding.Binary);
+            endpoint.AddServiceLocal(
+                DataTypeIds.ReadRequest,
+                typeof(ReadRequest),
+                (_, _, _) =>
+                {
+                    if (tableChanges)
+                    {
+                        server.UrisVersion++;
+                    }
+                    return new ValueTask<IServiceResponse>(new ReadResponse());
+                });
+
+            IServiceResponse result = await endpoint.ProcessRequestAsync(
+                context,
+                new SessionlessInvokeRequest { Request = new ReadRequest(), UrisVersion = urisVersion })
+                .ConfigureAwait(false);
+
+            var serverContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
+            serverContext.NamespaceUris.Append("urn:envelope:namespace");
+            using var stream = new MemoryStream();
+            using (var encoder = new JsonEncoder(stream, serverContext, JsonEncoderOptions.Compact))
+            {
+                encoder.EncodeMessage(result, result.TypeId);
+            }
+            using var message = JsonDocument.Parse(stream.ToArray());
+            Assert.That(
+                message.RootElement.TryGetProperty("NamespaceUris", out JsonElement uris) && uris.GetArrayLength() > 0,
+                Is.EqualTo(expected));
         }
 
         /// <summary>

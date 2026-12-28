@@ -27,14 +27,17 @@ namespace Opc.Ua.Bindings
         /// </summary>
         /// <param name="message">The UTF-8 encoded message. Reading stops at the first
         /// malformed token.</param>
-        public static bool IsEnvelope(ReadOnlySpan<byte> message)
+        /// <param name="context">The message context, whose nesting limit the decoder
+        /// applies as well.</param>
+        public static bool IsEnvelope(ReadOnlySpan<byte> message, IServiceMessageContext context)
         {
             try
             {
                 var reader = new Utf8JsonReader(message, new JsonReaderOptions
                 {
                     AllowTrailingCommas = true,
-                    CommentHandling = JsonCommentHandling.Skip
+                    CommentHandling = JsonCommentHandling.Skip,
+                    MaxDepth = context.MaxEncodingNestingLevels
                 });
                 if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
                 {

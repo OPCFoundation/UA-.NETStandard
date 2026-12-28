@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -196,8 +198,8 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 var store = new FileUrisVersionStore(filePath);
-                Assert.That(store.Load(), Is.Zero);
-                store.Save(ahead);
+                Assert.That(await store.LoadAsync().ConfigureAwait(false), Is.Zero);
+                await store.SaveAsync(ahead).ConfigureAwait(false);
                 uint last = ahead;
                 for (int run = 0; run < 2; run++)
                 {
@@ -207,17 +209,25 @@ namespace Opc.Ua.Server.Tests
                     {
                         uint started = ReadUrisVersion(server);
                         Assert.That(started, Is.GreaterThan(last));
-                        Assert.That(store.Load(), Is.EqualTo(started));
+                        Assert.That(await store.LoadAsync().ConfigureAwait(false), Is.EqualTo(started));
 
                         server.CurrentInstance.NamespaceUris.Append("urn:uris-version:" + run);
+                        await ServerUrisVersion.UpdateAsync(server.CurrentInstance, CancellationToken.None)
+                            .ConfigureAwait(false);
                         last = ReadUrisVersion(server);
                         Assert.That(last, Is.EqualTo(started + 1));
-                        Assert.That(store.Load(), Is.EqualTo(last));
+                        Assert.That(await store.LoadAsync().ConfigureAwait(false), Is.EqualTo(last));
+
+                        // the server does not stop before it has saved a change
+                        server.CurrentInstance.NamespaceUris.Append("urn:uris-version:stop:" + run);
+                        ServerUrisVersion.Update(server.CurrentInstance);
+                        last++;
                     }
                     finally
                     {
                         await fixture.StopAsync().ConfigureAwait(false);
                     }
+                    Assert.That(await store.LoadAsync().ConfigureAwait(false), Is.EqualTo(last));
                 }
                 Assert.That(Directory.GetFiles(Path.GetDirectoryName(filePath)!), Has.Length.EqualTo(1));
             }
@@ -231,14 +241,84 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// While a value is saved nothing blocks, the previous one is read but no longer
+        /// accepted, and further changes are saved with one more call. What makes a Client
+        /// read the new value waits for the store.
+        /// </summary>
+        [Test]
+        public async Task UrisVersionIsReadableOnceTheStoreHasItAsync()
+        {
+            var store = new HeldUrisVersionStore();
+            var fixture = new ServerFixture<StandardServer>(t => new PersistentUrisVersionServer(t, store));
+            StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
+            try
+            {
+                IServerInternal instance = server.CurrentInstance;
+                uint started = ReadUrisVersion(server);
+                Assert.That(store.Saved, Is.EqualTo(new[] { started }));
+                Assert.That(ServerUrisVersion.IsCurrent(instance, started), Is.True);
+
+                TaskCompletionSource<bool> release = store.Hold();
+                instance.NamespaceUris.Append("urn:uris-version:held:0");
+                Assert.That(ReadUrisVersion(server), Is.EqualTo(started));
+                instance.NamespaceUris.Append("urn:uris-version:held:1");
+                instance.NamespaceUris.Append("urn:uris-version:held:2");
+                Assert.That(ReadUrisVersion(server), Is.EqualTo(started));
+                Assert.That(ServerUrisVersion.IsCurrent(instance, started), Is.False);
+                Assert.That(
+                    () => ServerUrisVersion.Validate(instance, started),
+                    Throws.TypeOf<ServiceResultException>());
+
+                var manager = new Mock<IAsyncNodeManager>();
+                manager.Setup(value => value.NamespaceUris).Returns([]);
+                Task registration = instance.NodeManager
+                    .RegisterNamespaceManagerAsync("urn:uris-version:held:3", manager.Object)
+                    .AsTask();
+                Task validation = ServerUrisVersion
+                    .ValidateAsync(instance, started, CancellationToken.None)
+                    .AsTask();
+                using var cancelled = new CancellationTokenSource();
+                Task cancelledValidation = ServerUrisVersion
+                    .ValidateAsync(instance, started, cancelled.Token)
+                    .AsTask();
+                cancelled.Cancel();
+                Assert.That(
+                    async () => await cancelledValidation.ConfigureAwait(false),
+                    Throws.InstanceOf<OperationCanceledException>());
+                Assert.That(registration.IsCompleted, Is.False);
+                Assert.That(validation.IsCompleted, Is.False);
+
+                release.SetResult(true);
+                await registration.ConfigureAwait(false);
+                ServiceResultException? refused = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await validation.ConfigureAwait(false));
+                Assert.That(refused!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                uint current = ReadUrisVersion(server);
+                Assert.That(current, Is.GreaterThan(started));
+                Assert.That(ServerUrisVersion.IsCurrent(instance, current), Is.True);
+                Assert.That(store.Saved[^1], Is.EqualTo(current));
+                Assert.That(store.Saved, Has.Count.LessThanOrEqualTo(3));
+                await instance.NodeManager
+                    .UnregisterNamespaceManagerAsync("urn:uris-version:held:3", manager.Object)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// A store that fails is no reason not to start: the value is that of the clock.
         /// </summary>
         [Test]
         public async Task UrisVersionFollowsTheClockWhenTheStoreFailsAsync()
         {
             var store = new Mock<IUrisVersionStore>();
-            store.Setup(value => value.Load()).Throws(new InvalidDataException("damaged"));
-            store.Setup(value => value.Save(It.IsAny<uint>())).Throws(new IOException("disk full"));
+            store.Setup(value => value.LoadAsync(It.IsAny<CancellationToken>()))
+                .Throws(new InvalidDataException("damaged"));
+            store.Setup(value => value.SaveAsync(It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Throws(new IOException("disk full"));
             uint before = ServerUrisVersion.ToVersionTime(DateTime.UtcNow);
             var fixture = new ServerFixture<StandardServer>(t => new PersistentUrisVersionServer(t, store.Object));
             StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
@@ -249,9 +329,12 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(started, Is.LessThanOrEqualTo(ServerUrisVersion.ToVersionTime(DateTime.UtcNow)));
 
                 server.CurrentInstance.NamespaceUris.Append("urn:uris-version:failing-store");
+                await ServerUrisVersion.UpdateAsync(server.CurrentInstance, CancellationToken.None)
+                    .ConfigureAwait(false);
                 Assert.That(ReadUrisVersion(server), Is.GreaterThan(started));
-                store.Verify(value => value.Load(), Times.Once);
-                store.Verify(value => value.Save(It.IsAny<uint>()), Times.AtLeast(2));
+                store.Verify(value => value.LoadAsync(It.IsAny<CancellationToken>()), Times.Once);
+                store.Verify(
+                    value => value.SaveAsync(It.IsAny<uint>(), It.IsAny<CancellationToken>()), Times.AtLeast(2));
             }
             finally
             {
@@ -260,19 +343,24 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void FileUrisVersionStoreRefusesOtherContent()
+        public async Task FileUrisVersionStoreRefusesOtherContentAsync()
         {
             string filePath = Path.GetTempFileName();
             try
             {
                 var store = new FileUrisVersionStore(filePath);
-                Assert.That(store.Load, Throws.TypeOf<InvalidDataException>(), "empty");
+                await Assert.ThrowsAsync<InvalidDataException>(LoadAsync, "empty");
                 File.WriteAllText(filePath, "-5");
-                Assert.That(store.Load, Throws.TypeOf<InvalidDataException>());
+                await Assert.ThrowsAsync<InvalidDataException>(LoadAsync);
                 File.WriteAllText(filePath, "42\r\n");
-                Assert.That(store.Load(), Is.EqualTo(42));
-                store.Save(uint.MaxValue);
-                Assert.That(store.Load(), Is.EqualTo(uint.MaxValue));
+                Assert.That(await LoadAsync().ConfigureAwait(false), Is.EqualTo(42));
+                await store.SaveAsync(uint.MaxValue).ConfigureAwait(false);
+                Assert.That(await LoadAsync().ConfigureAwait(false), Is.EqualTo(uint.MaxValue));
+
+                async Task<uint> LoadAsync()
+                {
+                    return await store.LoadAsync().ConfigureAwait(false);
+                }
             }
             finally
             {
@@ -304,6 +392,37 @@ namespace Opc.Ua.Server.Tests
             {
                 Services.AddSingleton(store);
             }
+        }
+
+        /// <summary>
+        /// Keeps the saved values and can delay the next ones.
+        /// </summary>
+        private sealed class HeldUrisVersionStore : IUrisVersionStore
+        {
+            public List<uint> Saved { get; } = [];
+
+            public TaskCompletionSource<bool> Hold()
+            {
+                var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Volatile.Write(ref m_release, release);
+                return release;
+            }
+
+            public ValueTask<uint> LoadAsync(CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<uint>(0u);
+            }
+
+            public async ValueTask SaveAsync(uint urisVersion, CancellationToken cancellationToken = default)
+            {
+                if (Volatile.Read(ref m_release) is { } release)
+                {
+                    await release.Task.ConfigureAwait(false);
+                }
+                Saved.Add(urisVersion);
+            }
+
+            private TaskCompletionSource<bool>? m_release;
         }
 
         private PropertyState<uint> GetUrisVersion()

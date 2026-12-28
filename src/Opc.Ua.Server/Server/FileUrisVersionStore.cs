@@ -5,6 +5,8 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Opc.Ua.Server
 {
@@ -32,13 +34,24 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <exception cref="InvalidDataException">The file has other content than a value
         /// that was saved.</exception>
-        public uint Load()
+        public async ValueTask<uint> LoadAsync(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!File.Exists(m_filePath))
             {
                 return 0;
             }
-            string content = File.ReadAllText(m_filePath);
+            string content;
+            using (var stream = new FileStream(
+                m_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, kBufferSize, useAsync: true))
+            using (var reader = new StreamReader(stream))
+            {
+#if NET8_0_OR_GREATER
+                content = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+#else
+                content = await reader.ReadToEndAsync().ConfigureAwait(false);
+#endif
+            }
             if (!uint.TryParse(
                 content,
                 NumberStyles.AllowTrailingWhite,
@@ -51,16 +64,23 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public void Save(uint urisVersion)
+        public async ValueTask SaveAsync(uint urisVersion, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Directory.CreateDirectory(Path.GetDirectoryName(m_filePath)!);
             string temporaryFile = m_filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                using (var stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write))
+                using (var stream = new FileStream(
+                    temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, kBufferSize, useAsync: true))
                 {
                     byte[] content = Encoding.ASCII.GetBytes(urisVersion.ToString(CultureInfo.InvariantCulture));
-                    stream.Write(content, 0, content.Length);
+#if NET8_0_OR_GREATER
+                    await stream.WriteAsync(content.AsMemory(), cancellationToken).ConfigureAwait(false);
+#else
+                    await stream.WriteAsync(content, 0, content.Length, cancellationToken).ConfigureAwait(false);
+#endif
+                    // FlushAsync leaves the content in the cache of the operating system.
                     stream.Flush(flushToDisk: true);
                 }
                 if (File.Exists(m_filePath))
@@ -80,6 +100,8 @@ namespace Opc.Ua.Server
                 }
             }
         }
+
+        private const int kBufferSize = 4096;
 
         private readonly string m_filePath;
     }

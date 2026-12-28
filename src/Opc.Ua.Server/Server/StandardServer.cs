@@ -2438,6 +2438,13 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <inheritdoc/>
+        bool ISessionlessInvokeServer.IsCurrentUrisVersion(uint urisVersion)
+        {
+            return m_serverInternal is { } serverInternal &&
+                ServerUrisVersion.IsCurrent(serverInternal, urisVersion);
+        }
+
         /// <summary>
         /// Validates the session and pins its request independently of initializer admission.
         /// </summary>
@@ -2546,8 +2553,10 @@ namespace Opc.Ua.Server
                 }
                 if (secureChannelContext is { SessionlessInvokeUrisVersion: uint urisVersion })
                 {
-                    SessionManager.Require(serverInternal.SessionManager)
-                        .ValidateUrisVersion(urisVersion);
+                    await ServerUrisVersion.ValidateAsync(
+                        serverInternal,
+                        urisVersion,
+                        requestLifetime.CancellationToken).ConfigureAwait(false);
                 }
                 await OnRequestValidatedAsync(context).ConfigureAwait(false);
             }

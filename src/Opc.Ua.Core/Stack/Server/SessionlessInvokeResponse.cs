@@ -23,7 +23,7 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="response">The response of the Service.</param>
         /// <param name="includeUris">Whether to list the URIs of the namespaces and servers,
-        /// which is required unless the request had a urisVersion.</param>
+        /// which is required unless the request had the current urisVersion.</param>
         public SessionlessInvokeResponse(IServiceResponse response, bool includeUris)
         {
             Response = response;

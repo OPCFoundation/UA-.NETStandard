@@ -222,7 +222,26 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         public void OpenApiEnvelopeIsRecognizedByItsServiceId(string json, bool expected)
         {
             Assert.That(
-                Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(Encoding.UTF8.GetBytes(json)),
+                Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(
+                    Encoding.UTF8.GetBytes(json), ServiceMessageContext.Create(m_telemetry)),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The fields are in any order: the Body before the ServiceId may be nested as deep as
+        /// the decoder accepts it, which is more than the default of the JSON reader (64).
+        /// </summary>
+        [TestCase(100, 200, true)]
+        [TestCase(200, 100, false)]
+        public void OpenApiEnvelopeIsRecognizedBehindANestedBody(int depth, int limit, bool expected)
+        {
+            string json = "{\"Body\":{\"Value\":" + new string('[', depth) + new string(']', depth) +
+                "},\"ServiceId\":\"i=629\"}";
+            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            context.MaxEncodingNestingLevels = limit;
+
+            Assert.That(
+                Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(Encoding.UTF8.GetBytes(json), context),
                 Is.EqualTo(expected));
         }
 

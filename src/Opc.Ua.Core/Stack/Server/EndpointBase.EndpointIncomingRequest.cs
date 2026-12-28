@@ -177,7 +177,7 @@ namespace Opc.Ua
                                 .ConfigureAwait(false);
                         }
 
-                        m_vts.TrySetResult(m_lease, CloseEnvelope(response, SecureChannelContext));
+                        m_vts.TrySetResult(m_lease, m_endpoint.CloseEnvelope(response, SecureChannelContext));
                     }
                 }
                 catch (Exception e)
@@ -200,7 +200,7 @@ namespace Opc.Ua
                 }
                 else
                 {
-                    m_vts.TrySetResult(m_lease, CloseEnvelope(response!, SecureChannelContext));
+                    m_vts.TrySetResult(m_lease, m_endpoint.CloseEnvelope(response!, SecureChannelContext));
                 }
             }
 

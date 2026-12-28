@@ -2004,12 +2004,33 @@ namespace Opc.Ua.Server
 
             try
             {
-                IUserIdentity? identity = await ValidateSessionlessRequestAsync(
-                        requestHeader.AuthenticationToken,
-                        secureChannelContext,
-                        sessionless,
-                        requestLifetime.CancellationToken)
-                    .ConfigureAwait(false);
+                // a user name and password only count for a request without an Access Token
+                UserNameIdentityTokenHandler? credentials =
+                    requestHeader.AuthenticationToken.IsNull &&
+                    secureChannelContext is { BasicCredentials: { } basicCredentials }
+                        ? basicCredentials
+                        : null;
+                IUserIdentity? identity;
+                try
+                {
+                    identity = await ValidateSessionlessRequestAsync(
+                            requestHeader.AuthenticationToken,
+                            secureChannelContext,
+                            sessionless,
+                            requestLifetime.CancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception e) when (credentials != null)
+                {
+                    m_server.ReportAuditSessionlessAuthenticationEvent(
+                        m_logger, requestHeader.AuditEntryId, secureChannelContext, credentials.UserName, e);
+                    throw;
+                }
+                if (credentials != null)
+                {
+                    m_server.ReportAuditSessionlessAuthenticationEvent(
+                        m_logger, requestHeader.AuditEntryId, secureChannelContext, credentials.UserName);
+                }
 
                 ArrayOf<string?> localeIds = secureChannelContext.LocaleIds;
                 string[] preferredLocales = localeIds.Count == 0 ? [] : Session.GetPreferredLocales(localeIds);
@@ -2058,32 +2079,6 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <summary>
-        /// Checks the urisVersion of a SessionlessInvoke envelope (OPC 10000-4 §6.3.2). The
-        /// value 0 is ignored: the envelope lists the URIs instead.
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// Called once the routing view of the request is pinned. A NodeManager that is added
-        /// extends the tables before its view is published, so a version that is still current
-        /// covers every namespace and server of the pinned view.
-        /// </para>
-        /// <para>
-        /// §6.3.3 names the result Bad_VersionTimeInvalid, but the StatusCodes of OPC 10000-6
-        /// (1.05.07) assign no value to it, so the closest one is returned.
-        /// </para>
-        /// </remarks>
-        /// <exception cref="ServiceResultException">The version is not that of the Server.</exception>
-        internal void ValidateUrisVersion(uint urisVersion)
-        {
-            if (urisVersion != 0 && urisVersion != ServerUrisVersion.GetCurrent(m_server))
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadInvalidArgument,
-                    "Bad_VersionTimeInvalid: the urisVersion {0} is not the UrisVersion of the Server.",
-                    urisVersion);
-            }
-        }
 
         private static ServiceResultException SessionlessInvocationNotEnabled()
         {
@@ -2311,18 +2306,26 @@ namespace Opc.Ua.Server
 
             AuthenticationLockoutKey? lockoutKey = m_maxFailedAuthenticationAttempts > 0
                 ? new AuthenticationLockoutKey(
-                    GetClientLockoutKey(secureChannelContext),
+                    GetClientLockoutKey(null, secureChannelContext),
                     UserTokenType.UserName,
                     GetLockoutAccount(Encoding.UTF8.GetBytes(credentials.UserName)))
                 : null;
             ThrowIfAuthenticationLockedOut(lockoutKey);
 
             credentials.UpdatePolicy(policy);
+            using Certificate? channelCertificate = secureChannelContext.ClientChannelCertificate.Length > 0
+                ? Certificate.FromRawData(secureChannelContext.ClientChannelCertificate)
+                : null;
             IdentityResolution resolution;
             try
             {
                 resolution = await ResolveIdentityAsync(
-                        new AuthenticationContext(credentials, policy, endpoint, m_server.MessageContext),
+                        new AuthenticationContext(
+                            credentials,
+                            policy,
+                            endpoint,
+                            m_server.MessageContext,
+                            channelCertificate),
                         cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -3860,45 +3863,43 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Gets the lockout key for a client without using client-controlled session metadata.
+        /// A client has the same key with and without a Session, so it cannot try more
+        /// passwords by using both.
         /// </summary>
-        private static string GetClientLockoutKey(
-            ISession session,
+        /// <param name="session">The Session, or <c>null</c> for a Session-less request.</param>
+        /// <param name="channelContext">The channel of the request.</param>
+        private string GetClientLockoutKey(
+            ISession? session,
             SecureChannelContext? channelContext)
         {
-            if (session.ClientCertificate != null)
+            // Mutual TLS: the handshake has validated the certificate, and every request has
+            // it, while a Session has none with SecurityPolicy None. A binary WebSocket
+            // connection has the certificate of its SecureChannel instead.
+            if (m_httpsMutualTls &&
+                channelContext is { ClientChannelCertificate.Length: > 0 } &&
+                channelContext.EndpointDescription?.EndpointUrl is { } endpointUrl &&
+                (Utils.IsUriHttpsScheme(endpointUrl) ||
+                    (Utils.IsUriWssScheme(endpointUrl) && channelContext.MessageEncoding == RequestEncoding.Json)))
+            {
+                using Certificate certificate = Certificate.FromRawData(channelContext.ClientChannelCertificate);
+                return certificate.Thumbprint;
+            }
+
+            if (session?.ClientCertificate != null)
             {
                 return session.ClientCertificate.Thumbprint;
             }
 
             if (channelContext?.PeerAddress != null)
             {
-                return GetPeerLockoutKey(channelContext.PeerAddress);
+                return "peer:" + channelContext.PeerAddress;
             }
 
             // HTTP bindings may share a channel id across the entire listener.
             // Without an observed peer, isolate the fallback to this server-created session.
-            return "session:" + session.Id;
-        }
-
-        /// <summary>
-        /// Gets the lockout key for the client of a Session-less request, the one its Session
-        /// would have.
-        /// </summary>
-        private static string GetClientLockoutKey(SecureChannelContext channelContext)
-        {
-            if (channelContext.ClientChannelCertificate.Length > 0)
-            {
-                using Certificate certificate = Certificate.FromRawData(channelContext.ClientChannelCertificate);
-                return certificate.Thumbprint;
-            }
-            return channelContext.PeerAddress != null
-                ? GetPeerLockoutKey(channelContext.PeerAddress)
-                : "channel:" + channelContext.SecureChannelId;
-        }
-
-        private static string GetPeerLockoutKey(System.Net.IPAddress peerAddress)
-        {
-            return "peer:" + peerAddress;
+            return session != null
+                ? "session:" + session.Id
+                : "channel:" + channelContext?.SecureChannelId;
         }
 
         private static string GetLockoutAccount(byte[] account)

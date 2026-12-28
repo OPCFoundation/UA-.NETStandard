@@ -733,6 +733,11 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 "Call method",
                 StatusCodes.Good,
                 s_logger);
+            yield return server => server.ReportAuditSessionlessAuthenticationEvent(
+                s_logger,
+                AuditEntryId,
+                null,
+                UserDisplayName);
         }
 
         private static IEnumerable<AuditEventExpectation> CreateHappyReportExpectations(
@@ -1037,6 +1042,17 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 typeof(AuditUpdateMethodEventState),
                 "Attribute/Call",
                 true);
+            yield return new AuditEventExpectation(
+                "ReportAuditSessionlessAuthenticationEvent",
+                server => server.ReportAuditSessionlessAuthenticationEvent(
+                    s_logger,
+                    AuditEntryId,
+                    null,
+                    UserDisplayName,
+                    new InvalidOperationException("authenticator failed")),
+                typeof(AuditSecurityEventState),
+                "Security/SessionlessAuthentication",
+                false);
         }
 
         private static CapturingAuditEventServer CreateAuditServer(bool auditing = true)
