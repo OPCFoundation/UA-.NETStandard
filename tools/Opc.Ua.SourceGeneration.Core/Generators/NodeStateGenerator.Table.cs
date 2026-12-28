@@ -49,10 +49,9 @@ namespace Opc.Ua.SourceGeneration
                 if (GetInitializerTemplate(node) != null)
                 {
                     bool isMethod = node.Design is MethodDesign;
+                    string name = node.Design!.SymbolicId.Name;
                     writer.AddRoot(
-                        GetRecord(isMethod
-                            ? "InstanceOf" + node.Design!.SymbolicId.Name
-                            : node.Design!.SymbolicId.Name).Index,
+                        GetRecord(isMethod ? "InstanceOf" + name : name, isTypeInstance: isMethod).Index,
                         forInstance: node.Design is InstanceDesign);
                 }
             }
@@ -125,7 +124,7 @@ namespace Opc.Ua.SourceGeneration
                         // prefix in its symbolic id.
                         isTypeInstance && node.Design is MethodDesign ? "InstanceOf" + name : name);
                     records.Add(record);
-                    m_tableRecords.Add(record.Name, record);
+                    m_tableRecords.Add((record.Name, isTypeInstance), record);
                 }
             }
         }
@@ -250,9 +249,9 @@ namespace Opc.Ua.SourceGeneration
             };
         }
 
-        private TableRecord GetRecord(string name)
+        private TableRecord GetRecord(string name, bool isTypeInstance = false)
         {
-            return m_tableRecords.TryGetValue(name, out TableRecord? record)
+            return m_tableRecords.TryGetValue((name, isTypeInstance), out TableRecord? record)
                 ? record
                 : throw new InvalidOperationException(CoreUtils.Format(
                     "The node {0} is used but not generated.",
@@ -388,7 +387,7 @@ namespace Opc.Ua.SourceGeneration
             int parent = 0;
             if (node.Parent != null &&
                 m_tableRecords.TryGetValue(
-                    node.Parent.Design!.SymbolicId.Name,
+                    (node.Parent.Design!.SymbolicId.Name, false),
                     out TableRecord? parentRecord) &&
                 path == GetPath(parentRecord) + "_" + name)
             {
@@ -898,15 +897,20 @@ namespace Opc.Ua.SourceGeneration
 
         /// <summary>
         /// Gets the browse name by which the state class of the parent finds
-        /// the slot of a child: the one that the type declares.
+        /// the slot of a child: the one that the type which declares the property
+        /// gives it. An override with the same class has no property of its own.
         /// </summary>
-        private static string GetSlotName(InstanceDesign parent, InstanceDesign child)
+        private string GetSlotName(InstanceDesign parent, InstanceDesign child)
         {
             for (TypeDesign? type = parent.TypeDefinitionNode; type != null; type = type.BaseTypeNode)
             {
                 InstanceDesign? declaration = type.Children?.Items?.FirstOrDefault(
-                    item => item.SymbolicName.Name == child.SymbolicName.Name);
-                if (declaration != null)
+                    item => item.SymbolicName.Name == child.SymbolicName.Name &&
+                        item.ModellingRule is ModellingRule.Mandatory or ModellingRule.Optional);
+                if (declaration != null &&
+                    !declaration.IsOverriddenWithSameClass(
+                        m_context.ModelDesign.TargetNamespace.Value,
+                        m_context.ModelDesign.Namespaces))
                 {
                     return string.IsNullOrEmpty(declaration.BrowseName)
                         ? declaration.SymbolicName.Name
@@ -1243,7 +1247,9 @@ namespace Opc.Ua.SourceGeneration
         private const string kDisplayNameSuffix = "_DisplayName";
         private const string kComplexValue = "<complex value>";
 
-        private readonly Dictionary<string, TableRecord> m_tableRecords = new(StringComparer.Ordinal);
+        // The factory of a child and the factory of an instance of a type can
+        // have the same name, because their parameters differ.
+        private readonly Dictionary<(string Name, bool IsTypeInstance), TableRecord> m_tableRecords = [];
         private readonly HashSet<string> m_calledFactories = new(StringComparer.Ordinal);
         private IServiceMessageContext? m_enumValueContext;
     }

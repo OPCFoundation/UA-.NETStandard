@@ -71,6 +71,8 @@ namespace Opc.Ua.SourceGeneration
         [TestCase("AccessAttributes.ModelDesign.xml")]
         [TestCase("InlineMethods.ModelDesign.xml")]
         [TestCase("MethodTypeOverride.ModelDesign.xml")]
+        [TestCase("FactoryNames.ModelDesign.xml")]
+        [TestCase("RenamedOverride.ModelDesign.xml")]
         [TestCase("StructurePropertyOverride.ModelDesign.xml")]
         [TestCase("TypeGeneratesEvent.ModelDesign.xml")]
         public void ModelDesignHasSameNodesInBothFormats(string design)
@@ -182,6 +184,35 @@ namespace Opc.Ua.SourceGeneration
             Assert.That(code, Does.Not.Contain("\"u8"));
         }
 
+        /// <summary>
+        /// The compiler stores a constant byte array that becomes a span as
+        /// data of the assembly, in all language versions. The loader reads
+        /// the property often, so it must not create an array.
+        /// </summary>
+        [TestCase(OptimizationLevel.Release)]
+        [TestCase(OptimizationLevel.Debug)]
+        public void TableWithoutUtf8LiteralsDoesNotAllocate(OptimizationLevel optimizationLevel)
+        {
+            Model model = Compile(
+                GenerateFromDesign(
+                    "TestModel.xml", NodeStateFormat.Table, useUtf8StringLiterals: false),
+                m_stackTable,
+                LanguageVersion.CSharp10,
+                optimizationLevel);
+            Type table = model.Assembly.GetTypes().Single(typeof(NodeStateTable).IsAssignableFrom);
+            byte[] code = table
+                .GetProperty("Data", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetMethod!
+                .GetMethodBody()!
+                .GetILAsByteArray()!;
+
+            // ldsflda data, ldc.i4 length, newobj ReadOnlySpan<byte>, ret
+            Assert.That(code, Has.Length.EqualTo(16));
+            Assert.That(code[0], Is.EqualTo(System.Reflection.Emit.OpCodes.Ldsflda.Value));
+            Assert.That(code[5], Is.EqualTo(System.Reflection.Emit.OpCodes.Ldc_I4.Value));
+            Assert.That(code[10], Is.EqualTo(System.Reflection.Emit.OpCodes.Newobj.Value));
+        }
+
         private void CompareFormats(Func<NodeStateFormat, Dictionary<string, string>> generate)
         {
             Task<Model> code = Task.Run(() => Compile(generate(NodeStateFormat.Code), m_stackTable));
@@ -282,14 +313,9 @@ namespace Opc.Ua.SourceGeneration
                     parameter.ParameterType == typeof(bool) ? forInstance :
                     withParent ? new QualifiedName("Custom", 1) : QualifiedName.Null)
             ];
-            try
-            {
-                return NodeGraphDump.Dump(context, (NodeState)factory.Invoke(null, arguments)!);
-            }
-            catch (TargetInvocationException e)
-            {
-                return [e.InnerException!.GetType().ToString()];
-            }
+            // No factory of the models throws. An exception is a defect, even if
+            // both formats throw the same one.
+            return NodeGraphDump.Dump(context, (NodeState)factory.Invoke(null, arguments)!);
         }
 
         private static Dictionary<string, MethodInfo> GetFactories(Assembly assembly)
@@ -297,7 +323,7 @@ namespace Opc.Ua.SourceGeneration
             return GetExtensionMethods(assembly, typeof(ISystemContext))
                 .Where(m => m.Name.StartsWith("Create", StringComparison.Ordinal) &&
                     typeof(NodeState).IsAssignableFrom(m.ReturnType))
-                .ToDictionary(m => $"{m.DeclaringType}.{m.Name}");
+                .ToDictionary(m => $"{m.DeclaringType}: {m}");
         }
 
         private static List<NodeState> GetPredefinedNodes(Model model, ISystemContext context)
@@ -389,17 +415,21 @@ namespace Opc.Ua.SourceGeneration
             return (factory, namespaces);
         }
 
-        private Model Compile(IEnumerable<KeyValuePair<string, string>> code, Model? stack)
+        private Model Compile(
+            IEnumerable<KeyValuePair<string, string>> code,
+            Model? stack,
+            LanguageVersion languageVersion = LanguageVersion.Latest,
+            OptimizationLevel optimizationLevel = OptimizationLevel.Release)
         {
             using var image = new MemoryStream();
             string name = "NodeStateFormat" + Guid.NewGuid().ToString("N");
-            CSharpCompilation compilation = OptimizationLevel.Release.CreateCompilation(name);
+            CSharpCompilation compilation = optimizationLevel.CreateCompilation(name);
             if (stack != null)
             {
                 compilation = compilation.AddReferences(MetadataReference.CreateFromImage(stack.Image));
             }
             Microsoft.CodeAnalysis.Emit.EmitResult result = compilation
-                .AddCode(code, LanguageVersion.Latest)
+                .AddCode(code, languageVersion)
                 .Emit(image);
             Assert.That(
                 result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Take(20),
