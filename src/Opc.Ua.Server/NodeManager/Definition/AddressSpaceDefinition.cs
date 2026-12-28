@@ -26,10 +26,12 @@ namespace Opc.Ua.Server
     {
         internal AddressSpaceActivationContext(
             AsyncCustomNodeManager nodeManager,
-            AddressSpaceDefinition definition)
+            AddressSpaceDefinition definition,
+            NodeManagerReadinessContext? readiness = null)
         {
             NodeManager = nodeManager;
             Definition = definition;
+            Readiness = readiness;
         }
 
         /// <summary>
@@ -46,6 +48,14 @@ namespace Opc.Ua.Server
         /// The manager's system context.
         /// </summary>
         public ServerSystemContext SystemContext => NodeManager.SystemContext;
+
+        /// <summary>
+        /// Lets an <see cref="AddressSpaceDefinitionBuilder.OnServerReady"/> step read the nodes of
+        /// the manager through the services of the server, and publish dependent node managers,
+        /// while the server still waits for the step. Not set for the other steps and in a host
+        /// that runs the steps itself.
+        /// </summary>
+        public NodeManagerReadinessContext? Readiness { get; }
 
         /// <summary>
         /// The editor through which steps add, remove and link nodes. During
@@ -472,6 +482,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Adds a step that runs after the manager is sealed.
         /// </summary>
+        /// <remarks>
+        /// When a step fails, the activation fails: the <see cref="OnDeactivating"/> steps run and
+        /// the nodes are removed again.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="step"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder OnActivated(AddressSpaceActivationStep step)
         {
@@ -489,7 +503,10 @@ namespace Opc.Ua.Server
         /// dependent node managers. The server awaits the steps before clients can use the
         /// manager, at startup and when the manager is added or replaced at runtime. A class that
         /// implements <see cref="INodeManagerReadinessNotification"/> completes its callback
-        /// first. When a step fails, a retry continues with that step.
+        /// first. When a step fails, a retry continues with that step. Ordinary requests do not
+        /// reach the manager before the steps have completed: a step reads its nodes, and
+        /// publishes dependent node managers, with
+        /// <see cref="AddressSpaceActivationContext.Readiness"/>.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="step"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder OnServerReady(AddressSpaceActivationStep step)
@@ -535,7 +552,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The historian counts for the HistoryServerCapabilities of the server while the manager
-        /// is part of it. It is not added to the historian registry.
+        /// is part of it. It is not added to the historian registry. <c>Historize()</c> of the
+        /// fluent builder registers and captures the variables of the manager with it.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="historian"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder UseHistorian(IHistorianProvider historian)

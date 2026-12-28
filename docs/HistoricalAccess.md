@@ -299,6 +299,12 @@ The fluent surface ships three entry points (extension methods on the standard b
 | `variable.Historize(...)` | Opts the variable in to historization during published configuration. Without a selected provider or a per-call `provider` argument, it creates an in-memory provider and registers it as the server-wide default. Returns the same variable builder. |
 | `variable.WithHistorian(provider)` | Binds a specific `IHistorianProvider` to the variable's `NodeId`. Per-node bindings take precedence over the default, so this is the right knob for per-signal storage routing. |
 
+When the node manager has its own historian, from `definition.UseHistorian(provider)`
+or a `GetHistorianProvider` override, `Historize()` registers and captures the
+variable with that historian, because the History services read from it. Another
+provider for the variable, with the `provider` argument or `WithHistorian`, throws an
+`InvalidOperationException`.
+
 Apply per-call overrides inside the published callback as well:
 
 ```csharp
@@ -482,7 +488,7 @@ does not dispose the provider; the application still owns it.
 
 For every `HistoryRead` / `HistoryUpdate` operation the dispatcher resolves the provider in this order:
 
-1. **Per-NodeManager override** — `GetHistorianProvider(node)` is called first. Non-null wins.
+1. **Per-NodeManager override** — `GetHistorianProvider(node)` is called first. Non-null wins. By default it returns the historian of `definition.UseHistorian(provider)`. `Historize()` captures into the same provider.
 2. **Server-wide registry** — searched in `RegisterForNode → RegisterForNamespace → RegisterDefault` order.
 3. **Fallback** — if all of the above return `null`, the dispatcher returns `BadHistoryOperationUnsupported`.
 

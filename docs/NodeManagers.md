@@ -541,7 +541,9 @@ The server includes the historian of `UseHistorian(historian)` in its
 `new HistorianConformanceContributor(server)` claims its profiles. It is not added
 to the registry. A historian selected per node is used for the requests of its
 nodes only, so register it with the server as well when the capabilities have to
-include it.
+include it. `Historize()` of the fluent builder captures values into the historian
+of the manager, which has to exist when `Historize()` runs; another provider for a
+variable of the manager throws an `InvalidOperationException`.
 
 ### Which override becomes what
 
@@ -629,9 +631,17 @@ the methods of the condition find the branch by the EventId.
 - The host owns the data change monitored items. It samples the nodes with
   `ReadAsync` at the sampling rates and queue limits of the server configuration,
   in one call for all items with the same rate, and applies deadbands (a deadband in
-  percent uses the `EURange` property of the node). It restores the items of durable
+  percent needs an `EURange` property that the provider returns with `HasProperty`). It restores the items of durable
   subscriptions, and the items continue when the provider is reloaded at runtime.
   Aggregate filters answer `Bad_MonitoredItemFilterUnsupported`.
+- Nothing tells the host that a provider changed a permission, so the host asks for the
+  metadata of a sampled node and checks the permissions before it reports a sample.
+- An item continues with the replacement of its provider under the terms of the replacement: the
+  host checks the access of the subscriber before it reads the first value, and the item
+  reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
+  When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
+- The host calls `StopAsync` and disposes the provider after the last sample returned. Observe the
+  cancellation in `ReadAsync`: the host stops waiting after 30 seconds.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
   provider then creates the items with the `IProviderMonitoredItemFactory` of the
@@ -639,10 +649,16 @@ the methods of the condition find the branch by the EventId.
   and the `AccessLevel` for the current user of the subscription before every value,
   and reports `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the
   access is denied. When the check takes long, the reported values wait for it in
-  their order. The sampling interval still applies to the time you reported a value,
-  and when too many wait, the discard policy of the item applies. The host refuses an
-  item that was created in another way with `Bad_NotSupported`, because it cannot
-  check its values.
+  their order: the filter, the sampling interval and the discard policy of the item
+  apply as if there were no wait, so no more values wait than its queue holds. The
+  host refuses an item that was created in another way with `Bad_NotSupported`,
+  because it cannot check its values.
+- The host validates the filter of a monitored item before an
+  `IMonitoringNodeProvider` gets the request, and the item applies it. To modify an
+  item, pass the requested filter to `ModifyAttributes` and set the result as the
+  error of the operation.
+- The queue of an item is never larger than `MaxNotificationQueueSize` of the server
+  configuration, whatever size the provider passes on.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
   of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
   removal of the provider fails with a `NotSupportedException` while clients
@@ -652,7 +668,10 @@ the methods of the condition find the branch by the EventId.
   it exists and cannot be removed.
 - A provider can be reloaded at runtime with another raw provider. The host adds the
   references other node managers declared on the nodes to the replacement, and removes
-  the other side of a reference whose node the replacement does not have.
+  the other side of a reference whose node the replacement does not have. The metadata decides:
+  a handle alone does not prove that the node exists, and the reload fails when the metadata cannot
+  be read. When there are such references, the replacement has to implement
+  `IExternalReferenceTarget`; without it the reload fails with a `NotSupportedException`.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
   `ICallableNodeProvider` calls fail before they reach the provider. Event
   monitored items answer `Bad_NotSupported`; history answers
@@ -1506,7 +1525,8 @@ its definition. The steps run in this order:
 
 A failure in any step propagates out of `CreateAddressSpaceAsync`; the
 lifecycle's abort path disposes the candidate manager. A failure or
-cancellation before the seal removes every node the activation indexed, undoes
+cancellation of any step, also of an activated one, releases the behaviors
+attached to the nodes, removes every node the activation indexed, undoes
 the type registrations made ahead of the nodes, and hands none of its staged
 references to the host, so no other manager is left with a reference to a
 rolled-back node.
@@ -1824,8 +1844,17 @@ Shutdown sends an offline update only if the server registered online.
 Readiness retries for dynamic registrations do not change the whole server's
 LDS status.
 
-A retry after a failed `OnServerReady` step continues with that step; the steps before it
-do not run again.
+A retry after a failed `OnServerReady` step continues with that step; the steps before it and
+the readiness callback of the manager do not run again.
+
+Ordinary requests do not reach the manager before its steps have completed. A step reads the nodes
+of the manager through the services, or publishes a dependent node manager, with
+`activation.Readiness`. It is null in the other steps and in a host that runs the steps itself:
+
+```csharp
+definition.OnServerReady(async (activation, ct) =>
+    await activation.Readiness!.PublishAsync(server, [LifecycleChange.Add(dependentFactory)], ct));
+```
 
 `DeferConfigurationUntilReady` and `DeferPublishedAuthoringUntilReady` require
 a manager that has an `OnServerReady` step or implements

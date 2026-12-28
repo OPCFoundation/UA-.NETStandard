@@ -392,7 +392,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
-            IStoredMonitoredItem[] stored = [Store(raw.Id(SpeedPath), 1), Store(raw.Id("Gone"), 2)];
+            IStoredMonitoredItem[] stored = [StoreItem(raw.Id(SpeedPath), 1), StoreItem(raw.Id("Gone"), 2)];
             IMonitoredItem[] items = new IMonitoredItem[2];
 
             await host.RestoreMonitoredItemsAsync(stored, items, new UserIdentity()).ConfigureAwait(false);
@@ -413,24 +413,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
             items[0].Dispose();
-
-            static StoredMonitoredItem Store(NodeId nodeId, uint id)
-            {
-                return new StoredMonitoredItem
-                {
-                    Id = id,
-                    SubscriptionId = 1,
-                    NodeId = nodeId,
-                    AttributeId = Attributes.Value,
-                    IndexRange = string.Empty,
-                    TypeMask = MonitoredItemTypeMask.DataChange,
-                    MonitoringMode = MonitoringMode.Reporting,
-                    TimestampsToReturn = TimestampsToReturn.Both,
-                    SamplingInterval = 100,
-                    SourceSamplingInterval = 1,
-                    QueueSize = 10
-                };
-            }
         }
 
         /// <summary>
@@ -484,7 +466,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The references other node managers declared move to the replacement; without the node
-        /// the other side goes too.
+        /// the other side goes too, also when the replacement resolves the id of the node.
         /// </summary>
         [Test]
         public async Task ReferencesOfOtherManagersSurviveTheReplacementOfTheProviderAsync()
@@ -495,12 +477,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
                 [
                     LifecycleChange.Add(NodeProviders.CreateFactory(
-                        (_, _) => first = new DictionaryNodeProvider(ReloadNamespaceUri), ReloadNamespaceUri))
+                        (_, _) => first = new DictionaryNodeProvider(ReloadNamespaceUri) { Extra = "Remote.Station" },
+                        ReloadNamespaceUri))
                 ],
                 timeout.Token).ConfigureAwait(false);
             NodeManagerSlot slot = added.Registrations[0].Slot;
             NodeId other = InMemoryId("Plant.Line");
-            string[] sources = ["Plant.Line.Station", "Plant.Line.Secret", "Tools"];
+            string[] sources = ["Plant.Line.Station", "Plant.Line.Secret", "Tools", "Remote.Station"];
             foreach (string source in sources)
             {
                 await ReferBothWaysAsync(first.Id(source)).ConfigureAwait(false);
@@ -513,6 +496,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(await RefersToAsync(first.Id("Tools"), other).ConfigureAwait(false), Is.False);
             Assert.That(HasSource("Tools"), Is.False);
             Assert.That(HasSource("Plant.Line.Secret"), Is.True);
+            Assert.That(HasSource("Remote.Station"), Is.True);
 
             LifecycleResult replaced = await m_server.NodeManagerLifecycle.ApplyAsync(
                 [
@@ -528,15 +512,44 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(await RefersToAsync(other, first.Id("Plant.Line.Station")).ConfigureAwait(false), Is.True);
             Assert.That(HasSource("Plant.Line.Station"), Is.True);
             Assert.That(HasSource("Plant.Line.Secret"), Is.False);
+            Assert.That(HasSource("Remote.Station"), Is.False);
             Assert.That(await RefersToAsync(first.Id("Tools"), other).ConfigureAwait(false), Is.False);
 
-            NotSupportedException? refused = await Assert.ThrowsAsync<NotSupportedException>(
-                async () => await m_server.NodeManagerLifecycle.ApplyAsync(
-                    [LifecycleChange.Replace(slot, CreateObservedFactory(new CountingObserver()))],
-                    timeout.Token).ConfigureAwait(false)).ConfigureAwait(false);
-            Assert.That(refused!.Message, Does.Contain("raw provider"));
+            await RefusedAsync(CreateObservedFactory(new CountingObserver()), "raw provider").ConfigureAwait(false);
+            await RefusedAsync(
+                NodeProviders.CreateFactory(
+                    (_, _) => new ReadOnlyNodeProvider(new DictionaryNodeProvider(ReloadNamespaceUri)),
+                    ReloadNamespaceUri),
+                nameof(IExternalReferenceTarget)).ConfigureAwait(false);
+            // a replacement that cannot tell whether it has the node does not lose the references either.
+            ServiceResultException? failed = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ReplaceAsync(NodeProviders.CreateFactory(
+                    (_, _) =>
+                    {
+                        var unreachable = new DictionaryNodeProvider(ReloadNamespaceUri);
+                        unreachable.Overlays["Plant.Line.Station"] =
+                            _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+                        return unreachable;
+                    },
+                    ReloadNamespaceUri)).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(failed!.StatusCode, Is.EqualTo(StatusCodes.BadDeviceFailure));
+            Assert.That(await RefersToAsync(first.Id("Plant.Line.Station"), other).ConfigureAwait(false), Is.True);
+            Assert.That(HasSource("Plant.Line.Station"), Is.True);
             await m_server.NodeManagerLifecycle
                 .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
+
+            async Task ReplaceAsync(IAsyncNodeManagerFactory factory)
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Replace(slot, factory)], timeout.Token).ConfigureAwait(false);
+            }
+
+            async Task RefusedAsync(IAsyncNodeManagerFactory factory, string reason)
+            {
+                NotSupportedException? refused = await Assert.ThrowsAsync<NotSupportedException>(
+                    async () => await ReplaceAsync(factory).ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(refused!.Message, Does.Contain(reason));
+            }
 
             async Task ReferBothWaysAsync(NodeId source)
             {
@@ -631,6 +644,24 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static ReloadableManagerFactory CreateObservedFactory(CountingObserver observer)
         {
             return new ReloadableManagerFactory(observer);
+        }
+
+        private static StoredMonitoredItem StoreItem(NodeId nodeId, uint id)
+        {
+            return new StoredMonitoredItem
+            {
+                Id = id,
+                SubscriptionId = 1,
+                NodeId = nodeId,
+                AttributeId = Attributes.Value,
+                IndexRange = string.Empty,
+                TypeMask = MonitoredItemTypeMask.DataChange,
+                MonitoringMode = MonitoringMode.Reporting,
+                TimestampsToReturn = TimestampsToReturn.Both,
+                SamplingInterval = 100,
+                SourceSamplingInterval = 1,
+                QueueSize = 10
+            };
         }
 
         private static DataChangeFilter Deadband(DeadbandType type, double value)

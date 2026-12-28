@@ -168,7 +168,7 @@ namespace Opc.Ua.Server
                 return false;
             }
 
-            if ((m_pendingValues?.Count ?? 0) >= MaxPendingValues)
+            if ((m_pendingValues?.Count ?? 0) >= kMaxPendingInitialValues)
             {
                 m_initialValueOverflowed = true;
                 return true;
@@ -480,9 +480,6 @@ namespace Opc.Ua.Server
         private IHistorianStructuredDataKeySelector m_initialValueKeySelector = TimestampStructuredDataKeySelector.Instance;
         private bool m_initialValueOverflowed;
 
-        /// <summary>
-        /// The number of raw samples that can wait before they reach the calculator.
-        /// </summary>
-        internal const int MaxPendingValues = 100_000;
+        private const int kMaxPendingInitialValues = 100_000;
     }
 }

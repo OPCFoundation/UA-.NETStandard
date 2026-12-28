@@ -72,6 +72,7 @@ namespace Opc.Ua.Server
             m_logger = server.Telemetry.CreateLogger<SamplingGroup>();
             m_backgroundWork = new BackgroundTaskScope(nameof(SamplingGroup), server.Telemetry);
             m_nodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
+            m_validatesEverySample = nodeManager is NodeProviderNodeManager;
             m_systemContextTemplate = new ServerSystemContext(server);
             m_samplingRates = samplingRates ??
                 throw new ArgumentNullException(nameof(samplingRates));
@@ -122,8 +123,15 @@ namespace Opc.Ua.Server
                 }
 
                 CancelSamplingLoop(samplingCts, samplingTask);
+                TrackWork?.Invoke(m_backgroundWork.DisposeAsync().AsTask());
             }
         }
+
+        /// <summary>
+        /// Receives the work of the group that may still call the node manager after the group
+        /// stopped, so that the owner can wait for it. May be called while holding the lock.
+        /// </summary>
+        internal Action<Task>? TrackWork { get; init; }
 
         /// <summary>
         /// Starts the sampling loop which periodically reads the items in the group.
@@ -142,9 +150,11 @@ namespace Opc.Ua.Server
                 m_samplingCts = samplingCts;
                 CancellationToken token = samplingCts.Token;
                 double samplingInterval = m_samplingInterval;
-                m_samplingTask = Task.Run(
+                Task samplingTask = Task.Run(
                     () => SampleMonitoredItemsAsync(samplingInterval, samplingCts, token).AsTask(),
                     CancellationToken.None);
+                m_samplingTask = samplingTask;
+                TrackWork?.Invoke(samplingTask);
             }
         }
 
@@ -978,7 +988,8 @@ namespace Opc.Ua.Server
         /// UserRolePermissions of a node changed, or the default permissions of a namespace changed.
         /// Independently of these signals, every item is revalidated about once per
         /// <see cref="kPermissionRevalidationPeriod"/>, spread over the cycles, which bounds
-        /// the delay for permissions that a node manager computes without a change signal.
+        /// the delay for permissions that a node manager computes without a change signal. The
+        /// items of a raw provider are validated for every sample.
         /// </para>
         /// </remarks>
         private sealed class SamplingLoop
@@ -1556,6 +1567,7 @@ namespace Opc.Ua.Server
                     long nodeVersion = node?.PermissionVersion ?? 0;
                     ServiceResult? permissionResult = verdict.Result;
                     if (permissionResult == null ||
+                        m_group.m_validatesEverySample ||
                         ii % m_revalidationStride == slice ||
                         verdict.Epoch != epoch ||
                         verdict.NodeVersion != nodeVersion ||
@@ -1773,6 +1785,12 @@ namespace Opc.Ua.Server
         private readonly NodeManagerMetrics? m_metrics;
         private readonly TimeProvider m_timeProvider;
         private readonly IAsyncNodeManager m_nodeManager;
+
+        /// <summary>
+        /// Whether no permission verdict is reused: nothing tells the server that a raw provider
+        /// changed the permissions of a node.
+        /// </summary>
+        private readonly bool m_validatesEverySample;
 
         /// <summary>Stable fallback template for provider-specific sampling managers.</summary>
         private readonly ServerSystemContext m_systemContextTemplate;

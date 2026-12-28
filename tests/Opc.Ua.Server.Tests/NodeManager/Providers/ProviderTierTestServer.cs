@@ -387,8 +387,23 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Whether <see cref="StopAsync"/> ran.</summary>
         public bool Stopped { get; private set; }
 
+        /// <summary>The number of reads the provider still answered when <see cref="StopAsync"/> ran.</summary>
+        public int ReadsAtStop { get; private set; }
+
         /// <summary>The value of the node Speed when the provider starts.</summary>
         public double InitialSpeed { get; init; } = 42.0;
+
+        /// <summary>The upper end of the EURange of the node Level.</summary>
+        public double LevelHigh { get; init; } = 200;
+
+        /// <summary>The path of an additional object, or nothing.</summary>
+        public string? Extra { get; init; }
+
+        /// <summary>The path of a node whose references cannot be read, or nothing.</summary>
+        public string? Unreachable { get; set; }
+
+        /// <summary>Runs before every read of the provider.</summary>
+        public Func<ValueTask>? BeforeRead { get; set; }
 
         /// <summary>The path of a node the provider does not have, or nothing.</summary>
         public string? Omitted { get; init; }
@@ -464,13 +479,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 "Tools.Level.EURange",
                 NodeClass.Variable,
                 VariableTypeIds.PropertyType,
-                Variant.FromStructure(new Range { Low = 0, High = 200 }));
+                Variant.FromStructure(new Range { Low = 0, High = LevelHigh }));
             Link("Tools.Level", ReferenceTypeIds.HasProperty, "Tools.Level.EURange");
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(
                 new ProviderReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
             references.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, Id("Plant"));
+            if (Extra != null)
+            {
+                Add(Extra, NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
+            }
             if (Omitted != null)
             {
                 m_nodes.Remove(Omitted, out _);
@@ -480,6 +499,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         public ValueTask StopAsync(CancellationToken cancellationToken)
         {
+            ReadsAtStop = Volatile.Read(ref m_activeReads);
             Stopped = true;
             return default;
         }
@@ -566,6 +586,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 return new ValueTask<IReadOnlyList<ProviderReference>>([]);
             }
+            if (Unreachable != null && handle.NodeId == Id(Unreachable))
+            {
+                throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+            }
             lock (node.References)
             {
                 var references = new List<ProviderReference>(node.References.Count + 1)
@@ -577,13 +601,30 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
-        public ValueTask ReadAsync(
+        public async ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
             ReadOnlyMemory<ReadOperation> operations,
             CancellationToken cancellationToken)
         {
-            foreach (ReadOperation operation in operations.Span)
+            Interlocked.Increment(ref m_activeReads);
+            try
+            {
+                if (BeforeRead is { } beforeRead)
+                {
+                    await beforeRead().ConfigureAwait(false);
+                }
+                Read(operations.Span);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref m_activeReads);
+            }
+        }
+
+        private void Read(ReadOnlySpan<ReadOperation> operations)
+        {
+            foreach (ReadOperation operation in operations)
             {
                 Received.Enqueue("Read " + operation.Handle!.NodeId.IdentifierAsString);
                 if (!TryGet(operation.Handle, out Node? node))
@@ -596,7 +637,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 }
                 // the host answers the other attributes with the metadata.
             }
-            return default;
         }
 
         public ValueTask WriteAsync(
@@ -717,6 +757,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private readonly string m_namespaceUri;
         private readonly ConcurrentDictionary<string, Node> m_nodes = new();
         private int m_metadataReads;
+        private int m_activeReads;
     }
 
     /// <summary>

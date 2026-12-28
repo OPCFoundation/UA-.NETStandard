@@ -85,6 +85,12 @@ namespace Opc.Ua.Server
         /// Gets or sets the generation committed by this attempt until the source manager takes ownership.
         /// </summary>
         internal NodeManagerGeneration? Generation { get; set; }
+
+        /// <summary>
+        /// Gets or sets the EURange the adopting source has for the node, which applies to the deadband of
+        /// the item once the attempt binds it.
+        /// </summary>
+        internal Range? Range { get; set; }
     }
 
     /// <summary>
