@@ -211,9 +211,11 @@ namespace Opc.Ua.Server
                 (ServiceResult? error, IAsyncNodeManager? owner) = await ValidateNodeManagementItemAsync(
                     () => ValidateAddNodeAsync(context, item, cancellationToken), cancellationToken)
                     .ConfigureAwait(false);
-                if (error != null && batch.Count > 0)
+                if (batch.Count > 0 && (error != null || RequiresServerWideInvalidation(item)))
                 {
-                    // the item may need a node the batch adds, such as its parent.
+                    // the item may need a node the batch adds, such as its parent, or the items
+                    // before it must not see the node, such as a new type. The owners of the batch
+                    // can change what the item was validated against, so it is validated again.
                     await AddNodesBatchAsync(
                         context, batch, results, addedNodeIds, mutationAdmission, cancellationToken)
                         .ConfigureAwait(false);
@@ -227,17 +229,9 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                bool isBarrier = RequiresServerWideInvalidation(item);
-                if (isBarrier)
-                {
-                    // the items before it must not see the node, such as a new type.
-                    await AddNodesBatchAsync(
-                        context, batch, results, addedNodeIds, mutationAdmission, cancellationToken)
-                        .ConfigureAwait(false);
-                }
                 batch.Add(new NodeManagementChange<AddNodesItem>(
                     ii, item, owner!, handle: null, StatusCodes.BadNotSupported));
-                if (isBarrier)
+                if (RequiresServerWideInvalidation(item))
                 {
                     // the node can change the permissions of the following items.
                     await AddNodesBatchAsync(
@@ -287,9 +281,12 @@ namespace Opc.Ua.Server
                     await ValidateNodeManagementItemAsync(
                         () => ValidateDeleteNodeAsync(context, ii, item, cancellationToken), cancellationToken)
                         .ConfigureAwait(false);
-                if (error != null && batch.Count > 0)
+                if (batch.Count > 0 &&
+                    (error != null || RequiresServerWideInvalidation(change!.Owner, change.Handle!.Node)))
                 {
-                    // the batch may delete the node, for example together with its parent.
+                    // the batch may delete the node, for example together with its parent, or the
+                    // items before it still use the node, such as a type. The owners of the batch
+                    // can change what the item was validated against, so it is validated again.
                     await DeleteNodesBatchAsync(context, batch, results, mutationAdmission, cancellationToken)
                         .ConfigureAwait(false);
                     (error, change) = await ValidateNodeManagementItemAsync(
@@ -302,13 +299,8 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
+                // the owner can detach the node from its handle.
                 bool isBarrier = RequiresServerWideInvalidation(change!.Owner, change.Handle!.Node);
-                if (isBarrier)
-                {
-                    // the items before it still use the node, such as a type.
-                    await DeleteNodesBatchAsync(context, batch, results, mutationAdmission, cancellationToken)
-                        .ConfigureAwait(false);
-                }
                 batch.Add(change);
                 if (isBarrier)
                 {

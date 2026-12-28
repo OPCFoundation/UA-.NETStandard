@@ -220,6 +220,34 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The callback of an earlier item can revoke the permission a type was validated with, so
+        /// the type is validated again after the items it waits for.
+        /// </summary>
+        [Test]
+        public async Task AddedTypeIsAuthorizedAfterTheItemsBeforeItAsync()
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            AddNodesItem type = Harness.AddNode(harness.A, "object-p", harness.A, "type");
+            type.NodeClass = NodeClass.ObjectType;
+            type.TypeDefinition = ExpandedNodeId.Null;
+            type.NodeAttributes = new ExtensionObject(new ObjectTypeAttributes());
+            harness.A.AfterChange = () => harness.A.Revoked["object-p"] = true;
+
+            ArrayOf<AddNodesResult> results = await harness.AddNodesAsync(
+                Harness.AddNode(harness.A, "object-p", harness.A, "a1"), type).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results).Select(r => r.StatusCode), Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.BadUserAccessDenied
+                }));
+                Assert.That(harness.A.Calls("AddNodes"), Is.EqualTo(new[] { new[] { 0 } }));
+            });
+        }
+
+        /// <summary>
         /// The rollback of the first deletion restores the reference before the second item
         /// deletes it.
         /// </summary>

@@ -3055,24 +3055,7 @@ namespace Opc.Ua.Server.Tests
             parent.AddChild(child);
             await manager.AddNodeAsync(systemContext, default, parent).ConfigureAwait(false);
 
-            var identity = new Mock<IUserIdentity>();
-            identity.SetupGet(user => user.GrantedRoleIds).Returns(new[] { role }.ToArrayOf());
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Id).Returns(new NodeId("ProtectedChildSession", 0));
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-            session.SetupGet(value => value.PreferredLocales).Returns([]);
-            var endpoint = new EndpointDescription
-            {
-                SecurityMode = MessageSecurityMode.SignAndEncrypt,
-                SecurityPolicyUri = SecurityPolicies.Basic256Sha256,
-                TransportProfileUri = Profiles.UaTcpTransport
-            };
-            using var context = new OperationContext(
-                new RequestHeader(),
-                new SecureChannelContext("ProtectedChildChannel", endpoint, RequestEncoding.Binary),
-                RequestType.DeleteNodes,
-                RequestLifetime.None,
-                session.Object);
+            using OperationContext context = CreateDeleteNodesContext(role);
 
             (ArrayOf<StatusCode> denied, _) = await sut.DeleteNodesAsync(
                 context, [new DeleteNodesItem { NodeId = child.NodeId }]).ConfigureAwait(false);
@@ -3089,6 +3072,90 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The deletion of an earlier node can revoke the permission a type was validated with, so
+        /// the type is validated again after the items it waits for.
+        /// </summary>
+        [Test]
+        public async Task DeletedTypeIsAuthorizedAfterTheItemsBeforeItAsync()
+        {
+#pragma warning disable CA2000 // The MasterNodeManager disposes its registered node managers.
+            var manager = new NodeManagementAsyncCustomNodeManager(
+                m_server.CurrentInstance,
+                m_fixture.Config,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                E2eNamespaceUri + "DeletedType/");
+#pragma warning restore CA2000
+            using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
+                m_server.CurrentInstance, m_fixture.Config, additionalAsyncManagers: [manager]);
+            ServerSystemContext systemContext = manager.SystemContext;
+            ushort ns = manager.NamespaceIndexes[0];
+            NodeId role = ObjectIds.WellKnownRole_Operator;
+            var instance = new BaseObjectState(null);
+            instance.CreateAsPredefinedNode(systemContext);
+            instance.NodeId = new NodeId("Instance", ns);
+            instance.BrowseName = new QualifiedName("Instance", ns);
+            instance.RolePermissions =
+            [
+                new RolePermissionType { RoleId = role, Permissions = (uint)PermissionType.DeleteNode }
+            ];
+            await manager.AddNodeAsync(systemContext, default, instance).ConfigureAwait(false);
+            var type = new BaseObjectTypeState
+            {
+                NodeId = new NodeId("Type", ns),
+                BrowseName = new QualifiedName("Type", ns),
+                SuperTypeId = ObjectTypeIds.BaseObjectType,
+                RolePermissions =
+                [
+                    new RolePermissionType { RoleId = role, Permissions = (uint)PermissionType.DeleteNode }
+                ]
+            };
+            await manager.AddPredefinedNodePublicAsync(systemContext, type).ConfigureAwait(false);
+            int deletions = 0;
+            manager.BeforeDelete = () =>
+            {
+                deletions++;
+                type.RolePermissions =
+                [
+                    new RolePermissionType { RoleId = role, Permissions = (uint)PermissionType.Browse }
+                ];
+            };
+
+            using OperationContext context = CreateDeleteNodesContext(role);
+            (ArrayOf<StatusCode> results, _) = await sut.DeleteNodesAsync(
+                context,
+                [
+                    new DeleteNodesItem { NodeId = instance.NodeId },
+                    new DeleteNodesItem { NodeId = type.NodeId }
+                ]).ConfigureAwait(false);
+
+            Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
+            Assert.That(results[1], Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(deletions, Is.EqualTo(1));
+        }
+
+        private static OperationContext CreateDeleteNodesContext(NodeId role)
+        {
+            var identity = new Mock<IUserIdentity>();
+            identity.SetupGet(user => user.GrantedRoleIds).Returns(new[] { role }.ToArrayOf());
+            var session = new Mock<ISession>();
+            session.SetupGet(value => value.Id).Returns(new NodeId("DeleteNodesSession", 0));
+            session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
+            session.SetupGet(value => value.PreferredLocales).Returns([]);
+            var endpoint = new EndpointDescription
+            {
+                SecurityMode = MessageSecurityMode.SignAndEncrypt,
+                SecurityPolicyUri = SecurityPolicies.Basic256Sha256,
+                TransportProfileUri = Profiles.UaTcpTransport
+            };
+            return new OperationContext(
+                new RequestHeader(),
+                new SecureChannelContext("DeleteNodesChannel", endpoint, RequestEncoding.Binary),
+                RequestType.DeleteNodes,
+                RequestLifetime.None,
+                session.Object);
+        }
+
+        /// <summary>
         /// An <see cref="AsyncCustomNodeManager"/> that accepts node management.
         /// </summary>
         private sealed class NodeManagementAsyncCustomNodeManager(
@@ -3099,6 +3166,18 @@ namespace Opc.Ua.Server.Tests
             : TestableAsyncCustomNodeManager(server, configuration, logger, namespaceUris)
         {
             public override bool AllowNodeManagement => true;
+
+            /// <summary>
+            /// Runs before a node is deleted by a client.
+            /// </summary>
+            public Action? BeforeDelete { get; set; }
+
+            public override ValueTask<ServiceResult> DeleteNodeAsync(
+                OperationContext context, DeleteNodesItem item, CancellationToken cancellationToken = default)
+            {
+                BeforeDelete?.Invoke();
+                return base.DeleteNodeAsync(context, item, cancellationToken);
+            }
         }
 
         private static bool MatchesNodeManagementRequest(OperationContext callback, OperationContext request)
