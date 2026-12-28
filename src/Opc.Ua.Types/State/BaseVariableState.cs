@@ -486,6 +486,8 @@ namespace Opc.Ua
         /// </summary>
         /// <remarks>
         /// Set only for optional inline data whose metadata or reference is exposed separately.
+        /// Set this before exposing the variable for monitoring. Built-in data change items
+        /// capture the setting on creation, restoration or source rebind, not on each Publish.
         /// The stored value and other readers are not changed by omission from one response.
         /// </remarks>
         public bool OmitValueOnResponseOverflow { get; set; }

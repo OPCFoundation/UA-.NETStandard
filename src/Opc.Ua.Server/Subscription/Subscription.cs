@@ -2704,12 +2704,7 @@ namespace Opc.Ua.Server
                         m_logger);
                     if (datachanges.Count > previousDataChangeCount)
                     {
-                        bool optional = (monitoredItem as ISampledDataChangeMonitoredItem ??
-                            monitoredItem.DataChangeItem) is
-                        {
-                            AttributeId: Attributes.Value,
-                            ManagerHandle.Node: BaseVariableState { OmitValueOnResponseOverflow: true }
-                        };
+                        bool optional = MonitoredItemFastPath.CanOmitValue(monitoredItem);
                         if (optional && inlineValues is null)
                         {
                             inlineValues = new Queue<bool>(datachanges.Count);

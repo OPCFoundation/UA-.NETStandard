@@ -319,8 +319,10 @@ manager can opt in to a smaller representation for optional inline data:
 - Set `BaseVariableState.OmitValueOnResponseOverflow` only when the client can
   retrieve the value separately. If a Read or Publish response would overflow,
   the server can return a null payload with `BadEncodingLimitsExceeded` instead.
-  It preserves timestamps and status flags. Publish makes this choice on first
-  delivery, never for a tracked final observation or on Republish.
+  It preserves timestamps and status flags. Configure this option before
+  monitoring starts: the built-in data change item captures the setting on
+  creation, restoration or source rebind. Publish chooses the representation on
+  first delivery, never for a tracked final observation or on Republish.
 - Set `MethodState.OnResponseBudgetFallback` to project smaller outputs from
   the successful result. Keep the output signature and do not repeat the
   method's side effects. The dispatcher considers the whole batch, including

@@ -19,7 +19,7 @@ namespace Opc.Ua.Server.Tests
     [TestFixture]
     [Category("Subscription")]
     [Parallelizable]
-    public class SubscriptionTests
+    public partial class SubscriptionTests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<ISession> m_sessionMock;
@@ -3767,6 +3767,37 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(more, Is.EqualTo(sequence == 1));
                 AssertSample(GetChanges(message).MonitoredItems[0], sequence, sample, omitted: budget == 512);
                 return EncodeNotification(message);
+            }
+        }
+
+        /// <summary>
+        /// Changing the variable does not change the active item's policy until its source is rebound.
+        /// </summary>
+        [Test]
+        public async Task PublishRefreshesOptionalValuePolicyOnSourceRebindAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem item = CreateOptionalItem(subscription, 1);
+            await RegisterMonitoredItemsAsync(subscription, item).ConfigureAwait(false);
+            NodeHandle handle = item.ManagerHandle!;
+            var variable = (BaseVariableState)handle.Node;
+            variable.OmitValueOnResponseOverflow = false;
+            PublishSample(1, omitted: true);
+
+            var binding = (IMonitoredItemGenerationBinding)item;
+            Assert.That(binding.TryBindSource(binding.SourceRevision, item.NodeManager!, handle, out _), Is.True);
+            PublishSample(2, omitted: false);
+
+            void PublishSample(byte marker, bool omitted)
+            {
+                DataValue sample = LargeSample(clock, marker);
+                item.QueueValue(sample, null);
+                AdvancePublishTimer(subscription, clock);
+                using OperationContext context = BudgetContext(512);
+                NotificationMessage message = subscription.Publish(context, out _, out _)!;
+                AssertSample(GetChanges(message).MonitoredItems[0], 1, sample, omitted);
             }
         }
 
