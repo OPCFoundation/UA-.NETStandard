@@ -23,7 +23,8 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Whether a message has the envelope: a <c>ServiceId</c>, but no <c>UaTypeId</c>. The
         /// other JSON messages have a <c>UaTypeId</c>, also a SessionlessInvoke envelope, whose
-        /// <c>ServiceId</c> is a number. The decoder accepts a number for a NodeId as well.
+        /// <c>ServiceId</c> is a number. The decoder accepts a number for a NodeId as well. The
+        /// fields can be in any order, so all of them are looked at.
         /// </summary>
         /// <param name="message">The UTF-8 encoded message. Reading stops at the first
         /// malformed token.</param>
@@ -57,12 +58,8 @@ namespace Opc.Ua.Bindings
                     }
                     if (isServiceId)
                     {
-                        if (reader.TokenType == JsonTokenType.String)
-                        {
-                            return true;
-                        }
-                        // the UaTypeId of a SessionlessInvoke envelope may follow
-                        hasServiceId = reader.TokenType == JsonTokenType.Number;
+                        // a UaTypeId may follow
+                        hasServiceId = reader.TokenType is JsonTokenType.String or JsonTokenType.Number;
                     }
                     reader.Skip();
                 }
