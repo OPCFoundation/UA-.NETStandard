@@ -69,7 +69,7 @@ perf/ServerLoadHarness/bin/Release/net10.0/ServerLoadHarness.exe run --scenario 
 | `--connection-rate` | `off` | The server's connection rate limiter. `off`: disabled. `server`: the server defaults (500 connections per second, burst 1000). `N`: N per second, burst 2N. With the limiter on, `connect` and `channel` at 8 workers exceed the rate and the server answers every further socket with `Bad_TcpNotEnoughResources`; the client retries at once, so the run measures rejections instead of sessions. |
 | `--client` | `managed` | `managed`: `ManagedSession` with the V2 subscription engine (`DefaultSubscriptionEngineFactory`), used by `sub`, `events` and `counters`. `classic`: `Session` with the classic subscription engine. `shared`: classic sessions on secure channels shared through one `ClientChannelManager`, created one at a time (`--connect-parallel`). |
 | `--pool-notifications` | 0 | 1: the V2 subscription manager recycles notification objects after the handler returns (`ManagedSessionBuilder.WithPoolNotifications`). |
-| [`--complex-types`][types] | `off` (`complex-load`, `complex-read`: `eager`) | Managed except `connect`/`channel`: `off`, `eager`, `materialized`, `explicit`. |
+| [`--complex-types`][types] | `manual` (`complex-load`, `complex-read`: `full`) | Managed except `connect`/`channel`: `manual`, `full`, `ondemand`, `explicit`. |
 | `--resolve` | 0 | [Complex type scenarios](#complex-type-discovery-and-reads) with `explicit`: 1 calls `ResolveAsync` on every received value. |
 | `--callback` | `fast` | Classic engine only: data changes through a whole-message `Subscription.NotificationMessageHandler` (`fast`) or the per-item `MonitoredItem.Notification` event (`item`). |
 | `--subs`, `--pub`, `--write-interval` | 5, 100, 100 | Subscriptions per session, publishing interval and writer interval in ms (`sub`). `events` defaults to 15 subscriptions; `counters` to 1 subscription and a 1000 ms publishing interval. |
@@ -144,8 +144,8 @@ TestData node manager in the server child and read its static `Vector` (three do
 The client issues one request at a time for one value on one managed session.
 
 - `complex-load`: one operation opens a fresh session, reads the first value and closes the
-  session. This includes full discovery on connect (`eager`) or discovery on first use
-  (`materialized`, `explicit --resolve 1`). The process, endpoint and application credentials
+  session. This includes full discovery on connect (`full`) or discovery on first use
+  (`ondemand`, `explicit --resolve 1`). The process, endpoint and application credentials
   are warm, so this measures the session lifecycle, not process startup or discovery alone.
 - `complex-read`: setup connects and reads once. Each measured operation reads the same
   value on that session. `explicit --resolve 1` resolves each new body, not the same retained
@@ -156,17 +156,18 @@ $harness = '.\perf\ServerLoadHarness\bin\Release\net10.0\ServerLoadHarness.exe'
 foreach ($scenario in 'complex-load', 'complex-read') {
     $options = 'run', '--scenario', $scenario, '--simulation', '0', '--gc-events', '0'
     $options += '--warmup', '5', '--duration', '12'
-    & $harness @options --complex-types eager
-    & $harness @options --complex-types materialized
+    & $harness @options --complex-types full
+    & $harness @options --complex-types ondemand
     & $harness @options --complex-types explicit
     & $harness @options --complex-types explicit --resolve 1
 }
 ```
 
-`eager` verifies registration of both the requested and an unrelated TestData type. Lazy modes
+`full` verifies registration of both the requested and an unrelated TestData type. Lazy modes
 start without either registration. Reads must return a decoded structure with a `Double` X field,
-except `explicit` without resolution and `off`, which check only the 24-byte raw body. Those
-two cases measure receipt, not the cost of obtaining a usable structure.
+except `explicit` without resolution and `manual`, which check only the 24-byte raw body. Those
+two cases measure receipt, not the cost of obtaining a usable structure. The harness also accepts
+`off`, `eager` and `materialized` as aliases for `manual`, `full` and `ondemand` respectively.
 
 To compare [delivery modes for one Vector](../docs/ComplexTypes.md#example-one-server-defined-vector),
 run the four cases serially without concurrent builds. Reverse the order each round and take the
@@ -178,7 +179,7 @@ fixed cost of a Read from the cost of each additional value. Explicit measures r
 
 ```powershell
 foreach ($size in 1, 10, 100) {
-    foreach ($mode in 'eager', 'materialized', 'explicit') {
+    foreach ($mode in 'full', 'ondemand', 'explicit') {
         & $harness run --scenario read --node-type structure --nodes $size --sessions 1 `
             --complex-types $mode --simulation 0 --gc-events 0 --warmup 5 --duration 12
     }

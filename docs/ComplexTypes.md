@@ -419,24 +419,32 @@ definition of `Vector` and its fields, not the full catalogue. A recorder forwar
 value might never need a definition. See the [implementation map](#implementation-map) for the
 service path and [subscription recovery](#subscription-recovery) for what happens after a reconnect.
 
-Select a delivery policy once per session. The policy applies to application structures in service results,
+Select one `ComplexTypeMode` per client session. The policy applies to application structures in service results,
 history pages, events and monitored values. The stack still interprets the service message and its control
 structures. For example, a `DataChangeNotification` is a container; the structured value inside each monitored
 item is application data.
 
-| Policy | Receive | Send |
+| Mode | Discovery | Application receives |
 |---|---|---|
-| `Materialized` | Resolve missing definitions and decode before delivery. | Send the typed instance, including edits. |
-| `Explicit` | Keep the encoded body even for known types. | Forward compatible raw values or send a resolved copy. |
+| `Manual` | None unless the application loads definitions. | Normal decoding with registered codecs. Unknown types can remain encoded. |
+| `Full` | Attempt to load the server's type system before returning the connected session. | Normal decoding with the loaded codecs. |
+| `OnDemand` | Fetch missing definitions and dependencies as needed. | Decoded structures, or a delivery error with the original result. |
+| `Explicit` | Fetch missing definitions when `ResolveAsync` needs them. | Encoded bodies even for registered types. |
 
-Omitting the setting preserves existing behavior. Do not combine lazy discovery with `WithLoadComplexTypes()` or
-`LoadComplexTypes = true`. [Full loading](#1-loading-all-custom-types-from-a-server) can be preferable for
-clients that use most of a model. Normally, lazy discovery requests just the required DataTypes and their
-dependencies.
+Unconfigured sessions and `AddClient()` use `Manual` unless the session factory specifies a policy.
+`WithComplexTypes()` and `AddManagedClient()` default to `OnDemand`. Use
+`WithComplexTypes(ComplexTypeMode.Manual)` to turn off automatic discovery, or
+`WithComplexTypes(ComplexTypeMode.Full)` to [preload the model](#1-loading-all-custom-types-from-a-server).
+Full loading is best effort: if only part of the model loads, the client logs a warning and keeps the
+available codecs. Manual calls to `ComplexTypeSystem.LoadAsync()` and `LoadTypeAsync()` remain available.
+
+Each `WithComplexTypes` call replaces the previous selection and its limits. An explicitly configured
+session and its factory must agree. The session exposes the effective policy as `ComplexTypes`.
+Only `OnDemand` and `Explicit` require a transport that supports per-request delivery policies.
 
 On a legacy server, the first missing `DataTypeDefinition` can require loading **all** supported types from
 the OPC Binary Schema dictionaries because the dictionaries can reference each other. This happens during
-delivery in Materialized mode or on the first `ResolveAsync` that needs the definition in Explicit mode.
+delivery in OnDemand mode or on the first `ResolveAsync` that needs the definition in Explicit mode.
 Connecting, prefetching a monitored item's declaration and forwarding a compatible raw body do not trigger
 the dictionary load. No additional configuration is needed. On demand, the client checks the number of
 dictionaries and counts type declarations as it reads each schema. It stops at `MaxTypesPerLoad` rather
@@ -447,7 +455,7 @@ dictionaries are available without another download while cached. Eviction or a 
 another load. Access errors, timeouts and invalid definitions are not signals to switch to dictionaries.
 If the dictionaries cannot supply a required type, delivery or resolution fails without repeating the service.
 
-Use **Materialized** for an application that reads fields or uses generated clients. Use **Explicit** for a recorder
+Use **OnDemand** for an application that reads fields or uses generated clients. Use **Explicit** for a recorder
 or relay that rarely inspects the payload. Both options apply to standalone and managed sessions, including clients
 created with `CreateBindingAsync`. The setting travels with each local request, so sessions sharing a connection can
 make different choices. It does not change the server or the negotiated [transport](Transports.md).
@@ -460,7 +468,7 @@ using Opc.Ua.Client;
 
 await using ManagedSession session = await new ManagedSessionBuilder(configuration, telemetry)
     .UseEndpoint(endpoint)
-    .WithLazyComplexTypes(ComplexTypeDelivery.Materialized, options => options with
+    .WithComplexTypes(ComplexTypeMode.OnDemand, options => options with
     {
         TypeIdleTimeout = TimeSpan.FromMinutes(15),
         MaxCachedTypes = 512
@@ -483,7 +491,7 @@ typed object and only send status and timestamps if the target supports them.
 ```csharp
 var factory = new DefaultSessionFactory(telemetry)
 {
-    LazyComplexTypes = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }
+    ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }
 };
 await using ISession session = await factory.CreateAsync(
     configuration, endpoint, false, "Relay", 60_000, new UserIdentity(), default, ct);
@@ -501,10 +509,10 @@ if (sample.WrappedValue.TryGetValue(out ExtensionObject raw))
 }
 ```
 
-For direct construction use `new Session(lazyOptions, channel, configuration, endpoint)` so the policy
-is validated before the session acquires resources. With DI, set
-`ManagedSessionOptions.LazyComplexTypes` in the client options. The same immutable settings apply after recreation;
-the cache and outstanding resolution tasks do not transfer to a replacement generation.
+For direct construction use `new Session(complexTypes, channel, configuration, endpoint)` and await `OpenAsync`.
+The constructor validates the policy without contacting the server. With DI, set
+[`ManagedSessionOptions.ComplexTypes`](DependencyInjection.md#complex-types). The same immutable settings apply
+after recreation; the cache and outstanding resolution tasks do not transfer to a replacement generation.
 
 Explicit callers should use `DataValue`, `Variant` and `ExtensionObject` rather than a helper that requires a
 decoded CLR type. `TryGetAsBinary`, `TryGetAsJson` and `TryGetAsXml` expose encoded bodies. A typed probe is not
@@ -513,7 +521,7 @@ raw body has no session from which to discover its definition. A stale body cann
 Register application codecs before opening the session when possible. If a companion client registers codecs
 later, the next lookup rebuilds the private cache from the new registrations. A model change also clears cached
 definitions without invalidating open file handles. Discovery never publishes types to the shared channel
-factory. Materialized decodes even registered application bodies after receipt, so a codec failure cannot
+factory. OnDemand decodes even registered application bodies after receipt, so a codec failure cannot
 hide a completed service response. Handwritten codecs that
 contain nested application bodies must implement `IVisitableEncodeable` or `IStructure`. Otherwise a nested
 capture fails resolution with `BadNotSupported` rather than returning a partially resolved object.
@@ -553,19 +561,19 @@ costs an extra encoding pass, but does not resolve the opaque bodies or require 
 reserves space for generated request handles and timestamps, so a message right at the size limit can
 be rejected even if the next actual header would have been shorter.
 
-Materialized writes also reject captured values from a session whose namespace or server indexes have a different
+OnDemand writes also reject captured values from a session whose namespace or server indexes have a different
 meaning at the destination. Resolve the value at the source and explicitly map the identifiers before submitting
 the typed value. When a Web API response introduces a URI inside a captured JSON body, resolving it registers
 the URI in the source session's tables, not just in a private type cache.
 
 Compact JSON can omit every field of a structure whose fields have default values. An object containing
-only `UaTypeId` is therefore ambiguous. Both lazy modes retain it even on a cold cache. Materialized
+only `UaTypeId` is therefore ambiguous. Both lazy modes retain it even on a cold cache. OnDemand
 resolves it before delivery; Explicit can forward it unchanged. If no definition is available, resolution
 fails rather than silently discarding a possible default instance. Eager decoding is unchanged.
 
 ### Failure, buffering and limits
 
-- In Materialized mode, creating monitored items starts background discovery. The actual wire type can differ from
+- In OnDemand mode, creating monitored items starts background discovery. The actual wire type can differ from
   the declaration. A cold first sample waits in subscription order, not in the Publish receive loop. Prefetch is
   an optimization, not a guarantee that metadata exists or a user may read it.
 - Both subscription engines continue to receive Publish responses during discovery. A slow lookup delays later
@@ -609,6 +617,8 @@ fails rather than silently discarding a possible default instance. Eager decodin
   sessions on the same channel. A custom channel without the required capability cannot opt in.
 
 ### Tuning and diagnostics
+
+These `ClientComplexTypeOptions` settings apply to `OnDemand` and `Explicit`.
 
 | Setting | Default | Effect |
 |---|---:|---|
@@ -655,17 +665,17 @@ CPU is client process time; bytes are managed allocations, not retained memory.
 | Delivery | Fresh CPU (ms) | Fresh elapsed (ms) | Fresh bytes | Warm CPU (us) | Warm elapsed (us) | Warm bytes |
 |---|---:|---:|---:|---:|---:|---:|
 | Full | 14.66 | 14.89 | 3,972,330 | 69.94 | 64.86 | 1,912 |
-| Materialized | 6.92 | 5.13 | 686,716 | 74.20 | 66.89 | 3,495 |
+| OnDemand | 6.92 | 5.13 | 686,716 | 74.20 | 66.89 | 3,495 |
 | Explicit, receive without resolving | 5.34 | 4.11 | 281,691 | 71.49 | 64.47 | 2,200 |
 | Explicit, resolve every read | 7.09 | 5.28 | 691,899 | 74.97 | 70.18 | 3,192 |
 
-Materialized saves 83% of first-cycle allocations by skipping unused definitions. On a warm read, full
-loading decodes the new value directly from the response. Materialized first retains the encoded body,
+OnDemand saves 83% of first-cycle allocations by skipping unused definitions. On a warm read, full
+loading decodes the new value directly from the response. OnDemand first retains the encoded body,
 then decodes it into a private result so a codec failure leaves the original response available. Matching
 binary results share a cache lookup and reuse the thread's decoder, but each still needs its own value.
 Explicit avoids conversion only if the application does not resolve the body.
 
-For this workload, Materialized saves 3,285,614 bytes on the first cycle and costs 1,583 extra bytes per
+For this workload, OnDemand saves 3,285,614 bytes on the first cycle and costs 1,583 extra bytes per
 subsequent read. That cancels out after about 2,076 more reads. This estimates cumulative allocation,
 not elapsed time or live memory. The median warm working set is 87-91 MiB across modes. Explicit without
 resolution saves 93% of first-cycle allocations but does not give the application a typed value.
@@ -679,11 +689,11 @@ the same registered `BuildInfo` variable 1, 10 or 100 times. The client does not
 | Delivery | Bytes for 1 | Bytes for 10 | Bytes for 100 | CPU for 1 (us) | CPU for 10 (us) | CPU for 100 (us) |
 |---|---:|---:|---:|---:|---:|---:|
 | Full | 536 | 2,119 | 17,950 | 68.28 | 74.83 | 122.99 |
-| Materialized | 2,247 | 9,115 | 76,291 | 73.05 | 80.00 | 165.43 |
+| OnDemand | 2,247 | 9,115 | 76,291 | 73.05 | 80.00 | 165.43 |
 | Explicit, receive without resolving | 1,607 | 5,709 | 46,733 | 70.19 | 73.47 | 119.41 |
 
 From 1 to 100 results, each additional value costs about 176 bytes with full loading, 748 bytes with
-Materialized and 456 bytes with Explicit receipt. Increasing the batch size spreads the fixed cost of a
+OnDemand and 456 bytes with Explicit receipt. Increasing the batch size spreads the fixed cost of a
 request across more results, but it does not eliminate the cost of retaining each value.
 
 ### Implementation map
@@ -700,7 +710,7 @@ request across more results, but it does not eliminate the cost of retaining eac
    As the `IExtensionObjectCapturePolicy`, `ComplexValueOrigin` selects which fields to capture and holds
    the original mapping and a weak reference to the session generation, not a connection.
    The synchronous decoder stores the type identifier, encoding and owned body in an `ExtensionObject`.
-   For a buffered Materialized Read, the decoder can copy several binary bodies into disjoint slices of
+   For a buffered OnDemand Read, the decoder can copy several binary bodies into disjoint slices of
    an owned block. The allocation limit starts at 512 bytes and grows with the bytes received, up to
    16 KiB per block. Bodies that do not fit use separate storage. Explicit bodies stay independent
    so retaining one cannot keep the rest of the batch alive.
@@ -731,7 +741,7 @@ request across more results, but it does not eliminate the cost of retaining eac
 
 #### Subscription recovery
 
-In `Materialized` mode, creating a monitored item queues its declared DataType for prefetch. A variable
+In `OnDemand` mode, creating a monitored item queues its declared DataType for prefetch. A variable
 declared as `Structure` can still return an unexpected subtype. The subscription worker waits for conversion
 before updating item caches or invoking callbacks. The Publish receive loop continues independently.
 

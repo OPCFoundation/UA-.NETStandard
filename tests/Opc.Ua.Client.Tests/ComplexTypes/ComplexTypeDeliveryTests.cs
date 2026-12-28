@@ -173,13 +173,13 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         /// Matching Materialized bodies use disjoint owned slices. Explicit values and bodies that do not
         /// fit the block remain independent. None depend on the lifetime of the transport buffer.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        [TestCase(ComplexTypeDelivery.Explicit)]
-        public async Task BinaryReadBatchOwnsTheBodiesAfterTransportReuseAsync(ComplexTypeDelivery mode)
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        public async Task BinaryReadBatchOwnsTheBodiesAfterTransportReuseAsync(ComplexTypeMode mode)
         {
             await using SessionMock session = SessionMock.Create();
             session.SetConnected();
-            var options = s_materialized with { Delivery = mode };
+            var options = s_materialized with { Mode = mode };
             await using var owner = new ComplexTypeCoordinator(session, options, TimeProvider.System);
             string[] names = ["first", "other", new string('z', 512)];
             var response = new ReadResponse
@@ -201,8 +201,8 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             ArraySegment<byte> first = Segment(0);
             ArraySegment<byte> other = Segment(1);
             Assert.That(ReferenceEquals(first.Array, other.Array),
-                Is.EqualTo(mode == ComplexTypeDelivery.Materialized));
-            if (mode == ComplexTypeDelivery.Materialized)
+                Is.EqualTo(mode == ComplexTypeMode.OnDemand));
+            if (mode == ComplexTypeMode.OnDemand)
             {
                 Assert.That(other.Offset, Is.GreaterThanOrEqualTo(first.Offset + first.Count));
             }
@@ -212,7 +212,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             {
                 Assert.That(result.Results[i].StatusCode, Is.EqualTo(StatusCodes.GoodClamped));
                 ExtensionObject body = result.Results[i].WrappedValue.GetExtensionObject();
-                if (mode == ComplexTypeDelivery.Explicit)
+                if (mode == ComplexTypeMode.Explicit)
                 {
                     body = await body.ResolveAsync().ConfigureAwait(false);
                 }
@@ -653,14 +653,14 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         /// <summary>
         /// A retired coordinator rejects late delivery with BadInvalidState and preserves the received response.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Explicit)]
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        public async Task RetiredGenerationCannotDeliverAnOutstandingResponseAsync(ComplexTypeDelivery delivery)
+        [TestCase(ComplexTypeMode.Explicit)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        public async Task RetiredGenerationCannotDeliverAnOutstandingResponseAsync(ComplexTypeMode delivery)
         {
             await using SessionMock session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session,
-                new LazyComplexTypeOptions { Delivery = delivery }, TimeProvider.System);
+                new ClientComplexTypeOptions { Mode = delivery }, TimeProvider.System);
             var response = new ReadResponse { Results = [new DataValue(Variant.From(42))] };
             await owner.DisposeAsync().ConfigureAwait(false);
             ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
@@ -929,11 +929,11 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         /// <summary>
         /// Delivery settings that retain wire bodies for caller-controlled resolution.
         /// </summary>
-        private static readonly LazyComplexTypeOptions s_explicit = new() { Delivery = ComplexTypeDelivery.Explicit };
+        private static readonly ClientComplexTypeOptions s_explicit = new() { Mode = ComplexTypeMode.Explicit };
         /// <summary>
         /// Delivery settings that resolve bodies before returning a response.
         /// </summary>
-        private static readonly LazyComplexTypeOptions s_materialized =
-            new() { Delivery = ComplexTypeDelivery.Materialized };
+        private static readonly ClientComplexTypeOptions s_materialized =
+            new() { Mode = ComplexTypeMode.OnDemand };
     }
 }

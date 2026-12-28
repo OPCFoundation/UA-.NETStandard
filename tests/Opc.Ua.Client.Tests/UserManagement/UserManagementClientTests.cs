@@ -93,7 +93,7 @@ namespace Opc.Ua.Client.Tests.UserManagement
             await using SessionMock owner = SessionMock.Create();
             owner.SetConnected();
             await using var coordinator = new ComplexTypeCoordinator(owner,
-                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);
+                new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }, TimeProvider.System);
             using var encoder = new BinaryEncoder(owner.MessageContext);
             ArrayOf<UserManagementDataType> users = [new UserManagementDataType { UserName = "operator" }];
             encoder.WriteVariant(null, Variant.FromStructure(users));

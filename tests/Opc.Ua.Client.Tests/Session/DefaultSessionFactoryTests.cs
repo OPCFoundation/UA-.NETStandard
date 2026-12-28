@@ -53,9 +53,9 @@ namespace Opc.Ua.Client.Tests
             channel.SetupGet(c => c.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
             var factory = new ChannelFactory(m_telemetry, channel.Object)
             {
-                LazyComplexTypes = new LazyComplexTypeOptions
+                ComplexTypes = new ClientComplexTypeOptions
                 {
-                    Delivery = ComplexTypeDelivery.Materialized,
+                    Mode = ComplexTypeMode.OnDemand,
                     MaxPendingTypes = invalidOptions ? 0 : 1
                 }
             };

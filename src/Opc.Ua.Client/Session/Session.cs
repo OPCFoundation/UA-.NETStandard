@@ -105,7 +105,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Creates a session after checking that the transport supports the requested delivery policy.
         /// </summary>
-        /// <param name="lazyComplexTypes">Optional lazy delivery policy. Null preserves normal decoding.</param>
+        /// <param name="complexTypes">Optional type policy. Null selects manual discovery.</param>
         /// <param name="channel">The transport to use.</param>
         /// <param name="configuration">The application configuration.</param>
         /// <param name="endpoint">The selected server endpoint.</param>
@@ -117,7 +117,7 @@ namespace Opc.Ua.Client
         /// <param name="timeProvider">The clock used by session timers.</param>
         /// <param name="securityPolicies">The optional security policy registry.</param>
         public Session(
-            LazyComplexTypeOptions? lazyComplexTypes,
+            ClientComplexTypeOptions? complexTypes,
             ITransportChannel channel,
             ApplicationConfiguration configuration,
             ConfiguredEndpoint endpoint,
@@ -129,7 +129,7 @@ namespace Opc.Ua.Client
             TimeProvider? timeProvider = null,
             ISecurityPolicyRegistry? securityPolicies = null)
             : this(
-                  ValidateSessionChannel(channel, lazyComplexTypes),
+                  ValidateSessionChannel(channel, complexTypes),
                   configuration,
                   endpoint,
                   channel.MessageContext ?? configuration.CreateMessageContext(),
@@ -147,7 +147,7 @@ namespace Opc.Ua.Client
             m_discoveryServerEndpoints = availableEndpoints;
             m_discoveryProfileUris = discoveryProfileUris;
             m_discoveryEndpointDescription = endpoint.Description;
-            ConfigureComplexTypes(lazyComplexTypes);
+            ConfigureComplexTypes(complexTypes);
         }
 
         /// <summary>
@@ -158,7 +158,7 @@ namespace Opc.Ua.Client
         /// <param name="copyEventHandlers">if set to <c>true</c> the event handlers are copied.</param>
         public Session(ITransportChannel channel, Session template, bool copyEventHandlers)
             : this(
-                  ValidateSessionChannel(channel, template.LazyComplexTypes),
+                  ValidateSessionChannel(channel, template.ConfiguredComplexTypes),
                   template.m_configuration,
                   template.ConfiguredEndpoint,
                   channel.MessageContext ?? template.m_configuration.CreateMessageContext(),
@@ -174,7 +174,7 @@ namespace Opc.Ua.Client
             m_expectedServerApplicationUri = template.m_expectedServerApplicationUri;
             m_redundantPeerUri = template.m_redundantPeerUri;
             SessionFactory = template.SessionFactory;
-            ConfigureComplexTypes(template.LazyComplexTypes);
+            ConfigureComplexTypes(template.ConfiguredComplexTypes);
             DeleteSubscriptionsOnClose = template.DeleteSubscriptionsOnClose;
             TransferSubscriptionsOnReconnect = template.TransferSubscriptionsOnReconnect;
             EnableTokenReuseFailover = template.EnableTokenReuseFailover;
@@ -1914,6 +1914,12 @@ namespace Opc.Ua.Client
 
                 // fetch operation limits
                 await FetchOperationLimitsAsync(serviceClient, ct).ConfigureAwait(false);
+
+                // During channel recovery ordinary requests must wait until the channel is ready.
+                if (ReferenceEquals(serviceClient, this))
+                {
+                    await InitializeComplexTypesAsync(this, ct).ConfigureAwait(false);
+                }
 
                 // start keep alive thread.
                 await StartKeepAliveTimerAsync().ConfigureAwait(false);
@@ -4464,6 +4470,10 @@ namespace Opc.Ua.Client
                         StatusCodes.BadSecureChannelClosed, "The subscription recovery deadline expired.");
                 }
                 recoveryToken.ThrowIfCancellationRequested();
+                if (!pending.ReusedSession)
+                {
+                    await InitializeComplexTypesAsync(this, recoveryToken).ConfigureAwait(false);
+                }
 #if OPCUA_V1_CLIENT
                 await RecreateSubscriptionsAsync(
                     TransferSubscriptionsOnReconnect && !pending.ReusedSession,

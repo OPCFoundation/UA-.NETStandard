@@ -78,7 +78,8 @@ namespace Opc.Ua.Client
             m_endpoint = SnapshotEndpoint(endpoint ?? session.ConfiguredEndpoint.Description);
             m_endpointConfiguration = SnapshotEndpointConfiguration(session.ConfiguredEndpoint.Configuration)
                 ?? EndpointConfiguration.Create();
-            ComplexValueOrigin? origin = metadataOwner == null && session.LazyComplexTypes != null
+            ComplexValueOrigin? origin = metadataOwner == null &&
+                session.ComplexTypes.Discovery == ComplexTypeDiscovery.OnDemand
                 ? session.GetComplexTypes().Origin : null;
             m_requestTransport = new RequestContextTransport(this);
             try
@@ -86,7 +87,7 @@ namespace Opc.Ua.Client
                 m_session = session.CreateRequestContextSession(m_requestTransport, configuration);
                 if (origin != null)
                 {
-                    m_session.BorrowComplexTypes(session.LazyComplexTypes!, origin);
+                    m_session.BorrowComplexTypes(session.ComplexTypes, origin);
                 }
             }
             catch
@@ -241,7 +242,7 @@ namespace Opc.Ua.Client
                 : original;
             Session? live = source is ManagedSession managedSource ? managedSource.InnerSession : source as Session;
             SessionClient? concrete = live ?? source as SessionClient;
-            if (concrete != null && live?.LazyComplexTypes == null &&
+            if (concrete != null && live?.ComplexTypes.Discovery != ComplexTypeDiscovery.OnDemand &&
                 (live?.TransportChannel is IManagedTransportChannel and not ManagedTransportChannelLease ||
                 (concrete is not ISessionBinding && concrete.GetType() != typeof(SessionClient) &&
                 concrete.GetType() != typeof(SessionClientBatched) && concrete.GetType() != typeof(Session))))

@@ -45,20 +45,42 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         /// <summary>
-        /// The builder rejects zero cache and timeout limits and cannot combine lazy delivery with eager loading.
+        /// An invalid mode or discovery limit is rejected before connecting.
         /// </summary>
         [Test]
-        public void LazyDeliveryRejectsConflictingModesAndInvalidLimits()
+        public void ComplexTypesRejectInvalidModesAndLimits()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry);
-            Assert.That(() => builder.WithLazyComplexTypes(
-                ComplexTypeDelivery.Materialized, o => o with { MaxCachedTypes = 0 }), Throws.ArgumentException);
-            Assert.That(() => builder.WithLazyComplexTypes(
-                ComplexTypeDelivery.Explicit, o => o with { ResolutionTimeout = TimeSpan.Zero }),
+            Assert.That(() => builder.WithComplexTypes(
+                ComplexTypeMode.OnDemand, o => o with { MaxCachedTypes = 0 }), Throws.ArgumentException);
+            Assert.That(() => builder.WithComplexTypes(
+                ComplexTypeMode.Explicit, o => o with { ResolutionTimeout = TimeSpan.Zero }),
                 Throws.InstanceOf<ArgumentException>());
-            Assert.That(() => builder.WithLoadComplexTypes().WithLazyComplexTypes(ComplexTypeDelivery.Explicit),
+            Assert.That(() => builder.WithComplexTypes((ComplexTypeMode)99),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(() => builder.WithComplexTypes(
+                ComplexTypeMode.Full, o => o with { Mode = ComplexTypeMode.Explicit }),
                 Throws.ArgumentException);
+        }
+
+        /// <summary>
+        /// A later selection replaces the entire policy without mutating a previously built snapshot.
+        /// </summary>
+        [Test]
+        public void WithComplexTypesDefaultsToOnDemandAndReplacesPreviousPolicy()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry);
+            ManagedSessionOptions first = builder.WithComplexTypes().Build();
+            ManagedSessionOptions tuned = builder.WithComplexTypes(
+                ComplexTypeMode.Explicit, o => o with { MaxCachedTypes = 42 }).Build();
+            ManagedSessionOptions last = builder.WithComplexTypes(ComplexTypeMode.Manual).Build();
+            Assert.That(first.ComplexTypes!.Mode, Is.EqualTo(ComplexTypeMode.OnDemand));
+            Assert.That(tuned.ComplexTypes!.Mode, Is.EqualTo(ComplexTypeMode.Explicit));
+            Assert.That(tuned.ComplexTypes.MaxCachedTypes, Is.EqualTo(42));
+            Assert.That(last.ComplexTypes!.Mode, Is.EqualTo(ComplexTypeMode.Manual));
+            Assert.That(last.ComplexTypes.MaxCachedTypes, Is.Null);
         }
 
         /// <summary>
@@ -70,13 +92,13 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var factory = new DefaultSessionFactory(telemetry)
             {
-                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }
+                ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }
             };
             var builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry)
                 .UseSessionFactory(factory)
-                .WithLazyComplexTypes(ComplexTypeDelivery.Materialized);
+                .WithComplexTypes(ComplexTypeMode.OnDemand);
             await Assert.ThatAsync(() => builder.ConnectAsync(), Throws.ArgumentException
-                .With.Message.Contains("different lazy complex type settings")).ConfigureAwait(false);
+                .With.Message.Contains("different complex type settings")).ConfigureAwait(false);
         }
 
         [Test]

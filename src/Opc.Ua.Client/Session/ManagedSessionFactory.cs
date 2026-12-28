@@ -39,14 +39,14 @@ namespace Opc.Ua.Client
         public ITelemetryContext Telemetry { get; init; }
 
         /// <summary>
-        /// Gets the optional lazy delivery policy for managed and direct creation.
+        /// Gets the optional type discovery and delivery policy for managed and direct creation.
         /// </summary>
-        public LazyComplexTypeOptions? LazyComplexTypes
+        public ClientComplexTypeOptions? ComplexTypes
         {
-            get => m_innerFactory.LazyComplexTypes;
+            get => m_innerFactory.ComplexTypes;
             init => m_innerFactory = new DefaultSessionFactory(Telemetry)
             {
-                LazyComplexTypes = value,
+                ComplexTypes = value,
                 ReturnDiagnostics = m_innerFactory.ReturnDiagnostics
             };
         }

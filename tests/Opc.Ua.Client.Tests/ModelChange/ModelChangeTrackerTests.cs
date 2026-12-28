@@ -477,7 +477,7 @@ namespace Opc.Ua.Client.Tests.ModelChange
             transport.SetConnected();
             await using SessionRequestContext context = transport.CreateRequestContext(owner: null);
             var session = (Client.Session)context.Session;
-            session.ConfigureComplexTypes(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit });
+            session.ConfigureComplexTypes(new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit });
             ComplexTypeCoordinator coordinator = session.GetComplexTypes();
             await using SessionRequestContext handle = session.CreateRequestContext(owner: null);
 
@@ -510,7 +510,7 @@ namespace Opc.Ua.Client.Tests.ModelChange
             await using SessionMock session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session,
-                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);
+                new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }, TimeProvider.System);
             NodeId affected = VariableIds.Server_NamespaceArray;
             using var encoder = new BinaryEncoder(owner.Source);
             encoder.WriteVariant(null, CreateGeneralModelChangeNotification(affected, DataTypeIds.String).Fields[2]);

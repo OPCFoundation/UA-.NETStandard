@@ -781,7 +781,7 @@ namespace Opc.Ua.Scales.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             await using ManagedSession session = await new ManagedSessionBuilder(m_clientFixture!.Config, telemetry)
                 .UseEndpoint(m_session.ConfiguredEndpoint)
-                .WithLazyComplexTypes(ComplexTypeDelivery.Explicit)
+                .WithComplexTypes(ComplexTypeMode.Explicit)
                 .ConnectAsync().ConfigureAwait(false);
             ScalesClient client = session.Scales(telemetry);
             await Assert.ThatAsync(() => client.ReadCurrentWeightAsync(Id("Simple")).AsTask(),

@@ -10,7 +10,7 @@
 //           [--subs S] [--pub ms] [--write-interval ms] [--write-nodes K]
 //           [--trace file] [--trace-profile p] [--out file]
 //           [--client managed|classic|shared] [--callback fast|item] [--trace-side server|client]
-//           [--complex-types off|eager|materialized|explicit] [--node-type structure] [--resolve 0|1]
+//           [--complex-types manual|full|ondemand|explicit] [--node-type structure] [--resolve 0|1]
 //           [--security-policy name|uri] [--security-mode None|Sign|SignAndEncrypt]
 //           [--identity anonymous|username|issued] [--password-length B] [--token-length B]
 //           [--token-encryption auto|legacy|secret] [--wrong-credentials 0|1]
@@ -478,20 +478,20 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             string scenario = Arg("scenario", "read");
             string clientKind = Arg("client", "managed");
             bool complexScenario = scenario is "complex-load" or "complex-read";
-            ComplexReadMode? selection = Arg("complex-types", complexScenario ? "eager" : "off") switch
+            ComplexTypeMode? selection = Arg("complex-types", complexScenario ? "full" : "manual") switch
             {
-                "off" => ComplexReadMode.Off,
-                "eager" => ComplexReadMode.Eager,
-                "materialized" => ComplexReadMode.Materialized,
-                "explicit" => ComplexReadMode.Explicit,
+                "manual" or "off" => ComplexTypeMode.Manual,
+                "full" or "eager" => ComplexTypeMode.Full,
+                "ondemand" or "materialized" => ComplexTypeMode.OnDemand,
+                "explicit" => ComplexTypeMode.Explicit,
                 _ => null
             };
-            if (selection is not ComplexReadMode complexTypes ||
-                (complexTypes != ComplexReadMode.Off &&
+            if (selection is not ComplexTypeMode complexTypes ||
+                (complexTypes != ComplexTypeMode.Manual &&
                     (clientKind != "managed" || scenario is "connect" or "channel")))
             {
                 Console.WriteLine(
-                    "--complex-types requires a managed workload and off, eager, materialized or explicit.");
+                    "--complex-types requires a managed workload and manual, full, ondemand or explicit.");
                 return 1;
             }
             if (complexScenario && (clientKind != "managed" || ArgInt("sessions", 1) != 1 ||
@@ -501,7 +501,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 return 1;
             }
             if (TryGetArg("resolve", out string? resolve) &&
-                (!complexScenario || complexTypes != ComplexReadMode.Explicit || resolve is not ("0" or "1")))
+                (!complexScenario || complexTypes != ComplexTypeMode.Explicit || resolve is not ("0" or "1")))
             {
                 Console.WriteLine("--resolve 0|1 requires complex-load or complex-read with --complex-types explicit.");
                 return 1;
@@ -705,13 +705,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     .UseEndpoint(endpointForBuilder!)
                     .WithSessionTimeout(TimeSpan.FromSeconds(60))
                     .WithPoolNotifications(ArgInt("pool-notifications", 0) != 0);
-                return complexTypes switch
-                {
-                    ComplexReadMode.Eager => builder.WithLoadComplexTypes(),
-                    ComplexReadMode.Materialized => builder.WithLazyComplexTypes(ComplexTypeDelivery.Materialized),
-                    ComplexReadMode.Explicit => builder.WithLazyComplexTypes(ComplexTypeDelivery.Explicit),
-                    _ => builder
-                };
+                return complexTypes == ComplexTypeMode.Manual ? builder : builder.WithComplexTypes(complexTypes);
             }
             await Parallel.ForAsync(
                 0,

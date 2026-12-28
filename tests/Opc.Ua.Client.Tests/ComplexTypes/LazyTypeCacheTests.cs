@@ -29,7 +29,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(1u, EncodingType.Json)]
         public async Task WireIdsShareAnIsolatedImageAsync(uint id, EncodingType encoding)
         {
-            await using var model = new Model(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit });
+            await using var model = new Model(new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit });
             model.Cache.Prefetch([model.Id(1001)]);
             IServiceMessageContext first = await model.LoadAsync(id, encoding).ConfigureAwait(false);
             Assert.That(first.Factory.TryGetEncodeableType(model.Id(1), out IEncodeableType? structure), Is.True);
@@ -417,7 +417,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             /// <summary>
             /// Configures the mock namespace, optional application codec and discovery gate for the cache.
             /// </summary>
-            public Model(LazyComplexTypeOptions options, bool pause = false, bool pinAlias = false)
+            public Model(ClientComplexTypeOptions options, bool pause = false, bool pinAlias = false)
             {
                 Owner.SetConnected();
                 m_ns = Owner.NamespaceUris.GetIndexOrAppend("urn:test:lazy-cache");
@@ -682,9 +682,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         /// <summary>
         /// Baseline cache settings for materialized delivery.
         /// </summary>
-        private static readonly LazyComplexTypeOptions s_options = new()
+        private static readonly ClientComplexTypeOptions s_options = new()
         {
-            Delivery = ComplexTypeDelivery.Materialized
+            Mode = ComplexTypeMode.OnDemand
         };
     }
 }

@@ -23,7 +23,7 @@ namespace Opc.Ua.Client
         internal LazyTypeCache(
             Func<CancellationToken, ValueTask<SessionRequestContext>> capture,
             IServiceMessageContext source,
-            LazyComplexTypeOptions options,
+            ClientComplexTypeOptions options,
             TimeProvider clock)
         {
             options.Validate();
@@ -558,7 +558,7 @@ namespace Opc.Ua.Client
         private readonly IServiceMessageContext m_source;
         private readonly EncodeableFactory m_registrationSource;
         private readonly long m_registrationRevision;
-        private readonly LazyComplexTypeOptions m_options;
+        private readonly ClientComplexTypeOptions m_options;
         private readonly TimeProvider m_clock;
         private readonly Meter m_meter;
         private long m_requests;

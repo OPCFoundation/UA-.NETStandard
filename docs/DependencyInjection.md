@@ -1572,15 +1572,15 @@ or use `ManagedSessionBuilder.WithUserIdentity` for a fixed identity. The `Manag
 
 ## Complex types
 
-To [load types on demand](ComplexTypes.md#lazy-complex-types-in-the-client), set `options.Session.LazyComplexTypes`
-via the session options initializer instead of enabling `LoadComplexTypes`. `AddManagedClient` honors an explicit
-lazy policy.
+Choose [one client mode](ComplexTypes.md#lazy-complex-types-in-the-client) with
+`ManagedSessionOptions.ComplexTypes`. `AddClient` defaults to `Manual`. `AddManagedClient`
+defaults to `OnDemand` and respects an explicit `Manual`, `Full`, `OnDemand` or `Explicit` selection.
 
 ```csharp
 services.AddOpcUa().AddClient(/* … */).AddComplexTypes();
 ```
 
-`AddComplexTypes()` can be chained directly after `AddClient(...)`. It
+`AddComplexTypes()` registers loaders without selecting a mode. It
 registers a `ComplexTypeSystemFactory` (singleton) that can be resolved
 and used to build a `ComplexTypeSystem` for a connected session:
 
@@ -1590,19 +1590,45 @@ ComplexTypeSystem cts = factory.Create(session);
 await cts.LoadAsync(...);
 ```
 
-For a managed client that should load complex types automatically after
-connect, use either `ManagedSessionBuilder.WithLoadComplexTypes()` or set
-`ManagedSessionOptions.LoadComplexTypes = true`. The one-shot
-`AddManagedClient(...)` helper registers client services, reconnect defaults,
-and complex-type loading together:
+For a managed client that should preload the model, select `Full`. The one-shot
+`AddManagedClient(...)` helper registers client services, reconnect defaults and the full loader:
 
 ```csharp
 services.AddOpcUa().AddManagedClient(opt =>
 {
     opt.Configuration = applicationConfiguration;
-    opt.Session = new ManagedSessionOptions { Endpoint = endpoint };
+    opt.Session = new ManagedSessionOptions
+    {
+        Endpoint = endpoint,
+        ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.Full }
+    };
 });
 ```
+
+Use the same settings with `AddClient(configuration)` or `AddManagedClient(configuration)`.
+For example, to decode only the required types before delivery:
+
+```json
+{
+  "OpcUa": {
+    "Client": {
+      "Session": {
+        "ComplexTypes": {
+          "Mode": "OnDemand",
+          "MaxCachedTypes": 512,
+          "ResolutionTimeout": "00:00:05"
+        }
+      }
+    }
+  }
+}
+```
+
+Supply `Mode` when the `ComplexTypes` section is present. A per-connection
+`builder.WithComplexTypes(...)` replaces the registered policy for that connection.
+`Full` uses `IComplexTypeSystemFactory`. `OnDemand` and `Explicit` use a fresh
+`IComplexTypeFactory` per discovery batch. Register `Func<IComplexTypeFactory>` in code to
+customize that builder. Both paths have built-in implementations if none are registered.
 
 The direct constructor fallback remains available:
 

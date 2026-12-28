@@ -31,25 +31,6 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
     public sealed class ComplexTypeModeMatrixTests
     {
         /// <summary>
-        /// Selects when the client discovers and decodes server-defined structures.
-        /// </summary>
-        public enum Mode
-        {
-            /// <summary>
-            /// Load the complete type system before reading values.
-            /// </summary>
-            Full,
-            /// <summary>
-            /// Discover types on demand and return decoded values from the read.
-            /// </summary>
-            Materialized,
-            /// <summary>
-            /// Keep each body in its wire format until the caller resolves it.
-            /// </summary>
-            Explicit
-        }
-
-        /// <summary>
         /// Starts the in-memory reference server and configures the client for its anonymous binary endpoint.
         /// </summary>
         [OneTimeSetUp]
@@ -100,11 +81,11 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Reading a parent alone resolves all nested vector types without a separate read to prime the cache.
         /// </summary>
-        [TestCase(Mode.Full)]
-        [TestCase(Mode.Materialized)]
-        [TestCase(Mode.Explicit)]
+        [TestCase(ComplexTypeMode.Full)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
         [CancelAfter(60_000)]
-        public Task ReadNestedMultipleVectors(Mode mode, CancellationToken ct)
+        public Task ReadNestedMultipleVectors(ComplexTypeMode mode, CancellationToken ct)
         {
             // No sibling root can prime the cache with any of the three child types.
             return ReadTwiceAsync(mode, ct,
@@ -115,11 +96,11 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Batched scalar and array reads preserve vector coordinates, union selectors and optional field masks.
         /// </summary>
-        [TestCase(Mode.Full)]
-        [TestCase(Mode.Materialized)]
-        [TestCase(Mode.Explicit)]
+        [TestCase(ComplexTypeMode.Full)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
         [CancelAfter(60_000)]
-        public Task ReadVectorFamilyBatch(Mode mode, CancellationToken ct)
+        public Task ReadVectorFamilyBatch(ComplexTypeMode mode, CancellationToken ct)
         {
             ArrayOf<MultipleVectors> parents =
             [
@@ -159,11 +140,11 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Fields declared as Structure or BaseDataType resolve the concrete types carried by their wire bodies.
         /// </summary>
-        [TestCase(Mode.Full)]
-        [TestCase(Mode.Materialized)]
-        [TestCase(Mode.Explicit)]
+        [TestCase(ComplexTypeMode.Full)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
         [CancelAfter(60_000)]
-        public Task ReadHeterogeneousStructures(Mode mode, CancellationToken ct)
+        public Task ReadHeterogeneousStructures(ComplexTypeMode mode, CancellationToken ct)
         {
             var solo = new ArrayValueDataType { Int32Value = [7], StringValue = ["solo"] };
             return ReadTwiceAsync(mode, ct,
@@ -174,11 +155,11 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Enumeration values and empty structure arrays retain their types and ranks after a binary round trip.
         /// </summary>
-        [TestCase(Mode.Full)]
-        [TestCase(Mode.Materialized)]
-        [TestCase(Mode.Explicit)]
+        [TestCase(ComplexTypeMode.Full)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
         [CancelAfter(60_000)]
-        public Task ReadEnumerationAndEmptyArrays(Mode mode, CancellationToken ct)
+        public Task ReadEnumerationAndEmptyArrays(ComplexTypeMode mode, CancellationToken ct)
         {
             ArrayOf<int> numbers = [1, 0, 2, 1];
             return ReadTwiceAsync(mode, ct,
@@ -193,11 +174,11 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// The server's feature bits decode by name and a change to the redundancy bit survives re-encoding.
         /// </summary>
-        [TestCase(Mode.Full)]
-        [TestCase(Mode.Materialized)]
-        [TestCase(Mode.Explicit)]
+        [TestCase(ComplexTypeMode.Full)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
         [CancelAfter(60_000)]
-        public Task ReadReferenceFeaturesOptionSet(Mode mode, CancellationToken ct)
+        public Task ReadReferenceFeaturesOptionSet(ComplexTypeMode mode, CancellationToken ct)
         {
             ReferenceFeaturesOptionSet features = Features(0x01);
             Assert.That(features.TypeId, Is.EqualTo(s_optionSetType));
@@ -213,7 +194,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         [TestCaseSource(nameof(DictionaryCases))]
         [CancelAfter(60_000)]
         public async Task DictionaryDiscoveryStartsOnDemandAsync(
-            Mode mode,
+            ComplexTypeMode mode,
             StatusCode definitionStatus,
             int maxTypes,
             CancellationToken ct)
@@ -222,12 +203,10 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
             var factory = new DefaultSessionFactory(m_telemetry)
             {
-                LazyComplexTypes = new LazyComplexTypeOptions
+                ComplexTypes = new ClientComplexTypeOptions
                 {
                     MaxTypesPerLoad = maxTypes,
-                    Delivery = mode == Mode.Materialized
-                        ? ComplexTypeDelivery.Materialized
-                        : ComplexTypeDelivery.Explicit
+                    Mode = mode
                 }
             };
             await using ISession session = factory.Create(channel, m_client.Config,
@@ -275,7 +254,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             {
                 DataValue value = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
                 ExtensionObject body = value.WrappedValue.GetExtensionObject();
-                if (mode == Mode.Explicit)
+                if (mode == ComplexTypeMode.Explicit)
                 {
                     Assert.That(bridge.DictionaryBrowses, Is.EqualTo(first ? 0 : 1));
                     Assert.That(body.TryGetAsBinary(out _), Is.True);
@@ -289,22 +268,22 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Neither a registered codec nor a warm discovered codec should require another metadata request.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Materialized, true)]
-        [TestCase(ComplexTypeDelivery.Materialized, false)]
-        [TestCase(ComplexTypeDelivery.Explicit, true)]
-        [TestCase(ComplexTypeDelivery.Explicit, false)]
+        [TestCase(ComplexTypeMode.OnDemand, true)]
+        [TestCase(ComplexTypeMode.OnDemand, false)]
+        [TestCase(ComplexTypeMode.Explicit, true)]
+        [TestCase(ComplexTypeMode.Explicit, false)]
         [CancelAfter(60_000)]
         public async Task RepeatedVectorReadsReuseTheCodecAsync(
-            ComplexTypeDelivery delivery, bool registered, CancellationToken ct)
+            ComplexTypeMode delivery, bool registered, CancellationToken ct)
         {
             using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
             using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
             int builds = 0;
             var factory = new DefaultSessionFactory(m_telemetry)
             {
-                LazyComplexTypes = new LazyComplexTypeOptions
+                ComplexTypes = new ClientComplexTypeOptions
                 {
-                    Delivery = delivery,
+                    Mode = delivery,
                     TypeBuilderFactory = () =>
                     {
                         Interlocked.Increment(ref builds);
@@ -332,7 +311,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 int before = builds;
                 DataValue value = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
                 ExtensionObject body = value.WrappedValue.GetExtensionObject();
-                if (delivery == ComplexTypeDelivery.Explicit)
+                if (delivery == ComplexTypeMode.Explicit)
                 {
                     Assert.That(body.TryGetAsBinary(out _), Is.True);
                     Assert.That(bridge.MetadataReads, Is.EqualTo(metadataReads));
@@ -366,17 +345,17 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// A newly registered vector codec handles the next read or explicit resolution without changing raw data.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        [TestCase(ComplexTypeDelivery.Explicit)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
         [CancelAfter(60_000)]
         public async Task ApplicationCodecRegisteredAfterBootstrapTakesPrecedenceAsync(
-            ComplexTypeDelivery delivery, CancellationToken ct)
+            ComplexTypeMode delivery, CancellationToken ct)
         {
             using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
             using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
             var factory = new DefaultSessionFactory(m_telemetry)
             {
-                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = delivery }
+                ComplexTypes = new ClientComplexTypeOptions { Mode = delivery }
             };
             await using ISession session = factory.Create(channel, m_client.Config,
                 new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
@@ -388,7 +367,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             Assert.That(body.TryGetValue(out TestData.Vector? _), Is.False);
             session.Factory.Builder.AddEncodeableType<TestData.Vector>().Commit();
             Assert.That(session.Factory.ContainsEncodeableType(ModelTypes.Vector), Is.True);
-            if (delivery == ComplexTypeDelivery.Explicit)
+            if (delivery == ComplexTypeMode.Explicit)
             {
                 ExtensionObject typed = await body.ResolveAsync(ct).ConfigureAwait(false);
                 Assert.That(typed.TryGetValue(out TestData.Vector? _), Is.True);
@@ -493,10 +472,10 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// </summary>
         private static IEnumerable<TestCaseData> DictionaryCases()
         {
-            yield return new TestCaseData(Mode.Materialized, StatusCodes.BadAttributeIdInvalid, 256);
-            yield return new TestCaseData(Mode.Explicit, StatusCodes.BadNotSupported, 256);
-            yield return new TestCaseData(Mode.Materialized, StatusCodes.BadUserAccessDenied, 256);
-            yield return new TestCaseData(Mode.Materialized, StatusCodes.BadAttributeIdInvalid, 1);
+            yield return new TestCaseData(ComplexTypeMode.OnDemand, StatusCodes.BadAttributeIdInvalid, 256);
+            yield return new TestCaseData(ComplexTypeMode.Explicit, StatusCodes.BadNotSupported, 256);
+            yield return new TestCaseData(ComplexTypeMode.OnDemand, StatusCodes.BadUserAccessDenied, 256);
+            yield return new TestCaseData(ComplexTypeMode.OnDemand, StatusCodes.BadAttributeIdInvalid, 1);
         }
 
         /// <summary>
@@ -531,16 +510,16 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Compares cold and warm reads and verifies that discovery never fetches application values again.
         /// </summary>
-        private async Task ReadTwiceAsync(Mode mode, CancellationToken ct, params Sample[] samples)
+        private async Task ReadTwiceAsync(ComplexTypeMode mode, CancellationToken ct, params Sample[] samples)
         {
             using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
             using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
             int loads = 0;
             var factory = new DefaultSessionFactory(m_telemetry)
             {
-                LazyComplexTypes = mode == Mode.Full ? null : new LazyComplexTypeOptions
+                ComplexTypes = mode == ComplexTypeMode.Full ? new() { Mode = mode } : new ClientComplexTypeOptions
                 {
-                    Delivery = mode == Mode.Explicit ? ComplexTypeDelivery.Explicit : ComplexTypeDelivery.Materialized,
+                    Mode = mode,
                     TypeIdleTimeout = null,
                     TypeBuilderFactory = () =>
                     {
@@ -551,27 +530,22 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             };
             await using ISession session = factory.Create(channel, m_client.Config,
                 new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
+            Assert.That(bridge.Browses, Is.Zero);
             await session.OpenAsync(mode.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
             var saved = new List<(BaseVariableState Node, Variant Value, VariableValueSource Source)>();
             try
             {
                 Assert.That(bridge.SessionCreated, Is.True);
-                AssertFactory(session, registered: false);
-                if (mode == Mode.Full)
-                {
-                    using var system = ComplexTypeSystem.Create(session, m_telemetry);
-                    Assert.That(await system.LoadAsync(onlyEnumTypes: false, throwOnError: true, ct: ct)
-                        .ConfigureAwait(false), Is.True);
-                }
-                AssertFactory(session, mode == Mode.Full);
+                Assert.That(bridge.Browses, mode == ComplexTypeMode.Full ? Is.Positive : Is.Zero);
+                AssertFactory(session, mode == ComplexTypeMode.Full);
                 Assert.That(loads, Is.Zero);
 
                 ArrayOf<ReadValueId> items = PrepareNodes(session.NamespaceUris, samples, saved);
-                bool discover = mode != Mode.Full && samples.Any(s => !Bodies(s.Expected).IsEmpty);
+                bool discover = mode != ComplexTypeMode.Full && samples.Any(s => !Bodies(s.Expected).IsEmpty);
                 await ReadAsync(cold: true).ConfigureAwait(false);
                 await ReadAsync(cold: false).ConfigureAwait(false);
-                if (mode != Mode.Full)
+                if (mode != ComplexTypeMode.Full)
                 {
                     Assert.That(bridge.DictionaryBrowses, Is.Zero);
                 }
@@ -586,7 +560,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                         .ConfigureAwait(false);
                     Assert.That(StatusCode.IsGood(response.ResponseHeader.ServiceResult), Is.True, pass);
                     Assert.That(response.Results.Count, Is.EqualTo(samples.Length), pass);
-                    AssertDiscovery(cold && discover && mode == Mode.Materialized);
+                    AssertDiscovery(cold && discover && mode == ComplexTypeMode.OnDemand);
                     await CheckResponseAsync(session.MessageContext, mode, samples, response, cold, pass, ct)
                         .ConfigureAwait(false);
                     AssertDiscovery(cold && discover);
@@ -595,7 +569,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     {
                         // Resolving the retained copies must not re-read the application values.
                         Assert.That(bridge.Reads, Is.EqualTo(reads + 1), pass);
-                        AssertFactory(session, mode == Mode.Full);
+                        AssertFactory(session, mode == ComplexTypeMode.Full);
                         Assert.That(loads, expected ? Is.Positive : Is.EqualTo(before), pass);
                         Assert.That(bridge.Browses, expected ? Is.GreaterThan(browses) : Is.EqualTo(browses), pass);
                     }
@@ -657,7 +631,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Checks every result before resolution and verifies that edits leave the retained envelopes intact.
         /// </summary>
-        private async Task CheckResponseAsync(IServiceMessageContext client, Mode mode, Sample[] samples,
+        private async Task CheckResponseAsync(IServiceMessageContext client, ComplexTypeMode mode, Sample[] samples,
             ReadResponse response, bool cold, string pass, CancellationToken ct)
         {
             // Inspect every envelope before resolving any of them. Re-read the originals after edits.
@@ -668,7 +642,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 string path = $"{pass} {samples[i].Id}";
                 Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, $"{path}: {result.StatusCode}");
                 Assert.That(result.WrappedValue.TypeInfo, Is.EqualTo(samples[i].Expected.TypeInfo), path);
-                if (mode == Mode.Explicit)
+                if (mode == ComplexTypeMode.Explicit)
                 {
                     foreach (ExtensionObject body in Bodies(result.WrappedValue))
                     {
@@ -679,7 +653,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             for (int i = 0; i < samples.Length; i++)
             {
                 Variant value = response.Results[i].WrappedValue;
-                if (mode == Mode.Explicit && value.TypeInfo.BuiltInType == BuiltInType.ExtensionObject)
+                if (mode == ComplexTypeMode.Explicit && value.TypeInfo.BuiltInType == BuiltInType.ExtensionObject)
                 {
                     ArrayOf<ExtensionObject> bodies = Bodies(value);
                     var resolved = new ExtensionObject[bodies.Count];
@@ -692,7 +666,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 }
                 CheckSample(client, mode, samples[i], value, cold, $"{pass} {samples[i].Id}");
             }
-            if (mode == Mode.Explicit)
+            if (mode == ComplexTypeMode.Explicit)
             {
                 foreach (DataValue result in response.Results)
                 {
@@ -753,7 +727,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Compares original and edited fields with the generated models and checks both sides of a binary round trip.
         /// </summary>
-        private void CheckSample(IServiceMessageContext client, Mode mode, Sample sample, Variant actual,
+        private void CheckSample(IServiceMessageContext client, ComplexTypeMode mode, Sample sample, Variant actual,
             bool cold, string path)
         {
             Check(sample.Expected);
@@ -813,7 +787,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     string element = $"{path}[{i}]";
                     IEncodeable model = Decoded(models[i], element);
                     Assert.That(client.Factory.ContainsEncodeableType(model.BinaryEncodingId),
-                        Is.EqualTo(mode == Mode.Full), element);
+                        Is.EqualTo(mode == ComplexTypeMode.Full), element);
                     Assert.That(received[i].TypeId, Is.EqualTo(model.BinaryEncodingId), element);
                     AssertFields(Decoded(received[i], element), model, element);
                 }
@@ -845,7 +819,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     IEncodeable model = Decoded(models[i], element);
                     Assert.That(copies[i].TypeId, Is.EqualTo(model.BinaryEncodingId), element);
                     Assert.That(concrete[i].TypeId, Is.EqualTo(model.BinaryEncodingId), element);
-                    if (mode == Mode.Full)
+                    if (mode == ComplexTypeMode.Full)
                     {
                         AssertFields(Decoded(copies[i], element), model, element);
                     }

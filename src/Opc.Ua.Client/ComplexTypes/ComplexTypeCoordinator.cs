@@ -19,7 +19,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Creates a private registration cache for the current service binding.
         /// </summary>
-        internal ComplexTypeCoordinator(Session session, LazyComplexTypeOptions options, TimeProvider clock)
+        internal ComplexTypeCoordinator(Session session, ClientComplexTypeOptions options, TimeProvider clock)
         {
             m_session = session;
             Source = session.MessageContext;
@@ -62,7 +62,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Gets the immutable delivery settings.
         /// </summary>
-        internal LazyComplexTypeOptions Options { get; }
+        internal ClientComplexTypeOptions Options { get; }
 
         /// <summary>
         /// Gets a non-owning generation reference for borrowed application sessions.

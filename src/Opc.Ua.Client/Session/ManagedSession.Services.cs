@@ -18,7 +18,7 @@ namespace Opc.Ua.Client
     {
         /// <inheritdoc/>
         ISessionClient? IApplicationValueDelivery.TypedOutputSession =>
-            m_lazyComplexTypes?.Delivery == ComplexTypeDelivery.Explicit ? null : this;
+            ComplexTypes.Delivery == ComplexTypeDelivery.Explicit ? null : this;
 
         /// <inheritdoc/>
         public ValueTask<ReadResponse> ReadAsync(
@@ -567,7 +567,7 @@ namespace Opc.Ua.Client
             Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
             CancellationToken ct)
         {
-            return m_lazyComplexTypes == null
+            return ComplexTypes.Delivery == ComplexTypeDelivery.Registered
                 ? CallServiceCoreAsync(args, call, ct)
                 : CallBoundServiceAsync(args, call, ct);
         }

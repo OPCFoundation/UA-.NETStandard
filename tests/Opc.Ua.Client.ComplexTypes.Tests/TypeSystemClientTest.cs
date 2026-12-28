@@ -10,6 +10,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Server.TestFramework;
@@ -130,23 +132,119 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         }
 
         /// <summary>
+        /// Managed connections use the final per-connection policy and only the corresponding registered loader.
+        /// </summary>
+        [TestCase(ComplexTypeMode.Manual)]
+        [TestCase(ComplexTypeMode.Full)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        [CancelAfter(60_000)]
+        public async Task ManagedComplexTypePolicySelectsOneLoaderAsync(ComplexTypeMode mode, CancellationToken ct)
+        {
+            var services = new ServiceCollection();
+            var full = new Mock<IComplexTypeSystemFactory>(MockBehavior.Strict);
+            full.Setup(f => f.Create(It.IsAny<ISession>()))
+                .Returns((ISession session) => ComplexTypeSystem.Create(session, m_telemetry));
+            services.AddSingleton(full.Object);
+            int batches = 0;
+            services.AddSingleton<Func<IComplexTypeFactory>>(() =>
+            {
+                Interlocked.Increment(ref batches);
+                return new DefaultComplexTypeFactory();
+            });
+            services.AddOpcUa().AddManagedClient(options => options.Configuration = m_clientFixture.Config);
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            IManagedSessionFactory factory = provider.GetRequiredService<IManagedSessionFactory>();
+            await using ManagedSession client = await factory.ConnectAsync(
+                Session.ConfiguredEndpoint,
+                builder =>
+                {
+                    if (mode != ComplexTypeMode.OnDemand)
+                    {
+                        builder.WithComplexTypes(mode);
+                    }
+                    if (mode == ComplexTypeMode.Full)
+                    {
+                        // A matching factory policy must not conflict with the loader supplied by DI.
+                        builder.UseSessionFactory(new DefaultSessionFactory(m_telemetry)
+                        {
+                            ComplexTypes = new() { Mode = mode }
+                        });
+                    }
+                }, ct).ConfigureAwait(false);
+
+            Assert.That(client.ComplexTypes.Mode, Is.EqualTo(mode));
+            Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector),
+                Is.EqualTo(mode == ComplexTypeMode.Full));
+            Assert.That(batches, Is.Zero);
+            var id = ExpandedNodeId.ToNodeId(TestData.VariableIds.Data_Static_Structure_VectorStructure,
+                client.NamespaceUris);
+            DataValue sample = await client.ReadValueAsync(id, ct).ConfigureAwait(false);
+            Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+            Assert.That(body.TryGetAsBinary(out _),
+                Is.EqualTo(mode is ComplexTypeMode.Manual or ComplexTypeMode.Explicit));
+            Assert.That(batches, mode == ComplexTypeMode.OnDemand ? Is.Positive : Is.Zero);
+            if (mode == ComplexTypeMode.Explicit)
+            {
+                body = await body.ResolveAsync(ct).ConfigureAwait(false);
+                Assert.That(batches, Is.Positive);
+            }
+            if (mode != ComplexTypeMode.Manual)
+            {
+                Assert.That(body.TryGetValue(out IEncodeable? decoded), Is.True);
+                Assert.That(decoded!.TypeId, Is.EqualTo(TestData.DataTypeIds.Vector));
+            }
+            full.Verify(f => f.Create(It.IsAny<ISession>()),
+                mode == ComplexTypeMode.Full ? Times.Once() : Times.Never());
+        }
+
+        /// <summary>
+        /// Recreating a standalone session loads the model once for the new session, not again for its subscriptions.
+        /// </summary>
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task FullDiscoveryRunsOncePerServerSessionAsync(CancellationToken ct)
+        {
+            var loader = new Mock<IComplexTypeSystemFactory>(MockBehavior.Strict);
+            loader.Setup(f => f.Create(It.IsAny<ISession>()))
+                .Returns((ISession session) => ComplexTypeSystem.Create(session, m_telemetry));
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                ComplexTypes = new ClientComplexTypeOptions
+                {
+                    Mode = ComplexTypeMode.Full,
+                    SystemFactory = loader.Object
+                }
+            };
+            await using ISession client = await factory.CreateAsync(
+                m_clientFixture.Config, Session.ConfiguredEndpoint, false, "Full", 60_000,
+                new UserIdentity(), default, ct).ConfigureAwait(false);
+            NodeId original = client.SessionId;
+            loader.Verify(f => f.Create(client), Times.Once);
+            await ((Session)client).RecreateInPlaceAsync(ct: ct).ConfigureAwait(false);
+            Assert.That(client.SessionId, Is.Not.EqualTo(original));
+            Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector), Is.True);
+            loader.Verify(f => f.Create(client), Times.Exactly(2));
+        }
+
+        /// <summary>
         /// The first monitored value must obey the session contract even if speculative
         /// discovery has not finished when Publish returns.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Materialized, false)]
-        [TestCase(ComplexTypeDelivery.Explicit, false)]
-        [TestCase(ComplexTypeDelivery.Materialized, true)]
-        [TestCase(ComplexTypeDelivery.Explicit, true)]
+        [TestCase(ComplexTypeMode.OnDemand, false)]
+        [TestCase(ComplexTypeMode.Explicit, false)]
+        [TestCase(ComplexTypeMode.OnDemand, true)]
+        [TestCase(ComplexTypeMode.Explicit, true)]
         [CancelAfter(60_000)]
         public async Task LazyFirstMonitoredStructureAsync(
-            ComplexTypeDelivery delivery, bool bridge, CancellationToken ct)
+            ComplexTypeMode delivery, bool bridge, CancellationToken ct)
         {
             var factory = new DefaultSessionFactory(m_telemetry)
             {
                 SubscriptionEngineFactory = bridge
                     ? DefaultSubscriptionEngineFactory.Instance
                     : ClassicSubscriptionEngineFactory.Instance,
-                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = delivery }
+                ComplexTypes = new ClientComplexTypeOptions { Mode = delivery }
             };
             await using ISession client = await factory.CreateAsync(
                 m_clientFixture.Config, Session.ConfiguredEndpoint, false, delivery.ToString(), 60_000,
@@ -179,8 +277,8 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await subscription.CreateAsync(ct).ConfigureAwait(false);
             DataValue value = await first.Task.WaitAsync(TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
             Assert.That(value.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
-            Assert.That(body.TryGetAsBinary(out ByteString _), Is.EqualTo(delivery == ComplexTypeDelivery.Explicit));
-            if (delivery == ComplexTypeDelivery.Explicit)
+            Assert.That(body.TryGetAsBinary(out ByteString _), Is.EqualTo(delivery == ComplexTypeMode.Explicit));
+            if (delivery == ComplexTypeMode.Explicit)
             {
                 body = await body.ResolveAsync(ct).ConfigureAwait(false);
             }
@@ -195,17 +293,17 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// A cold read of a server-defined type uses a private factory. Resolving one sample
         /// must not affect the next one, even on the same session.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        [TestCase(ComplexTypeDelivery.Explicit)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
         [CancelAfter(60_000)]
-        public async Task LazyReadOfServerDefinedStructureAsync(ComplexTypeDelivery delivery, CancellationToken ct)
+        public async Task LazyReadOfServerDefinedStructureAsync(ComplexTypeMode delivery, CancellationToken ct)
         {
             int loads = 0;
             var factory = new DefaultSessionFactory(m_telemetry)
             {
-                LazyComplexTypes = new LazyComplexTypeOptions
+                ComplexTypes = new ClientComplexTypeOptions
                 {
-                    Delivery = delivery,
+                    Mode = delivery,
                     TypeBuilderFactory = () =>
                     {
                         Interlocked.Increment(ref loads);
@@ -228,7 +326,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 DataValue sample = await client.ReadValueAsync(id, ct).ConfigureAwait(false);
                 TimeSpan read = elapsed.Elapsed;
                 Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
-                if (delivery == ComplexTypeDelivery.Explicit)
+                if (delivery == ComplexTypeMode.Explicit)
                 {
                     original = body;
                     Assert.That(body.TryGetAsBinary(out ByteString _), Is.True);
@@ -237,7 +335,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     body = await body.ResolveAsync(ct).ConfigureAwait(false);
                     Assert.That(original.TryGetValue(out IEncodeable? _, client.MessageContext), Is.False);
                 }
-                TimeSpan resolve = delivery == ComplexTypeDelivery.Explicit ? elapsed.Elapsed : TimeSpan.Zero;
+                TimeSpan resolve = delivery == ComplexTypeMode.Explicit ? elapsed.Elapsed : TimeSpan.Zero;
                 TestContext.Out.WriteLine("{0} sample {1}: read {2:F2} ms, explicit resolve {3:F2} ms, loads {4}",
                     delivery, i, read.TotalMilliseconds, resolve.TotalMilliseconds, loads);
                 Assert.That(loads, Is.EqualTo(1));
@@ -257,7 +355,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 Assert.That(bytes.IsEmpty, Is.False);
             }
             await client.CloseAsync(ct).ConfigureAwait(false);
-            if (delivery == ComplexTypeDelivery.Explicit)
+            if (delivery == ComplexTypeMode.Explicit)
             {
                 ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
                     async () => await original.ResolveAsync(ct).ConfigureAwait(false)).ConfigureAwait(false);
@@ -274,9 +372,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         {
             var factory = new DefaultSessionFactory(m_telemetry)
             {
-                LazyComplexTypes = new LazyComplexTypeOptions
+                ComplexTypes = new ClientComplexTypeOptions
                 {
-                    Delivery = ComplexTypeDelivery.Materialized,
+                    Mode = ComplexTypeMode.OnDemand,
                     MaxBodiesPerDelivery = 1
                 }
             };

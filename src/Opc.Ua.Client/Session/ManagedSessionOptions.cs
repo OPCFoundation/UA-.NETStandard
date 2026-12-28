@@ -278,23 +278,10 @@ namespace Opc.Ua.Client
         public bool ModelChangeTracking { get; init; }
 
         /// <summary>
-        /// <para>
-        /// When <c>true</c>, the connected <see cref="ManagedSession"/>
-        /// automatically loads the server's complex data types into the
-        /// session type factory before it is returned to the caller.
-        /// </para>
-        /// <para>
-        /// Default: <c>false</c>. Enable for applications that read or write
-        /// custom structures and enums.
-        /// </para>
+        /// Gets the complex type policy. Omit it to inherit the factory default, normally
+        /// <see cref="ComplexTypeMode.Manual"/>. AddManagedClient defaults to <see cref="ComplexTypeMode.OnDemand"/>.
         /// </summary>
-        public bool LoadComplexTypes { get; init; }
-
-        /// <summary>
-        /// Gets the optional session-wide delivery policy for application structures.
-        /// Cannot be combined with <see cref="LoadComplexTypes"/>.
-        /// </summary>
-        public LazyComplexTypeOptions? LazyComplexTypes { get; init; }
+        public ClientComplexTypeOptions? ComplexTypes { get; init; }
 
         /// <summary>
         /// <para>

@@ -410,7 +410,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         /// <param name="handoff">The server session to take over.</param>
         /// <param name="options">The takeover options, or null to use the fixture's notification handler.</param>
         /// <param name="redundancyHandler">An optional server redundancy handler of the successor.</param>
-        /// <param name="loadComplexTypes">Whether to load complex types after the takeover connects.</param>
+        /// <param name="complexTypes">Complex type policy of the successor.</param>
         /// <param name="modelChangeTracking">Whether to enable model-change tracking after takeover.</param>
         /// <param name="subscriptionEngineFactory">An optional subscription engine factory for the successor.</param>
         /// <param name="preferredLocales">The preferred locales configured for the successor.</param>
@@ -419,7 +419,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             SessionHandoff handoff,
             SessionTakeoverOptions? options = null,
             IServerRedundancyHandler? redundancyHandler = null,
-            bool loadComplexTypes = false,
+            ClientComplexTypeOptions? complexTypes = null,
             bool modelChangeTracking = false,
             ISubscriptionEngineFactory? subscriptionEngineFactory = null,
             IReadOnlyList<string>? preferredLocales = null)
@@ -433,7 +433,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                     SubscriptionEngineFactory = subscriptionEngineFactory ?? SuccessorEngineFactory,
                     TimeProvider = Clock,
                     ChannelReconnectTimeout = ChannelReconnectTimeout,
-                    LoadComplexTypes = loadComplexTypes,
+                    ComplexTypes = complexTypes,
                     ModelChangeTracking = modelChangeTracking,
                     PreferredLocales = preferredLocales,
                     TakeoverFrom = handoff,

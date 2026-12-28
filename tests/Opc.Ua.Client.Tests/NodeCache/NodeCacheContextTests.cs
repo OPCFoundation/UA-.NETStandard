@@ -453,7 +453,7 @@ namespace Opc.Ua.Client.Tests
             await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session,
-                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);
+                new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }, TimeProvider.System);
             using var encoder = new BinaryEncoder(owner.Source);
             ArrayOf<RolePermissionType> permissions = [new RolePermissionType { RoleId = new NodeId(44) }];
             encoder.WriteVariant(null, Variant.FromStructure(permissions));

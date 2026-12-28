@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
@@ -34,6 +36,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
             Assert.That(sp.GetService<ComplexTypeSystemFactory>(), Is.Not.Null);
             Assert.That(sp.GetService<IComplexTypeSystemFactory>(), Is.Not.Null);
+            Assert.That(sp.GetRequiredService<OpcUaClientOptions>().Session.ComplexTypes, Is.Null);
             Assert.That(sp.GetService<AlarmClientFactory>(), Is.Not.Null);
             Assert.That(sp.GetService<WebApiClientOptions>(), Is.Not.Null);
             Assert.That(sp.GetRequiredService<WebApiClientOptions>().Encoding, Is.EqualTo(WebApiEncoding.Verbose));
@@ -59,7 +62,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
             OpcUaClientOptions options = sp.GetRequiredService<OpcUaClientOptions>();
 
             Assert.That(builder.Services, Is.SameAs(services));
-            Assert.That(options.Session.LoadComplexTypes, Is.True);
+            Assert.That(options.Session.ComplexTypes!.Mode, Is.EqualTo(ComplexTypeMode.OnDemand));
             Assert.That(options.Session.ReconnectPolicy, Is.Not.Null);
             Assert.That(sp.GetService<IManagedSessionFactory>(), Is.Not.Null);
             Assert.That(sp.GetService<System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<ManagedSession>>>(),
@@ -69,23 +72,70 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
         }
 
         /// <summary>
-        /// Registering a managed client keeps the supplied lazy policy and leaves eager loading disabled.
+        /// An explicit selection, including Manual, replaces the managed registration's default.
         /// </summary>
-        [Test]
-        public void AddManagedClientPreservesLazyDeliveryInsteadOfEnablingEagerLoading()
+        [TestCase(ComplexTypeMode.Manual)]
+        [TestCase(ComplexTypeMode.Full)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        public void AddManagedClientPreservesConfiguredPolicy(ComplexTypeMode mode)
         {
             var services = new ServiceCollection();
-            var lazy = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit };
+            var policy = new ClientComplexTypeOptions { Mode = mode };
             services.AddOpcUa().AddManagedClient(options =>
             {
                 ConfigureValidClient(options);
-                options.Session = options.Session with { LazyComplexTypes = lazy };
+                options.Session = options.Session with { ComplexTypes = policy };
             });
 
             using ServiceProvider sp = services.BuildServiceProvider();
             ManagedSessionOptions session = sp.GetRequiredService<OpcUaClientOptions>().Session;
-            Assert.That(session.LoadComplexTypes, Is.False);
-            Assert.That(session.LazyComplexTypes, Is.SameAs(lazy));
+            Assert.That(session.ComplexTypes, Is.SameAs(policy));
+            var direct = (DefaultSessionFactory)sp.GetRequiredService<ISessionFactory>();
+            Assert.That(direct.ComplexTypes!.Mode, Is.EqualTo(mode));
+            Assert.That(sp.GetRequiredService<ManagedSessionFactory>().ComplexTypes!.Mode, Is.EqualTo(mode));
+        }
+
+        /// <summary>
+        /// The configuration section selects the same mode and discovery limits as the fluent builder.
+        /// </summary>
+        [TestCase(ComplexTypeMode.Explicit)]
+        [TestCase(ComplexTypeMode.Manual)]
+        public void AddManagedClientBindsComplexTypePolicy(ComplexTypeMode mode)
+        {
+            var settings = new Dictionary<string, string?>
+            {
+                ["OpcUa:Client:Session:ComplexTypes:Mode"] = mode.ToString()
+            };
+            if (mode == ComplexTypeMode.Explicit)
+            {
+                settings["OpcUa:Client:Session:ComplexTypes:MaxCachedTypes"] = "93";
+                settings["OpcUa:Client:Session:ComplexTypes:ResolutionTimeout"] = "00:00:04";
+            }
+            IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var services = new ServiceCollection();
+            services.AddOpcUa().AddManagedClient(configuration);
+            using ServiceProvider sp = services.BuildServiceProvider();
+            ClientComplexTypeOptions policy = sp.GetRequiredService<OpcUaClientOptions>().Session.ComplexTypes!;
+            Assert.That(policy.Mode, Is.EqualTo(mode));
+            if (mode == ComplexTypeMode.Explicit)
+            {
+                Assert.That(policy.MaxCachedTypes, Is.EqualTo(93));
+                Assert.That(policy.ResolutionTimeout, Is.EqualTo(TimeSpan.FromSeconds(4)));
+            }
+        }
+
+        /// <summary>
+        /// Removed keys must not silently fall back to a different delivery mode.
+        /// </summary>
+        [TestCase("LoadComplexTypes", "true")]
+        [TestCase("LazyComplexTypes:Delivery", "Explicit")]
+        public void OldComplexTypeKeysReportTheReplacement(string key, string value)
+        {
+            IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["OpcUa:Client:Session:" + key] = value }).Build();
+            var services = new ServiceCollection();
+            Assert.That(() => services.AddOpcUa().AddManagedClient(configuration),
+                Throws.InvalidOperationException.With.Message.Contains("Session.ComplexTypes.Mode"));
         }
 
         [Test]
@@ -101,7 +151,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
             OpcUaClientOptions options = sp.GetRequiredService<OpcUaClientOptions>();
 
             Assert.That(builder.Services, Is.SameAs(services));
-            Assert.That(options.Session.LoadComplexTypes, Is.True);
+            Assert.That(options.Session.ComplexTypes!.Mode, Is.EqualTo(ComplexTypeMode.OnDemand));
             Assert.That(sp.GetService<IComplexTypeSystemFactory>(), Is.Not.Null);
         }
 

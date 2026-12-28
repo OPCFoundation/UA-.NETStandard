@@ -60,14 +60,14 @@ namespace Opc.Ua.History.Tests
         /// HistoryData must remain a readable protocol container in both modes. Early disposal
         /// exercises continuation-point release through a borrowed application session.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Explicit)]
-        [TestCase(ComplexTypeDelivery.Materialized)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        [TestCase(ComplexTypeMode.OnDemand)]
         [CancelAfter(60_000)]
-        public async Task LazyHistoryPreservesProtocolPageAsync(ComplexTypeDelivery mode, CancellationToken ct)
+        public async Task LazyHistoryPreservesProtocolPageAsync(ComplexTypeMode mode, CancellationToken ct)
         {
             await using ManagedSession session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
                 .UseEndpoint(Session.ConfiguredEndpoint)
-                .WithLazyComplexTypes(mode)
+                .WithComplexTypes(mode)
                 .ConnectAsync(ct).ConfigureAwait(false);
             var client = new HistoryClient(session, new HistoryClientOptions { BindSessionGeneration = true });
             DateTime end = DateTime.UtcNow;

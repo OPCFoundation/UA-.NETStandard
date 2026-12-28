@@ -38,7 +38,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Gets the optional delivery policy installed before a session opens.
         /// </summary>
-        public LazyComplexTypeOptions? LazyComplexTypes { get; init; }
+        public ClientComplexTypeOptions? ComplexTypes { get; init; }
 
         /// <summary>
         /// Optional subscription engine factory to use when constructing
@@ -189,7 +189,7 @@ namespace Opc.Ua.Client
             ArrayOf<string> preferredLocales,
             CancellationToken ct = default)
         {
-            LazyComplexTypes?.Validate();
+            ComplexTypes?.Validate();
             if (reverseConnectManager == null)
             {
                 return await CreateAsync(
@@ -489,7 +489,7 @@ namespace Opc.Ua.Client
             ArrayOf<string> discoveryProfileUris = default)
         {
             return new Session(
-                LazyComplexTypes,
+                ComplexTypes,
                 channel,
                 configuration,
                 endpoint,
@@ -535,7 +535,7 @@ namespace Opc.Ua.Client
             DiagnosticsMasks returnDiagnostics,
             CancellationToken ct = default)
         {
-            LazyComplexTypes?.Validate();
+            ComplexTypes?.Validate();
             // initialize the channel which will be created with the server.
             ITransportChannel channel = await CreateChannelAsync(
                     configuration,

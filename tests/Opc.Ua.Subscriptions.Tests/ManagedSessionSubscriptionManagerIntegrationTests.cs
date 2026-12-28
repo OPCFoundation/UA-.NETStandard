@@ -335,17 +335,17 @@ namespace Opc.Ua.Subscriptions.Tests
         /// <summary>
         /// The first structured value must survive handler return and pooled message release.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        [TestCase(ComplexTypeDelivery.Explicit)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
         [CancelAfter(60_000)]
-        public async Task LazyPooledFirstSampleAsync(ComplexTypeDelivery delivery, CancellationToken ct)
+        public async Task LazyPooledFirstSampleAsync(ComplexTypeMode delivery, CancellationToken ct)
         {
             ConfiguredEndpoint endpoint = await ClientFixture.GetEndpointAsync(ServerUrl, SecurityPolicies.None)
                 .ConfigureAwait(false);
             await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
                 .UseEndpoint(endpoint)
                 .WithPoolNotifications()
-                .WithLazyComplexTypes(delivery)
+                .WithComplexTypes(delivery)
                 .ConnectAsync(ct).ConfigureAwait(false);
             var handler = new CopyingHandler(expected: 1);
             ISubscription subscription = session.AddSubscription(handler, new Client.Subscriptions.SubscriptionOptions
@@ -361,8 +361,8 @@ namespace Opc.Ua.Subscriptions.Tests
             DataValue sample = handler.Snapshot()[0].Value;
             await subscription.DisposeAsync().ConfigureAwait(false);
             Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
-            Assert.That(body.TryGetAsBinary(out ByteString _), Is.EqualTo(delivery == ComplexTypeDelivery.Explicit));
-            if (delivery == ComplexTypeDelivery.Explicit)
+            Assert.That(body.TryGetAsBinary(out ByteString _), Is.EqualTo(delivery == ComplexTypeMode.Explicit));
+            if (delivery == ComplexTypeMode.Explicit)
             {
                 body = await body.ResolveAsync(ct).ConfigureAwait(false);
             }

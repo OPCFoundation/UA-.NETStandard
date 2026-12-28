@@ -72,7 +72,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Gets the optional delivery policy for this factory's sessions, not the shared channel.
         /// </summary>
-        public LazyComplexTypeOptions? LazyComplexTypes { get; init; }
+        public ClientComplexTypeOptions? ComplexTypes { get; init; }
 
         /// <summary>
         /// The security policy registry forwarded to created sessions, or
@@ -100,7 +100,7 @@ namespace Opc.Ua.Client
                 engineFactory ?? throw new ArgumentNullException(nameof(engineFactory)),
                 SecurityPolicyRegistry)
             {
-                LazyComplexTypes = LazyComplexTypes
+                ComplexTypes = ComplexTypes
             };
         }
 
@@ -121,7 +121,7 @@ namespace Opc.Ua.Client
             ArrayOf<EndpointDescription> availableEndpoints = default,
             ArrayOf<string> discoveryProfileUris = default)
         {
-            LazyComplexTypes?.ValidateChannel(channel);
+            ComplexTypes?.ValidateChannel(channel);
             var session = (Session)m_innerFactory.Create(
                 channel,
                 configuration,
@@ -130,7 +130,7 @@ namespace Opc.Ua.Client
                 clientCertificateChain,
                 availableEndpoints.IsEmpty ? endpoint.DiscoveryEndpoints : availableEndpoints,
                 discoveryProfileUris);
-            session.ConfigureComplexTypes(LazyComplexTypes);
+            session.ConfigureComplexTypes(ComplexTypes);
             return session;
         }
 
@@ -226,7 +226,7 @@ namespace Opc.Ua.Client
                 throw new ArgumentNullException(nameof(endpoint));
             }
 
-            LazyComplexTypes?.Validate();
+            ComplexTypes?.Validate();
             if (reverseConnectManager == null)
             {
                 return await CreateAsync(
@@ -395,7 +395,7 @@ namespace Opc.Ua.Client
             Func<Session, CancellationToken, Task> open,
             CancellationToken ct)
         {
-            LazyComplexTypes?.Validate();
+            ComplexTypes?.Validate();
             await PrepareEndpointAndManagerAsync(
                 configuration,
                 connection,
@@ -413,7 +413,7 @@ namespace Opc.Ua.Client
                     channel =>
                     {
                         session = new Session(
-                            LazyComplexTypes,
+                            ComplexTypes,
                             channel,
                             configuration,
                             endpoint,

@@ -173,9 +173,14 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void ManagedSessionOptionsLoadComplexTypesDefaultsToFalse()
+        public void UnconfiguredClientInheritsTheFactoryPolicyOrUsesManualDiscovery()
         {
-            Assert.That(new ManagedSessionOptions().LoadComplexTypes, Is.False);
+            var services = new ServiceCollection();
+            services.AddOpcUa().AddClient(ConfigureValidClient);
+            using ServiceProvider provider = services.BuildServiceProvider();
+            var factory = (DefaultSessionFactory)provider.GetRequiredService<ISessionFactory>();
+            Assert.That(factory.ComplexTypes, Is.Null);
+            Assert.That(new ClientComplexTypeOptions().Mode, Is.EqualTo(ComplexTypeMode.Manual));
         }
 
         /// <summary>
@@ -188,12 +193,12 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             services.AddOpcUa().AddClient(options =>
             {
                 ConfigureValidClient(options);
-                options.Session = options.Session with { LoadComplexTypes = true };
+                options.Session = options.Session with { ComplexTypes = new() { Mode = ComplexTypeMode.Full } };
             });
             await using ServiceProvider provider = services.BuildServiceProvider();
             var lazy = new DefaultSessionFactory(NUnitTelemetryContext.Create())
             {
-                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }
+                ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }
             };
             IManagedSessionFactory factory = provider.GetRequiredService<IManagedSessionFactory>();
             using var cancellation = new CancellationTokenSource();
@@ -201,20 +206,20 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             await Assert.ThatAsync(
                 () => factory.ConnectAsync(CreateEndpoint(), builder => builder.UseSessionFactory(lazy),
                     cancellation.Token),
-                Throws.ArgumentException.With.Message.Contains("Eager and lazy"));
+                Throws.ArgumentException.With.Message.Contains("different complex type settings"));
         }
 
         [Test]
-        public void ManagedSessionBuilderWithLoadComplexTypesSetsOption()
+        public void ManagedSessionBuilderWithComplexTypesSelectsFullLoading()
         {
             ManagedSessionOptions options = new ManagedSessionBuilder(
                     CreateConfig(),
                     NUnitTelemetryContext.Create())
                 .UseEndpoint(CreateEndpoint())
-                .WithLoadComplexTypes()
+                .WithComplexTypes(ComplexTypeMode.Full)
                 .Build();
 
-            Assert.That(options.LoadComplexTypes, Is.True);
+            Assert.That(options.ComplexTypes!.Mode, Is.EqualTo(ComplexTypeMode.Full));
         }
 
         [Test]
@@ -229,7 +234,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 options.Session = new ManagedSessionOptions
                 {
                     SessionName = "ConfiguredSession",
-                    LoadComplexTypes = true
+                    ComplexTypes = new() { Mode = ComplexTypeMode.Full }
                 };
             });
 
@@ -246,7 +251,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             Assert.That(connector.Options[0].Endpoint, Is.SameAs(firstEndpoint));
             Assert.That(connector.Options[1].Endpoint, Is.SameAs(secondEndpoint));
             Assert.That(connector.Options[0].SessionName, Is.EqualTo("ConfiguredSession"));
-            Assert.That(connector.Options[0].LoadComplexTypes, Is.True);
+            Assert.That(connector.Options[0].ComplexTypes!.Mode, Is.EqualTo(ComplexTypeMode.Full));
         }
 
         [Test]

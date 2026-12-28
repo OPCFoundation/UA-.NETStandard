@@ -389,11 +389,11 @@ namespace Opc.Ua.Client.Tests.WebApi
         /// A compact JSON range can be forwarded unchanged alongside an edited copy without altering the original.
         /// </summary>
         [TestCase(null)]
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        [TestCase(ComplexTypeDelivery.Materialized, true)]
-        [TestCase(ComplexTypeDelivery.Explicit)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.OnDemand, true)]
+        [TestCase(ComplexTypeMode.Explicit)]
         public async Task CompactCallOutputCanBeForwardedAndEditedAsync(
-            ComplexTypeDelivery? delivery, bool unsetNestingLimit = false)
+            ComplexTypeMode? delivery, bool unsetNestingLimit = false)
         {
             ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             WriteRequest? written = null;
@@ -428,7 +428,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 .ConfigureAwait(false);
             ExtensionObject original = result.Results[0].OutputArguments[0].GetExtensionObject();
             ExtensionObject editable;
-            if (delivery == ComplexTypeDelivery.Explicit)
+            if (delivery == ComplexTypeMode.Explicit)
             {
                 Assert.That(original.TryGetValue(out Range? _), Is.False);
                 Assert.That(original.TryGetAsJson(out _), Is.True);
@@ -451,7 +451,7 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(written.NodesToWrite[1].Value.WrappedValue.TryGetStructure<Range>(out Range? second), Is.True);
             Assert.That(first!.High, Is.Zero);
             Assert.That(second!.High, Is.EqualTo(12.5));
-            Assert.That(original.TryGetAsJson(out _), Is.EqualTo(delivery == ComplexTypeDelivery.Explicit));
+            Assert.That(original.TryGetAsJson(out _), Is.EqualTo(delivery == ComplexTypeMode.Explicit));
         }
 
         /// <summary>
@@ -479,8 +479,8 @@ namespace Opc.Ua.Client.Tests.WebApi
                 .ConfigureAwait(false);
             using WebApiTransportChannel to = await OpenChannelAsync(targetHandler, destinationProfile)
                 .ConfigureAwait(false);
-            await using Session source = CreateSession(from, ComplexTypeDelivery.Explicit);
-            await using Session target = CreateSession(to, ComplexTypeDelivery.Explicit);
+            await using Session source = CreateSession(from, ComplexTypeMode.Explicit);
+            await using Session target = CreateSession(to, ComplexTypeMode.Explicit);
             target.OperationLimits.MaxNodesPerWrite = 1;
             CallResponse response = await source.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
                 .ConfigureAwait(false);
@@ -523,8 +523,8 @@ namespace Opc.Ua.Client.Tests.WebApi
             ((ServiceMessageContext)from.MessageContext).MaxEncodingNestingLevels = 100;
             ((ServiceMessageContext)to.MessageContext).MaxEncodingNestingLevels = limit;
             ((ServiceMessageContext)to.MessageContext).MaxArrayLength = 1;
-            await using Session source = CreateSession(from, ComplexTypeDelivery.Explicit);
-            await using Session target = CreateSession(to, ComplexTypeDelivery.Explicit);
+            await using Session source = CreateSession(from, ComplexTypeMode.Explicit);
+            await using Session target = CreateSession(to, ComplexTypeMode.Explicit);
             target.OperationLimits.MaxNodesPerWrite = 1;
             CallResponse response = await source.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
                 .ConfigureAwait(false);
@@ -577,7 +577,7 @@ namespace Opc.Ua.Client.Tests.WebApi
             var context = (ServiceMessageContext)channel.MessageContext;
             context.MaxArrayLength = 1;
             context.MaxEncodingNestingLevels = limit;
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            await using Session session = CreateSession(channel, ComplexTypeMode.Explicit);
             session.OperationLimits.MaxNodesPerWrite = 1;
             CallResponse response = await session.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
                 .ConfigureAwait(false);
@@ -618,7 +618,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 return Task.FromResult(JsonResponse("""{"ResponseHeader":{},"Results":[{}]}"""));
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            await using Session session = CreateSession(channel, ComplexTypeMode.Explicit);
             session.OperationLimits.MaxNodesPerWrite = 1;
             CallResponse response = await session.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
                 .ConfigureAwait(false);
@@ -669,7 +669,7 @@ namespace Opc.Ua.Client.Tests.WebApi
             var context = (ServiceMessageContext)channel.MessageContext;
             context.MaxMessageSize = limit;
             context.MaxArrayLength = customParameter ? 2 : 1;
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            await using Session session = CreateSession(channel, ComplexTypeMode.Explicit);
             session.OperationLimits.MaxNodesPerWrite = 1;
             session.ActivityTraceFlags = ClientTraceFlags.Traces;
             var header = new RequestHeader();
@@ -740,7 +740,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 : JsonResponse("""{"ResponseHeader":{},"RemoveResults":[{}]}""")));
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
             ((ServiceMessageContext)channel.MessageContext).MaxArrayLength = 1;
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            await using Session session = CreateSession(channel, ComplexTypeMode.Explicit);
             session.OperationLimits.MaxMonitoredItemsPerCall = 2;
             var header = new RequestHeader
             {
@@ -778,7 +778,7 @@ namespace Opc.Ua.Client.Tests.WebApi
             using var handler = new StubHandler((_, _) => Task.FromResult(
                 JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""")));
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            await using Session session = CreateSession(channel, ComplexTypeMode.Explicit);
             await session.WriteAsync(null, [new WriteValue { Value = new DataValue(new ExtensionObject(body.Object)) }],
                 CancellationToken.None).ConfigureAwait(false);
             body.Verify(value => value.Encode(It.IsAny<IEncoder>()), Times.Once);
@@ -787,9 +787,9 @@ namespace Opc.Ua.Client.Tests.WebApi
         /// <summary>
         /// The read fast path skips the request clone, but each wire batch still needs its own handle.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Explicit)]
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        public async Task LazyBatchedReadPreservesCallerHeaderAsync(ComplexTypeDelivery delivery)
+        [TestCase(ComplexTypeMode.Explicit)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        public async Task LazyBatchedReadPreservesCallerHeaderAsync(ComplexTypeMode delivery)
         {
             ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             var handles = new List<uint>();
@@ -826,7 +826,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 .Returns(Mock.Of<ISubscriptionEngine>());
             using var handler = new StubHandler((_, _) => throw new InvalidOperationException());
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand, factory.Object);
             var unsupported = new Mock<ITransportChannel>(MockBehavior.Strict);
             Assert.That(() => session.CloneSession(unsupported.Object, false), Throws.TypeOf<ServiceResultException>()
                 .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
@@ -938,7 +938,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 });
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand);
             await session.FetchNamespaceTablesAsync().ConfigureAwait(false);
             Assert.That(session.NamespaceUris.GetString(1), Is.EqualTo("urn:test:control"));
             Assert.That(calls, Is.EqualTo(1));
@@ -965,7 +965,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                     """));
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand, factory.Object);
             TransferSubscriptionsResponse result = await context!.TransferSubscriptionsAsync(
                 null, [51], false, CancellationToken.None).ConfigureAwait(false);
             Assert.That(result.Results[0].AvailableSequenceNumbers[0], Is.EqualTo(17));
@@ -1003,7 +1003,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                     """));
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand, factory.Object);
             DeleteSubscriptionsResponse result = await context!.DeleteSubscriptionsAsync(null, [51],
                 CancellationToken.None).ConfigureAwait(false);
             Assert.That(result.Results.Count, Is.EqualTo(1));
@@ -1033,7 +1033,7 @@ namespace Opc.Ua.Client.Tests.WebApi
             using var handler = new StubHandler((_, _) => Task.FromResult(
                 new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) }));
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand, factory.Object);
             PublishResponse direct = await context!.PublishAsync(new RequestHeader(), [], CancellationToken.None)
                 .ConfigureAwait(false);
             PublishResponse viaSet = await context.SubscriptionServiceSet.PublishAsync(null, [], CancellationToken.None)
@@ -1075,7 +1075,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand, factory.Object);
 
             RepublishResponse received = await context!.SubscriptionServiceSet
                 .RepublishAsync(null, 7, 42, CancellationToken.None).ConfigureAwait(false);
@@ -1101,13 +1101,13 @@ namespace Opc.Ua.Client.Tests.WebApi
         /// A replacement received after transfer notifies its own session exactly once, even when
         /// the original was saved before any source session handler was attached.
         /// </summary>
-        [TestCase(false, ComplexTypeDelivery.Materialized)]
-        [TestCase(true, ComplexTypeDelivery.Materialized)]
-        [TestCase(true, ComplexTypeDelivery.Explicit)]
+        [TestCase(false, ComplexTypeMode.OnDemand)]
+        [TestCase(true, ComplexTypeMode.OnDemand)]
+        [TestCase(true, ComplexTypeMode.Explicit)]
         [TestCase(true, null)]
         [CancelAfter(10_000)]
         public async Task ClassicRepublishNotifiesOnlyReplacementOwnerAsync(
-            bool sourceHandler, ComplexTypeDelivery? targetMode, CancellationToken ct)
+            bool sourceHandler, ComplexTypeMode? targetMode, CancellationToken ct)
         {
             var factory = new Mock<ISubscriptionEngineFactory>();
             factory.Setup(f => f.Create(It.IsAny<ISubscriptionEngineContext>()))
@@ -1183,8 +1183,8 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(notified[0], Is.Not.SameAs(response.NotificationMessage));
             Assert.That(notified[0].NotificationData[0].TryGetValue(out DataChangeNotification? change), Is.True);
             ExtensionObject body = change!.MonitoredItems[0].Value.WrappedValue.GetExtensionObject();
-            Assert.That(body.TryGetValue(out BuildInfo? _), Is.EqualTo(targetMode != ComplexTypeDelivery.Explicit));
-            if (targetMode == ComplexTypeDelivery.Explicit)
+            Assert.That(body.TryGetValue(out BuildInfo? _), Is.EqualTo(targetMode != ComplexTypeMode.Explicit));
+            if (targetMode == ComplexTypeMode.Explicit)
             {
                 Assert.That(body.Encoding, Is.EqualTo(ExtensionObjectEncoding.Json));
             }
@@ -1193,9 +1193,9 @@ namespace Opc.Ua.Client.Tests.WebApi
         /// <summary>
         /// Reusing the session token cannot authorize a second method batch after the delivery generation changes.
         /// </summary>
-        [TestCase(ComplexTypeDelivery.Explicit)]
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        public async Task CallBatchStopsWhenGenerationChangesWithSameTokenAsync(ComplexTypeDelivery delivery)
+        [TestCase(ComplexTypeMode.Explicit)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        public async Task CallBatchStopsWhenGenerationChangesWithSameTokenAsync(ComplexTypeMode delivery)
         {
             int calls = 0;
             using var received = new CancellationTokenSource();
@@ -1245,7 +1245,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                         """));
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand);
             session.OperationLimits.MaxMonitoredItemsPerCall = 1;
             ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
                 async () => await session.DeleteMonitoredItemsAsync(null, 7, [41, 42], CancellationToken.None)
@@ -1286,7 +1286,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                     """);
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand);
             ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
                 async () => await session.HistoryReadAsync(null, new ExtensionObject(new ReadRawModifiedDetails()),
                     TimestampsToReturn.Both, false, [new HistoryReadValueId { NodeId = new NodeId(41) }],
@@ -1336,7 +1336,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                         """);
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand);
             var outcomes = new List<(NodeId Node, StatusCode Status)>();
             var client = new HistoryClient(session, new HistoryClientOptions
             {
@@ -1402,7 +1402,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                     """);
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand);
             var outcomes = new List<StatusCode>();
             var client = new HistoryClient(session, new HistoryClientOptions
             {
@@ -1440,7 +1440,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                     """{"ResponseHeader":{},"Results":[{"ContinuationPoint":"AQ=="}]}"""));
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand);
             session.SessionCreated(new NodeId(1), new NodeId(2));
             using CancellationTokenRegistration registration = received.Token.Register(
                 () => session.SessionCreated(new NodeId(3), new NodeId(4)));
@@ -1485,7 +1485,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                     """));
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand);
             ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
                 async () => await session.BrowseAsync(null, null, 0,
                     [new BrowseDescription(), new BrowseDescription()], CancellationToken.None).ConfigureAwait(false))
@@ -1538,7 +1538,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                         """);
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await using Session session = CreateSession(channel, ComplexTypeMode.OnDemand);
             session.OperationLimits.MaxNodesPerBrowse = 1;
             var header = new RequestHeader();
             ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
@@ -1602,7 +1602,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         /// </summary>
         private static Session CreateSession(
             WebApiTransportChannel channel,
-            ComplexTypeDelivery? delivery,
+            ComplexTypeMode? delivery,
             ISubscriptionEngineFactory? engineFactory = null)
         {
             var endpoint = new ConfiguredEndpoint(null, new EndpointDescription
@@ -1616,8 +1616,8 @@ namespace Opc.Ua.Client.Tests.WebApi
             {
                 ClientConfiguration = new ClientConfiguration()
             };
-            LazyComplexTypeOptions? policy = delivery is ComplexTypeDelivery mode
-                ? new LazyComplexTypeOptions { Delivery = mode }
+            ClientComplexTypeOptions? policy = delivery is ComplexTypeMode mode
+                ? new ClientComplexTypeOptions { Mode = mode }
                 : null;
             return new Session(policy, channel, config, endpoint, engineFactory: engineFactory);
         }

@@ -5,6 +5,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Client.ComplexTypes;
 
 namespace Opc.Ua.Client
 {
@@ -14,14 +15,19 @@ namespace Opc.Ua.Client
     public partial class Session
     {
         /// <summary>
-        /// Gets the application value delivery policy selected when the session was constructed.
+        /// Gets the effective discovery and application value delivery policy for this session.
         /// </summary>
-        public LazyComplexTypeOptions? LazyComplexTypes => m_lazyOptions;
+        public ClientComplexTypeOptions ComplexTypes => ConfiguredComplexTypes ?? ClientComplexTypeOptions.Manual;
 
         /// <summary>
         /// Raised instead of a successful notification when local conversion fails.
         /// </summary>
         public event EventHandler<ComplexTypeDeliveryFailedEventArgs>? ComplexTypeDeliveryFailed;
+
+        /// <summary>
+        /// Distinguishes an unconfigured factory from one that explicitly selected Manual.
+        /// </summary>
+        internal ClientComplexTypeOptions? ConfiguredComplexTypes { get; private set; }
 
         /// <summary>
         /// Whether the engine must complete local conversion before exposing any of the message.
@@ -57,22 +63,26 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Attaches immutable configuration to a newly created session.
         /// </summary>
-        internal void ConfigureComplexTypes(LazyComplexTypeOptions? options, ManagedSession? managedOwner = null)
+        internal void ConfigureComplexTypes(ClientComplexTypeOptions? options, ManagedSession? managedOwner = null)
         {
-            if (managedOwner != null && options != null)
+            if (managedOwner != null && options?.Discovery == ComplexTypeDiscovery.OnDemand)
             {
                 m_complexTypeOwner = managedOwner;
             }
-            if (options == null || options == m_lazyOptions)
+            if (options == null || options.Matches(ConfiguredComplexTypes))
             {
                 return;
             }
             options.ValidateChannel(TransportChannel);
-            if (m_lazyOptions != null)
+            if (ConfiguredComplexTypes != null)
             {
                 throw new InvalidOperationException("The session already has a different complex type policy.");
             }
-            m_lazyOptions = options;
+            ConfiguredComplexTypes = options;
+            if (options.Delivery == ComplexTypeDelivery.Registered)
+            {
+                return;
+            }
             RequiresMaterializedNotifications = options.Delivery == ComplexTypeDelivery.Materialized;
             RequiresExplicitResolution = options.Delivery == ComplexTypeDelivery.Explicit;
             var adapter = new ComplexTypeServiceAdapter(this, m_timeProvider);
@@ -81,9 +91,47 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Runs full discovery once per open session. A factory may already have initialized
+        /// the physical session before its managed owner attached the policy.
+        /// </summary>
+        internal async ValueTask InitializeComplexTypesAsync(ISession owner, CancellationToken ct)
+        {
+            if (ComplexTypes.Discovery != ComplexTypeDiscovery.Full)
+            {
+                return;
+            }
+            long generation;
+            lock (m_requestContextIdentity)
+            {
+                generation = m_requestContextGeneration;
+                if (m_fullLoadGeneration == generation)
+                {
+                    return;
+                }
+            }
+            IComplexTypeSystemFactory factory = ComplexTypes.SystemFactory ??
+                new DefaultComplexTypeSystemFactory(m_telemetry);
+            using ComplexTypeSystem system = factory.Create(owner);
+            bool complete = await system.LoadAsync(ct: ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!complete)
+            {
+                m_logger.IncompleteComplexTypeLoad();
+            }
+            lock (m_requestContextIdentity)
+            {
+                // A late load from a replaced session cannot mark the new generation as initialized.
+                if (generation == m_requestContextGeneration)
+                {
+                    m_fullLoadGeneration = generation;
+                }
+            }
+        }
+
+        /// <summary>
         /// Shares a captured generation, not ownership of the worker or its connection.
         /// </summary>
-        internal void BorrowComplexTypes(LazyComplexTypeOptions options, ComplexValueOrigin origin)
+        internal void BorrowComplexTypes(ClientComplexTypeOptions options, ComplexValueOrigin origin)
         {
             ConfigureComplexTypes(options);
             m_borrowedTypes = origin;
@@ -179,7 +227,7 @@ namespace Opc.Ua.Client
         /// </summary>
         internal void RetireComplexTypes()
         {
-            if (m_lazyOptions == null)
+            if (m_serviceAdapter == null)
             {
                 return;
             }
@@ -260,15 +308,16 @@ namespace Opc.Ua.Client
                 {
                     RetireComplexTypes();
                 }
-                return m_complexTypes ??= new ComplexTypeCoordinator(
-                    this,
-                    m_lazyOptions ?? throw new ServiceResultException(StatusCodes.BadInvalidState),
-                    m_timeProvider);
+                if (m_serviceAdapter == null)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return m_complexTypes ??= new ComplexTypeCoordinator(this, ComplexTypes, m_timeProvider);
             }
         }
 
         private static ITransportChannel ValidateSessionChannel(
-            ITransportChannel channel, LazyComplexTypeOptions? options)
+            ITransportChannel channel, ClientComplexTypeOptions? options)
         {
             if (channel == null)
             {
@@ -354,7 +403,7 @@ namespace Opc.Ua.Client
         private ISessionClientMethods? m_serviceAdapter;
         private ManagedSession? m_complexTypeOwner;
         private BatchClient? m_batchClient;
-        private LazyComplexTypeOptions? m_lazyOptions;
+        private long m_fullLoadGeneration = -1;
         private ComplexValueOrigin? m_borrowedTypes;
         private ComplexTypeCoordinator? m_complexTypes;
         private SessionRequestContext? m_applicationClient;
@@ -381,5 +430,12 @@ namespace Opc.Ua.Client
         [LoggerMessage(EventId = ClientEventIds.SessionContinued + 1, Level = LogLevel.Error,
             Message = "The local delivery error handler failed.")]
         public static partial void ComplexDeliveryObserverFailed(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Full loading is best effort: some types may still require manual registration.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.SessionContinued + 2, Level = LogLevel.Warning,
+            Message = "Full complex type loading did not register every type. Unknown values may remain encoded.")]
+        public static partial void IncompleteComplexTypeLoad(this ILogger logger);
     }
 }

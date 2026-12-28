@@ -271,9 +271,9 @@ namespace Opc.Ua.Client.Tests
             var manager = new Mock<IClientChannelManager>(MockBehavior.Strict);
             var factory = new ChannelManagerSessionFactory(manager.Object, m_telemetry)
             {
-                LazyComplexTypes = new LazyComplexTypeOptions
+                ComplexTypes = new ClientComplexTypeOptions
                 {
-                    Delivery = ComplexTypeDelivery.Explicit,
+                    Mode = ComplexTypeMode.Explicit,
                     MaxPendingTypes = 0
                 }
             };

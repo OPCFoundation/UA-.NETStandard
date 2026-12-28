@@ -315,7 +315,7 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             await using SessionMock owner = SessionMock.Create();
             owner.SetConnected();
             await using var coordinator = new ComplexTypeCoordinator(owner,
-                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);
+                new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }, TimeProvider.System);
             var id = new NodeId(42);
             ArrayOf<SubscriptionDiagnosticsDataType> entries =
                 [new SubscriptionDiagnosticsDataType { SessionId = id, SubscriptionId = 12 }];

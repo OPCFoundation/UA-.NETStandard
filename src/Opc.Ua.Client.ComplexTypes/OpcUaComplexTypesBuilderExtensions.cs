@@ -64,8 +64,8 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
-        /// Registers client services, reconnect defaults, and complex-type
-        /// loading in one call.
+        /// Registers client services and reconnect defaults. Selects on-demand type loading
+        /// unless the caller provided a complex type policy.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -84,13 +84,13 @@ namespace Microsoft.Extensions.DependencyInjection
             IOpcUaClientBuilder clientBuilder = builder.AddClient(options =>
             {
                 configure(options);
-                ApplyLoadDefault(options);
+                ApplyComplexTypeDefault(options);
             });
             return clientBuilder.AddComplexTypes();
         }
 
         /// <summary>
-        /// Registers a managed client from the default configuration section and enables complex-type loading.
+        /// Registers a managed client from the default section with on-demand type loading by default.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -111,7 +111,7 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
-        /// Registers a managed client from configuration and enables complex-type loading.
+        /// Registers a managed client from configuration with on-demand type loading by default.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -127,15 +127,18 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(section));
             }
 
-            IOpcUaClientBuilder clientBuilder = builder.AddClient(section, ApplyLoadDefault);
+            IOpcUaClientBuilder clientBuilder = builder.AddClient(section, ApplyComplexTypeDefault);
             return clientBuilder.AddComplexTypes();
         }
 
-        private static void ApplyLoadDefault(OpcUaClientOptions options)
+        private static void ApplyComplexTypeDefault(OpcUaClientOptions options)
         {
-            if (options.Session.LazyComplexTypes == null)
+            if (options.Session.ComplexTypes == null)
             {
-                options.Session = options.Session with { LoadComplexTypes = true };
+                options.Session = options.Session with
+                {
+                    ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.OnDemand }
+                };
             }
         }
 

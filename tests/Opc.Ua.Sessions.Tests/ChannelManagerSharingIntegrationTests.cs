@@ -214,19 +214,19 @@ namespace Opc.Ua.Sessions.Tests
         {
             await using ClientChannelManager manager = CreateChannelManager();
             ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
-            Task<ManagedSessionType> ConnectAsync(ComplexTypeDelivery delivery)
+            Task<ManagedSessionType> ConnectAsync(ComplexTypeMode delivery)
             {
                 return new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
                     .UseEndpoint(endpoint)
                     .WithChannelManager(manager)
                     .WithSessionName(delivery.ToString())
-                    .WithLazyComplexTypes(delivery)
+                    .WithComplexTypes(delivery)
                     .ConnectAsync(ct);
             }
 
-            await using ManagedSessionType typed = await ConnectAsync(ComplexTypeDelivery.Materialized)
+            await using ManagedSessionType typed = await ConnectAsync(ComplexTypeMode.OnDemand)
                 .ConfigureAwait(false);
-            await using ManagedSessionType raw = await ConnectAsync(ComplexTypeDelivery.Explicit)
+            await using ManagedSessionType raw = await ConnectAsync(ComplexTypeMode.Explicit)
                 .ConfigureAwait(false);
             Assert.That(GetManagedChannel(raw).Key, Is.EqualTo(GetManagedChannel(typed).Key));
             Assert.That(GetDiagnostic(manager, GetManagedChannel(raw).Key).ParticipantCount, Is.EqualTo(2));
@@ -286,7 +286,7 @@ namespace Opc.Ua.Sessions.Tests
             ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
             await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
                 .UseEndpoint(endpoint)
-                .WithLazyComplexTypes(ComplexTypeDelivery.Materialized)
+                .WithComplexTypes(ComplexTypeMode.OnDemand)
                 .ConnectAsync(ct).ConfigureAwait(false);
             await using SessionRequestContext context = await SessionRequestContext.CaptureAsync(session, ct)
                 .ConfigureAwait(false);
@@ -317,11 +317,11 @@ namespace Opc.Ua.Sessions.Tests
                 .UseEndpoint(endpoint)
                 .UseSessionFactory(factory)
                 .WithReconnectPolicy(p => p with { MaxRetries = 2, InitialDelay = TimeSpan.FromMilliseconds(10) })
-                .WithLoadComplexTypes();
+                .WithComplexTypes(ComplexTypeMode.Full);
             await Assert.ThatAsync(async () =>
             {
                 await using ManagedSessionType unexpected = await builder.ConnectAsync(ct).ConfigureAwait(false);
-            }, Throws.ArgumentException.With.Message.Contains("Eager and lazy")).ConfigureAwait(false);
+            }, Throws.ArgumentException.With.Message.Contains("different complex type settings")).ConfigureAwait(false);
             Assert.That(factory.Created, Is.EqualTo(1));
         }
 
@@ -335,7 +335,7 @@ namespace Opc.Ua.Sessions.Tests
             ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
             await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
                 .UseEndpoint(endpoint)
-                .WithLazyComplexTypes(ComplexTypeDelivery.Explicit)
+                .WithComplexTypes(ComplexTypeMode.Explicit)
                 .ConnectAsync(ct).ConfigureAwait(false);
             await AssertReadServerStatusAsync(session, ct).ConfigureAwait(false);
             Session application = session.InnerSession.GetApplicationClient(session);
@@ -529,7 +529,7 @@ namespace Opc.Ua.Sessions.Tests
                 ArrayOf<string> discoveryProfileUris = default)
             {
                 Created++;
-                return new Session(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit },
+                return new Session(new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit },
                     channel, configuration, endpoint, clientCertificate, clientCertificateChain,
                     availableEndpoints, discoveryProfileUris, SubscriptionEngineFactory);
             }

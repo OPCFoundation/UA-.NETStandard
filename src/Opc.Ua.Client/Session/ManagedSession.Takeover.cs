@@ -338,7 +338,7 @@ namespace Opc.Ua.Client
             try
             {
                 session.ReturnDiagnostics = SessionFactory.ReturnDiagnostics;
-                session.ConfigureComplexTypes(m_lazyComplexTypes);
+                session.ConfigureComplexTypes(m_complexTypeOptions);
                 await activate(session, ct).ConfigureAwait(false);
             }
             catch

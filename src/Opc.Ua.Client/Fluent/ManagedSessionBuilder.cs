@@ -785,34 +785,25 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Enables or disables automatic complex-type loading after connect.
-        /// Disabled by default.
+        /// Selects the session's complex type policy. Calling this without arguments enables
+        /// on-demand discovery. Without this call the session inherits the factory's policy.
         /// </summary>
-        public ManagedSessionBuilder WithLoadComplexTypes(
-            bool enabled = true)
+        public ManagedSessionBuilder WithComplexTypes(
+            ComplexTypeMode mode = ComplexTypeMode.OnDemand,
+            Func<ClientComplexTypeOptions, ClientComplexTypeOptions>? configure = null)
         {
-            m_options = m_options with
-            {
-                LoadComplexTypes = enabled
-            };
-            return this;
-        }
-
-        /// <summary>
-        /// Selects lazy discovery and the delivery contract for all client services and subscriptions.
-        /// </summary>
-        public ManagedSessionBuilder WithLazyComplexTypes(
-            ComplexTypeDelivery delivery,
-            Func<LazyComplexTypeOptions, LazyComplexTypeOptions>? configure = null)
-        {
-            var options = new LazyComplexTypeOptions { Delivery = delivery };
+            var options = new ClientComplexTypeOptions { Mode = mode };
             if (configure != null)
             {
                 options = configure(options) ??
-                    throw new ArgumentException("Missing lazy settings.", nameof(configure));
+                    throw new ArgumentException("Missing complex type settings.", nameof(configure));
+                if (options.Mode != mode)
+                {
+                    throw new ArgumentException("Select the mode with the mode argument.", nameof(configure));
+                }
             }
-            options.Validate(m_options.LoadComplexTypes);
-            m_options = m_options with { LazyComplexTypes = options };
+            options.Validate();
+            m_options = m_options with { ComplexTypes = options };
             return this;
         }
 
@@ -883,23 +874,10 @@ namespace Opc.Ua.Client
         /// accumulated options.
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
-        public Task<ManagedSession> ConnectAsync(CancellationToken ct = default)
-        {
-            return ConnectCoreAsync(loadAfterConnect: false, ct);
-        }
-
-        /// <summary>
-        /// DI can supply an eager loader that runs after connection instead of the built-in loader.
-        /// </summary>
-        internal async Task<ManagedSession> ConnectCoreAsync(bool loadAfterConnect, CancellationToken ct)
+        public async Task<ManagedSession> ConnectAsync(CancellationToken ct = default)
         {
             ManagedSessionOptions opts = m_options;
-            LazyComplexTypeOptions.Resolve(
-                opts.LazyComplexTypes, m_sessionFactory, loadAfterConnect || opts.LoadComplexTypes);
-            if (loadAfterConnect && opts.LoadComplexTypes)
-            {
-                opts = opts with { LoadComplexTypes = false };
-            }
+            ClientComplexTypeOptions.Resolve(opts.ComplexTypes, m_sessionFactory);
             if (opts.Endpoint == null && opts.TakeoverFrom?.Session.ConfiguredEndpoint == null)
             {
                 throw new InvalidOperationException(
