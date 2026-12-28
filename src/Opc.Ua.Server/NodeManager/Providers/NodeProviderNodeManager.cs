@@ -613,7 +613,7 @@ namespace Opc.Ua.Server
                     allowed ??= Take(operations, ii);
                     continue;
                 }
-                items.Validated.Add(operation.Index, operation.Request, filter);
+                items.Validated.Add(operation.Batch, operation.Index, filter);
                 allowed?.Add(operation);
             }
             if (allowed != null)
@@ -840,14 +840,16 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// What the subscriber may currently see of the attribute a monitored item reports, as a
-        /// Read of the subscriber would.
+        /// Read of the subscriber would. An attribute whose value depends on the user is read: the
+        /// provider reports it without knowing who the subscriber is by now.
         /// </summary>
         private async ValueTask<DeliveryAccess> CheckDeliveryAsync(
             OperationContext context,
             NodeHandle handle,
-            uint attributeId,
+            ReadValueId itemToMonitor,
             CancellationToken cancellationToken)
         {
+            uint attributeId = itemToMonitor.AttributeId;
             ServiceResult result = await ValidateRolePermissionsAsync(
                 context,
                 handle.NodeId,
@@ -857,28 +859,36 @@ namespace Opc.Ua.Server
             {
                 return new DeliveryAccess(result);
             }
-            switch (attributeId)
+            if (attributeId == Attributes.Value)
             {
-                case Attributes.Value:
-                    return new DeliveryAccess(await ValidateAccessAsync(
-                        context,
-                        handle,
-                        attributeId,
-                        AccessLevels.CurrentRead,
-                        writeDetails: 0,
-                        cancellationToken).ConfigureAwait(false));
-                case Attributes.UserWriteMask:
-                    DataValue mask = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                        this,
-                        context,
-                        handle.NodeId,
-                        attributeId,
-                        new DataValue(Variant.From(uint.MaxValue)),
-                        cancellationToken).ConfigureAwait(false);
-                    return new DeliveryAccess(result, mask.WrappedValue.TryGetValue(out uint bits) ? bits : 0);
-                default:
-                    return new DeliveryAccess(result);
+                return new DeliveryAccess(await ValidateAccessAsync(
+                    context,
+                    handle,
+                    attributeId,
+                    AccessLevels.CurrentRead,
+                    writeDetails: 0,
+                    cancellationToken).ConfigureAwait(false));
             }
+            if (!MonitoredReadAuthorization.DependsOnUser(attributeId))
+            {
+                return new DeliveryAccess(result);
+            }
+
+            var values = new DataValue[1];
+            // the result of an operation the provider leaves alone, as for a Read of a client.
+            ServiceResult[] errors = [new ServiceResult(StatusCodes.BadNodeIdUnknown)];
+            var batch = new OperationBatch<ReadValueId, DataValue>([itemToMonitor], [handle], null, values, errors);
+            await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, cancellationToken).ConfigureAwait(false);
+            if (ServiceResult.IsBad(errors[0]))
+            {
+                return new DeliveryAccess(errors[0]);
+            }
+            if (StatusCode.IsBad(values[0].StatusCode))
+            {
+                return new DeliveryAccess(values[0].StatusCode);
+            }
+            return new DeliveryAccess(result, await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                this, context, handle.NodeId, attributeId, values[0], cancellationToken).ConfigureAwait(false));
         }
 
         /// <inheritdoc/>
@@ -914,7 +924,7 @@ namespace Opc.Ua.Server
                     allowed ??= Take(operations, ii);
                     continue;
                 }
-                items.Validated.Add(operation.Index, operation.Request, filter);
+                items.Validated.Add(operation.Batch, operation.Index, filter);
                 allowed?.Add(operation);
             }
             if (allowed != null)
@@ -1616,12 +1626,15 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Adds an operation.
             /// </summary>
+            /// <param name="batch">
+            /// The batch of the operation. The parameters the client requests do not identify the
+            /// request: a client in the process can use the same object for two requests.
+            /// </param>
             /// <param name="index">The index of the operation.</param>
-            /// <param name="request">The parameters the client requests.</param>
             /// <param name="filter">The validated filter, or null when the client requests none.</param>
-            public void Add(int index, object request, AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter)
+            public void Add(object batch, int index, AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter)
             {
-                m_operations[index] = (request, filter);
+                m_operations[(batch, index)] = filter;
             }
 
             /// <summary>
@@ -1631,7 +1644,7 @@ namespace Opc.Ua.Server
             /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
             /// <exception cref="InvalidOperationException">The request has completed.</exception>
             public T Apply<T>(
-                int index, object request, Func<AsyncCustomNodeManager.ValidateMonitoringFilterResult?, T> action)
+                object batch, int index, Func<AsyncCustomNodeManager.ValidateMonitoringFilterResult?, T> action)
             {
                 lock (m_lock)
                 {
@@ -1640,13 +1653,11 @@ namespace Opc.Ua.Server
                         throw new InvalidOperationException("The request has completed.");
                     }
                     if (!m_operations.TryGetValue(
-                            index,
-                            out (object Request, AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter) operation) ||
-                        !ReferenceEquals(operation.Request, request))
+                        (batch, index), out AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter))
                     {
                         throw new ArgumentException("The operation is not part of the request.");
                     }
-                    return action(operation.Filter);
+                    return action(filter);
                 }
             }
 
@@ -1663,7 +1674,7 @@ namespace Opc.Ua.Server
 
             private readonly Lock m_lock = new();
             private readonly Dictionary<
-                int, (object Request, AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)> m_operations = [];
+                (object Batch, int Index), AsyncCustomNodeManager.ValidateMonitoringFilterResult?> m_operations = [];
             private bool m_isComplete;
         }
 
@@ -1680,7 +1691,7 @@ namespace Opc.Ua.Server
 
             public void Modify(MonitoredItemModifyOperation operation, double samplingInterval, uint queueSize)
             {
-                _ = Validated.Apply(operation.Index, operation.Request, filter =>
+                _ = Validated.Apply(operation.Batch, operation.Index, filter =>
                 {
                     MonitoringParameters parameters = operation.Request.RequestedParameters;
                     _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
@@ -1743,7 +1754,7 @@ namespace Opc.Ua.Server
                 double samplingInterval,
                 uint queueSize)
             {
-                return Validated.Apply(operation.Index, operation.Request, filter =>
+                return Validated.Apply(operation.Batch, operation.Index, filter =>
                 {
                     DataChangeMonitoredItem item = Create(operation, filter, samplingInterval, queueSize);
                     m_created.Add(item, operation.Index);
@@ -1784,7 +1795,7 @@ namespace Opc.Ua.Server
                 item.CheckDeliveries(
                     context.Session,
                     host.m_maxQueueSize,
-                    (subscriber, ct) => host.CheckDeliveryAsync(subscriber, handle, itemToMonitor.AttributeId, ct));
+                    (subscriber, ct) => host.CheckDeliveryAsync(subscriber, handle, itemToMonitor, ct));
                 return item;
             }
 

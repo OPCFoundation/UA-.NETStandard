@@ -31,17 +31,19 @@ namespace Opc.Ua.Server.Tests
         private static readonly double[] s_newest = [997.0, 998.0, 999.0, 1000.0];
         private static readonly bool[] s_oldestReportsTheLoss = [true, false, false, false];
         private static readonly StatusCode[] s_denied = [StatusCodes.BadUserAccessDenied];
+        private static readonly StatusCode[] s_notReadable = [StatusCodes.BadNotReadable];
         private static readonly StatusCode[] s_deniedThenGood = [StatusCodes.BadUserAccessDenied, StatusCodes.Good];
         private static readonly StatusCode[] s_deniedTwice = [StatusCodes.BadUserAccessDenied, StatusCodes.BadNotReadable];
         private static readonly uint[] s_visibleMask = [1u];
         private static readonly uint[] s_visibleMasks = [1u, 0u];
+        private static readonly uint[] s_currentMask = [0u];
         private static readonly double[] s_recovered = [29.0, 11.0];
         private static readonly double[] s_enabled = [3.0];
         private static readonly double[] s_repeated = [5.0];
         private static readonly double[] s_samples = [2.0, 3.0];
         private static readonly double[] s_lastSample = [3.0];
         private static readonly double[] s_continuedSamples = [2.5, 3.0];
-        private static readonly uint[] s_revealedMasks = [1u, 3u, 2u];
+        private static readonly uint[] s_revealedMasks = [1u, 2u];
 
         /// <summary>
         /// A value the filter skips does not replace a change of the same sampling interval.
@@ -300,19 +302,24 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Changes the subscriber cannot see take no room from those it can.
+        /// The first check of an item does not know yet what the subscriber may see. However often
+        /// the source changes the rest meanwhile, the client gets what the subscriber reads, and
+        /// nothing counts as lost.
         /// </summary>
-        [TestCase(true)]
-        [TestCase(false)]
-        public void ChangesTheSubscriberCannotSeeDisplaceNoVisibleOne(bool discardOldest)
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(false, false)]
+        public void HiddenChangesDuringTheFirstCheckLoseNothing(bool readsFirst, bool discardOldest)
         {
             using var source = new Source(queueSize: 2, discardOldest, attributeId: Attributes.UserWriteMask)
             {
-                WritableAttributes = 1
+                WritableAttributes = 1,
+                ReadsFirst = readsFirst
             };
             source.DuringNextCheck(() =>
             {
-                for (uint hidden = 1; hidden <= 10; hidden++)
+                for (uint hidden = 1; hidden <= 2 * kMaxQueueSize; hidden++)
                 {
                     source.Report(Variant.From(hidden << 1));
                 }
@@ -321,15 +328,13 @@ namespace Opc.Ua.Server.Tests
             source.Report(Variant.From(1u));
 
             List<DataValue> values = source.Publish();
-            Assert.That(
-                values.Select(value => value.WrappedValue.TryGetValue(out uint mask) ? mask : uint.MaxValue),
-                Is.EqualTo(s_visibleMasks));
+            Assert.That(values.Select(Mask), Is.EqualTo(readsFirst ? s_visibleMasks : s_currentMask));
             Assert.That(values.Exists(value => value.StatusCode.Overflow), Is.False);
         }
 
         /// <summary>
         /// However often the source changes what the subscriber cannot see, the changes it can see
-        /// remain. Once a check told which ones these are, it does not matter how many there are.
+        /// remain.
         /// </summary>
         [TestCase(false, true)]
         [TestCase(true, true)]
@@ -338,7 +343,8 @@ namespace Opc.Ua.Server.Tests
         {
             using var source = new Source(queueSize: 2, discardOldest, attributeId: Attributes.UserWriteMask)
             {
-                WritableAttributes = 1
+                WritableAttributes = 1,
+                ReadsFirst = true
             };
             source.Report(Variant.From(0u));
             source.Publish();
@@ -361,37 +367,17 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The first check tells which bits the subscriber sees, so equal values that wait for it
-        /// take no room either.
-        /// </summary>
-        [Test]
-        public void EqualValuesThatWaitForTheFirstCheckDisplaceNoVisibleOne()
-        {
-            using var source = new Source(queueSize: 2, attributeId: Attributes.UserWriteMask)
-            {
-                WritableAttributes = 1
-            };
-            source.DuringNextCheck(() =>
-            {
-                for (uint ii = 1; ii <= 2 * kMaxQueueSize; ii++)
-                {
-                    source.Report(Variant.From(2u));
-                }
-            });
-
-            source.Report(Variant.From(1u));
-
-            Assert.That(source.Publish().Select(Mask), Is.EqualTo(s_visibleMasks));
-        }
-
-        /// <summary>
-        /// A subscriber that gets more permissions sees the changes of the bits that were hidden
-        /// when the source reported them.
+        /// A subscriber that gets more permissions sees the bits that were hidden when the source
+        /// reported them.
         /// </summary>
         [Test]
         public void PermissionsThatChangeDuringTheCheckApplyToTheValuesThatWait()
         {
-            using var source = new Source(attributeId: Attributes.UserWriteMask) { WritableAttributes = 1 };
+            using var source = new Source(attributeId: Attributes.UserWriteMask)
+            {
+                WritableAttributes = 1,
+                ReadsFirst = true
+            };
             source.Report(Variant.From(0u));
             source.Publish();
             source.DuringNextCheck(() =>
@@ -430,6 +416,91 @@ namespace Opc.Ua.Server.Tests
             List<DataValue> values = source.Publish();
             Assert.That(values.Select(value => value.StatusCode), Is.EqualTo(s_deniedTwice));
             Assert.That(values.Exists(value => value.StatusCode.Overflow), Is.False);
+        }
+
+        /// <summary>
+        /// The status that tells the client that it has no access to a new item is no sample, so
+        /// the first value it may see neither replaces it nor waits for the sampling interval.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void InitialDenialDoesNotDelayTheFirstValue(bool reported)
+        {
+            using var source = new Source(samplingInterval: 1000);
+            source.DuringNextCheck(() => { }, StatusCodes.BadUserAccessDenied);
+            if (reported)
+            {
+                source.Report(1.0, initialValue: true);
+            }
+            else
+            {
+                source.Item.ReportDeniedAccess();
+            }
+            source.Advance(100);
+            source.Report(2.0);
+
+            Assert.That(source.Publish().Select(value => value.StatusCode), Is.EqualTo(s_deniedThenGood));
+        }
+
+        /// <summary>
+        /// A subscriber without access gets its status once, also when the source or the item asks
+        /// to report every value: how often the source reports is not for it to see.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void DenialIsReportedOnceWhateverTheSourceReports(bool alwaysReportUpdates)
+        {
+            using var source = new Source(queueSize: 2);
+            source.Item.AlwaysReportUpdates = alwaysReportUpdates;
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.DuringNextCheck(ReportSome, StatusCodes.BadUserAccessDenied);
+            ReportSome();
+
+            List<DataValue> values = source.Publish();
+            Assert.That(values.Select(value => value.StatusCode), Is.EqualTo(s_denied));
+
+            ReportSome();
+            Assert.That(source.Publish(), Is.Empty);
+
+            source.Denial = StatusCodes.BadNotReadable;
+            ReportSome();
+            Assert.That(source.Publish().Select(value => value.StatusCode), Is.EqualTo(s_notReadable));
+
+            void ReportSome()
+            {
+                for (int ii = 0; ii < 10; ii++)
+                {
+                    source.Item.QueueValue(new DataValue(Variant.From((double)ii)), null, !alwaysReportUpdates);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The status that tells that an item has no first value reaches the client, also when more
+        /// values wait for the check than the queue holds.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void StatusInPlaceOfTheFirstValueIsNotDisplaced(bool discardOldest)
+        {
+            using var source = new Source(queueSize: 2, discardOldest);
+            source.DuringNextCheck(() =>
+            {
+                source.Item.QueueInitialValue(default, StatusCodes.BadNoCommunication, false);
+                for (int ii = 1; ii <= 10; ii++)
+                {
+                    source.Report(ii);
+                }
+            });
+
+            source.Report(0.0);
+
+            List<DataValue> values = source.Publish();
+            Assert.That(values, Has.Count.EqualTo(2));
+            Assert.That(
+                values.Select(value => value.StatusCode.SetOverflow(false)),
+                Has.Member((StatusCode)StatusCodes.BadNoCommunication));
+            Assert.That(values.Exists(value => value.StatusCode.Overflow), Is.True);
         }
 
         /// <summary>
@@ -540,24 +611,41 @@ namespace Opc.Ua.Server.Tests
                 Item.CheckDeliveries(null, kMaxQueueSize, (_, check) =>
                 {
                     LastCheck = check;
+                    DataValue before = Read();
                     if (m_held is { } held)
                     {
                         m_held = null;
                         return new ValueTask<DeliveryAccess>(held);
                     }
-                    StatusCode status = StatusCodes.Good;
+                    StatusCode status = Denial;
                     if (m_checks.Count > 0)
                     {
                         (Action action, status) = m_checks.Dequeue();
                         action();
                     }
-                    return new ValueTask<DeliveryAccess>(new DeliveryAccess(status, WritableAttributes));
+                    return new ValueTask<DeliveryAccess>(new DeliveryAccess(status, ReadsFirst ? before : Read()));
                 });
+
+                DataValue Read()
+                {
+                    return attributeId == Attributes.UserWriteMask && m_reported.TryGetValue(out uint mask)
+                        ? new DataValue(Variant.From(mask & WritableAttributes))
+                        : default;
+                }
             }
 
             public DataChangeMonitoredItem Item { get; }
 
+            /// <summary>The bits of the UserWriteMask the subscriber sees.</summary>
             public uint WritableAttributes { get; set; } = uint.MaxValue;
+
+            /// <summary>
+            /// Whether a check reads the UserWriteMask before the action of the test runs, not after it.
+            /// </summary>
+            public bool ReadsFirst { get; set; }
+
+            /// <summary>The result of the checks without an action.</summary>
+            public StatusCode Denial { get; set; }
 
             /// <summary>Cancels the last check that started.</summary>
             public CancellationToken LastCheck { get; private set; }
@@ -586,6 +674,7 @@ namespace Opc.Ua.Server.Tests
 
             public void Report(Variant value)
             {
+                m_reported = value;
                 Item.QueueValue(new DataValue(value), null);
             }
 
@@ -633,6 +722,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             private Task<DeliveryAccess>? m_held;
+            private Variant m_reported;
             private readonly FakeTimeProvider m_time = new();
             private readonly Queue<(Action Action, StatusCode Result)> m_checks = new();
             private readonly ITelemetryContext m_telemetry;

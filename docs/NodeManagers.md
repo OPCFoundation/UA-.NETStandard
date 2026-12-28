@@ -515,7 +515,9 @@ Without a server builder, pass the same delegates to a factory:
 you need to follow the data change items of the manager and closing sessions.
 They run on the request path, so keep them short. A subclass that overrides one
 of the monitoring hooks of `AsyncCustomNodeManager` has to call the base
-implementation, which calls the observers.
+implementation, which calls the observers. An observer that throws changes neither
+the result of the request nor what the other observers see: the manager logs the
+error and continues.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
@@ -588,11 +590,18 @@ manager throws an `InvalidOperationException`.
   denied. When the check takes long, the reported values wait for it in their
   order: the filter, the sampling interval and the discard policy of the item apply
   as if there were no wait, so no more values wait than its queue holds. The filter
-  compares a value with the last one the subscriber was allowed to see. Pass the
+  compares a value with the last one the subscriber was allowed to see. The client
+  gets the status of a denied access once, not for every value. Pass the
   cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
   when the item is disabled or deleted. The result of an operation has to be the item
   the factory created for it: the host refuses any other one with `Bad_NotSupported`
   and has the provider delete the items of the request that are not a result.
+- `UserRolePermissions`, `UserAccessLevel`, `UserExecutable` and `UserWriteMask` depend
+  on the user, whom an `IMonitoringNodeProvider` does not know when it reports a
+  value. For an item on one of them, `QueueValue` only tells that the attribute
+  changed: the host then reads it with `ReadAsync` for the current user of the
+  subscription, and the client gets that value. Return the new value from `ReadAsync`
+  before you report it. Several reports that wait for one read are one change.
 - An `IMonitoringNodeProvider` reports values the way the client asked for them. Apply
   the `IndexRange` and the `DataEncoding` of the item to a copy of the value, for
   example with `BaseVariableState.ApplyIndexRangeAndDataEncoding`, before you call

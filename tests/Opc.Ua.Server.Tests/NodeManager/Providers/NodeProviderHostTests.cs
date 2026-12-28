@@ -281,6 +281,56 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A client in the process can use the same objects for two requests. Their operations are
+        /// different ones nevertheless, for the factory and for the modifier.
+        /// </summary>
+        [Test]
+        public async Task OperationOfARequestWithTheSameParametersIsRefusedAsync()
+        {
+            using var queues = new MonitoredItemQueueFactory(NUnitTelemetryContext.Create());
+            MonitoredItemCreateRequest[] requests = CreateRequests(1);
+            MonitoredItemCreateOperation[] other = CreateItems(requests, out _);
+            MonitoredItemCreateOperation[] operations = CreateItems(requests, out ServiceResult[] errors);
+            ISampledDataChangeMonitoredItem? item = null;
+            MonitoredItemModifyRequest[] modifyRequests =
+            [
+                new MonitoredItemModifyRequest { RequestedParameters = new MonitoringParameters { QueueSize = 3 } }
+            ];
+            MonitoredItemModifyOperation[]? otherModify = null;
+            var refused = new List<Exception?>();
+            (IAsyncNodeManager host, _) = CreateMonitoringHost(
+                queues,
+                (items, created) =>
+                {
+                    refused.Add(Assert.Catch(() => items.Create(other[0], 100, 5)));
+                    item = items.Create(created[0], 100, 5);
+                },
+                (items, modified) =>
+                {
+                    refused.Add(Assert.Catch(() => items.Modify(otherModify![0], 100, 3)));
+                    items.Modify(modified[0], 100, 3);
+                });
+
+            await host.CreateMonitoredItemsAsync(
+                m_operationContext, 7, 250, TimestampsToReturn.Both, operations, false, new MonitoredItemIdFactory())
+                .ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+
+            otherModify = NodeManagerOperations.CreateMonitoredItemModify(modifyRequests, [item!], out _, out _);
+            MonitoredItemModifyOperation[] modify = NodeManagerOperations.CreateMonitoredItemModify(
+                modifyRequests, [item!], out _, out ServiceResult[] modifyErrors);
+            await host.ModifyMonitoredItemsAsync(m_operationContext, TimestampsToReturn.Both, modify)
+                .ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(modifyErrors[0]), Is.True);
+            Assert.That(item!.QueueSize, Is.EqualTo(3));
+
+            Assert.That(refused, Has.Count.EqualTo(2));
+            Assert.That(refused, Is.All.TypeOf<ArgumentException>());
+            Assert.That(other[0].MonitoredItem, Is.Null);
+            item.Dispose();
+        }
+
+        /// <summary>
         /// The references of all node managers reach every host at startup, so one its provider cannot
         /// keep is no error there.
         /// </summary>
@@ -715,6 +765,32 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(() => NodeProviders.Host(m_context.Object, null!), Throws.ArgumentNullException);
         }
 
+        /// <summary>
+        /// The namespaces of a factory route the requests to its host, so they are checked when it is
+        /// created and do not change with the array of the caller.
+        /// </summary>
+        [Test]
+        public void FactoryKeepsTheNamespacesItWasCreatedWith()
+        {
+            INodeProvider provider = CreateProvider().Object;
+            string[] namespaceUris = ["urn:opcfoundation.org:tests:a", "urn:opcfoundation.org:tests:b"];
+            string[] expected = [.. namespaceUris];
+            IAsyncNodeManagerFactory factory = Create(namespaceUris);
+            namespaceUris[0] = "urn:opcfoundation.org:tests:changed";
+            Assert.That(factory.NamespacesUris.ToArray(), Is.EqualTo(expected));
+
+            Assert.That(Create([]).NamespacesUris.Count, Is.Zero);
+            Assert.That(() => Create(null!), Throws.ArgumentNullException);
+            Assert.That(() => Create([expected[0], null!]), Throws.ArgumentException);
+            Assert.That(() => Create([string.Empty]), Throws.ArgumentException);
+            Assert.That(() => Create([" "]), Throws.ArgumentException);
+
+            IAsyncNodeManagerFactory Create(string[] uris)
+            {
+                return NodeProviders.CreateFactory((context, configuration) => provider, uris);
+            }
+        }
+
         private static async Task DisposeHostAsync(INodeProvider provider)
         {
             var context = new Mock<INodeProviderContext>();
@@ -761,7 +837,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// </summary>
         private static (IAsyncNodeManager Host, List<IMonitoredItem> Deleted) CreateMonitoringHost(
             IMonitoredItemQueueFactory queues,
-            Action<IProviderMonitoredItemFactory, MonitoredItemCreateOperation[]> create)
+            Action<IProviderMonitoredItemFactory, MonitoredItemCreateOperation[]> create,
+            Action<IProviderMonitoredItemModifier, MonitoredItemModifyOperation[]>? modify = null)
         {
             var server = new Mock<IServerInternal>();
             server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
@@ -778,6 +855,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     ReadOnlyMemory<MonitoredItemCreateOperation> operations, CancellationToken _) =>
                 {
                     create(items, operations.ToArray());
+                    return default;
+                });
+            provider.Setup(p => p.ModifyMonitoredItemsAsync(
+                It.IsAny<OperationContext>(), It.IsAny<IProviderMonitoredItemModifier>(),
+                It.IsAny<ReadOnlyMemory<MonitoredItemModifyOperation>>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext _, IProviderMonitoredItemModifier items,
+                    ReadOnlyMemory<MonitoredItemModifyOperation> operations, CancellationToken _) =>
+                {
+                    modify?.Invoke(items, operations.ToArray());
                     return default;
                 });
             provider.Setup(p => p.DeleteMonitoredItemsAsync(
@@ -814,11 +900,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private static MonitoredItemCreateOperation[] CreateItems(int count, out ServiceResult[] errors)
         {
-            MonitoredItemCreateRequest[] requests = [.. Enumerable.Range(0, count).Select(
+            return CreateItems(CreateRequests(count), out errors);
+        }
+
+        private static MonitoredItemCreateRequest[] CreateRequests(int count)
+        {
+            return [.. Enumerable.Range(0, count).Select(
                 _ => new MonitoredItemCreateRequest
                 {
                     ItemToMonitor = new ReadValueId { NodeId = s_nodeId, AttributeId = Attributes.Value }
                 })];
+        }
+
+        private static MonitoredItemCreateOperation[] CreateItems(
+            MonitoredItemCreateRequest[] requests, out ServiceResult[] errors)
+        {
             return NodeManagerOperations.CreateMonitoredItemCreate(
                 requests,
                 Array.ConvertAll(requests, _ => new NodeHandle { NodeId = s_nodeId }),

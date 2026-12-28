@@ -17,6 +17,7 @@ using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.Historian.InMemory;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.Historian
@@ -113,6 +114,85 @@ namespace Opc.Ua.Server.Tests.Historian
             IHistorianProvider? resolved = registry.Resolve(v.NodeId);
             Assert.That(resolved, Is.InstanceOf<InMemoryHistorianProvider>(),
                 "Bare Historize() should lazily install an in-memory provider as the default.");
+        }
+
+        /// <summary>
+        /// Verifies that a historian the node manager selects for one variable does not become the default of the
+        /// others: the History services would not find it for them.
+        /// </summary>
+        [Test]
+        public async Task HistorianTheManagerSelectsIsNotTheDefaultOfTheOtherVariablesAsync()
+        {
+            IServerInternal server = CreateServerWithRegistry();
+            Mock.Get(server).Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server));
+            using var queues = new MonitoredItemQueueFactory(NUnitTelemetryContext.Create());
+            Mock.Get(server).Setup(s => s.MonitoredItemQueueFactory).Returns(queues);
+            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)server).HistorianRegistry;
+            using var selected = new InMemoryHistorianProvider();
+            BaseDataVariableState[] variables = [CreateVariable("A"), CreateVariable("B"), CreateVariable("C")];
+            using var manager = new SelectingNodeManager(server, selected, variables[0].NodeId, variables[2].NodeId);
+            var builder = new NodeManagerBuilder(
+                new ServerSystemContext(server),
+                manager,
+                kNs,
+                rootResolver: _ => null!,
+                nodeIdResolver: id => Array.Find(variables, variable => variable.NodeId == id)!,
+                typeIdResolver: _ => []);
+
+            foreach (BaseDataVariableState variable in variables)
+            {
+                builder.Variable<int>(variable.NodeId).Historize();
+            }
+
+            IHistorianProvider? fallback = manager.ResolveHistorianProvider(variables[1]);
+            Assert.That(fallback, Is.InstanceOf<InMemoryHistorianProvider>());
+            Assert.That(fallback, Is.Not.SameAs(selected));
+            Assert.That(registry.Resolve(variables[1].NodeId), Is.SameAs(fallback));
+            Assert.That(builder.UseHistorian().Provider, Is.SameAs(fallback));
+            Assert.That(registry.Providers.ToList(), Does.Not.Contain(selected));
+            foreach (BaseDataVariableState variable in variables)
+            {
+                bool isSelected = variable != variables[1];
+                Assert.That(
+                    await selected.IsHistorizingAsync(variable.NodeId, CancellationToken.None).ConfigureAwait(false),
+                    Is.EqualTo(isSelected));
+                Assert.That(
+                    await fallback!.IsHistorizingAsync(variable.NodeId, CancellationToken.None).ConfigureAwait(false),
+                    Is.EqualTo(!isSelected));
+            }
+
+            static BaseDataVariableState CreateVariable(string name)
+            {
+                return new BaseDataVariableState(null)
+                {
+                    NodeId = new NodeId(name, kNs),
+                    BrowseName = new QualifiedName(name, kNs),
+                    DisplayName = new LocalizedText(name),
+                    DataType = DataTypeIds.Int32,
+                    ValueRank = ValueRanks.Scalar
+                };
+            }
+        }
+
+        /// <summary>
+        /// Selects a historian for some of its nodes and leaves the others to the registry.
+        /// </summary>
+        private sealed class SelectingNodeManager : AsyncCustomNodeManager
+        {
+            public SelectingNodeManager(IServerInternal server, IHistorianProvider historian, params NodeId[] nodes)
+                : base(server.AsNodeProviderContext(), "urn:test:fluent-historian")
+            {
+                m_historian = historian;
+                m_nodes = nodes;
+            }
+
+            protected override IHistorianProvider? GetHistorianProvider(NodeState node)
+            {
+                return Array.IndexOf(m_nodes, node.NodeId) >= 0 ? m_historian : null;
+            }
+
+            private readonly IHistorianProvider m_historian;
+            private readonly NodeId[] m_nodes;
         }
 
         /// <summary>

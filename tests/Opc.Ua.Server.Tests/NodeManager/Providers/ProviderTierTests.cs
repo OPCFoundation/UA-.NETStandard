@@ -489,9 +489,136 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
+        /// <summary>
+        /// The manager reports what has happened already, so an observer that fails neither stops the
+        /// request nor hides the item from the others. All items of a request are processed.
+        /// </summary>
+        [Test]
+        public async Task ObserverThatFailsDoesNotStopAMonitoringRequestAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var failing = new FailingObserver();
+            var observer = new CountingObserver();
+            NodeId level = default;
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(new FluentNodeManagerFactory(
+                        definition => definition
+                            .ConfigureFluent(nodes => level = nodes.AddVariable<double>("Level").Node.NodeId)
+                            .Observe(failing)
+                            .Observe(observer),
+                        "urn:opcfoundation.org:tests:providers:observed"))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                (RequestHeader header, SecureChannelContext channel) = await m_server
+                    .CreateAndActivateSessionAsync(nameof(ObserverThatFailsDoesNotStopAMonitoringRequestAsync))
+                    .ConfigureAwait(false);
+                uint subscriptionId = await CreateSubscriptionAsync(channel, header).ConfigureAwait(false);
+
+                CreateMonitoredItemsResponse items = await m_server.CreateMonitoredItemsAsync(
+                    channel, header, subscriptionId, TimestampsToReturn.Both,
+                    [Monitor(level), Monitor(level)],
+                    RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(items.Results.ToList().ConvertAll(result => result.StatusCode), Is.EqualTo(s_twoGood));
+                Assert.That(observer.Created, Is.EqualTo(2));
+                ArrayOf<uint> itemIds = items.Results.ToList().ConvertAll(result => result.MonitoredItemId);
+
+                ModifyMonitoredItemsResponse modified = await m_server.ModifyMonitoredItemsAsync(
+                    channel, header, subscriptionId, TimestampsToReturn.Both,
+                    itemIds.ToList().ConvertAll(id => new MonitoredItemModifyRequest
+                    {
+                        MonitoredItemId = id,
+                        RequestedParameters = new MonitoringParameters { SamplingInterval = 500, QueueSize = 2 }
+                    }),
+                    RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(modified.Results.ToList().ConvertAll(result => result.StatusCode), Is.EqualTo(s_twoGood));
+                Assert.That(observer.Modified, Is.EqualTo(2));
+
+                SetMonitoringModeResponse disabled = await m_server.SetMonitoringModeAsync(
+                    channel, header, subscriptionId, MonitoringMode.Disabled, itemIds, RequestLifetime.None)
+                    .ConfigureAwait(false);
+                Assert.That(disabled.Results.ToList(), Is.EqualTo(s_twoGood));
+                Assert.That(observer.LastModeChange, Is.EqualTo((MonitoringMode.Reporting, MonitoringMode.Disabled)));
+
+                DeleteMonitoredItemsResponse deleted = await m_server.DeleteMonitoredItemsAsync(
+                    channel, header, subscriptionId, itemIds, RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(deleted.Results.ToList(), Is.EqualTo(s_twoGood));
+                Assert.That(observer.Deleted, Is.EqualTo(2));
+                Assert.That(failing.Failures, Is.EqualTo(8));
+
+                failing.Fails = false;
+                await m_server.CloseSessionAsync(channel, header, true, RequestLifetime.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                failing.Fails = false;
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private static readonly StatusCode[] s_twoGood = [StatusCodes.Good, StatusCodes.Good];
+
         private sealed class FailingObserver : NodeManagerObserver
         {
             public bool Fails { get; set; } = true;
+
+            /// <summary>How often it failed for a monitored item.</summary>
+            public int Failures => Volatile.Read(ref m_failures);
+
+            public override void OnMonitoredItemCreated(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem)
+            {
+                Fail();
+            }
+
+            public override async ValueTask OnMonitoredItemModifiedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem,
+                CancellationToken cancellationToken)
+            {
+                await Task.Yield();
+                Fail();
+            }
+
+            public override ValueTask OnMonitoredItemDeletedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem,
+                CancellationToken cancellationToken)
+            {
+                Fail();
+                return default;
+            }
+
+            public override ValueTask OnMonitoringModeChangedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem,
+                MonitoringMode previousMode,
+                MonitoringMode monitoringMode,
+                CancellationToken cancellationToken)
+            {
+                Fail();
+                return default;
+            }
+
+            private void Fail()
+            {
+                if (Fails)
+                {
+                    Interlocked.Increment(ref m_failures);
+                    throw new InvalidOperationException("The observer cannot process the item.");
+                }
+            }
+
+            private int m_failures;
 
             public override ValueTask OnSessionClosingAsync(
                 OperationContext context,
