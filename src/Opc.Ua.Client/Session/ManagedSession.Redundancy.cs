@@ -93,7 +93,7 @@ namespace Opc.Ua.Client
             }
             else if (SelectEligibleFailoverTarget(
                 handler, ApplyMemberConnections(known, ConfiguredEndpoint)) is { } target &&
-                !Equals(Volatile.Read(ref m_failedFailoverTarget)?.EndpointUrl, target.EndpointUrl))
+                (target.EndpointUrl == null || !m_failedFailoverTargets.ContainsKey(target.EndpointUrl)))
             {
                 // The Server in use is gone, so reading it would only wait for a timeout, and
                 // resolving and probing every member would delay a switch that can start now.
@@ -170,7 +170,7 @@ namespace Opc.Ua.Client
                     target, peerUri, budget, retirePreviousSession, ct).ConfigureAwait(false);
                 if (ServiceResult.IsGood(result))
                 {
-                    Volatile.Write(ref m_failedFailoverTarget, null);
+                    ClearFailedFailoverTarget(target);
                     await RefreshRedundancyInfoBestEffortAsync(ct).ConfigureAwait(false);
                     m_logger.ManagedSessionFailoverComplete();
                 }
@@ -191,10 +191,33 @@ namespace Opc.Ua.Client
         /// </summary>
         private void InvalidateFailoverTarget(ConfiguredEndpoint target)
         {
-            Volatile.Write(ref m_failedFailoverTarget, target);
+            // Only an endpoint of the known snapshot can be selected without resolving it, so
+            // addresses the members no longer have are dropped.
+            if (m_redundancyInfo is { } info)
+            {
+                foreach (Uri url in m_failedFailoverTargets.Keys)
+                {
+                    if (!info.RedundantServers.Contains(server => Equals(server.Endpoint?.EndpointUrl, url)))
+                    {
+                        m_failedFailoverTargets.TryRemove(url, out _);
+                    }
+                }
+            }
+            if (target.EndpointUrl != null)
+            {
+                m_failedFailoverTargets[target.EndpointUrl] = true;
+            }
             if (m_redundancyHandler is IServerRedundancyEndpointCache cache)
             {
                 cache.InvalidateEndpoint(target);
+            }
+        }
+
+        private void ClearFailedFailoverTarget(ConfiguredEndpoint target)
+        {
+            if (target.EndpointUrl != null)
+            {
+                m_failedFailoverTargets.TryRemove(target.EndpointUrl, out _);
             }
         }
 

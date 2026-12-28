@@ -893,13 +893,17 @@ namespace Opc.Ua.Client.Tests
 
         /// <summary>
         /// After a failover to an outdated endpoint failed, the next one resolves the member
-        /// again and reaches it at its new address.
+        /// again and reaches it at its new address, also when a failover to another address
+        /// failed in between.
         /// </summary>
-        [Test]
-        public async Task FailoverAsyncResolvesMemberAgainAfterFailedFailoverAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailoverAsyncResolvesMemberAgainAfterFailedFailoverAsync(bool otherTargetFailsToo)
         {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
             var unused = new TcpListener(IPAddress.Loopback, 0);
             unused.Start();
             int unusedPort = ((IPEndPoint)unused.LocalEndpoint).Port;
@@ -932,6 +936,17 @@ namespace Opc.Ua.Client.Tests
                 () => session.FailoverAsync(ct: timeout.Token),
                 Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
                     .Not.EqualTo((StatusCode)StatusCodes.BadNothingToDo)).ConfigureAwait(false);
+            if (otherTargetFailsToo)
+            {
+                EndpointDescription other = CoreUtils.Clone(outdated)!;
+                other.EndpointUrl = $"{Utils.UriSchemeOpcTcp}://127.0.0.1:{unusedPort}";
+                await Assert.ThatAsync(
+                    () => session.FailoverAsync(
+                        new ConfiguredEndpoint(null!, other, set.Backup.Endpoint.Configuration), timeout.Token),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo((StatusCode)StatusCodes.BadNotConnected)).ConfigureAwait(false);
+            }
 
             endpoints[set.Backup.ApplicationUri] = set.Backup.Endpoint;
             await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
@@ -948,8 +963,10 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task FailoverAsyncResolvesMemberAgainAfterCancelledFailoverAsync()
         {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
             // The connection is accepted into the backlog, but nobody answers on it.
             var silent = new TcpListener(IPAddress.Loopback, 0);
             silent.Start();

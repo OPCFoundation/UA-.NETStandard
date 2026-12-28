@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -2764,7 +2765,7 @@ namespace Opc.Ua.Client
                     return switched;
                 }
 
-                Volatile.Write(ref m_failedFailoverTarget, null);
+                ClearFailedFailoverTarget(failoverEndpoint);
                 m_logger.ManagedSessionFailoverComplete();
 
                 return ServiceResult.Good;
@@ -4129,7 +4130,7 @@ namespace Opc.Ua.Client
         private long m_explicitReconnectRequests;
         private long m_explicitReconnectsServed;
         private ServerRedundancyInfo? m_redundancyInfo;
-        private ConfiguredEndpoint? m_failedFailoverTarget;
+        private readonly ConcurrentDictionary<Uri, bool> m_failedFailoverTargets = new();
         private Task<ServerRedundancyInfo>? m_redundancyRefreshTask;
         private Task<ServerRedundancyInfo>? m_redundancyEndpointRefreshTask;
         private readonly TimeSpan m_redundancyRefreshTimeout;
