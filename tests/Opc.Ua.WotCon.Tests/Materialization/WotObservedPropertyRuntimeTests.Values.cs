@@ -24,12 +24,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// Verifies that observation ranges are independent and cache reads keep the whole value.
         /// </summary>
         /// <param name="invalidRange">The invalid-range flag for this test case.</param>
-        /// <param name="invalidEncoding">The invalid-encoding flag for this test case.</param>
+        /// <param name="unknownEncoding">Whether the slice asks for an unknown encoding, which the server ignores (Part 4 7.28).</param>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
         public async Task ObservationRangesAreIndependentAndCacheReadsKeepTheWholeValue(
-            bool invalidRange, bool invalidEncoding)
+            bool invalidRange, bool unknownEncoding)
         {
             WotCompiledForm observe = WotProjectionBindingRuntimeTestHarness.Form(
                 WoTBindingCapabilityEnum.ObserveProperty,
@@ -61,7 +61,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 MonitoredItem whole = CreateItem(session, subscription);
                 MonitoredItem slice = CreateItem(session, subscription);
                 slice.IndexRange = invalidRange ? "9" : "1";
-                if (invalidEncoding)
+                if (unknownEncoding)
                 {
                     slice.Encoding = new QualifiedName("UnknownEncoding");
                 }
@@ -82,10 +82,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     DataValue complete = await ReceiveAsync(wholeValues).ConfigureAwait(false);
                     DataValue partial = await ReceiveAsync(sliceValues).ConfigureAwait(false);
                     AssertArray(complete, [10, 20, 30], StatusCodes.UncertainInitialValue, timestamp);
-                    StatusCode expectedError = invalidRange
-                        ? StatusCodes.BadIndexRangeNoData
-                        : StatusCodes.BadDataEncodingInvalid;
-                    if (invalidRange || invalidEncoding)
+                    StatusCode expectedError = StatusCodes.BadIndexRangeNoData;
+                    if (invalidRange)
                     {
                         Assert.That(partial.StatusCode, Is.EqualTo(expectedError));
                         Assert.That(partial.WrappedValue.IsNull, Is.True);
@@ -108,7 +106,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                             new ReadValueId { NodeId = whole.ResolvedNodeId, AttributeId = Attributes.Value }
                         ],
                         CancellationToken.None).ConfigureAwait(false);
-                    if (invalidRange || invalidEncoding)
+                    if (invalidRange)
                     {
                         Assert.That(read.Results[0].StatusCode, Is.EqualTo(expectedError));
                         Assert.That(read.Results[0].WrappedValue.IsNull, Is.True);
