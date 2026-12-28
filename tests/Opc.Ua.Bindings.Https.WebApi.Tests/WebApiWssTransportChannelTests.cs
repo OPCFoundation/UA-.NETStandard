@@ -927,10 +927,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         }
 
         /// <summary>
-        /// A ServiceFault in an envelope answers the request with its handle.
+        /// A ServiceFault in an envelope answers the request with its handle, also if the server
+        /// writes the ServiceId as a number.
         /// </summary>
-        [Test]
-        public async Task AServiceFaultInAnEnvelopeIsReturnedAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AServiceFaultInAnEnvelopeIsReturnedAsync(bool numericServiceId)
         {
             m_socketScript = async (socket, ct) =>
             {
@@ -942,7 +944,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                         RequestHandle = request.RequestHeader.RequestHandle,
                         ServiceResult = StatusCodes.BadServiceUnsupported
                     }
-                })), ct).ConfigureAwait(false);
+                }), numericServiceId), ct).ConfigureAwait(false);
                 await ReceiveMessageAsync(socket, ct).ConfigureAwait(false);
             };
             using WebApiWssTransportChannel channel = await OpenChannelAsync().ConfigureAwait(false);
@@ -964,13 +966,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [TestCase("unknown-type")]
         [TestCase("limit")]
         [TestCase("body-first")]
+        [TestCase("numeric-service-id")]
         public async Task AnInvalidEnvelopeFailsOnlyItsRequestAsync(string invalid)
         {
             m_socketScript = async (socket, ct) =>
             {
                 IServiceRequest rejected = await ReceiveServiceRequestAsync(socket, ct).ConfigureAwait(false);
                 byte[] bytes = ToOpenApiEnvelope(EncodeInvalidReadResponse(
-                    rejected.RequestHeader.RequestHandle, unknownType: invalid != "limit"));
+                    rejected.RequestHeader.RequestHandle, unknownType: invalid != "limit"),
+                    numericServiceId: invalid == "numeric-service-id");
                 if (invalid == "body-first")
                 {
                     JsonObject envelope = JsonNode.Parse(bytes)!.AsObject();
@@ -1763,11 +1767,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         /// <summary>
         /// Moves a JSON message into the envelope of OPC 10000-6 G.3.
         /// </summary>
-        private static byte[] ToOpenApiEnvelope(byte[] message)
+        private static byte[] ToOpenApiEnvelope(byte[] message, bool numericServiceId = false)
         {
             JsonObject body = JsonNode.Parse(message)!.AsObject();
-            string serviceId = body["UaTypeId"]!.GetValue<string>();
+            string typeId = body["UaTypeId"]!.GetValue<string>();
             body.Remove("UaTypeId");
+            JsonNode serviceId = numericServiceId && NodeId.Parse(typeId).TryGetValue(out uint identifier)
+                ? identifier
+                : typeId;
             return Encoding.UTF8.GetBytes(
                 new JsonObject { ["ServiceId"] = serviceId, ["Body"] = body }.ToJsonString());
         }
