@@ -724,6 +724,7 @@ namespace Opc.Ua
                     return Variant.FromStructure(
                         ReadArguments(ref reader, context, ref path, ref parentPath));
                 case ValueKind.LocalizedTexts:
+                    ReadValueNamespaces(ref reader, context);
                     var texts = new LocalizedText[reader.ReadInt32()];
                     for (int ii = 0; ii < texts.Length; ii++)
                     {
@@ -731,6 +732,7 @@ namespace Opc.Ua
                     }
                     return Variant.From(ArrayOf.ToArrayOf(texts));
                 case ValueKind.EnumValues:
+                    ReadValueNamespaces(ref reader, context);
                     var values = new ExtensionObject[reader.ReadInt32()];
                     for (int ii = 0; ii < values.Length; ii++)
                     {
@@ -749,6 +751,19 @@ namespace Opc.Ua
                         path.Record,
                         GetType().FullName,
                         kind));
+            }
+        }
+
+        /// <summary>
+        /// Adds the namespaces of a value to the namespace table, as decoding
+        /// its XML does.
+        /// </summary>
+        private void ReadValueNamespaces(ref Reader reader, ISystemContext context)
+        {
+            int count = reader.ReadInt32();
+            for (int ii = 0; ii < count; ii++)
+            {
+                GetNamespaceIndex(reader.ReadInt32(), context);
             }
         }
 

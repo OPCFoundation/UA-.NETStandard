@@ -4818,17 +4818,11 @@ namespace Opc.Ua.SourceGeneration
             {
                 if (m_initializers.TryAdd(uniqueName, new TextResource(uniqueName, xml)))
                 {
-                    NamespaceTable? sourceNamespaces = node switch
-                    {
-                        VariableDesign variable => variable.DecodedValueNamespaceUris,
-                        VariableTypeDesign variableType => variableType.DecodedValueNamespaceUris,
-                        _ => null
-                    };
-                    sourceNamespaces ??= ModelDesignExtensions.CreateDesignNamespaceTable(
-                        m_context.ModelDesign.Namespaces);
                     string namespaceMapping = CoreUtils.Format(
                         ", new global::Opc.Ua.NamespaceTable(new string[] {{ {0} }})",
-                        string.Join(", ", sourceNamespaces.ToArray().Select(uri => uri.AsStringLiteral())));
+                        string.Join(
+                            ", ",
+                            GetValueNamespaces(node).ToArray().Select(uri => uri.AsStringLiteral())));
                     // Get code to create the variant from the XML resource reference
                     return CoreUtils.Format(
                         "global::Opc.Ua.Variant.FromXml({0}AsStream, context{1})",
@@ -4838,6 +4832,21 @@ namespace Opc.Ua.SourceGeneration
                 uniqueName = resourceName + i;
             }
             throw new InvalidOperationException("Unexpected duplicate resource names");
+        }
+
+        /// <summary>
+        /// Gets the namespace table that the XML of a value refers to.
+        /// </summary>
+        private NamespaceTable GetValueNamespaces(NodeDesign node)
+        {
+            NamespaceTable? namespaces = node switch
+            {
+                VariableDesign variable => variable.DecodedValueNamespaceUris,
+                VariableTypeDesign variableType => variableType.DecodedValueNamespaceUris,
+                _ => null
+            };
+            return namespaces ??
+                ModelDesignExtensions.CreateDesignNamespaceTable(m_context.ModelDesign.Namespaces);
         }
 
         private static void AddVariantAccessor(IWriteContext context, DataTypeDesign dataType)

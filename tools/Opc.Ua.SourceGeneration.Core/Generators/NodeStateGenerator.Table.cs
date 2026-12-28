@@ -601,6 +601,7 @@ namespace Opc.Ua.SourceGeneration
                     WriteValue(
                         table,
                         body,
+                        variable,
                         onComplexValue => GetValueAsCode(variable, references, onComplexValue));
                     break;
             }
@@ -772,6 +773,7 @@ namespace Opc.Ua.SourceGeneration
                     WriteValue(
                         table,
                         body,
+                        variableType,
                         onComplexValue => GetValueAsCode(variableType, onComplexValue));
                     break;
                 case ReferenceTypeDesign referenceType:
@@ -981,12 +983,13 @@ namespace Opc.Ua.SourceGeneration
         private void WriteValue(
             NodeStateTableWriter table,
             RecordWriter body,
+            NodeDesign node,
             Func<Func<System.Xml.XmlElement, string?>, string> getValueAsCode)
         {
             RecordWriter? complexValue = null;
             string code = getValueAsCode(element =>
             {
-                complexValue = TryWriteComplexValue(table, element);
+                complexValue = TryWriteComplexValue(table, node, element);
                 return complexValue != null ? kComplexValue : null;
             });
             if (code == kComplexValue)
@@ -1077,7 +1080,10 @@ namespace Opc.Ua.SourceGeneration
         /// are XML in the model.
         /// </summary>
         /// <returns>Null for other values, which stay XML.</returns>
-        private RecordWriter? TryWriteComplexValue(NodeStateTableWriter table, System.Xml.XmlElement? element)
+        private RecordWriter? TryWriteComplexValue(
+            NodeStateTableWriter table,
+            NodeDesign node,
+            System.Xml.XmlElement? element)
         {
             if (element == null)
             {
@@ -1098,6 +1104,7 @@ namespace Opc.Ua.SourceGeneration
             if (value.TryGetValue(out ArrayOf<LocalizedText> texts) && !texts.IsNull)
             {
                 body.Write((int)ValueKind.LocalizedTexts);
+                WriteValueNamespaces(table, body, node);
                 body.Write(texts.Count);
                 foreach (LocalizedText text in texts)
                 {
@@ -1110,6 +1117,7 @@ namespace Opc.Ua.SourceGeneration
                 extensions.Count > 0)
             {
                 body.Write((int)ValueKind.EnumValues);
+                WriteValueNamespaces(table, body, node);
                 body.Write(extensions.Count);
                 foreach (ExtensionObject extension in extensions)
                 {
@@ -1126,6 +1134,24 @@ namespace Opc.Ua.SourceGeneration
                 return body;
             }
             return null;
+        }
+
+        /// <summary>
+        /// Writes the namespaces that decoding the XML of a value adds to the
+        /// namespace table. Nodes that are created later can need them.
+        /// </summary>
+        private void WriteValueNamespaces(
+            NodeStateTableWriter table,
+            RecordWriter body,
+            NodeDesign node)
+        {
+            string[] namespaces =
+                [.. GetValueNamespaces(node).ToArray().Where(uri => uri != Namespaces.OpcUa)];
+            body.Write(namespaces.Length);
+            foreach (string namespaceUri in namespaces)
+            {
+                body.Write(GetNamespaceStringIndex(table, namespaceUri));
+            }
         }
 
         private static void WritePlainText(

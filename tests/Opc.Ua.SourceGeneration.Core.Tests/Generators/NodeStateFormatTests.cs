@@ -75,6 +75,7 @@ namespace Opc.Ua.SourceGeneration
         [TestCase("RenamedOverride.ModelDesign.xml")]
         [TestCase("RenamedInstanceChild.ModelDesign.xml")]
         [TestCase("BrowseNameCollision.ModelDesign.xml")]
+        [TestCase("ValueNamespaces.ModelDesign.xml")]
         [TestCase("StructurePropertyOverride.ModelDesign.xml")]
         [TestCase("TypeGeneratesEvent.ModelDesign.xml")]
         public void ModelDesignHasSameNodesInBothFormats(string design)
@@ -240,8 +241,8 @@ namespace Opc.Ua.SourceGeneration
             Assert.That(HasTable(code), Is.False);
             Assert.That(HasTable(table), Is.True);
 
-            ISystemContext codeContext = CreateContext(code);
-            ISystemContext tableContext = CreateContext(table);
+            SystemContext codeContext = CreateContext(code);
+            SystemContext tableContext = CreateContext(table);
 
             List<NodeState> expectedNodes = GetPredefinedNodes(code, codeContext);
             List<NodeState> actualNodes = GetPredefinedNodes(table, tableContext);
@@ -256,6 +257,16 @@ namespace Opc.Ua.SourceGeneration
                     NodeGraphDump.Dump(tableContext, actualNodes[ii]));
             }
 
+            // The namespaces that creating the nodes adds, or needs, are the same.
+            string ownNamespace = codeContext.NamespaceUris.GetString(
+                expectedNodes[0].NodeId.NamespaceIndex)!;
+            AssertEqual(
+                "predefined nodes, own namespace only",
+                InvokeWithOwnNamespace(
+                    code, ownNamespace, context => DumpAll(context, GetPredefinedNodes(code, context))),
+                InvokeWithOwnNamespace(
+                    table, ownNamespace, context => DumpAll(context, GetPredefinedNodes(table, context))));
+
             Dictionary<string, MethodInfo> expected = GetFactories(code.Assembly);
             Dictionary<string, MethodInfo> actual = GetFactories(table.Assembly);
             Assert.That(actual, Is.Not.Empty);
@@ -269,6 +280,12 @@ namespace Opc.Ua.SourceGeneration
                 GetWellKnownInstances(codeContext, expectedNodes);
             foreach (KeyValuePair<string, MethodInfo> factory in actual)
             {
+                AssertEqual(
+                    $"{factory.Key} own namespace only",
+                    InvokeWithOwnNamespace(code, ownNamespace, context => Invoke(
+                        expected[factory.Key], context, forInstance: true, NodeId.Null)),
+                    InvokeWithOwnNamespace(table, ownNamespace, context => Invoke(
+                        factory.Value, context, forInstance: true, NodeId.Null)));
                 NodeId[] parents =
                 [
                     NodeId.Null,
@@ -316,6 +333,37 @@ namespace Opc.Ua.SourceGeneration
                 $"node:  {expected.Take(line + 1).LastOrDefault(l => l.Contains(" parent=", StringComparison.Ordinal))}\n" +
                 $"code:  {expected.ElementAtOrDefault(line)}\n" +
                 $"table: {actual.ElementAtOrDefault(line)}");
+        }
+
+        /// <summary>
+        /// Creates nodes with a namespace table that has only the standard
+        /// namespace and the one of the model. Returns the nodes, or the error if a namespace that the
+        /// nodes need is missing, and the namespaces afterwards.
+        /// </summary>
+        private static List<string> InvokeWithOwnNamespace(
+            Model model,
+            string ownNamespace,
+            Func<ISystemContext, List<string>> create)
+        {
+            SystemContext context = CreateContext(model);
+            context.NamespaceUris = new NamespaceTable();
+            context.NamespaceUris.GetIndexOrAppend(ownNamespace);
+            List<string> result;
+            try
+            {
+                result = create(context);
+            }
+            catch (TargetInvocationException e) when (e.InnerException is ServiceResultException error)
+            {
+                result = [$"{error.StatusCode} {error.Message}"];
+            }
+            result.Add("namespaces: " + string.Join(", ", context.NamespaceUris.ToArray()));
+            return result;
+        }
+
+        private static List<string> DumpAll(ISystemContext context, List<NodeState> nodes)
+        {
+            return [.. nodes.SelectMany(node => NodeGraphDump.Dump(context, node))];
         }
 
         private static List<string> Invoke(

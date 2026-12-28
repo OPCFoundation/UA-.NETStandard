@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<!--
+  The XML of the property value has a namespace table with all namespaces of the
+  design. Decoding the value adds them to the namespace table of the server, also
+  the one that no node uses.
+-->
+<opc:ModelDesign
+  xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"
+  xmlns:ua="http://opcfoundation.org/UA/"
+  xmlns="http://example.com/Names/"
+  TargetNamespace="http://example.com/Names/"
+  TargetXmlNamespace="http://example.com/Names/Types.xsd"
+  TargetVersion="1.0.0"
+  TargetPublicationDate="2026-01-01T00:00:00Z">
+  <opc:Namespaces>
+    <opc:Namespace Name="Names" Prefix="Names"
+      XmlNamespace="http://example.com/Names/Types.xsd"
+      XmlPrefix="Names">http://example.com/Names/</opc:Namespace>
+    <opc:Namespace Name="Unused" Prefix="Unused"
+      XmlNamespace="http://example.com/Unused/Types.xsd"
+      XmlPrefix="Unused">http://example.com/Unused/</opc:Namespace>
+    <opc:Namespace Name="OpcUa" Prefix="Opc.Ua"
+      XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd"
+      XmlPrefix="OpcUa">http://opcfoundation.org/UA/</opc:Namespace>
+  </opc:Namespaces>
+  <opc:Object SymbolicName="Modes" TypeDefinition="ua:BaseObjectType">
+    <opc:Children>
+      <opc:Property SymbolicName="Names" DataType="ua:LocalizedText" ValueRank="Array">
+        <opc:DefaultValue>
+          <uax:ListOfLocalizedText xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
+            <uax:LocalizedText><uax:Text>Off</uax:Text></uax:LocalizedText>
+            <uax:LocalizedText><uax:Text>On</uax:Text></uax:LocalizedText>
+          </uax:ListOfLocalizedText>
+        </opc:DefaultValue>
+      </opc:Property>
+    </opc:Children>
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+  </opc:Object>
+</opc:ModelDesign>
