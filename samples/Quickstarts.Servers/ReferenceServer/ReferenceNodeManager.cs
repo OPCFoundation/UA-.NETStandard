@@ -25,7 +25,7 @@ namespace Quickstarts.ReferenceServer
     /// A node manager for a server that exposes several variables.
     /// </summary>
     [NodeManager(NamespaceUri = Namespaces.ReferenceServer)]
-    public partial class ReferenceNodeManager : IConformanceContributor, INodeManagerReadinessNotification
+    public partial class ReferenceNodeManager : IConformanceContributor
     {
         /// <summary>
         /// Initializes the node manager.
@@ -83,6 +83,7 @@ namespace Quickstarts.ReferenceServer
                 .Configure(InitializeSimulationAsync)
                 .AllowNodeManagement()
                 .UseHistorian(_ => m_historian)
+                .OnServerReady(InitializeHistoryAsync)
                 .OnDispose(ReleaseHistorian);
         }
 
@@ -128,8 +129,12 @@ namespace Quickstarts.ReferenceServer
             }
         }
 
-        /// <inheritdoc/>
-        public async ValueTask OnServerReadyAsync(CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Sets up the history, which needs the registries of the ready server.
+        /// </summary>
+        private async ValueTask InitializeHistoryAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
             await m_semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             try

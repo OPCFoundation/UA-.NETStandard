@@ -82,16 +82,27 @@ namespace TestData
         }
 
         /// <summary>
+        /// Stops the simulation before the nodes it writes to are released.
+        /// </summary>
+        private ValueTask StopSimulation()
+        {
+#if CONDITION_SAMPLES
+            m_systemStatusTimer?.Dispose();
+            m_systemStatusTimer = null;
+#endif
+            m_system.SetSamplingInterval(-1);
+            return default;
+        }
+
+        /// <summary>
         /// Releases the structures behind the variables of the static and dynamic data.
         /// </summary>
         private ValueTask ReleaseTestData()
         {
 #if CONDITION_SAMPLES
-            m_systemStatusTimer?.Dispose();
             m_systemStatusCondition?.Dispose();
             m_dialog?.Dispose();
 
-            m_systemStatusTimer = null;
             m_systemStatusCondition = null;
             m_dialog = null;
 #endif
@@ -278,6 +289,7 @@ namespace TestData
             // the test system only generates values somebody monitors.
             definition.Observe(new TestDataMonitoringObserver(m_system));
 
+            definition.OnDeactivating(StopSimulation);
             definition.OnDispose(ReleaseTestData);
         }
 

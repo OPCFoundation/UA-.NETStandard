@@ -96,25 +96,25 @@ namespace Alarms
         public const int DefaultSimulationInterval = 1000;
 
         /// <summary>
-        /// An overrideable version of the Dispose.
+        /// Adds the lifetime of the simulation: it runs once the address space is sealed and
+        /// until the nodes are about to be released.
         /// </summary>
-        protected override void Dispose(bool disposing)
+        /// <param name="definition">The definition builder.</param>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            if (disposing)
-            {
-                // The simulation lease owns the timer and releases it from
-                // DeleteAddressSpaceAsync, which MasterNodeManager.ShutdownAsync
-                // calls before disposing its managers. This stays as the backstop
-                // for the direct-construction path, where nothing deletes the
-                // address space first. DisposeTimer nulls the field, so running
-                // on both paths is harmless.
-                DisposeTimer();
-                m_suppressionEngine?.Dispose();
-                m_suppressionEngine = null;
+            base.DefineAddressSpace(definition);
+            definition
+                .OnActivated(StartSimulation)
+                .OnDeactivating(StopSimulationAsync)
+                .OnDispose(ReleaseSuppressionEngine);
+        }
 
-                m_logger.DisposedAlarmNodeManager();
-            }
-            base.Dispose(disposing);
+        private ValueTask ReleaseSuppressionEngine()
+        {
+            m_suppressionEngine?.Dispose();
+            m_suppressionEngine = null;
+            m_logger.DisposedAlarmNodeManager();
+            return default;
         }
 
         /// <summary>
@@ -485,47 +485,6 @@ namespace Alarms
             {
                 m_logger.ErrorCreatingAddressSpace(e);
             }
-
-            // Deliberately outside the catch above. That catch swallows everything so a
-            // sample server still comes up with a partial address space, which is a
-            // reasonable trade for node construction and the wrong one for sealing: a
-            // swallowed seal failure would leave a manager that looks built but has
-            // activated none of its behaviors.
-            //
-            // The simulation timer is a resource with a lifetime, so it is attached as a
-            // manager-scoped behavior instead of being started by hand. The activation's seal activates
-            // it, and the lease returned here is what stops it again — released in
-            // reverse order with every other behavior when the address space is deleted,
-            // rather than depending on Dispose remembering to.
-            builder.Attach((_, _) =>
-            {
-                StartTimer();
-                m_allowEntry = true;
-                return new ValueTask<IAsyncDisposable?>(new SimulationLease(this));
-            });
-        }
-
-        /// <summary>
-        /// Owns the alarm simulation timer for as long as the address space lives.
-        /// </summary>
-        private sealed class SimulationLease : IAsyncDisposable
-        {
-            public SimulationLease(AlarmNodeManager owner)
-            {
-                m_owner = owner;
-            }
-
-            public ValueTask DisposeAsync()
-            {
-                // Disposing the timer is the stop: no further callback is scheduled.
-                // m_allowEntry is not touched here — it is a reentrancy guard that every
-                // pass re-arms on its way out, so clearing it would neither stop a pass
-                // already running nor stay cleared.
-                m_owner.DisposeTimer();
-                return default;
-            }
-
-            private readonly AlarmNodeManager m_owner;
         }
 
         /// <summary>
@@ -1045,39 +1004,35 @@ namespace Alarms
         }
 
         /// <summary>
-        /// Frees any resources allocated for the address space.
-        /// </summary>
-        public override ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
-        {
-            // TBD
-            return base.DeleteAddressSpaceAsync(cancellationToken);
-        }
-
-        /// <summary>
         /// Starts the timer to detect Alarms.
         /// </summary>
-        private void StartTimer()
+        private ValueTask StartSimulation(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
             m_logger.StartingSimulation();
 
+            m_allowEntry = true;
             TimeProvider timeProvider = Context.TimeProvider;
-            m_simulationTimer?.Dispose();
             m_simulationTimer = timeProvider.CreateTimer(
                 DoSimulation,
                 null,
                 TimeSpan.FromMilliseconds(kSimulationInterval),
                 TimeSpan.FromMilliseconds(kSimulationInterval));
+            return default;
         }
 
         /// <summary>
-        /// Disposes the timer.
+        /// Stops the timer and waits for the pass that is still running.
         /// </summary>
-        private void DisposeTimer()
+        private async ValueTask StopSimulationAsync()
         {
-            m_simulationTimer?.Dispose();
-            m_simulationTimer = null;
-
-            m_logger.StoppedSimulation();
+            if (m_simulationTimer is { } timer)
+            {
+                m_simulationTimer = null;
+                await timer.DisposeAsync().ConfigureAwait(false);
+                m_logger.StoppedSimulation();
+            }
         }
 
         private readonly Dictionary<string, AlarmHolder> m_alarms = [];
@@ -1107,10 +1062,14 @@ namespace Alarms
 
         private const ushort kSimulationInterval = 100;
         private readonly int m_simulationInterval;
+#pragma warning disable CA2213 // disposed by StopSimulationAsync, a step of the definition
         private ITimer? m_simulationTimer;
+#pragma warning restore CA2213
         private AlarmGroup? m_analogGroup;
         private BaseDataVariableState? m_maintenanceMode;
+#pragma warning disable CA2213 // disposed by ReleaseSuppressionEngine, a step of the definition
         private AlarmSuppressionEngine? m_suppressionEngine;
+#pragma warning restore CA2213
     }
 
     internal static partial class AlarmNodeManagerLog

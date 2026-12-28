@@ -518,6 +518,7 @@ The samples show each form:
 | `[NodeManager]` | [MinimalBoilerServer](../samples/MinimalApi/MinimalBoilerServer) |
 | `FluentNodeManagerBase` subclass | [FlatTagServer](../samples/WotCon/FlatTagServer) |
 | `FluentNodeManagerBase` subclass with virtual nodes (`ResolveNodes`) | [Quickstarts MemoryBuffer](../samples/Quickstarts.Servers/MemoryBuffer/MemoryBufferNodeManager.cs) |
+| Steps for the ready server and before the nodes are released | [Quickstarts reference server](../samples/Quickstarts.Servers/ReferenceServer/ReferenceNodeManager.cs), [Quickstarts Alarms](../samples/Quickstarts.Servers/Alarms/AlarmNodeManager.cs) |
 | `AsyncCustomNodeManager` subclass with an observer, a historian and a release step | [Quickstarts TestData](../samples/Quickstarts.Servers/TestData/TestDataNodeManager.cs) |
 | Raw `INodeProvider` | [NodeProviderServer](../samples/NodeProviders/README.md) |
 

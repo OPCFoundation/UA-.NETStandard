@@ -124,13 +124,15 @@ namespace RedundantServer
     /// <summary>
     /// Minimal <see cref="FluentNodeManagerBase"/> address space that participates in distributed replication.
     /// </summary>
-    public sealed class HaSampleNodeManager : FluentNodeManagerBase, INodeManagerReadinessNotification
+    public sealed class HaSampleNodeManager : FluentNodeManagerBase
     {
         private readonly ILeaderElection m_leaderElection;
         private readonly HaSampleReplicaInfo m_replicaInfo;
         private readonly IDistributedValueCache? m_valueCache;
         private readonly SharedKeyValueHistorianProvider? m_historian;
+#pragma warning disable CA2213 // disposed by the OnDispose step of the definition
         private readonly CancellationTokenSource m_simulationCts = new();
+#pragma warning restore CA2213
         private readonly Lock m_updateLock = new();
         private static readonly TimeSpan s_valueFreshness = TimeSpan.FromSeconds(10);
         private const string kSampleFolderName = "HighAvailability";
@@ -173,9 +175,63 @@ namespace RedundantServer
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
             base.DefineAddressSpace(definition);
+            definition
+                .OnDeactivating(StopSimulationAsync)
+                .OnDispose(() =>
+                {
+                    m_simulationCts.Dispose();
+                    return default;
+                });
             if (m_historian != null)
             {
-                definition.UseHistorian(m_historian);
+                definition
+                    .UseHistorian(m_historian)
+                    .OnServerReady((_, cancellationToken) => HistorizeAsync(m_historian, cancellationToken));
+            }
+        }
+
+        /// <summary>
+        /// Historizes the counter and the events once the registries of the server are ready.
+        /// </summary>
+        private async ValueTask HistorizeAsync(
+            SharedKeyValueHistorianProvider provider,
+            CancellationToken cancellationToken)
+        {
+#pragma warning disable CA2000 // the node owns the builder: RegisterNodeResource
+            var historian = new HistorianBuilder(Context);
+#pragma warning restore CA2000
+            RegisterNodeResource(m_counter!, historian);
+            historian.UseProvider(provider);
+            await historian.HistorizeAsync(
+                m_counter!,
+                SystemContext,
+                historyAccessLevel: AccessLevels.HistoryRead | AccessLevels.HistoryWrite,
+                capabilities: HistorianNodeCapabilities.DataReadWrite,
+                autoCapture: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            await historian.HistorizeEventsAsync(
+                m_historyEvents!,
+                SystemContext,
+                capabilities: HistorianNodeCapabilities.EventReadWrite with
+                {
+                    EventTypes = [ObjectTypeIds.BaseEventType]
+                },
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Stops the simulation and waits for it, so it no longer writes to the nodes.
+        /// </summary>
+        private async ValueTask StopSimulationAsync()
+        {
+            await m_simulationCts.CancelAsync().ConfigureAwait(false);
+            try
+            {
+                await (m_simulationTask ?? Task.CompletedTask).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // the loop ends this way.
             }
         }
 
@@ -239,36 +295,7 @@ namespace RedundantServer
             // from the NodeIdFactory.
             AddFactoryAssignedNodes(folder.Node, namespaceIndex);
 
-            if (m_historian != null)
-            {
-                DeferPublishedAuthoringUntilReady(builder, async (published, ct) =>
-                {
-                    HistorianBuilder historian = published.UseHistorian().UseProvider(m_historian);
-                    await historian.HistorizeAsync(
-                        m_counter,
-                        SystemContext,
-                        historyAccessLevel: AccessLevels.HistoryRead | AccessLevels.HistoryWrite,
-                        capabilities: HistorianNodeCapabilities.DataReadWrite,
-                        autoCapture: false,
-                        cancellationToken: ct).ConfigureAwait(false);
-                    await historian.HistorizeEventsAsync(
-                        m_historyEvents,
-                        SystemContext,
-                        capabilities: HistorianNodeCapabilities.EventReadWrite with
-                        {
-                            EventTypes = [ObjectTypeIds.BaseEventType]
-                        },
-                        cancellationToken: ct).ConfigureAwait(false);
-                });
-            }
-
             return default;
-        }
-
-        /// <inheritdoc/>
-        ValueTask INodeManagerReadinessNotification.OnServerReadyAsync(CancellationToken cancellationToken)
-        {
-            return CompletePublishedConfigurationAsync(cancellationToken);
         }
 
         private void AddFactoryAssignedNodes(FolderState parent, ushort namespaceIndex)
@@ -312,17 +339,6 @@ namespace RedundantServer
             };
             target.NodeId = NodeIdFactory.New(SystemContext, target);
             generated.AddChild(target);
-        }
-
-        /// <inheritdoc/>
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                m_simulationCts.Cancel();
-                m_simulationCts.Dispose();
-            }
-            base.Dispose(disposing);
         }
 
         /// <summary>

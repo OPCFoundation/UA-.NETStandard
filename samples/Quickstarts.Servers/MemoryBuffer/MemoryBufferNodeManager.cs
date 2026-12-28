@@ -77,6 +77,7 @@ namespace MemoryBuffer
                 .OnCreateMonitoredItem(CreateTagItemAsync));
             definition.ValidateMonitoringFilter(RefuseTagFilterAsync);
             definition.Observe(new MemoryBufferMonitoringObserver());
+            definition.OnDeactivating(StopScans);
         }
 
         private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
@@ -152,31 +153,15 @@ namespace MemoryBuffer
         }
 
         /// <summary>
-        /// Frees any resources allocated for the address space.
+        /// Stops the buffer scans before the tags and their monitored items are released.
         /// </summary>
-        public override async ValueTask DeleteAddressSpaceAsync(
-            CancellationToken cancellationToken = default)
+        private ValueTask StopScans()
         {
             foreach (MemoryBufferState buffer in m_buffers.Values)
             {
                 buffer.StopScanning();
             }
-
-            await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Stops the buffer scans when the manager is disposed without its
-        /// address space being deleted first.
-        /// </summary>
-        protected override async ValueTask DisposeAsyncCore()
-        {
-            foreach (MemoryBufferState buffer in m_buffers.Values)
-            {
-                buffer.StopScanning();
-            }
-
-            await base.DisposeAsyncCore().ConfigureAwait(false);
+            return default;
         }
 
         /// <summary>
