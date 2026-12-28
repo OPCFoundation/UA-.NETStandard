@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -340,6 +342,131 @@ namespace UaLens.Tests.Companions
             finally
             {
                 DeleteStage(path);
+            }
+        }
+
+        /// <summary>
+        /// An edit still queued when the sink is disposed must reach the stage, because its
+        /// values have already left the pending state and no later drain can author them.
+        /// </summary>
+        [Test]
+        public async Task EditQueuedBehindABusySchedulerIsAppliedWhenTheSinkIsDisposedAsync()
+        {
+            string path = await WriteStageAsync(false).ConfigureAwait(false);
+            try
+            {
+                var failures = new ConcurrentQueue<Exception>();
+                UsdViewportRuntime.Initialize();
+                var scheduler = UsdStageScheduler.Open(path, 8, 8);
+                await using (scheduler.ConfigureAwait(false))
+                {
+                    await scheduler.EditAsync(static stage => stage.SetEditTargetToSessionLayer(),
+                        UsdStageInvalidationKind.Full, default).ConfigureAwait(false);
+                    var sink = new UsdStageSink(scheduler, failures.Enqueue, true);
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    using var release = new ManualResetEventSlim();
+                    Task blocker = scheduler.InvokeAsync(_ => release.Wait(), default).AsTask();
+                    Task? disposal = null;
+                    try
+                    {
+                        using (sink.BeginBatch())
+                        {
+                            sink.ComposePrim("/World/Composed", OpenUsdCompositionArc.Reference, null, true);
+                            sink.SetAttribute("/World/Values", "visibility", Variant.From("invisible"));
+                            sink.SetAttribute("/World/Values", "reading", Variant.From(41.5));
+                            sink.SetTimeSample("/World/Values", "state",
+                                DateTime.UnixEpoch.AddSeconds(42.5), Variant.From("running"));
+                            ArrayOf<double> translation = [4, 5, 6];
+                            sink.SetAttribute("/World/Matrix", "xformOp:translate", Variant.From(translation));
+                        }
+                        // The pump empties the pending values just before it queues their edit.
+                        while (PendingDiscreteCount(sink) != 0)
+                        {
+                            await Task.Delay(1, deadline.Token).ConfigureAwait(false);
+                        }
+                        disposal = sink.DisposeAsync().AsTask();
+                        Assert.That(disposal.IsCompleted, Is.False);
+                    }
+                    finally
+                    {
+                        release.Set();
+                        // Stop the pump exactly once, also when the test body failed.
+                        disposal ??= sink.DisposeAsync().AsTask();
+                        await disposal.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    }
+                    await blocker.WaitAsync(deadline.Token).ConfigureAwait(false);
+                    Assert.That(failures, Is.Empty);
+                    await scheduler.InvokeAsync(stage =>
+                    {
+                        UsdPrim prim = stage.GetPrim("/World/Values");
+                        UsdVec3d translation = UsdGeomXformable.Wrap(stage.GetPrim("/World/Matrix"))
+                            .GetLocalTransform().ExtractTranslation();
+                        Assert.Multiple(() =>
+                        {
+                            Assert.That(stage.GetPrim("/World/Composed").Exists(), Is.True);
+                            Assert.That(prim.GetVisibility(), Is.EqualTo("invisible"));
+                            Assert.That(prim.GetDouble("reading"), Is.EqualTo(41.5));
+                            Assert.That(prim.GetToken("state", 42.5), Is.EqualTo("running"));
+                            AssertPoint(translation, 4, 5, 6);
+                        });
+                    }, default).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                DeleteStage(path);
+            }
+        }
+
+        /// <summary>
+        /// Draining into a scheduler that is already gone ends quietly instead of hanging.
+        /// </summary>
+        [Test]
+        public async Task DisposeCompletesWhenTheSchedulerIsAlreadyDisposedAsync()
+        {
+            string path = await WriteStageAsync(false).ConfigureAwait(false);
+            try
+            {
+                var failures = new ConcurrentQueue<Exception>();
+                UsdViewportRuntime.Initialize();
+                var scheduler = UsdStageScheduler.Open(path, 8, 8);
+                await using (scheduler.ConfigureAwait(false))
+                {
+                    var sink = new UsdStageSink(scheduler, failures.Enqueue, true);
+                    try
+                    {
+                        await scheduler.DisposeAsync().ConfigureAwait(false);
+                        sink.SetAttribute("/World/Values", "visibility", Variant.From("invisible"));
+                    }
+                    finally
+                    {
+                        await sink.DisposeAsync().AsTask()
+                            .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    }
+                }
+                Assert.That(failures, Is.Empty);
+            }
+            finally
+            {
+                DeleteStage(path);
+            }
+        }
+
+        private static int PendingDiscreteCount(UsdStageSink sink)
+        {
+            // The pump clears the dictionary under this gate, so the count is read under it too.
+            var gate = (Lock)ReadField("m_gate");
+            var pending = (ICollection)ReadField("m_discrete");
+            lock (gate)
+            {
+                return pending.Count;
+            }
+
+            object ReadField(string name)
+            {
+                return typeof(UsdStageSink)
+                    .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(sink)!;
             }
         }
 

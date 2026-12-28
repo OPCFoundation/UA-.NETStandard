@@ -594,7 +594,9 @@ generic service catalogue.
 Registry operations distinguish a logical Resource from a concrete Version.
 Deleting a Resource removes its versions; deleting a Version removes only that
 version. Tools check the hierarchy and concurrency token before dispatch and
-reject flat Resource layouts from earlier model editions.
+reject flat Resource layouts from earlier model editions. An OpenUSD stage's
+`Assets` folder can organize the same Resource for browsing without becoming
+its owner. Two distinct owning collections still make the Resource ambiguous.
 
 Mutations require `SignAndEncrypt`. Where a method supports an expected epoch or
 generation, callers supply it explicitly; zero requires an explicit

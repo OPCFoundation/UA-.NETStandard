@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace Opc.Ua.Server
@@ -26,6 +27,11 @@ namespace Opc.Ua.Server
         /// The data change notifications of the message in <c>[0, Count)</c>.
         /// </summary>
         public MonitoredItemNotification[] Items { get; }
+
+        /// <summary>
+        /// Payloads eligible for omission until the first Publish selects this message.
+        /// </summary>
+        internal List<int>? OptionalIndices { get; set; }
 
         /// <summary>
         /// The number of buffers each bucket retains at most.
@@ -64,6 +70,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         protected override void ClearEntries(int count)
         {
+            OptionalIndices = null;
             // releases the values of the recycled notifications.
             Array.Clear(Items, 0, count);
         }

@@ -23,6 +23,61 @@ namespace Opc.Ua.Server.Tests
     public sealed class NotificationEncodingLifetimeRegressionTests
     {
         /// <summary>
+        /// A queued payload projected for a later Publish replaces the full copy in the mirror
+        /// before that sequence number becomes available to Republish.
+        /// </summary>
+        [Test]
+        public void QueuedProjectionUpdatesTheRetransmissionMirror()
+        {
+            var snapshots = new List<NotificationMessage>();
+            var store = new Mock<ISubscriptionRetransmissionDeltaStore>();
+            store.Setup(s => s.StoreRetransmissionStateDelta(
+                    1, It.IsAny<uint>(), It.IsAny<ArrayOf<NotificationMessage>>(), It.IsAny<ArrayOf<uint>>()))
+                .Callback<uint, uint, ArrayOf<NotificationMessage>, ArrayOf<uint>>(
+                    (_, _, messages, _) => snapshots.Add(messages[messages.Count - 1]));
+            var queue = new SentMessageQueue(() => 1, 2, store.Object, NullLogger.Instance);
+            var server = new Mock<IServerContext>();
+            server.SetupGet(s => s.MessageContext)
+                .Returns(ServiceMessageContext.Create(NUnitTelemetryContext.Create()));
+            using var context = new OperationContext(Mock.Of<ISession>(), DiagnosticsMasks.None);
+            context.Execution.StartResponseBudget(256);
+            DataChangeNotificationBuffer buffer = DataChangeNotificationBuffer.Rent(1);
+            buffer.OptionalIndices = [0];
+            buffer.Items[0].Value = new DataValue(Variant.From(ByteString.From(new byte[4096])));
+            var changes = new DataChangeNotification
+            {
+                MonitoredItems = new ArrayOf<MonitoredItemNotification>(buffer.Items.AsMemory(0, 1))
+            };
+            var queued = new NotificationMessage
+            {
+                SequenceNumber = 2,
+                NotificationData = [new ExtensionObject(changes)]
+            };
+            queue.Enqueue(
+                [new NotificationMessage { SequenceNumber = 1 }, queued], [], out _, out _,
+                out NotificationMessageLease first, [default, new RentedNotificationArrays(buffer)]);
+            first.Release();
+            NotificationMessage? selected = queue.TryDequeueQueued(
+                [], false, out _, out NotificationMessageLease? second, new NotificationBudget(context, server.Object));
+            try
+            {
+                Assert.That(snapshots, Has.Count.EqualTo(2));
+                Assert.That(snapshots[0].NotificationData[0].TryGetValue(out DataChangeNotification? full), Is.True);
+                Assert.That(full!.MonitoredItems[0].Value.WrappedValue.IsNull, Is.False);
+                Assert.That(selected, Is.Not.Null);
+                Assert.That(changes.MonitoredItems[0].Value.StatusCode,
+                    Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(snapshots[1].IsEqual(selected), Is.True);
+                Assert.That(queue.FindForRepublish(2)!.IsEqual(selected), Is.True);
+            }
+            finally
+            {
+                second?.Release();
+                queue.Clear();
+            }
+        }
+
+        /// <summary>
         /// Verifies that delayed encoding preserves notifications after acknowledgement, eviction,
         /// clearing, and pool reuse, and that a message shared with its response is recycled
         /// only once the response was sent.

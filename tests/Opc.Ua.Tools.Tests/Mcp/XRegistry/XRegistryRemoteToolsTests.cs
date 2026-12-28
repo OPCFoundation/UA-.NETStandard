@@ -290,6 +290,49 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Assert.That(fixture.Reads, Is.Empty);
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task StageAssetsLinkDoesNotOwnThePublishedResourceAsync(bool assetsFirst, bool omitOwnerType)
+        {
+            await using RemoteModelTestSession fixture =
+                await RemoteModelTestSession.CreateAsync().ConfigureAwait(false);
+            fixture.RegistryHierarchy();
+            NodeId resource = fixture.Id("resource");
+            NodeId assets = fixture.Id("stage-assets");
+            NodeId collection = fixture.Id("resource-collection");
+            NodeId collectionType = fixture.Id("asset-collection-type");
+            fixture.Subtype(collectionType, RegistryTypes.ResourceCollectionType);
+            fixture.Type(collection, collectionType);
+            ReferenceDescription owner = fixture.Reference(collection, collectionType);
+            if (omitOwnerType)
+            {
+                owner.TypeDefinition = default;
+            }
+            ReferenceDescription presentation = fixture.Reference(assets, ObjectTypeIds.FolderType, "Assets");
+            fixture.Browse(resource, ReferenceTypeIds.Organizes,
+                assetsFirst ? [presentation, owner] : [owner, presentation], BrowseDirection.Inverse);
+
+            CallToolResult read = await fixture.Registry.ReadAsync(resource.ToString(), "selected")
+                .ConfigureAwait(false);
+            Assert.That(read.IsError, Is.False);
+            JsonElement metadata = RemoteModelTestSession.Payload(read);
+            Assert.That(metadata.GetProperty("role").GetString(), Is.EqualTo("Resource"));
+            Assert.That(metadata.GetProperty("labelsNodeId").GetString(),
+                Is.EqualTo(fixture.Id("meta-labels").ToString()));
+
+            CallToolResult versions = await fixture.Registry.ListAsync(
+                resource.ToString(), RegistryCollection.Versions, sessionName: "selected").ConfigureAwait(false);
+            Assert.That(versions.IsError, Is.False);
+            JsonElement version = RemoteModelTestSession.Payload(versions).GetProperty("items")[0];
+            Assert.That(version.GetProperty("nodeId").GetString(), Is.EqualTo(fixture.Id("version-v7").ToString()));
+            CallToolResult labels = await fixture.Registry.ListAsync(
+                resource.ToString(), RegistryCollection.Labels, sessionName: "selected").ConfigureAwait(false);
+            Assert.That(labels.IsError, Is.False);
+            Assert.That(fixture.Browses[^1].NodeId, Is.EqualTo(fixture.Id("meta-labels")));
+            Assert.That(fixture.Browses.Select(browse => browse.NodeId), Does.Not.Contain(assets));
+        }
+
         [TestCase("resource", "resource-collection", "Resource", 31u)]
         [TestCase("version-v7", "versions", "Version", 5u)]
         public async Task ComponentMembershipIgnoresParallelNotifierWhenResolvingDeletionScopeAsync(
@@ -347,16 +390,21 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Assert.That(fixture.Operations[^1], Is.EqualTo("call"));
         }
 
-        [TestCase("resource", "resource")]
-        [TestCase("version-v7", "version")]
+        [TestCase("resource", "resource", false)]
+        [TestCase("resource", "resource", true)]
+        [TestCase("version-v7", "version", false)]
         public async Task DistinctOrganizingAndComponentOwnersAreRefusedBeforeMutationAsync(
-            string node, string operation)
+            string node, string operation, bool legacyGroup)
         {
             await using RemoteModelTestSession fixture =
                 await RemoteModelTestSession.CreateAsync().ConfigureAwait(false);
             fixture.RegistryHierarchy();
             ExpandedNodeId parentType = operation == "resource"
-                ? RegistryTypes.GroupType : RegistryTypes.ResourceVersionsType;
+                ? RegistryTypes.ResourceCollectionType : RegistryTypes.ResourceVersionsType;
+            if (legacyGroup)
+            {
+                parentType = RegistryTypes.GroupType;
+            }
             fixture.Type(fixture.Id("other-owner"), parentType);
             fixture.Browse(fixture.Id(node), ReferenceTypeIds.HasComponent,
                 [fixture.Reference(fixture.Id("other-owner"), parentType)], BrowseDirection.Inverse);

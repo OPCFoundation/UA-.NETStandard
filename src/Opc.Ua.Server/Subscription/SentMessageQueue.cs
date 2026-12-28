@@ -193,11 +193,13 @@ namespace Opc.Ua.Server
         /// longer reads the message (when the Publish response was sent); <c>null</c> when no
         /// message is returned.
         /// </param>
+        /// <param name="budget">The budget of the request selecting this message.</param>
         public NotificationMessage? TryDequeueQueued(
             List<uint> availableSequenceNumbers,
             bool hasItemsToPublish,
             out bool moreNotifications,
-            out NotificationMessageLease? lease)
+            out NotificationMessageLease? lease,
+            NotificationBudget budget = default)
         {
             moreNotifications = false;
             lease = null;
@@ -212,7 +214,12 @@ namespace Opc.Ua.Server
 
                 moreNotifications = (m_lastSentMessage < m_sent.Count - 1) || hasItemsToPublish;
 
-                lease = m_sent[m_lastSentMessage++];
+                lease = m_sent[m_lastSentMessage];
+                if (lease.FitForFirstPublish(budget, availableSequenceNumbers.Count) && m_retransmissionStore != null)
+                {
+                    StoreRetransmissionState([lease.Message], []);
+                }
+                m_lastSentMessage++;
                 lease.AddReference();
                 StoreSendState();
                 return lease.Message;
@@ -297,13 +304,15 @@ namespace Opc.Ua.Server
         /// hold the notifications of each
         /// message, returned to the pools with the payload. Trimmed with the messages.
         /// </param>
+        /// <param name="budget">The budget of the request selecting the first message.</param>
         public NotificationMessage Enqueue(
             List<NotificationMessage> messages,
             List<uint> availableSequenceNumbers,
             out bool moreNotifications,
             out uint discardedMessageCount,
             out NotificationMessageLease lease,
-            List<RentedNotificationArrays>? rentedItemArrays = null)
+            List<RentedNotificationArrays>? rentedItemArrays = null,
+            NotificationBudget budget = default)
         {
             discardedMessageCount = 0;
             uint effectiveMaxMessageCount = Math.Max(1u, MaxMessageCount);
@@ -351,8 +360,6 @@ namespace Opc.Ua.Server
             {
                 m_sent.Add(new NotificationMessageLease(messages[ii], rentedItemArrays?[ii] ?? default));
             }
-            StoreRetransmissionState(messages, removedSequenceNumbers);
-
             // check if there are more notifications to send.
             moreNotifications = messages.Count > 1;
 
@@ -362,7 +369,10 @@ namespace Opc.Ua.Server
                 availableSequenceNumbers.Add(m_sent[ii].Message.SequenceNumber);
             }
 
-            lease = m_sent[m_lastSentMessage++];
+            lease = m_sent[m_lastSentMessage];
+            lease.FitForFirstPublish(budget, availableSequenceNumbers.Count);
+            StoreRetransmissionState(messages, removedSequenceNumbers);
+            m_lastSentMessage++;
             lease.AddReference();
             StoreSendState();
             return lease.Message;

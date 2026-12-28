@@ -281,13 +281,12 @@ namespace Opc.Ua.Server
         /// Charges result bytes against the response byte budget.
         /// </summary>
         /// <param name="bytes">A lower bound of the encoded size of the result.</param>
-        /// <param name="exhaustOnFailure">Whether a result that does not fit invalidates the response.</param>
         /// <returns><c>false</c> once the charged bytes exceed the budget.</returns>
-        internal bool TryChargeResponse(long bytes, bool exhaustOnFailure = true)
+        internal bool TryChargeResponse(long bytes)
         {
             return BudgetOwner is { } owner
-                ? TryCharge(ref owner.Execution.m_responseBudget, bytes, exhaustOnFailure)
-                : TryCharge(ref m_responseBudget, bytes, exhaustOnFailure);
+                ? TryCharge(ref owner.Execution.m_responseBudget, bytes)
+                : TryCharge(ref m_responseBudget, bytes);
         }
 
         /// <summary>
@@ -345,7 +344,7 @@ namespace Opc.Ua.Server
                 : Volatile.Read(ref m_responseBudget);
         }
 
-        private static bool TryCharge(ref int budget, long bytes, bool exhaustOnFailure)
+        private static bool TryCharge(ref int budget, long bytes)
         {
             int current = Volatile.Read(ref budget);
             while (true)
@@ -363,10 +362,6 @@ namespace Opc.Ua.Server
                     return true;
                 }
                 long remaining = (current < 0 ? -(long)current : current) - bytes;
-                if (remaining < 1 && !exhaustOnFailure)
-                {
-                    return false;
-                }
                 int next = remaining < 1 ? kResponseBudgetExceeded : (int)remaining;
                 int observed = Interlocked.CompareExchange(ref budget, next, current);
                 if (observed == current)

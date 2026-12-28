@@ -427,7 +427,8 @@ namespace Opc.Ua.Vision.Tests
         public async Task HostedVisionUsesTheNegotiatedBudgetForCallReadAndPublish(bool validSecondReference)
         {
             const int clientLimit = 64 * 1024;
-            const int clipSize = 36 * 1024;
+            // Two images fit the message limit, but not the payload of eight 8 KiB chunks.
+            const int clipSize = (clientLimit / 2) - 64;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = timeout.Token;
             var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -451,7 +452,7 @@ namespace Opc.Ua.Vision.Tests
                 .ReturnsAsync((VisionClipRequest request, CancellationToken _) =>
                 {
                     var reference = (VisionImageReferenceDataType)image.Clone();
-                    if (request.ResultId == "second" && !validSecondReference)
+                    if (request.ResultId == "unusable" || (request.ResultId == "second" && !validSecondReference))
                     {
                         reference.Uri = string.Empty;
                     }
@@ -480,6 +481,7 @@ namespace Opc.Ua.Vision.Tests
                 ApplicationConfiguration configuration = await application.Build(
                         "urn:opcfoundation:tests:vision-clip-budget:client", "urn:opcfoundation:tests:vision-clip-budget")
                     .SetMaxMessageSize(clientLimit)
+                    .SetMaxBufferSize(Bindings.TcpMessageLimits.MinBufferSize)
                     .SetMaxByteStringLength(clientLimit)
                     .AsClient()
                     .AddSecurityConfiguration(
@@ -516,32 +518,38 @@ namespace Opc.Ua.Vision.Tests
                     media.MediaNodeId, "GetClip", visionNamespace, ct).ConfigureAwait(false);
                 Assert.That(method.IsNull, Is.False);
                 ArrayOf<CallMethodRequest> calls = [CreateCall("first"), CreateCall("second")];
-                if (!validSecondReference)
+                CallResponse response = await session.CallAsync(null, calls, ct).ConfigureAwait(false);
+                Assert.That(response.Results, Has.Count.EqualTo(2));
+                Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(response.Results[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                int compactIndex = validSecondReference ? 1 : 0;
+                CallMethodResult complete = response.Results[1 - compactIndex];
+                Assert.That(complete.OutputArguments[2].TryGetValue(out ByteString full), Is.True);
+                Assert.That(full.Span.SequenceEqual(data), Is.True);
+                CallMethodResult compact = response.Results[compactIndex];
+                Assert.That(compact.OutputArguments, Has.Count.EqualTo(3));
+                Assert.That(compact.OutputArguments[0].TryGetStructure<VisionImageReferenceDataType>(
+                    session.MessageContext, out VisionImageReferenceDataType? reference), Is.True);
+                Assert.That(reference!.Uri, Is.EqualTo(image.Uri));
+                Assert.That(reference.Digest, Is.EqualTo(image.Digest));
+                Assert.That(compact.OutputArguments[1].TryGetValue(out NodeId selected), Is.True);
+                Assert.That(selected, Is.EqualTo(endpoint.NodeId));
+                Assert.That(compact.OutputArguments[2].TryGetValue(out ByteString inline), Is.True);
+                Assert.That(inline.IsNull, Is.True);
+                if (validSecondReference)
                 {
-                    ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                        await session.CallAsync(null, calls, ct).ConfigureAwait(false));
-                    Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                    await VerifyInlineReadAndPublishAsync(client, endpoint.NodeId, visionNamespace, image, data, ct)
+                        .ConfigureAwait(false);
                 }
                 else
                 {
-                    CallResponse response = await session.CallAsync(null, calls, ct).ConfigureAwait(false);
-                    Assert.That(response.Results, Has.Count.EqualTo(2));
-                    Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-                    Assert.That(response.Results[1].StatusCode, Is.EqualTo(StatusCodes.Good));
-                    Assert.That(response.Results[0].OutputArguments[2].TryGetValue(out ByteString full), Is.True);
-                    Assert.That(full.Span.SequenceEqual(data), Is.True);
-                    CallMethodResult compact = response.Results[1];
-                    Assert.That(compact.OutputArguments, Has.Count.EqualTo(3));
-                    Assert.That(compact.OutputArguments[0].TryGetStructure<VisionImageReferenceDataType>(
-                        session.MessageContext, out VisionImageReferenceDataType? reference), Is.True);
-                    Assert.That(reference!.Uri, Is.EqualTo(image.Uri));
-                    Assert.That(reference.Digest, Is.EqualTo(image.Digest));
-                    Assert.That(compact.OutputArguments[1].TryGetValue(out NodeId selected), Is.True);
-                    Assert.That(selected, Is.EqualTo(endpoint.NodeId));
-                    Assert.That(compact.OutputArguments[2].TryGetValue(out ByteString inline), Is.True);
-                    Assert.That(inline.IsNull, Is.True);
-                    await VerifyInlineReadAndPublishAsync(client, endpoint.NodeId, visionNamespace, image, data, ct)
-                        .ConfigureAwait(false);
+                    ArrayOf<CallMethodRequest> unusable = [CreateCall("unusable"), CreateCall("unusable")];
+                    ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                        await session.CallAsync(null, unusable, ct).ConfigureAwait(false));
+                    Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                    provider.Verify(p => p.GetClipAsync(
+                        It.Is<VisionClipRequest>(request => request.ResultId == "unusable"),
+                        It.IsAny<CancellationToken>()), Times.Exactly(2));
                 }
                 provider.Verify(p => p.GetClipAsync(
                     It.Is<VisionClipRequest>(request => request.ResultId == "first"), It.IsAny<CancellationToken>()),
@@ -638,6 +646,19 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(untouched.WrappedValue.TryGetValue(out ByteString bytes), Is.True);
             Assert.That(bytes.Span.SequenceEqual(expectedBytes), Is.True);
+
+            var untrimmed = new ReadResponse { ResponseHeader = read.ResponseHeader, Results = [untouched, untouched] };
+            int bodySize = BinaryEncoder.EncodeMessage(untrimmed, session.MessageContext).Length;
+            const int chunkSize = Bindings.TcpMessageLimits.MinBufferSize;
+            const int chunkPayload = chunkSize -
+                Bindings.TcpMessageLimits.SymmetricHeaderSize - Bindings.TcpMessageLimits.SequenceHeaderSize;
+            int limit = session.MessageContext.MaxMessageSize;
+            Assert.That(bodySize, Is.GreaterThan(limit / chunkSize * chunkPayload).And.LessThanOrEqualTo(limit));
+            ReadResponse chunkLimited = await session.ReadAsync(null, 0, TimestampsToReturn.Both,
+                [readInline, readInline], ct).ConfigureAwait(false);
+            Assert.That(chunkLimited.Results, Has.Count.EqualTo(2));
+            AssertOmitted(chunkLimited.Results[0]);
+            AssertOmitted(chunkLimited.Results[1]);
 
             static MonitoredItemCreateRequest Monitor(ReadValueId node, uint handle)
             {

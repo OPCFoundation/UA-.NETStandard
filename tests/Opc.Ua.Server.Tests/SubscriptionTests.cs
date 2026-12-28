@@ -3726,6 +3726,324 @@ namespace Opc.Ua.Server.Tests
             return item.WithDataChangePublish();
         }
 
+        /// <summary>
+        /// Each prebatched message uses its first delivery's budget, never the Republish budget.
+        /// </summary>
+        [TestCase(512, 8192)]
+        [TestCase(8192, 512)]
+        public async Task PublishFitsQueuedMessagesOnlyAtFirstDeliveryAsync(int firstBudget, int secondBudget)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 1, clock);
+            using DataChangeMonitoredItem first = CreateOptionalItem(subscription, 1);
+            using DataChangeMonitoredItem second = CreateOptionalItem(subscription, 2);
+            await RegisterMonitoredItemsAsync(subscription, first, second).ConfigureAwait(false);
+            DataValue firstValue = LargeSample(clock, 1);
+            DataValue secondValue = LargeSample(clock, 2);
+            first.QueueValue(firstValue, null);
+            second.QueueValue(secondValue, null);
+            AdvancePublishTimer(subscription, clock);
+
+            byte[] firstBytes = Deliver(1, firstValue, firstBudget);
+            using OperationContext early = BudgetContext(secondBudget);
+            ServiceResultException error = Assert.Throws<ServiceResultException>(
+                () => subscription.Republish(early, 2));
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadMessageNotAvailable));
+            byte[] secondBytes = Deliver(2, secondValue, secondBudget);
+
+            using OperationContext replayFirst = BudgetContext(secondBudget);
+            using OperationContext replaySecond = BudgetContext(firstBudget);
+            Assert.That(EncodeNotification(subscription.Republish(replayFirst, 1)), Is.EqualTo(firstBytes));
+            Assert.That(EncodeNotification(subscription.Republish(replaySecond, 2)), Is.EqualTo(secondBytes));
+
+            byte[] Deliver(uint sequence, DataValue sample, int budget)
+            {
+                using OperationContext context = BudgetContext(budget);
+                NotificationMessage message = subscription.Publish(
+                    context, out ArrayOf<uint> available, out bool more)!;
+                Assert.That(message.SequenceNumber, Is.EqualTo(sequence));
+                Assert.That(available.ToArray(), Is.EqualTo(sequence == 1 ? new uint[] { 1 } : new uint[] { 1, 2 }));
+                Assert.That(more, Is.EqualTo(sequence == 1));
+                AssertSample(GetChanges(message).MonitoredItems[0], sequence, sample, omitted: budget == 512);
+                return EncodeNotification(message);
+            }
+        }
+
+        /// <summary>
+        /// A custom sampled item opts into omission through its variable, without diagnostics.
+        /// </summary>
+        [Test]
+        public async Task PublishOmitsOptionalValueFromCustomSampledItemAsync()
+        {
+            var reduced = await PublishCustomSampleAsync(512, null, omitted: true).ConfigureAwait(false);
+            Assert.That(reduced.Total, Is.LessThanOrEqualTo(512));
+        }
+
+        /// <summary>
+        /// An uncertain value is still usable, but its payload is optional.
+        /// </summary>
+        [TestCase(8192, false)]
+        [TestCase(512, true)]
+        public async Task PublishFitsUncertainOptionalValueAsync(int budget, bool omitted)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem item = CreateOptionalItem(subscription, 1);
+            await RegisterMonitoredItemsAsync(subscription, item).ConfigureAwait(false);
+            DataValue sample = LargeSample(clock, 1).WithStatus(StatusCodes.UncertainLastUsableValue);
+            item.QueueValue(sample, null);
+            AdvancePublishTimer(subscription, clock);
+
+            using OperationContext context = BudgetContext(budget);
+            NotificationMessage message = subscription.Publish(context, out _, out bool more)!;
+            Assert.That(more, Is.False);
+            AssertSample(GetChanges(message).MonitoredItems[0], 1, sample, omitted);
+        }
+
+        /// <summary>
+        /// Replacing the Good status code must preserve the item's metadata and queue flags.
+        /// </summary>
+        [Test]
+        public async Task PublishPreservesMetadataAndOverflowOnOmissionAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem item = CreateOptionalItem(subscription, 1);
+            await RegisterMonitoredItemsAsync(subscription, item).ConfigureAwait(false);
+            DataValue sample = LargeSample(clock, 1).WithStatus(StatusCodes.Good.SetOverflow(true));
+            item.SetSemanticsChanged();
+            item.SetStructureChanged();
+            item.QueueValue(sample, null);
+            AdvancePublishTimer(subscription, clock);
+
+            using OperationContext context = BudgetContext(512);
+            NotificationMessage message = subscription.Publish(context, out _, out bool more)!;
+            Assert.That(more, Is.False);
+            MonitoredItemNotification change = GetChanges(message).MonitoredItems[0];
+            AssertSample(change, 1, sample, omitted: true);
+            Assert.That(change.Value.StatusCode.SemanticsChanged, Is.True);
+            Assert.That(change.Value.StatusCode.StructureChanged, Is.True);
+            Assert.That(change.Value.StatusCode.Overflow, Is.True);
+        }
+
+        /// <summary>
+        /// The diagnostic index is in the message, but its UTF-8 text is in the response header.
+        /// </summary>
+        [Test]
+        public async Task PublishChargesDiagnosticHeaderStringAsync()
+        {
+            const string symbol = "Temperature \u6e2c\u5b9a";
+            (int withoutStrings, int fullSize) = await PublishCustomSampleAsync(8192, symbol, omitted: false)
+                .ConfigureAwait(false);
+            Assert.That(withoutStrings, Is.LessThanOrEqualTo(fullSize - 1));
+
+            var exact = await PublishCustomSampleAsync(fullSize, symbol, omitted: false).ConfigureAwait(false);
+            Assert.That(exact.Total, Is.EqualTo(fullSize));
+            var reduced = await PublishCustomSampleAsync(fullSize - 1, symbol, omitted: true).ConfigureAwait(false);
+            Assert.That(reduced.Total, Is.LessThanOrEqualTo(fullSize - 1));
+        }
+
+        /// <summary>
+        /// Only the final sample is required, even though both notifications have the same handle.
+        /// </summary>
+        [Test]
+        public async Task PublishNeverOmitsTrackedFinalObservationAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem item = CreateOptionalItem(subscription, 1, queueSize: 2);
+            await RegisterMonitoredItemsAsync(subscription, item).ConfigureAwait(false);
+            DataValue ordinary = LargeSample(clock, 1);
+            DataValue finalValue = LargeSample(clock, 2);
+            item.QueueValue(ordinary, null);
+            using var cancellation = new CancellationTokenSource();
+            Task pending = item.WaitForValuePublicationAsync(
+                m_session, finalValue, TimeSpan.FromSeconds(5), cancellation.Token).AsTask();
+            try
+            {
+                Assert.That(pending.IsCompleted, Is.False);
+                AdvancePublishTimer(subscription, clock);
+                // Room for both notifications but only one 4096-byte payload.
+                using OperationContext context = BudgetContext(4096 + 512);
+                NotificationMessage message = subscription.Publish(context, out _, out bool more)!;
+                Assert.That(more, Is.False);
+                AssertObservations(message);
+                using OperationContext replay = BudgetContext(512);
+                AssertObservations(subscription.Republish(replay, message.SequenceNumber));
+
+                Assert.That(pending.IsCompleted, Is.False);
+                subscription.CompleteValuePublications(message);
+                await pending.ConfigureAwait(false);
+            }
+            finally
+            {
+                cancellation.Cancel();
+            }
+
+            void AssertObservations(NotificationMessage message)
+            {
+                DataChangeNotification changes = GetChanges(message, 2);
+                AssertSample(changes.MonitoredItems[0], 1, ordinary, omitted: true);
+                AssertSample(changes.MonitoredItems[1], 1, finalValue, omitted: false);
+            }
+        }
+
+        private async Task<(int WithoutStrings, int Total)> PublishCustomSampleAsync(
+            int budget, string? symbol, bool omitted)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            DataValue sample = LargeSample(clock, 7);
+            var item = new Mock<ISampledDataChangeMonitoredItem>().WithDataChangeFacet();
+            item.SetupGet(i => i.Id).Returns(1);
+            item.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
+            item.SetupGet(i => i.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
+            item.SetupGet(i => i.AttributeId).Returns(Attributes.Value);
+            item.SetupGet(i => i.ManagerHandle).Returns(OptionalValueHandle(1));
+            bool ready = true;
+            item.SetupGet(i => i.IsReadyToPublish).Returns(() => ready);
+            item.Setup(i => i.Publish(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<Queue<MonitoredItemNotification>>(),
+                    It.IsAny<Queue<DiagnosticInfo>>(),
+                    It.IsAny<uint>(),
+                    It.IsAny<Microsoft.Extensions.Logging.ILogger>()))
+                .Returns<OperationContext, Queue<MonitoredItemNotification>, Queue<DiagnosticInfo>,
+                    uint, Microsoft.Extensions.Logging.ILogger>((ctx, notifications, diagnostics, _, _) =>
+                {
+                    notifications.Enqueue(new MonitoredItemNotification { ClientHandle = 7, Value = sample });
+                    diagnostics.Enqueue(symbol == null
+                        ? null!
+                        : new DiagnosticInfo { SymbolicId = ctx.StringTable.GetIndexOrAppend(symbol) });
+                    ready = false;
+                    return false;
+                });
+            await RegisterMonitoredItemsAsync(subscription, item.Object).ConfigureAwait(false);
+            AdvancePublishTimer(subscription, clock);
+
+            using OperationContext context = BudgetContext(
+                budget, symbol == null ? DiagnosticsMasks.None : DiagnosticsMasks.OperationSymbolicId);
+            // Acknowledgement diagnostics can already have populated the header before sampling.
+            const string acknowledgement = "BadSequenceNumberUnknown";
+            if (symbol != null)
+            {
+                context.StringTable.Append(acknowledgement);
+            }
+            NotificationMessage message = subscription.Publish(context, out ArrayOf<uint> available, out bool more)!;
+            Assert.That(more, Is.False);
+            Assert.That(available.ToArray(), Is.EqualTo(new uint[] { 1 }));
+            DataChangeNotification changes = GetChanges(message);
+            AssertSample(changes.MonitoredItems[0], 7, sample, omitted);
+            int size = EncodeNotification(message).Length + (sizeof(uint) * available.Count);
+            if (symbol == null)
+            {
+                Assert.That(changes.DiagnosticInfos.Count, Is.Zero);
+                return (size, size);
+            }
+
+            Assert.That(changes.DiagnosticInfos.Count, Is.EqualTo(1));
+            int index = changes.DiagnosticInfos[0].SymbolicId;
+            Assert.That(index, Is.EqualTo(1));
+            Assert.That(context.StringTable.Count, Is.EqualTo(2));
+            Assert.That(context.StringTable.GetString(0), Is.EqualTo(acknowledgement));
+            Assert.That(context.StringTable.GetString((uint)index), Is.EqualTo(symbol));
+            using var encoder = new BinaryEncoder(m_serverMock.Object.MessageContext);
+            encoder.WriteString(null, acknowledgement);
+            encoder.WriteString(null, symbol);
+            return (size, size + encoder.Close());
+        }
+
+        private MonitoredItemQueueFactory ConfigureBudgetQueues()
+        {
+            var factory = new MonitoredItemQueueFactory(m_telemetry);
+            m_serverMock.SetupGet(s => s.MonitoredItemQueueFactory).Returns(factory);
+            m_serverMock.SetupGet(s => s.MessageContext)
+                .Returns(new ServiceMessageContext(m_telemetry, EncodeableFactory.Create()));
+            return factory;
+        }
+
+        private static NodeHandle OptionalValueHandle(uint id)
+        {
+            return new NodeHandle
+            {
+                Node = new BaseDataVariableState(null)
+                {
+                    NodeId = new NodeId(id, 2),
+                    OmitValueOnResponseOverflow = true
+                }
+            };
+        }
+
+        private DataChangeMonitoredItem CreateOptionalItem(Subscription subscription, uint id, uint queueSize = 1)
+        {
+            NodeHandle handle = OptionalValueHandle(id);
+            return new DataChangeMonitoredItem(
+                m_serverMock.Object, new Mock<IAsyncNodeManager>().Object, handle, subscription.Id, id,
+                new ReadValueId { NodeId = handle.Node.NodeId, AttributeId = Attributes.Value },
+                DiagnosticsMasks.None, TimestampsToReturn.Both, MonitoringMode.Reporting, id,
+                null, null, null, 100, queueSize, true, 100);
+        }
+
+        private static DataValue LargeSample(FakeTimeProvider clock, byte marker)
+        {
+            var bytes = new byte[4096];
+            bytes[0] = marker;
+            DateTimeUtc source = clock.GetUtcNow().UtcDateTime.AddMilliseconds(marker);
+            return new DataValue(
+                Variant.From(ByteString.From(bytes)), StatusCodes.Good, source, source.AddMilliseconds(10));
+        }
+
+        private static void AdvancePublishTimer(Subscription subscription, FakeTimeProvider clock)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(101));
+            Assert.That(subscription.PublishTimerExpired(), Is.EqualTo(PublishingState.NotificationsAvailable));
+        }
+
+        private OperationContext BudgetContext(int budget, DiagnosticsMasks mask = DiagnosticsMasks.None)
+        {
+            var context = new OperationContext(m_session, mask);
+            context.Execution.StartResponseBudget(budget);
+            return context;
+        }
+
+        private byte[] EncodeNotification(NotificationMessage message)
+        {
+            using var encoder = new BinaryEncoder(m_serverMock.Object.MessageContext);
+            message.Encode(encoder);
+            return encoder.CloseAndReturnBuffer()!;
+        }
+
+        private static DataChangeNotification GetChanges(NotificationMessage message, int count = 1)
+        {
+            Assert.That(message.NotificationData.Count, Is.EqualTo(1));
+            Assert.That(message.NotificationData[0].TryGetValue(out DataChangeNotification? changes), Is.True);
+            Assert.That(changes!.MonitoredItems.Count, Is.EqualTo(count));
+            return changes;
+        }
+
+        private static void AssertSample(MonitoredItemNotification change, uint handle, DataValue sample, bool omitted)
+        {
+            Assert.That(change.ClientHandle, Is.EqualTo(handle));
+            DataValue value = change.Value;
+            Assert.That(value.SourceTimestamp, Is.EqualTo(sample.SourceTimestamp));
+            Assert.That(value.ServerTimestamp, Is.EqualTo(sample.ServerTimestamp));
+            if (omitted)
+            {
+                Assert.That(value.WrappedValue.IsNull, Is.True);
+                Assert.That(value.StatusCode.CodeBits, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded.Code));
+            }
+            else
+            {
+                Assert.That(value.WrappedValue, Is.EqualTo(sample.WrappedValue));
+                Assert.That(value.StatusCode.Code, Is.EqualTo(sample.StatusCode.Code));
+            }
+        }
+
         private static readonly string[] s_deleteCleanupOrder = ["unregister", "dispose", "diagnostics"];
     }
 }

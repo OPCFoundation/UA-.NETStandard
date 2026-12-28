@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -231,7 +232,7 @@ namespace Opc.Ua.Core.Security.Tests
         public Task CreateSessionWithEmptySubjectAndSubjectAltNameIsAuditedAsync()
         {
             return AssertCreateSessionRejectedAsync(
-                m_pki.EmptyNames,
+                GetEmptyNamesOrIgnore(),
                 CertificateAuditPki.Uri("EmptyNames"),
                 ObjectTypeIds.AuditCertificateInvalidEventType,
                 StatusCodes.BadCertificateInvalid);
@@ -243,13 +244,15 @@ namespace Opc.Ua.Core.Security.Tests
         public Task OpenSecureChannelWithEmptySubjectAndSubjectAltNameIsAuditedAsync()
         {
             return AssertOpenSecureChannelRejectedAsync(
-                m_pki.EmptyNames,
+                GetEmptyNamesOrIgnore(),
                 ObjectTypeIds.AuditCertificateInvalidEventType,
                 StatusCodes.BadCertificateInvalid);
         }
 
         /// <summary>
-        /// The CA of the certificate is trusted, but the signature is broken.
+        /// The CA of the certificate is trusted, but the signature is broken. The chain
+        /// engine of macOS does not report the signature: it finds no issuer for the
+        /// certificate, so the server refuses it with Bad_CertificateChainIncomplete.
         /// </summary>
         [Test]
         [Property("Compliance", "Auditing Base | AOSCET-003")]
@@ -258,7 +261,9 @@ namespace Opc.Ua.Core.Security.Tests
             return AssertOpenSecureChannelRejectedAsync(
                 m_pki.BrokenSignature,
                 ObjectTypeIds.AuditCertificateInvalidEventType,
-                StatusCodes.BadCertificateInvalid);
+                RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                    ? StatusCodes.BadCertificateChainIncomplete
+                    : StatusCodes.BadCertificateInvalid);
         }
 
         /// <summary>
@@ -311,6 +316,15 @@ namespace Opc.Ua.Core.Security.Tests
             Assert.That(
                 ev.Field(BrowseNames.InvalidHostname).TryGetValue(out string? host) ? host : null,
                 Is.Null);
+        }
+
+        private Certificate GetEmptyNamesOrIgnore()
+        {
+            if (m_pki.EmptyNames == null)
+            {
+                Assert.Ignore("macOS cannot load a certificate with an empty Subject and SubjectAltName.");
+            }
+            return m_pki.EmptyNames!;
         }
 
         /// <summary>

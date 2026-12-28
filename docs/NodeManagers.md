@@ -321,6 +321,21 @@ A Call is routed by its `ObjectId`, and the owner of the object resolves the met
 
 Browse, TranslateBrowsePaths, ConditionRefresh, event subscriptions, `RestoreMonitoredItemsAsync` and the node-management services keep their shapes: they already address one manager per node or are broadcasts by design.
 
+For binary Read, Call and Publish responses the server uses the smaller of the
+server limit and the channel's negotiated message and chunk capacity. A node
+manager can opt in to a smaller representation for optional inline data:
+
+- Set `BaseVariableState.OmitValueOnResponseOverflow` only when the client can
+  retrieve the value separately. If a Read or Publish response would overflow,
+  the server can return a null payload with `BadEncodingLimitsExceeded` instead.
+  It preserves timestamps and status flags. Publish makes this choice on first
+  delivery, never for a tracked final observation or on Republish.
+- Set `MethodState.OnResponseBudgetFallback` to project smaller outputs from
+  the successful result. Keep the output signature and do not repeat the
+  method's side effects. The dispatcher considers the whole batch, including
+  failed calls and diagnostics. If it still cannot fit, the service fails
+  with `BadResponseTooLarge` without calling the methods again.
+
 #### Implementer contract
 
 The service methods on `IAsyncNodeManager` take the operations of one request that belong to the manager:
@@ -589,7 +604,9 @@ setpoint.ValueSource = new CallbackValueSource(
 
 An `IValueIo` receives every Value read of one Read request that
 targets it in a single `ReadAsync` batch, in request order, and
-`AsyncCustomNodeManager` charges the response byte budget per completed value.
+`AsyncCustomNodeManager` estimates the response size as it reads each value.
+The dispatcher checks the results after selecting translations and timestamps
+and adding operation diagnostics.
 A node with node middleware is read on its own so the middleware sees it.
 Writes are batched the same way: the Value writes of one Write request to
 variables of one `IValueIo` (without node middleware, writable) reach a single

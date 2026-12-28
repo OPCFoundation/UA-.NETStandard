@@ -45,6 +45,31 @@ namespace Opc.Ua.Server.Hosting
         /// that was rejected by the client. Defaults to 60&#160;000&#160;ms.
         /// </summary>
         public int RejectTimeoutMs { get; set; } = 60000;
+
+        /// <summary>
+        /// Converts the options to the configuration type of the stack.
+        /// </summary>
+        internal ReverseConnectServerConfiguration ToReverseConnectConfiguration()
+        {
+            var clients = new ReverseConnectClient[Clients.Count];
+            for (int i = 0; i < Clients.Count; i++)
+            {
+                ServerReverseConnectClientOptions client = Clients[i];
+                clients[i] = new ReverseConnectClient
+                {
+                    EndpointUrl = client.EndpointUrl,
+                    Timeout = client.Timeout,
+                    Enabled = client.Enabled
+                };
+            }
+            return new ReverseConnectServerConfiguration
+            {
+                ConnectInterval = ConnectIntervalMs,
+                ConnectTimeout = ConnectTimeoutMs,
+                RejectTimeout = RejectTimeoutMs,
+                Clients = new ArrayOf<ReverseConnectClient>(clients)
+            };
+        }
     }
 
     /// <summary>

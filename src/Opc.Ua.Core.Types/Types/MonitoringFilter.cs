@@ -862,6 +862,11 @@ namespace Opc.Ua
         /// <see cref="Result.HasSelectClauseErrors"/> to keep rejecting such a filter.
         /// Up to 1.5.x any invalid select clause made <see cref="Result.Status"/> Bad.
         /// </para>
+        /// <para>
+        /// The types of the event fields are not known here. The server checks them in addition
+        /// and rejects an IndexRange on a field that is never an array. CreateMonitoredItems and
+        /// ModifyMonitoredItems report an invalid filter as Bad_MonitoredItemFilterInvalid.
+        /// </para>
         /// </remarks>
         public Result Validate(IFilterContext context)
         {
