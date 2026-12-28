@@ -138,23 +138,17 @@ namespace Opc.Ua.Server.Tests
         public void SamplingReportingModeChangesDoNotWrapDisabledDiagnostics()
         {
             using Subscription subscription = CreateSubscription();
-            MethodInfo method = typeof(Subscription).GetMethod(
-                "ModifyItemMonitoringMode",
-                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var recorder = (SubscriptionDiagnosticsRecorder)typeof(Subscription).GetField(
+                "m_diagnostics",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(subscription)!;
 
-            method.Invoke(
-                subscription,
-                [0d, MonitoringMode.Reporting, MonitoringMode.Sampling]);
+            recorder.RecordMonitoringModeChanged(MonitoringMode.Reporting, MonitoringMode.Sampling);
             Assert.That(subscription.Diagnostics.DisabledMonitoredItemCount, Is.Zero);
 
-            method.Invoke(
-                subscription,
-                [0d, MonitoringMode.Reporting, MonitoringMode.Disabled]);
+            recorder.RecordMonitoringModeChanged(MonitoringMode.Reporting, MonitoringMode.Disabled);
             Assert.That(subscription.Diagnostics.DisabledMonitoredItemCount, Is.EqualTo(1u));
 
-            method.Invoke(
-                subscription,
-                [0d, MonitoringMode.Disabled, MonitoringMode.Sampling]);
+            recorder.RecordMonitoringModeChanged(MonitoringMode.Disabled, MonitoringMode.Sampling);
             Assert.That(subscription.Diagnostics.DisabledMonitoredItemCount, Is.Zero);
         }
 
