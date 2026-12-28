@@ -564,9 +564,13 @@ namespace Opc.Ua
         /// <typeparam name="T">The type of the message.</typeparam>
         /// <param name="buffer">The buffer that holds the message.</param>
         /// <param name="context">The message context.</param>
+        /// <param name="tokenCache">For a service request, the authentication token of
+        /// the previous request of the channel, which the request reuses if it carries
+        /// the same one. The caller decodes one message at a time with it.</param>
         internal static T DecodeMessageWithThreadDecoder<T>(
             ArraySegment<byte> buffer,
-            IServiceMessageContext context)
+            IServiceMessageContext context,
+            AuthenticationTokenCache? tokenCache = null)
             where T : IEncodeable
         {
             BinaryDecoder? decoder = t_messageDecoder;
@@ -580,25 +584,30 @@ namespace Opc.Ua
                 decoder.BeginMessage(buffer, context);
             }
 
+            decoder.m_tokenCache = tokenCache;
             return DecodeLentMessage<T>(decoder);
         }
 
         /// <summary>
         /// Decodes a message from the chunks it was received in with the decoder
         /// of the thread, see
-        /// <see cref="DecodeMessageWithThreadDecoder{T}(ArraySegment{byte}, IServiceMessageContext)"/>.
+        /// <see cref="DecodeMessageWithThreadDecoder{T}(ArraySegment{byte}, IServiceMessageContext, AuthenticationTokenCache)"/>.
         /// </summary>
         /// <typeparam name="T">The type of the message.</typeparam>
         /// <param name="chunks">The chunks that hold the message.</param>
         /// <param name="context">The message context.</param>
+        /// <param name="tokenCache">For a service request, the authentication token of
+        /// the previous request of the channel, which the request reuses if it carries
+        /// the same one. The caller decodes one message at a time with it.</param>
         internal static T DecodeMessageWithThreadDecoder<T>(
             IReadOnlyList<ArraySegment<byte>> chunks,
-            IServiceMessageContext context)
+            IServiceMessageContext context,
+            AuthenticationTokenCache? tokenCache = null)
             where T : IEncodeable
         {
             if (chunks.Count == 1)
             {
-                return DecodeMessageWithThreadDecoder<T>(chunks[0], context);
+                return DecodeMessageWithThreadDecoder<T>(chunks[0], context, tokenCache);
             }
 
             BinaryDecoder? decoder = t_messageDecoder;
@@ -612,6 +621,7 @@ namespace Opc.Ua
                 decoder.BeginMessage(chunks, context);
             }
 
+            decoder.m_tokenCache = tokenCache;
             return DecodeLentMessage<T>(decoder);
         }
 
@@ -765,6 +775,8 @@ namespace Opc.Ua
             m_nestingLevel = 0;
             m_nodeDepth = 0;
             m_bodyEnd = -1;
+            m_tokenCache = null;
+            m_tokenPosition = 0;
             m_recoveries = null;
             m_encodeablesLeft = kEncodeableAllowance;
             m_preallocatedBytes = 0;
@@ -791,6 +803,8 @@ namespace Opc.Ua
 
         [ThreadStatic]
         private static BinaryDecoder? t_messageDecoder;
+        private AuthenticationTokenCache? m_tokenCache;
+        private int m_tokenPosition;
         private uint m_rentedArraysNestingLevel;
 #if DEBUG
         private int m_lentToThread;
@@ -852,6 +866,12 @@ namespace Opc.Ua
 
             // convert to absolute node id.
             var absoluteId = NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris);
+
+            if (m_tokenCache != null)
+            {
+                // a request starts with its header, and the header with the token.
+                m_tokenPosition = Position;
+            }
 
             // read the message.
             T message = ReadEncodeable<T>(null, absoluteId);
@@ -1186,12 +1206,18 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         public ByteString ReadByteString(int maxByteStringLength)
         {
-            int length = SafeReadInt32();
+            int length = ReadByteStringLength(maxByteStringLength);
+            return length < 0 ? default : ReadByteStringBytes(length);
+        }
 
-            if (length < 0)
-            {
-                return default;
-            }
+        /// <summary>
+        /// Reads the length of a ByteString, which is negative for a null one, and
+        /// checks it against the limit.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private int ReadByteStringLength(int maxByteStringLength)
+        {
+            int length = SafeReadInt32(nameof(ReadByteString));
 
             if (maxByteStringLength > 0 && maxByteStringLength < length)
             {
@@ -1202,7 +1228,7 @@ namespace Opc.Ua
                     length);
             }
 
-            return ReadByteStringBytes(length);
+            return length;
         }
 
         /// <summary>
@@ -3249,7 +3275,9 @@ namespace Opc.Ua
                     break;
                 case NodeIdEncodingBits.ByteString:
                     namespaceIndex = SafeReadUInt16();
-                    value = new NodeId(ReadByteString(null), namespaceIndex);
+                    value = m_tokenCache != null && IsAuthenticationTokenBody()
+                        ? ReadAuthenticationTokenBody(m_tokenCache, namespaceIndex)
+                        : new NodeId(ReadByteString(null), namespaceIndex);
                     break;
                 default:
                     throw ServiceResultException.Create(
@@ -3257,6 +3285,32 @@ namespace Opc.Ua
                         "Invalid encoding byte (0x{0:X2}) for NodeId.",
                         encodingByte);
             }
+        }
+
+        /// <summary>
+        /// Whether the opaque node id being read is the authentication token of the
+        /// request: it is the one that starts where the request starts.
+        /// </summary>
+        private bool IsAuthenticationTokenBody()
+        {
+            // the encoding byte and the namespace index were read.
+            return Position == m_tokenPosition + sizeof(byte) + sizeof(ushort);
+        }
+
+        /// <summary>
+        /// Reads the identifier of an opaque authentication token, with the limits of
+        /// any other ByteString, and reuses the last token of the channel if the bytes
+        /// are the same.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private NodeId ReadAuthenticationTokenBody(AuthenticationTokenCache cache, ushort namespaceIndex)
+        {
+            int length = ReadByteStringLength(Context.MaxByteStringLength);
+            if (length is <= 0 or > AuthenticationTokenCache.MaxTokenLength)
+            {
+                return new NodeId(length < 0 ? default : ReadByteStringBytes(length), namespaceIndex);
+            }
+            return cache.GetOrAdd(SafeReadSpan(length, nameof(ReadByteStringBytes)), namespaceIndex);
         }
 
         /// <summary>
