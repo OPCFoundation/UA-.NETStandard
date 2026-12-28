@@ -18,6 +18,7 @@ using Opc.Ua.Redaction;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
+using X509AuthorityKeyIdentifierExtension = Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension;
 
 namespace Opc.Ua.Gds.Server
 {
@@ -916,18 +917,18 @@ namespace Opc.Ua.Gds.Server
                     for (int i = 1; i < chain.ChainElements.Count; i++)
                     {
                         X509Certificate2 issuer = chain.ChainElements[i].Certificate;
-                        linked &= X509Utils.CompareDistinguishedName(
-                            chain.ChainElements[i - 1].Certificate.IssuerName,
-                            issuer.SubjectName);
+                        linked &= NamesIssuer(chain.ChainElements[i - 1].Certificate, issuer);
                         issuerChain.Add(ByteString.From(issuer.RawData));
+                        // the platform may have found it in its own stores.
+                        candidates.Add(issuer);
                     }
 
                     // Windows finds issuers by key and leaves out a CA that
                     // has the same key as its issuer.
                     if (!linked)
                     {
-                        List<ByteString> issuers = FindIssuersByName(leaf, candidates);
-                        if (issuers.Count > 0)
+                        List<ByteString> issuers = FindNamedIssuers(leaf, candidates);
+                        if (issuers.Count >= issuerChain.Count)
                         {
                             issuerChain = issuers;
                         }
@@ -961,10 +962,10 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// Follows the issuer names and signatures from <paramref name="certificate"/>
+        /// Follows the issuer names, key identifiers and signatures from <paramref name="certificate"/>
         /// up to a self-signed certificate or the last issuer in <paramref name="candidates"/>.
         /// </summary>
-        private static List<ByteString> FindIssuersByName(
+        private static List<ByteString> FindNamedIssuers(
             X509Certificate2 certificate,
             X509Certificate2Collection candidates)
         {
@@ -988,9 +989,32 @@ namespace Opc.Ua.Gds.Server
 
             static bool IsIssuer(X509Certificate2 issuer, X509Certificate2 subject)
             {
-                return X509Utils.CompareDistinguishedName(subject.IssuerName, issuer.SubjectName) &&
-                    new X509Signature(subject.RawData).Verify(issuer);
+                return NamesIssuer(subject, issuer) && new X509Signature(subject.RawData).Verify(issuer);
             }
+        }
+
+        /// <summary>
+        /// Whether the issuer name and the authority key identifier of
+        /// <paramref name="certificate"/> match <paramref name="issuer"/>.
+        /// </summary>
+        private static bool NamesIssuer(X509Certificate2 certificate, X509Certificate2 issuer)
+        {
+            if (!X509Utils.CompareDistinguishedName(certificate.IssuerName, issuer.SubjectName))
+            {
+                return false;
+            }
+            X509AuthorityKeyIdentifierExtension? authority =
+                certificate.Extensions.FindExtension<X509AuthorityKeyIdentifierExtension>();
+            if (!string.IsNullOrEmpty(authority?.SerialNumber) &&
+                authority!.SerialNumber != issuer.SerialNumber)
+            {
+                return false;
+            }
+            string? issuerKey = issuer.Extensions
+                .FindExtension<X509SubjectKeyIdentifierExtension>()?.SubjectKeyIdentifier;
+            return string.IsNullOrEmpty(authority?.KeyIdentifier) ||
+                issuerKey == null ||
+                authority!.KeyIdentifier == issuerKey;
         }
 
         /// <summary>

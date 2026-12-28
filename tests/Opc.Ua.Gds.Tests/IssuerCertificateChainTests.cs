@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -13,6 +14,8 @@ using Opc.Ua.Gds.Server.Database.Linq;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 using Opc.Ua.Tests;
+using CertificateRequest = System.Security.Cryptography.X509Certificates.CertificateRequest;
+using X509AuthorityKeyIdentifierExtension = Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension;
 
 namespace Opc.Ua.Gds.Tests
 {
@@ -83,10 +86,16 @@ namespace Opc.Ua.Gds.Tests
             }));
         }
 
-        [Test]
-        public async Task ChainOfSubordinateCaWithTheKeyOfItsRootContainsTheRootAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ChainOfSubordinateCaWithTheKeyOfItsRootContainsTheRootAsync(bool rootWasRenewed)
         {
             using Certificate root = CreateCa("Root");
+            if (rootWasRenewed)
+            {
+                using Certificate renewed = RenewWithSameKey(root);
+                await AddAsync("authorities", renewed).ConfigureAwait(false);
+            }
             using RSA publicKey = root.GetRSAPublicKey()!;
             using RSA privateKey = root.GetRSAPrivateKey()!;
             using Certificate publicCa = CertificateBuilder
@@ -187,6 +196,24 @@ namespace Opc.Ua.Gds.Tests
             return issuer == null
                 ? builder.SetRSAKeySize(2048).CreateForRSA()
                 : builder.SetIssuer(issuer).SetRSAKeySize(2048).CreateForRSA();
+        }
+
+        private static Certificate RenewWithSameKey(Certificate certificate)
+        {
+            using RSA key = certificate.GetRSAPrivateKey()!;
+            var request = new CertificateRequest(
+                certificate.SubjectName, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            foreach (X509Extension extension in certificate.Extensions)
+            {
+                // the authority key identifier contains the previous serial number.
+                if (extension.Oid?.Value != X509AuthorityKeyIdentifierExtension.AuthorityKeyIdentifier2Oid)
+                {
+                    request.CertificateExtensions.Add(extension);
+                }
+            }
+            using X509Certificate2 renewed = request.CreateSelfSigned(
+                DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+            return Certificate.FromRawData(renewed.RawData);
         }
 
         private static Certificate CreateLeaf(Certificate issuer)
