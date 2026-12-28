@@ -126,35 +126,58 @@ namespace Opc.Ua.Configuration
         }
 
         /// <summary>
-        /// Leaves the disposal of the server to the shutdown that is still in progress,
-        /// because that shutdown uses the server.
+        /// Claims the disposal of the server, which must not overlap a shutdown because
+        /// the shutdown uses the server. A shutdown in progress runs
+        /// <paramref name="disposeServer"/> when it ends, and one that starts after the
+        /// claim waits for <see cref="EndServerDisposal"/>.
         /// </summary>
         /// <param name="disposeServer">Disposes the server that the host created, if any.</param>
-        /// <returns><c>false</c> when no shutdown is in progress and the caller has to
-        /// dispose the server itself.</returns>
-        public bool TryDeferServerDisposal(Action disposeServer)
+        /// <returns><c>true</c> when the caller has to dispose the server now and then call
+        /// <see cref="EndServerDisposal"/>; <c>false</c> when the shutdown in progress or
+        /// another caller disposes it.</returns>
+        public bool TryBeginServerDisposal(Action disposeServer)
         {
             lock (m_shutdownLock)
             {
                 if (m_shutdown is { IsCompleted: false })
                 {
                     m_disposeServer = disposeServer;
-                    return true;
+                    return false;
                 }
+                if (m_serverDisposal != null)
+                {
+                    return false;
+                }
+                m_serverDisposal = new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                return true;
             }
-            return false;
+        }
+
+        /// <summary>
+        /// Ends the disposal that <see cref="TryBeginServerDisposal"/> let the caller run.
+        /// </summary>
+        public void EndServerDisposal()
+        {
+            lock (m_shutdownLock)
+            {
+                m_serverDisposal?.SetResult(true);
+                m_serverDisposal = null;
+            }
         }
 
         private async ValueTask StopCoreAsync(Action? disposeServer, CancellationToken cancellationToken)
         {
             IApplicationInstance? application;
             Task? otherShutdown;
+            Task? serverDisposal;
             var shutdown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (m_shutdownLock)
             {
                 application = m_application;
                 Volatile.Write(ref m_application, null);
                 otherShutdown = m_shutdown;
+                serverDisposal = m_serverDisposal?.Task;
                 if (application != null)
                 {
                     m_shutdown = shutdown.Task;
@@ -172,6 +195,10 @@ namespace Opc.Ua.Configuration
 
             try
             {
+                if (serverDisposal != null)
+                {
+                    await serverDisposal.ConfigureAwait(false);
+                }
                 await StopApplicationAsync(application, cancellationToken).ConfigureAwait(false);
             }
             finally
@@ -251,5 +278,6 @@ namespace Opc.Ua.Configuration
         private IApplicationInstance? m_application;
         private Task? m_shutdown;
         private Action? m_disposeServer;
+        private TaskCompletionSource<bool>? m_serverDisposal;
     }
 }

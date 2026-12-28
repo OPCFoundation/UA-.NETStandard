@@ -297,7 +297,7 @@ namespace Opc.Ua.Configuration.Tests
                 : orchestrator.RunAsync(CancellationToken.None);
             Task shutdown = failedStartup ? run : orchestrator.StopAsync(CancellationToken.None).AsTask();
 
-            Assert.That(orchestrator.TryDeferServerDisposal(DisposeServer), Is.True);
+            Assert.That(orchestrator.TryBeginServerDisposal(DisposeServer), Is.False);
             Assert.That(shutdown.IsCompleted, Is.False);
             Assert.That(host.Steps, Has.No.Member("serverdisposed"));
 
@@ -305,7 +305,8 @@ namespace Opc.Ua.Configuration.Tests
             await orchestrator.StopAsync(CancellationToken.None).ConfigureAwait(false);
             Assert.That(host.Sequence, Does.EndWith(
                 "stopping dispose serverdisposed" + (disposalFails ? " stopfailed" : string.Empty)));
-            Assert.That(orchestrator.TryDeferServerDisposal(DisposeServer), Is.False);
+            Assert.That(orchestrator.TryBeginServerDisposal(DisposeServer), Is.True);
+            orchestrator.EndServerDisposal();
             Assert.That(() => run, Throws.TypeOf<NotSupportedException>());
             if (!failedStartup)
             {
@@ -323,13 +324,29 @@ namespace Opc.Ua.Configuration.Tests
         }
 
         [Test]
-        public void DisposalWithoutShutdownIsLeftToTheCaller()
+        public async Task ShutdownWaitsForTheDisposalInProgressAsync()
         {
-            using var host = new TestHost();
-            bool deferred = new ServerStartupOrchestrator(host)
-                .TryDeferServerDisposal(() => host.Steps.Add("serverdisposed"));
-            Assert.That(deferred, Is.False);
+            using var host = new TestHost { FailAt = "started:False" };
+            var orchestrator = new ServerStartupOrchestrator(host);
+            Assert.That(
+                () => orchestrator.RunAsync(CancellationToken.None),
+                Throws.TypeOf<NotSupportedException>());
+            host.Steps.Clear();
+
+            Assert.That(orchestrator.TryBeginServerDisposal(DisposeServer), Is.True);
+            Assert.That(orchestrator.TryBeginServerDisposal(DisposeServer), Is.False, "one disposal at a time");
+            Task stop = orchestrator.StopAsync(CancellationToken.None).AsTask();
+            Assert.That(stop.IsCompleted, Is.False);
             Assert.That(host.Steps, Is.Empty);
+
+            orchestrator.EndServerDisposal();
+            await stop.ConfigureAwait(false);
+            Assert.That(host.Sequence, Is.EqualTo("stopping stop dispose"));
+
+            void DisposeServer()
+            {
+                host.Steps.Add("serverdisposed");
+            }
         }
 
         /// <summary>

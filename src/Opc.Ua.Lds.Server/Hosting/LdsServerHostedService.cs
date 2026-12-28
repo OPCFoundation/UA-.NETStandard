@@ -227,9 +227,16 @@ namespace Opc.Ua.Lds.Server.Hosting
 
         public override void Dispose()
         {
-            if (!m_orchestrator.TryDeferServerDisposal(DisposeServer))
+            if (m_orchestrator.TryBeginServerDisposal(DisposeServer))
             {
-                DisposeServer();
+                try
+                {
+                    DisposeServer();
+                }
+                finally
+                {
+                    m_orchestrator.EndServerDisposal();
+                }
             }
             base.Dispose();
         }
