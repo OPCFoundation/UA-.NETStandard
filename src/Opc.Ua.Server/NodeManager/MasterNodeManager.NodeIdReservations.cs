@@ -164,14 +164,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Prevents a directly disposed serving producer from admitting dependencies after its admission check.
-        /// </summary>
-        internal void CloseRetainedNodeDependencyAdmission(IAsyncNodeManager owner)
-        {
-            m_nodeManagers.CloseRetainedNodeDependencyAdmission(owner);
-        }
-
-        /// <summary>
         /// Releases claims for the exact instances explicitly removed from a live address space.
         /// </summary>
         internal void ReleaseDeletedManagedNodes(

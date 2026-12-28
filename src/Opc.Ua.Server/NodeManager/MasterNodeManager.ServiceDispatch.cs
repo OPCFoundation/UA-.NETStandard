@@ -110,8 +110,12 @@ namespace Opc.Ua.Server
         /// This is the explicit opt-in for custom handle resolution: service dispatch never detects a
         /// lookup by inspecting the type of the master node manager. Install the lookup before the server
         /// starts; requests already being dispatched may still use the previous lookup.
+        /// A custom lookup prevents retained-node admission because its ownership cannot be proven.
         /// </remarks>
         /// <param name="lookup">The lookup, or <c>null</c> to resolve through the routing table only.</param>
+        /// <exception cref="ServiceResultException">
+        /// A custom lookup would invalidate outstanding retained-node dependencies.
+        /// </exception>
         public void SetHandleLookup(INodeManagerHandleLookup? lookup)
         {
             m_serviceDispatch.SetHandleLookup(lookup);

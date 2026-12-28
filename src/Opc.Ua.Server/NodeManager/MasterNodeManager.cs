@@ -279,10 +279,10 @@ namespace Opc.Ua.Server
         /// </summary>
         private async Task DisposeNodeManagersAsync()
         {
-            await StopDeferredReferenceDrainAsync().ConfigureAwait(false);
-            await PrepareNodeManagersForShutdownAsync().ConfigureAwait(false);
-            await m_startupShutdownSemaphoreSlim.WaitAsync().ConfigureAwait(false);
             var errors = new List<Exception>();
+            await StopDeferredReferenceDrainAsync().ConfigureAwait(false);
+            await PrepareNodeManagersForShutdownAsync(errors).ConfigureAwait(false);
+            await m_startupShutdownSemaphoreSlim.WaitAsync().ConfigureAwait(false);
             try
             {
                 List<IAsyncNodeManager> nodeManagers = [.. m_nodeManagers];
@@ -816,14 +816,22 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Lets participating node managers drain accepted work before serialized address-space teardown.
         /// </summary>
-        private async ValueTask PrepareNodeManagersForShutdownAsync()
+        private async ValueTask PrepareNodeManagersForShutdownAsync(List<Exception>? disposalErrors = null)
         {
             foreach (IAsyncNodeManager nodeManager in m_nodeManagers)
             {
                 if (nodeManager is INodeManagerShutdown)
                 {
-                    await Generations.GetRegistered(nodeManager).PrepareForShutdownAsync()
-                        .ConfigureAwait(false);
+                    try
+                    {
+                        await Generations.GetRegistered(nodeManager).PrepareForShutdownAsync()
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (disposalErrors is not null && ex is not OutOfMemoryException)
+                    {
+                        m_logger.NodeManagerDeferredCleanupFailed(ex);
+                        disposalErrors.Add(ex);
+                    }
                 }
             }
         }

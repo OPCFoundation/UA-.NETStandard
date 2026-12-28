@@ -1212,6 +1212,7 @@ namespace Opc.Ua.Server
             AddNodeOptions options,
             SubtreeAddition addition)
         {
+            ThrowIfDeleting(node);
             var instance = node as BaseInstanceState;
             NodeId referenceTypeId = !options.ReferenceTypeId.IsNull
                 ? options.ReferenceTypeId
@@ -1221,6 +1222,7 @@ namespace Opc.Ua.Server
 
             if (options.ParentId.IsNull)
             {
+                ThrowIfDeleting(instance?.Parent);
                 // a child linked without a reference type is not browsable from its
                 // parent: default it, as the parent references of the 2.0 path did. A
                 // child the parent already references explicitly (for example with
@@ -1244,6 +1246,7 @@ namespace Opc.Ua.Server
             }
 
             NodeState? parent = Find(options.ParentId);
+            ThrowIfDeleting(parent);
             if (instance != null)
             {
                 instance.ReferenceTypeId = referenceTypeId;
@@ -1381,6 +1384,7 @@ namespace Opc.Ua.Server
             // the gate is taken before the parent changes: a rejected or cancelled call
             // links nothing, and no other edit sees the unregistered child.
             using var lease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+            ThrowIfDeleting(instance);
             NodeState? parent = null;
             if (!parentId.IsNull)
             {
@@ -1389,6 +1393,7 @@ namespace Opc.Ua.Server
                         StatusCodes.BadNodeIdUnknown,
                         "Cannot find parent with id: {0}",
                         parentId);
+                ThrowIfDeleting(parent);
             }
 
             instance.ReferenceTypeId = referenceTypeId;
@@ -1423,9 +1428,8 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken,
             NodeState? expected = null)
         {
-            // the edit gate is not held: removal awaits Deleted callbacks and other
-            // managers, which may add a replacement node to this manager. The indexed
-            // instance is captured synchronously and only that instance is removed.
+            // The edit gate protects the initial reservation only. Removal callbacks
+            // may add a replacement, so remove only the captured instance.
             ThrowIfReentrantEdit();
             return DeleteSubtreeAsync(
                 SystemContext,

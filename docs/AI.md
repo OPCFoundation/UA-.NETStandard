@@ -341,46 +341,66 @@ change `UsesModel`, or apply to legacy, fallback, transfer, or job inference.
 An in-process consumer that must outlive one accepted synchronous call registers one
 `IRetainedInferenceModelConsumer` with the hosted AI services. The local inline, exact
 `FallBackTo` and `HoldLast` producers invoke it only after the exact operation is authorized
-and its immutable answering target has been published. Inside that callback the consumer may
-call `TryAcquireHold` once and attach the returned `IRetainedInferenceModelHold` to its
-dependent result:
+and its immutable answering target has been published. Stage the dependent inside that callback.
+When `TryAcquireHold` succeeds, its completion callback runs once. Publish the dependent only
+on acceptance. On abort, retire the staged dependent before the producer releases its hold.
+The completion callback must finish synchronously and must not throw.
 
 ```csharp
 public ValueTask OnRetainedInferenceModelAsync(
     RetainedInferenceModelInvocation invocation,
     CancellationToken cancellationToken)
 {
-    if (!invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold))
+    var pending = CreatePendingResult(invocation.Model);
+    if (!invocation.TryAcquireHold(accepted =>
     {
+        if (accepted)
+        {
+            pending.Publish();
+        }
+        else
+        {
+            pending.Retire();
+        }
+    }, out IRetainedInferenceModelHold? hold))
+    {
+        pending.Retire();
         throw new InvalidOperationException("The exact model route is no longer available.");
     }
 
-    m_dependentResult.ModelHold = hold;
+    pending.ModelHold = hold;
     return ValueTask.CompletedTask;
 }
 
 public ValueTask RetireRetainedInferenceModelsAsync()
 {
-    m_dependentResult.Retire();
+    RetireAllDependentResults();
     return ValueTask.CompletedTask;
 }
 ```
 
-The capability is one-shot and sealed when the producer accepts the invocation. Raw `ModelUsed`
-NodeIds, copied metadata, stale callbacks and the public source interface cannot mint it. The server
-checks route visibility and the exact indexed node when acquiring a hold.
-Remove, replacement, handoff, direct or merged namespace withdrawal, and local replacement or
-deletion refuse before changing the route while a hold is live. Disposing the hold permits later
-withdrawal. During ordered server shutdown the serving producer calls
-`RetireRetainedInferenceModelsAsync` before withdrawal so the consumer can retire its dependent
-results and release their holds; a staged replacement candidate never invokes that method. If
-retirement fails or a hold remains, normal route publication still refuses withdrawal. At final
-disposal, the master releases outstanding holds, logs their count and disposes all managers.
-Disposing a hold afterwards has no effect. A consumer callback that aborts releases acquisitions
-from that failed invocation automatically. A held `HoldLast` answer
-offers a hold only while its original `ModelType` node still resolves. Hosts without a registered
-consumer retain the previous metadata-only behavior; stock providers do not create holds. Async
-job inference does not offer holds.
+The producer seals the one-shot capability when the callback returns. It then rechecks the
+session, Call permissions, method executability and host policy. For `FallBackTo`, both the
+original and answering methods must still be authorized and the Invoke budget must not have
+expired. Raw `ModelUsed` NodeIds, copied metadata, stale callbacks and the public source
+interface cannot create holds. The server checks that requests resolve to the original producer
+and the exact published `ModelType` instance. Reusing its NodeId does not transfer that identity.
+
+While a hold is live, the server rejects node replacement or deletion, manager removal or
+handoff, and namespace withdrawal before changing the route. Disposing the last hold permits
+withdrawal. During ordered server shutdown the serving producer closes admission, drains pending
+adoptions and calls `RetireRetainedInferenceModelsAsync` before withdrawal so the consumer can
+retire its dependent results and release their holds. A staged replacement candidate never
+invokes that method. If retirement fails or a hold remains, normal route publication still
+refuses withdrawal. At final disposal, the master releases outstanding holds, logs their count
+and disposes all managers before reporting accumulated preparation and disposal errors.
+Disposing a hold afterwards has no effect.
+
+A held `HoldLast` answer offers a hold only while its original `ModelType` node still resolves.
+Ordinary authorized inline
+calls from the system context or a Sign-only session remain metadata-only. So do hosts without
+a registered consumer or the server's managed-node capability. Stock providers and async job
+inference do not offer holds.
 
 ### Opt into local FallBackTo for synchronous Invoke
 

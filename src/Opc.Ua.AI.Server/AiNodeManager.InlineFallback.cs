@@ -17,7 +17,7 @@ namespace Opc.Ua.AI.Server
             InlineInferenceRequest request, long started, CancellationToken ct)
         {
             if (context is not ServerSystemContext { OperationContext: { } operation } ||
-                !IsCurrentFallbackSession(operation) ||
+                !IsCurrentInlineSession(operation) ||
                 CaptureOwner(context, sessionBound: true) is not { ContinuityKey: not null } owner)
             {
                 return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadUserAccessDenied };
@@ -115,7 +115,7 @@ namespace Opc.Ua.AI.Server
 
             bool HasCurrentCaller()
             {
-                return IsCurrentFallbackSession(operation) && IsOwner(context, owner);
+                return IsCurrentInlineSession(operation) && IsOwner(context, owner);
             }
 
             bool CanHandoff(MethodState targetMethod)
@@ -173,10 +173,24 @@ namespace Opc.Ua.AI.Server
                         ? RetainAnsweringModel(answering.NodeId, exactTarget)
                         : null;
                 }
-                using RetainedInferenceModelInvocation? retainedInvocation = model is null
+                using RetainedModelAdoption? retainedInvocation = model is null
                     ? null
                     : await OfferRetainedInferenceModelAsync(context, call, answering, model, ct)
                         .ConfigureAwait(false);
+                if (retainedInvocation is not null)
+                {
+                    if ((isAlternate && (!await CanCallAsync(primary, method).ConfigureAwait(false) ||
+                        !HasExactFallbackLink(primary, target) || !ReferenceEquals(target.Invoke, call))) ||
+                        !HasCurrentCaller())
+                    {
+                        return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadUserAccessDenied };
+                    }
+                    CheckInlineOperation(operation, ct);
+                    if (RemainingTime() <= 0)
+                    {
+                        return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadTimeout };
+                    }
+                }
                 RecordAttempt(answering,
                     exact.FinishReason is not (FinishReasonEnum.Error or FinishReasonEnum.Cancelled));
                 InvokeMethodStateResult response = ProjectInlineResult(exact, model);
@@ -199,12 +213,6 @@ namespace Opc.Ua.AI.Server
                     Transfer = NodeId.Null
                 }, null);
             }
-        }
-
-        private bool IsCurrentFallbackSession(OperationContext operation)
-        {
-            return HasCurrentInlineIdentity(operation) && operation.Session is { HasExpired: false } session &&
-                SessionManager.ContainsRegisteredSession(Context.Services.SessionManager, session);
         }
 
         private bool HasExactFallbackLink(DeploymentState primary, DeploymentState target)

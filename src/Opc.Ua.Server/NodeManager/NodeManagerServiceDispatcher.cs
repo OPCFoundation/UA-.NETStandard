@@ -92,7 +92,7 @@ namespace Opc.Ua.Server
         /// Gets the custom handle lookup installed with <see cref="SetHandleLookup"/>, or <c>null</c>
         /// when handles resolve through the routing table only.
         /// </summary>
-        internal INodeManagerHandleLookup? HandleLookup => Volatile.Read(ref m_handleLookup);
+        internal INodeManagerHandleLookup? HandleLookup => m_nodeManagers.NodeIds.HandleLookup;
 
         /// <summary>
         /// Installs or removes the custom handle lookup that service dispatch consults before the
@@ -101,7 +101,7 @@ namespace Opc.Ua.Server
         /// <param name="lookup">The lookup, or <c>null</c> to resolve through the routing table only.</param>
         internal void SetHandleLookup(INodeManagerHandleLookup? lookup)
         {
-            Volatile.Write(ref m_handleLookup, lookup);
+            m_nodeManagers.NodeIds.HandleLookup = lookup;
         }
 
         /// <summary>
@@ -6066,11 +6066,6 @@ namespace Opc.Ua.Server
             int maxSelectClauses = m_configuration.MaxSelectClauseParameters;
             return maxSelectClauses > 0 && filter.SelectClauses.Count > maxSelectClauses;
         }
-
-        /// <summary>
-        /// The custom handle lookup installed through the master's explicit opt-in, or <c>null</c>.
-        /// </summary>
-        private INodeManagerHandleLookup? m_handleLookup;
 
         /// <summary>
         /// The event-generation state dispatch may use; never the master node manager itself.

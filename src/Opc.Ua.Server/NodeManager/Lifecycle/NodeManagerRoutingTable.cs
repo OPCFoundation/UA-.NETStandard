@@ -146,15 +146,17 @@ namespace Opc.Ua.Server
         private bool PublishSnapshot(RoutingSnapshot next)
         {
             RoutingSnapshot previous = m_snapshot;
+            IDisposable? protection;
             try
             {
-                ValidateRetainedNodeDependencies(next);
+                protection = NodeIds.ProtectRetainedRoutes(next);
             }
             catch
             {
                 next.Epoch.Close();
                 throw;
             }
+            using IDisposable? publishing = protection;
             bool historianRegistrationsRetired = RetireHistorianRegistrations(previous, next);
             foreach (NodeManagerGeneration generation in previous.Generations)
             {
@@ -210,14 +212,10 @@ namespace Opc.Ua.Server
             {
                 if (!m_snapshot.TryGetGeneration(owner, out NodeManagerGeneration? generation) ||
                     generation is null ||
-                    m_snapshot.IsHidden(generation) ||
                     m_closedDependencyAdmissions.Contains(generation) ||
-                    !RouteResolves(m_snapshot, generation, node.NodeId.NamespaceIndex) ||
                     m_activeNodeMutations.Exists(mutation =>
                         ReferenceEquals(mutation.Generation, generation) &&
-                        mutation.NodeIds.Contains(node.NodeId)) ||
-                    (m_reservedRoutes is not null &&
-                        !RouteResolves(m_reservedRoutes.Next, generation, node.NodeId.NamespaceIndex)))
+                        mutation.NodeIds.Contains(node.NodeId)))
                 {
                     return null;
                 }
@@ -253,9 +251,10 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Atomically rejects later dependency acquisition before direct manager disposal.
+        /// Closes admission before disposal, optionally allowing existing holds to drain during shutdown.
         /// </summary>
-        internal void CloseRetainedNodeDependencyAdmission(IAsyncNodeManager owner)
+        /// <returns>Whether the owner has a registered generation.</returns>
+        internal bool CloseRetainedNodeDependencyAdmission(IAsyncNodeManager owner, bool allowExistingHolds = false)
         {
             if (owner is null)
             {
@@ -267,35 +266,59 @@ namespace Opc.Ua.Server
                 if (!m_snapshot.TryGetGeneration(owner, out NodeManagerGeneration? generation) ||
                     generation is null)
                 {
-                    return;
+                    return false;
                 }
-                NodeIds.CheckRetainedNodes(generation);
+                if (!allowExistingHolds)
+                {
+                    NodeIds.CheckRetainedNodes(generation);
+                }
                 m_closedDependencyAdmissions.Add(generation);
+                return true;
             }
         }
 
         /// <summary>
-        /// Refuses route withdrawal while an exact dependency remains live.
-        /// </summary>
-        private void ValidateRetainedNodeDependencies(RoutingSnapshot next)
-        {
-            NodeIds.ValidateRetainedRoutes(next);
-        }
-
-        /// <summary>
-        /// Checks that the exact generation still owns a visible namespace route.
+        /// Follows override and namespace dispatch order under the index gate. Treat a proposed index
+        /// write as a hit and an opaque lookup as a potential hit, without invoking application code.
         /// </summary>
         internal static bool RouteResolves(
             RoutingSnapshot snapshot,
             NodeManagerGeneration generation,
-            int namespaceIndex)
+            NodeId id,
+            IAsyncNodeManager? indexing = null)
         {
-            return snapshot.TryGetGeneration(
-                    generation.NodeManager, out NodeManagerGeneration? current) &&
-                ReferenceEquals(current, generation) &&
-                !snapshot.IsHidden(generation) &&
-                snapshot.Routes.TryGetValue(namespaceIndex, out RoutingOwner[]? owners) &&
-                Array.Exists(owners, owner => ReferenceEquals(owner.Generation, generation));
+            if (id.IsNull || !snapshot.ContainsVisibleGenerationOwner(generation) || generation.ReadinessPending)
+            {
+                return false;
+            }
+            if (snapshot.NodeOverrides.TryGetValue(id, out IAsyncNodeManager? overriding))
+            {
+                return snapshot.TryGetGeneration(overriding, out NodeManagerGeneration? selected) &&
+                    ReferenceEquals(selected, generation);
+            }
+            if (!snapshot.Routes.TryGetValue(id.NamespaceIndex, out RoutingOwner[]? owners))
+            {
+                return false;
+            }
+            foreach (RoutingOwner owner in owners)
+            {
+                if (snapshot.IsHidden(owner.Generation))
+                {
+                    continue;
+                }
+                if (ReferenceEquals(owner.Generation, generation))
+                {
+                    return true;
+                }
+                // An earlier manager awaiting readiness can become dispatchable without a new snapshot.
+                if ((indexing is not null && owner.Generation.Represents(indexing)) ||
+                    owner.Manager is not AsyncCustomNodeManager custom ||
+                    !custom.CanExcludeRetainedNode(id))
+                {
+                    return false;
+                }
+            }
+            return false;
         }
 
         private void EndOwnedNodeMutation(RetainedNodeMutation mutation)
@@ -1943,7 +1966,7 @@ namespace Opc.Ua.Server
                     }
                     m_owner.EnsureMutable();
                     ValidatePublicationTransitions(m_previous, m_next);
-                    m_owner.ValidateRetainedNodeDependencies(m_next);
+                    m_protection = m_owner.NodeIds.ProtectRetainedRoutes(m_next, reserved: true);
                     m_owner.m_reservedRoutes = this;
                 }
             }
@@ -2010,21 +2033,24 @@ namespace Opc.Ua.Server
                         serving.Epoch.Close();
                         throw;
                     }
+                    IDisposable? protection = null;
                     try
                     {
                         ValidatePublicationTransitions(m_previous, serving);
                         ValidatePublicationTransitions(m_previous, successor);
-                        m_owner.ValidateRetainedNodeDependencies(serving);
-                        m_owner.ValidateRetainedNodeDependencies(successor);
+                        protection = m_owner.NodeIds.ProtectRetainedRoutes(successor, reserved: true);
+                        m_owner.PublishSnapshot(serving);
                     }
                     catch
                     {
+                        protection?.Dispose();
                         serving.Epoch.Close();
                         successor.Epoch.Close();
                         throw;
                     }
                     RoutingSnapshot replaced = m_next;
-                    m_owner.PublishSnapshot(serving);
+                    m_protection?.Dispose();
+                    m_protection = protection;
                     m_previous = serving;
                     m_next = successor;
                     replaced.Epoch.Close();
@@ -2054,7 +2080,7 @@ namespace Opc.Ua.Server
                         return false;
                     }
                     ValidatePublicationTransitions(m_previous, m_next);
-                    m_owner.ValidateRetainedNodeDependencies(m_next);
+                    m_protection = m_owner.NodeIds.ProtectRetainedRoutes(m_next, reserved: true);
                     m_owner.m_reservedRoutes = this;
                     return true;
                 }
@@ -2106,6 +2132,7 @@ namespace Opc.Ua.Server
                             {
                                 m_owner.m_reservedRoutes = null;
                             }
+                            m_protection?.Dispose();
                             m_disposed = true;
                             released = m_released;
                         }
@@ -2152,6 +2179,7 @@ namespace Opc.Ua.Server
 
             /// <summary>Generations whose lifetime or visibility changes in the prepared transaction.</summary>
             private readonly HashSet<NodeManagerGeneration> m_changingGenerations;
+            private IDisposable? m_protection;
             private bool m_published;
             private bool m_disposed;
             private bool m_historianRegistrationsChanged;

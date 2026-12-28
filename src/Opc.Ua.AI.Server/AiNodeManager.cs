@@ -46,6 +46,7 @@ namespace Opc.Ua.AI.Server
         private readonly HashSet<string> m_learningSampleIds = new(StringComparer.Ordinal);
         private readonly Queue<string> m_learningSampleOrder = new();
         private readonly StreamFileManager m_files;
+        private readonly GenerationGate? m_modelAdoptions;
 
         private AiRootState? m_root;
         private ModelState? m_primaryModel;
@@ -100,6 +101,10 @@ namespace Opc.Ua.AI.Server
                 Namespaces.xRegistry)
         {
             m_definition = definition ?? throw new ArgumentNullException(nameof(definition));
+            if (definition.RetainedModelConsumer is not null)
+            {
+                m_modelAdoptions = new GenerationGate(NodeManagerGenerationState.Live);
+            }
             m_options = m_definition.Settings;
             m_logger = logger ?? (ILogger)NullLogger<AINodeManager>.Instance;
             m_files = new StreamFileManager(m_options.MaxTransferSize);
@@ -117,10 +122,7 @@ namespace Opc.Ua.AI.Server
         {
             if (disposing)
             {
-                if (Server.TryGetNodeManager() is MasterNodeManager master)
-                {
-                    master.CloseRetainedNodeDependencyAdmission(this);
-                }
+                Server.TryGetManagedNodeHost()?.CloseRetainedNodeDependencyAdmission(this);
 
                 EndLocalDatasetBinding();
                 lock (m_sync)
@@ -160,15 +162,17 @@ namespace Opc.Ua.AI.Server
         public NodeId LearningJobId => m_learningJob?.NodeId ?? NodeId.Null;
 
         /// <inheritdoc/>
-        public ValueTask PrepareForShutdownAsync()
+        public async ValueTask PrepareForShutdownAsync()
         {
-            if (Server.TryGetNodeManager() is not MasterNodeManager master ||
-                !master.TryGetCurrentGeneration(this, out NodeManagerGeneration? generation) ||
-                generation is null)
+            if (m_modelAdoptions is null || m_definition.RetainedModelConsumer is not { } consumer ||
+                Server.TryGetManagedNodeHost()?.CloseRetainedNodeDependencyAdmission(
+                    this, allowExistingHolds: true) != true)
             {
-                return default;
+                return;
             }
-            return m_definition.RetainedModelConsumer?.RetireRetainedInferenceModelsAsync() ?? default;
+            m_modelAdoptions.Retire();
+            await m_modelAdoptions.WaitForDrainAsync().ConfigureAwait(false);
+            await consumer.RetireRetainedInferenceModelsAsync().ConfigureAwait(false);
         }
 
         /// <inheritdoc/>

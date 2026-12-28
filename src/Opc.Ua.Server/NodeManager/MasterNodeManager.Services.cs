@@ -15,6 +15,16 @@ namespace Opc.Ua.Server
     /// </summary>
     public partial class MasterNodeManager : IMasterNodeManagerServices
     {
+        IDisposable? IManagedNodeHost.TryAcquireRetainedNodeDependency(AsyncCustomNodeManager owner, NodeState node)
+        {
+            return TryAcquireRetainedNodeDependency(owner, node);
+        }
+
+        bool IManagedNodeHost.CloseRetainedNodeDependencyAdmission(IAsyncNodeManager owner, bool allowExistingHolds)
+        {
+            return m_nodeManagers.CloseRetainedNodeDependencyAdmission(owner, allowExistingHolds);
+        }
+
         IDisposable? IManagedNodeHost.BeginManagedNodeMutation(IAsyncNodeManager owner, ArrayOf<NodeId> nodeIds)
         {
             return BeginManagedNodeMutation(owner, nodeIds);

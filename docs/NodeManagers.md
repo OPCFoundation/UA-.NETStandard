@@ -295,6 +295,15 @@ only in a newer routing view cannot replace the request's pinned owner. Owners o
 managed routing tables are trusted as external proxy owners: the lookup must manage their lifetime and must
 not return stale instances already retired through the lifecycle API.
 
+[Retained model holds](AI.md#hold-a-retained-model-for-a-dependent-result) require a provable route
+to the exact node and manager generation. The server checks NodeId overrides and earlier namespace
+owners before granting a hold. It declines a hold if a custom lookup could intercept the request.
+Installing a custom master lookup while a hold is live fails with `BadResourceUnavailable`.
+Route publication and competing index writes cannot shadow a held node. Both `DeleteNodes` and
+editor removal reserve the subtree before releasing monitored-item sources. A held descendant
+blocks removal with `BadInvalidState`, and new children cannot be attached through either API
+until the reservation ends.
+
 A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
 
 #### Service dispatch: route once

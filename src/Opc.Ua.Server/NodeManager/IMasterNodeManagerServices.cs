@@ -16,6 +16,16 @@ namespace Opc.Ua.Server
     internal interface IManagedNodeHost
     {
         /// <summary>
+        /// Retains the exact indexed node and serving generation if they still own the route.
+        /// </summary>
+        IDisposable? TryAcquireRetainedNodeDependency(AsyncCustomNodeManager owner, NodeState node);
+
+        /// <summary>
+        /// Closes new acquisitions for a registered owner, allowing existing holds to drain only on shutdown.
+        /// </summary>
+        bool CloseRetainedNodeDependencyAdmission(IAsyncNodeManager owner, bool allowExistingHolds = false);
+
+        /// <summary>
         /// Reserves an owner's node set against dependency acquisition during asynchronous mutation.
         /// </summary>
         IDisposable? BeginManagedNodeMutation(IAsyncNodeManager owner, ArrayOf<NodeId> nodeIds);

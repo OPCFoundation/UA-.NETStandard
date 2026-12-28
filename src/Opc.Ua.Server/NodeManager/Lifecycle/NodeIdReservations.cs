@@ -21,6 +21,26 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Gets or sets the master lookup that takes precedence over all routing-table owners.
+        /// A custom lookup cannot prove an exact owner without running application code.
+        /// </summary>
+        internal INodeManagerHandleLookup? HandleLookup
+        {
+            get => Volatile.Read(ref m_handleLookup);
+            set
+            {
+                lock (m_lock)
+                {
+                    if (value is not null && m_leaseCount != 0)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadResourceUnavailable, RetainedNodeMessage);
+                    }
+                    Volatile.Write(ref m_handleLookup, value);
+                }
+            }
+        }
+
+        /// <summary>
         /// Reserves all requested identifiers or leaves the table unchanged.
         /// A prepared replacement can overlap its slot's current generation, not another candidate.
         /// </summary>
@@ -188,7 +208,10 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                if (m_routes is null || !ReferenceEquals(resolve(), node))
+                if (m_handleLookup is not null || !RoutesResolve(generation, node.NodeId) ||
+                    !ReferenceEquals(resolve(), node) ||
+                    (generation.NodeManager is AsyncCustomNodeManager manager &&
+                        !ReferenceEquals(manager.FindNodeWithDefaultLookup(node.NodeId), node)))
                 {
                     return null;
                 }
@@ -230,14 +253,17 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Requires the next routing image to keep each retained node reachable.
+        /// Prevents an index write from invalidating the next routing image between validation and
+        /// publication or abandonment. A reservation also constrains leases admitted after it is made.
         /// </summary>
-        internal void ValidateRetainedRoutes(NodeManagerRoutingTable.RoutingSnapshot next)
+        internal IDisposable? ProtectRetainedRoutes(
+            NodeManagerRoutingTable.RoutingSnapshot next,
+            bool reserved = false)
         {
-            // The route writer excludes first admission. Concurrent releases can only reduce the set.
-            if (Volatile.Read(ref m_leaseCount) == 0)
+            // Only a reservation outlives the route writer, which excludes first admission.
+            if (!reserved && Volatile.Read(ref m_leaseCount) == 0)
             {
-                return;
+                return null;
             }
             lock (m_lock)
             {
@@ -245,7 +271,7 @@ namespace Opc.Ua.Server
                 {
                     foreach (NodeId id in entry.Value.Keys)
                     {
-                        if (!NodeManagerRoutingTable.RouteResolves(next, entry.Key, id.NamespaceIndex))
+                        if (!NodeManagerRoutingTable.RouteResolves(next, entry.Key, id))
                         {
                             throw new ServiceResultException(
                                 StatusCodes.BadResourceUnavailable,
@@ -253,6 +279,9 @@ namespace Opc.Ua.Server
                         }
                     }
                 }
+                var protection = new RouteProtection(this, next);
+                m_pendingRoutes.Add(protection);
+                return protection;
             }
         }
 
@@ -273,14 +302,30 @@ namespace Opc.Ua.Server
         private void CheckRetainedNode(IAsyncNodeManager owner, NodeId id)
         {
             // Admission holds the route writer and then this gate. Never take the route writer here.
-            if (m_retained.Count != 0 && m_routes is not null &&
-                m_routes.Revision.TryGetGeneration(owner, out NodeManagerGeneration? generation) &&
-                generation is not null &&
-                m_retained.TryGetValue(generation, out Dictionary<NodeId, int>? nodes) &&
-                nodes.ContainsKey(id))
+            foreach (var entry in m_retained)
             {
-                throw new ServiceResultException(StatusCodes.BadInvalidState, RetainedNodeMessage);
+                if (entry.Value.ContainsKey(id) &&
+                    (entry.Key.Represents(owner) || !RoutesResolve(entry.Key, id, owner)))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState, RetainedNodeMessage);
+                }
             }
+        }
+
+        private bool RoutesResolve(NodeManagerGeneration generation, NodeId id, IAsyncNodeManager? indexing = null)
+        {
+            if (m_routes is null || !NodeManagerRoutingTable.RouteResolves(m_routes.Revision, generation, id, indexing))
+            {
+                return false;
+            }
+            foreach (RouteProtection pending in m_pendingRoutes)
+            {
+                if (!NodeManagerRoutingTable.RouteResolves(pending.Snapshot, generation, id, indexing))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private void ReleaseRetainedNode(NodeManagerGeneration generation, NodeId id)
@@ -380,8 +425,24 @@ namespace Opc.Ua.Server
         private readonly NodeManagerRoutingTable? m_routes;
         private readonly Dictionary<NodeManagerGeneration, Dictionary<NodeId, int>> m_retained =
             new(RefEqualityComparer.Default);
+        private readonly List<RouteProtection> m_pendingRoutes = [];
+        private INodeManagerHandleLookup? m_handleLookup;
         private int m_leaseCount;
         private readonly Lock m_lock = new();
+
+        private sealed class RouteProtection(NodeIdReservations table, NodeManagerRoutingTable.RoutingSnapshot snapshot)
+            : IDisposable
+        {
+            public NodeManagerRoutingTable.RoutingSnapshot Snapshot { get; } = snapshot;
+
+            public void Dispose()
+            {
+                lock (table.m_lock)
+                {
+                    table.m_pendingRoutes.Remove(this);
+                }
+            }
+        }
 
         private sealed class RetainedNodeLease(NodeIdReservations table, NodeManagerGeneration generation, NodeId id)
             : IDisposable

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -35,6 +36,34 @@ namespace Opc.Ua.Server.Tests
             hold!.Dispose();
             await dispatcher.DisposeAsync().ConfigureAwait(false);
             disposable.Verify(m => m.Dispose(), Times.Once);
+        }
+
+        /// <summary>
+        /// A master lookup takes precedence even over NodeId overrides, so it cannot coexist with a hold.
+        /// </summary>
+        [Test]
+        public async Task MasterLookupAndRetainedNodeExcludeEachOtherAsync()
+        {
+            var manager = new TestableAsyncCustomNodeManager(
+                m_mockServer.Object, m_configuration, m_mockLogger.Object, m_testNamespaceUri);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            var node = new BaseObjectState(null)
+            {
+                NodeId = new NodeId(123u, manager.NamespaceIndexes[0]),
+                BrowseName = new QualifiedName("Retained", manager.NamespaceIndexes[0])
+            };
+            await manager.AddPredefinedNodePublicAsync(manager.SystemContext, node).ConfigureAwait(false);
+            var lookup = new Mock<INodeManagerHandleLookup>(MockBehavior.Strict);
+            dispatcher.SetHandleLookup(lookup.Object);
+            Assert.That(dispatcher.TryAcquireRetainedNodeDependency(manager, node), Is.Null);
+            dispatcher.SetHandleLookup(null);
+            using IDisposable? hold = dispatcher.TryAcquireRetainedNodeDependency(manager, node);
+            Assert.That(hold, Is.Not.Null);
+            Assert.That(() => dispatcher.SetHandleLookup(lookup.Object), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResourceUnavailable));
+            hold!.Dispose();
+            dispatcher.SetHandleLookup(lookup.Object);
+            lookup.VerifyNoOtherCalls();
         }
 
         /// <summary>
@@ -87,6 +116,164 @@ namespace Opc.Ua.Server.Tests
             Assert.That(await owner.DeleteNodeAsync(owner.SystemContext, parent.NodeId).ConfigureAwait(false), Is.True);
             Assert.That(owner.FindPredefinedNode<NodeState>(child.NodeId), Is.Null);
             Assert.That(other.FindPredefinedNode<NodeState>(child.NodeId), Is.SameAs(replacement));
+        }
+
+        /// <summary>
+        /// DeleteNodes must reject a retained descendant without detaching its monitored source.
+        /// </summary>
+        [Test]
+        public async Task DeleteNodesRejectsHeldDescendantBeforeReleasingSourcesAsync()
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            (BaseObjectState root, BaseDataVariableState child, IMonitoredItem item) =
+                await AddMonitoredSubtreeAsync(manager).ConfigureAwait(false);
+            using IDisposable? hold = dispatcher.TryAcquireRetainedNodeDependency(manager, child);
+            Assert.That(hold, Is.Not.Null);
+
+            ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await DeleteTestNodeAsync(manager, root.NodeId, service: true).ConfigureAwait(false));
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(manager.DetachedNotificationCount, Is.Zero);
+            Assert.That(manager.MonitoredItems[item.Id], Is.SameAs(item));
+            Assert.That(manager.FindPredefinedNode<NodeState>(root.NodeId), Is.SameAs(root));
+            Assert.That(child.Parent, Is.SameAs(root));
+            hold!.Dispose();
+            await DeleteTestNodeAsync(manager, root.NodeId, service: true).ConfigureAwait(false);
+            Assert.That(manager.DetachedNotificationCount, Is.EqualTo(1));
+            Assert.That(manager.FindPredefinedNode<NodeState>(child.NodeId), Is.Null);
+        }
+
+        /// <summary>
+        /// Source cleanup permits unrelated edits, but neither new children nor holds on the reserved subtree.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SubtreeDeletionRejectsAttachmentAndHoldsDuringSourceReleaseAsync(bool service)
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            (BaseObjectState root, BaseDataVariableState child, _) =
+                await AddMonitoredSubtreeAsync(manager).ConfigureAwait(false);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.MonitoredItemDetachedCallback = async ct =>
+            {
+                entered.TrySetResult(true);
+                await resume.Task.WaitAsync(ct).ConfigureAwait(false);
+            };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            Task deletion = DeleteTestNodeAsync(manager, root.NodeId, service, timeout.Token).AsTask();
+            try
+            {
+                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                using IDisposable? hold = dispatcher.TryAcquireRetainedNodeDependency(manager, child);
+                Assert.That(hold, Is.Null);
+                ushort ns = manager.NamespaceIndexes[0];
+                var late = new BaseObjectState(null)
+                {
+                    NodeId = new NodeId("Late", ns),
+                    BrowseName = new QualifiedName("Late", ns)
+                };
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await manager.AddressSpace.AddNodeAsync(
+                        late, new AddNodeOptions { ParentId = child.NodeId }, timeout.Token).ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(late.Parent, Is.Null);
+                Assert.That(manager.FindPredefinedNode<NodeState>(late.NodeId), Is.Null);
+                using var context = new OperationContext(
+                    new RequestHeader(), null!, RequestType.AddNodes, RequestLifetime.None, m_mockSession.Object);
+                (ServiceResult result, _) = await manager.AddNodeAsync(
+                    context,
+                    new AddNodesItem
+                    {
+                        ParentNodeId = child.NodeId,
+                        ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                        RequestedNewNodeId = late.NodeId,
+                        BrowseName = late.BrowseName,
+                        NodeClass = NodeClass.Object,
+                        TypeDefinition = ObjectTypeIds.BaseObjectType
+                    },
+                    timeout.Token).ConfigureAwait(false);
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(child.FindChild(manager.SystemContext, late.BrowseName), Is.Null);
+                await manager.AddressSpace.AddNodeAsync(late, timeout.Token).ConfigureAwait(false);
+                using IDisposable? unrelated = dispatcher.TryAcquireRetainedNodeDependency(manager, late);
+                Assert.That(unrelated, Is.Not.Null);
+            }
+            finally
+            {
+                resume.TrySetResult(true);
+                await deletion.ConfigureAwait(false);
+            }
+            Assert.That(manager.FindPredefinedNode<NodeState>(root.NodeId), Is.Null);
+            Assert.That(manager.FindPredefinedNode<NodeState>(child.NodeId), Is.Null);
+        }
+
+        /// <summary>
+        /// Even a child linked outside the editor during cleanup cannot cause a partially committed deletion.
+        /// </summary>
+        [Test]
+        public async Task LateHeldChildRejectsDeletionBeforeAnyNodeIsDetachedAsync()
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            (BaseObjectState root, BaseDataVariableState child, IMonitoredItem item) =
+                await AddMonitoredSubtreeAsync(manager).ConfigureAwait(false);
+            BaseDataVariableState late = await AddVariableAsync(manager, "Late", 1).ConfigureAwait(false);
+            IDisposable? hold = null;
+            manager.MonitoredItemDetachedCallback = _ =>
+            {
+                child.AddChild(late);
+                hold = dispatcher.TryAcquireRetainedNodeDependency(manager, late);
+                return default;
+            };
+            try
+            {
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await manager.AddressSpace.RemoveNodeAsync(root.NodeId).ConfigureAwait(false));
+
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(hold, Is.Not.Null);
+                Assert.That(manager.Find(root.NodeId), Is.SameAs(root));
+                Assert.That(manager.Find(child.NodeId), Is.SameAs(child));
+                Assert.That(manager.Find(late.NodeId), Is.SameAs(late));
+                Assert.That(child.Parent, Is.SameAs(root));
+                Assert.That(late.Parent, Is.SameAs(child));
+                Assert.That(manager.MonitoredItems[item.Id], Is.SameAs(item));
+            }
+            finally
+            {
+                manager.MonitoredItemDetachedCallback = null;
+                hold?.Dispose();
+            }
+        }
+
+        private async Task<(BaseObjectState Root, BaseDataVariableState Child, IMonitoredItem Item)>
+            AddMonitoredSubtreeAsync(TestableAsyncCustomNodeManager manager)
+        {
+            ushort ns = manager.NamespaceIndexes[0];
+            var root = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("Root", ns),
+                BrowseName = new QualifiedName("Root", ns)
+            };
+            var child = new BaseDataVariableState(root)
+            {
+                NodeId = new NodeId("Child", ns),
+                BrowseName = new QualifiedName("Child", ns),
+                ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                DataType = DataTypeIds.Int32,
+                ValueRank = ValueRanks.Scalar,
+                Value = 1,
+                AccessLevel = AccessLevels.CurrentRead,
+                UserAccessLevel = AccessLevels.CurrentRead
+            };
+            root.AddChild(child);
+            await manager.AddPredefinedNodePublicAsync(manager.SystemContext, root).ConfigureAwait(false);
+            IMonitoredItem[] items = await CreateValueItemsAsync(manager, (child.NodeId, 100)).ConfigureAwait(false);
+            return (root, child, items[0]);
         }
 
         /// <summary>

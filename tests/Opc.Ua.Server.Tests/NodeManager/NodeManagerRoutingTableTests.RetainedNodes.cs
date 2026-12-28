@@ -2,12 +2,228 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using NUnit.Framework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     public sealed partial class NodeManagerRoutingTableTests
     {
+        /// <summary>
+        /// The first matching handle wins, but a preceding manager with a different node can share the route.
+        /// </summary>
+        [Test]
+        public async Task EarlierManagerCannotShadowRetainedNodeAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                TestableAsyncCustomNodeManager earlier = CreateIndexedOwner(server.Object);
+                TestableAsyncCustomNodeManager owner = CreateIndexedOwner(server.Object);
+                await using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
+                    server, [earlier, owner]);
+                var node = new BaseObjectState(null) { NodeId = new NodeId(1u, owner.NamespaceIndex) };
+                var shadow = new BaseObjectState(null) { NodeId = node.NodeId };
+                var other = new BaseObjectState(null) { NodeId = new NodeId(2u, owner.NamespaceIndex) };
+                NamespaceTable namespaces = server.Object.NamespaceUris;
+                master.IndexManagedNode(owner, namespaces, owner.PredefinedNodes, node);
+                master.IndexManagedNode(earlier, namespaces, earlier.PredefinedNodes, other);
+                master.IndexManagedNode(earlier, namespaces, earlier.PredefinedNodes, shadow);
+                Assert.That((await master.ResolveManagerHandleAsync(null, node.NodeId).ConfigureAwait(false))
+                    .handle?.Node, Is.SameAs(shadow));
+                Assert.That(master.TryAcquireRetainedNodeDependency(owner, node), Is.Null);
+
+                Assert.That(master.TryRemoveManagedNode(earlier, earlier.PredefinedNodes, shadow), Is.True);
+                using IDisposable? hold = master.TryAcquireRetainedNodeDependency(owner, node);
+                Assert.That(hold, Is.Not.Null);
+                Assert.That(() => master.IndexManagedNode(earlier, namespaces, earlier.PredefinedNodes, shadow),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(() => master.ReplaceManagedNode(earlier, earlier.PredefinedNodes, node.NodeId, shadow),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+                Assert.That((await master.ResolveManagerHandleAsync(null, node.NodeId).ConfigureAwait(false))
+                    .handle?.Node, Is.SameAs(node));
+
+                hold!.Dispose();
+                master.IndexManagedNode(earlier, namespaces, earlier.PredefinedNodes, shadow);
+                Assert.That((await master.ResolveManagerHandleAsync(null, node.NodeId).ConfigureAwait(false))
+                    .handle?.Node, Is.SameAs(shadow));
+            }
+        }
+
+        /// <summary>
+        /// A reserved reorder must exclude competing writes even before it replaces the serving view.
+        /// </summary>
+        [Test]
+        public async Task ReservedReorderProtectsAgainstEarlierIndexingAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                await using TestableAsyncCustomNodeManager competitor = CreateIndexedOwner(server.Object);
+                var table = new NodeManagerRoutingTable();
+                IAsyncNodeManager owner = CreateManager();
+                ushort ns = competitor.NamespaceIndex;
+                table.Add(owner, [ns]);
+                table.Add(competitor, [ns]);
+                var node = new BaseObjectState(null) { NodeId = new NodeId(1u, ns) };
+                var shadow = new BaseObjectState(null) { NodeId = node.NodeId };
+                NodeManagerRoutingTable.RoutingSnapshot current = table.Revision;
+                var routes = new Dictionary<int, NodeManagerRoutingTable.RoutingOwner[]>
+                {
+                    [ns] = [current.Owners[1], current.Owners[0]]
+                };
+                using IDisposable? hold = table.TryAcquireRetainedNodeDependency(owner, node, () => node);
+                Assert.That(hold, Is.Not.Null);
+                using (var prepared = new NodeManagerRoutingTable.PreparedRoutes(
+                    table, current, current.With(routes: routes)))
+                {
+                    prepared.Reserve();
+                    Assert.That(() => table.NodeIds.Index(
+                        competitor, server.Object.NamespaceUris, competitor.PredefinedNodes, shadow, default),
+                        Throws.TypeOf<ServiceResultException>()
+                            .With.Property(nameof(ServiceResultException.StatusCode))
+                            .EqualTo(StatusCodes.BadInvalidState));
+                }
+
+                table.NodeIds.Index(
+                    competitor, server.Object.NamespaceUris, competitor.PredefinedNodes, shadow, default);
+                Assert.That(competitor.FindPredefinedNode<NodeState>(node.NodeId), Is.SameAs(shadow));
+                Assert.That(() => table.Initialize(new Dictionary<int, List<IAsyncNodeManager>>
+                {
+                    [ns] = [competitor, owner]
+                }), Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadResourceUnavailable));
+                Assert.That(table.Revision, Is.SameAs(current));
+            }
+        }
+
+        /// <summary>
+        /// An opaque earlier manager cannot establish a miss without an application callback.
+        /// </summary>
+        [Test]
+        public void OpaqueEarlierRouteFailsClosedWithoutCallingTheManager()
+        {
+            var table = new NodeManagerRoutingTable();
+            IAsyncNodeManager earlier = CreateManager();
+            IAsyncNodeManager owner = CreateManager();
+            table.Add(earlier, BatchNamespaceIndexes, visible: false);
+            table.Add(owner, BatchNamespaceIndexes);
+            var node = new BaseObjectState(null) { NodeId = new NodeId(1u, 2) };
+            using IDisposable? hold = table.TryAcquireRetainedNodeDependency(owner, node, () => node);
+            Assert.That(hold, Is.Not.Null);
+            Assert.That(() => table.SetVisible(earlier, true), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResourceUnavailable));
+            hold!.Dispose();
+            table.SetVisible(earlier, true);
+            Assert.That(table.TryAcquireRetainedNodeDependency(owner, node, () => node), Is.Null);
+            Mock.Get(earlier).Verify(manager => manager.GetManagerHandleAsync(
+                It.IsAny<NodeId>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// An empty predefined index is not a miss when the manager supplies its own handle lookup.
+        /// </summary>
+        [Test]
+        public async Task CustomHandleLookupCannotBeExcludedByAnEmptyIndexAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                await using var earlier = new LookupCountingNodeManager(
+                    server.Object, new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                    false, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
+                var table = new NodeManagerRoutingTable();
+                IAsyncNodeManager owner = CreateManager();
+                table.Add(earlier, [earlier.NamespaceIndex]);
+                table.Add(owner, [earlier.NamespaceIndex]);
+                var node = new BaseObjectState(null) { NodeId = new NodeId(1u, earlier.NamespaceIndex) };
+                Assert.That(table.TryAcquireRetainedNodeDependency(owner, node, () => node), Is.Null);
+                Assert.That(earlier.HandleLookups(node.NodeId), Is.Zero);
+            }
+        }
+
+        /// <summary>
+        /// An exact override outside the namespace route takes precedence even when it is registered last.
+        /// </summary>
+        [Test]
+        public void OnlyAnExactOverrideCanDisplaceTheRetainedOwner()
+        {
+            var table = new NodeManagerRoutingTable();
+            IAsyncNodeManager owner = CreateManager();
+            var node = new BaseObjectState(null) { NodeId = new NodeId(1u, 2) };
+            IAsyncNodeManager overriding = CreateOverrideManager(node.NodeId);
+            table.Add(owner, BatchNamespaceIndexes);
+            table.Add(overriding, [], visible: false);
+            using IDisposable? hold = table.TryAcquireRetainedNodeDependency(owner, node, () => node);
+            Assert.That(hold, Is.Not.Null);
+            table.Add(CreateOverrideManager(new NodeId(2u, 2)), []);
+            Assert.That(() => table.SetVisible(overriding, true), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResourceUnavailable));
+            Assert.That(table.IsVisible(overriding), Is.False);
+            hold!.Dispose();
+            table.SetVisible(overriding, true);
+            Assert.That(table.TryAcquireRetainedNodeDependency(owner, node, () => node), Is.Null);
+            using IDisposable? selected = table.TryAcquireRetainedNodeDependency(overriding, node, () => node);
+            Assert.That(selected, Is.Not.Null);
+        }
+
+        /// <summary>
+        /// An override and a hold conflict in either reservation order.
+        /// </summary>
+        [Test]
+        public void ReservedOverrideAndRetainedNodeAreMutuallyExclusive()
+        {
+            var table = new NodeManagerRoutingTable();
+            IAsyncNodeManager owner = CreateManager();
+            table.Add(owner, BatchNamespaceIndexes);
+            var node = new BaseObjectState(null) { NodeId = new NodeId(1u, 2) };
+            using (NodeManagerRoutingTable.PreparedRoutes pending = PrepareRoutingCandidate(
+                table, CreateOverrideManager(node.NodeId)))
+            {
+                pending.Reserve();
+                Assert.That(table.TryAcquireRetainedNodeDependency(owner, node, () => node), Is.Null);
+            }
+            using IDisposable? hold = table.TryAcquireRetainedNodeDependency(owner, node, () => node);
+            Assert.That(hold, Is.Not.Null);
+            using NodeManagerRoutingTable.PreparedRoutes conflicting = PrepareRoutingCandidate(
+                table, CreateOverrideManager(node.NodeId));
+            Assert.That(conflicting.Reserve, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResourceUnavailable));
+        }
+
+        /// <summary>
+        /// Shutdown cuts off new leases without discarding the leases that direct disposal must reject.
+        /// </summary>
+        [Test]
+        public void ShutdownClosesAdmissionWhileExistingHoldsDrain()
+        {
+            var table = new NodeManagerRoutingTable();
+            IAsyncNodeManager owner = CreateManager();
+            Assert.That(table.CloseRetainedNodeDependencyAdmission(owner, allowExistingHolds: true), Is.False);
+            table.Add(owner, BatchNamespaceIndexes);
+            var node = new BaseObjectState(null) { NodeId = new NodeId(1u, 2) };
+            using IDisposable? hold = table.TryAcquireRetainedNodeDependency(owner, node, () => node);
+            Assert.That(hold, Is.Not.Null);
+            Assert.That(() => table.CloseRetainedNodeDependencyAdmission(owner),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(table.CloseRetainedNodeDependencyAdmission(owner, allowExistingHolds: true), Is.True);
+            Assert.That(table.TryAcquireRetainedNodeDependency(owner, node, () => node), Is.Null);
+            Assert.That(() => table.Remove(owner), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResourceUnavailable));
+            hold!.Dispose();
+            Assert.That(table.CloseRetainedNodeDependencyAdmission(owner), Is.True);
+            table.Remove(owner);
+            Assert.That(table, Is.Empty);
+        }
+
         /// <summary>
         /// The shutdown warning counts leases, not distinct nodes, and late release cannot affect a new owner.
         /// </summary>
@@ -80,6 +296,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(table.TryAcquireRetainedNodeDependency(owner, child, () => other), Is.Null);
             using IDisposable? admitted = table.TryAcquireRetainedNodeDependency(owner, child, () => child);
             Assert.That(admitted, Is.Not.Null);
+        }
+
+        private static TestableAsyncCustomNodeManager CreateIndexedOwner(IServerInternal server)
+        {
+            return new TestableAsyncCustomNodeManager(
+                server, new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                false, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
         }
     }
 }

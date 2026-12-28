@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 using Opc.Ua.AI.Client;
+using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.Client;
 using Opc.Ua.Server;
@@ -54,10 +55,13 @@ namespace Opc.Ua.AI.Tests
                 foreach (RetainedInferenceModelInvocation invocation in consumer.Invocations)
                 {
                     Assert.That(invocation.TryAcquireHold(
-                        out IRetainedInferenceModelHold? replayedHold), Is.False);
+                        _ => Assert.Fail("Cannot replay a sealed offer."),
+                        out IRetainedInferenceModelHold? replayedHold),
+                        Is.False);
                     Assert.That(replayedHold, Is.Null);
                 }
                 Assert.That(consumer.Calls, Is.EqualTo(2));
+                Assert.That(consumer.Outcomes.Single(), Is.True);
 
                 try
                 {
@@ -94,7 +98,7 @@ namespace Opc.Ua.AI.Tests
 
                     hold!.Dispose();
                     hold.Dispose();
-                    Assert.That(consumer.Invocation!.TryAcquireHold(
+                    Assert.That(consumer.Invocation!.TryAcquireHold(_ => Assert.Fail("Cannot reuse a released offer."),
                         out IRetainedInferenceModelHold? releasedReplay), Is.False);
                     Assert.That(releasedReplay, Is.Null);
                     long releasedRevision = lifecycle.Revision;
@@ -180,6 +184,11 @@ namespace Opc.Ua.AI.Tests
                         .ConfigureAwait(false);
                     Assert.That(producer.FindPredefinedNode<ModelState>(modelId), Is.SameAs(replacement));
                     await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+                    Assert.That(producer.TryGetRetainedInferenceModel(modelId, out _), Is.False);
+                    CallMethodResult stale = await fixture.CallAsync(session, ct, expected: StatusCodes.BadInvalidState)
+                        .ConfigureAwait(false);
+                    Assert.That(stale.OutputArguments, Is.Empty);
+                    Assert.That(consumer.Calls, Is.EqualTo(1));
                 }
                 finally
                 {
@@ -204,6 +213,7 @@ namespace Opc.Ua.AI.Tests
                     Throws.InstanceOf<ServiceResultException>()).ConfigureAwait(false);
                 Assert.That(consumer.Calls, Is.EqualTo(1));
                 Assert.That(consumer.Hold, Is.Not.Null);
+                Assert.That(consumer.Aborted, Is.True);
 
                 NodeManagerSlot slot = FindProducerSlot(host.Lifecycle, fixture.Manager);
                 await using IPreparedChanges removal = await host.Lifecycle.PrepareAsync(
@@ -277,6 +287,99 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(consumer.Hold, Is.Not.Null);
             }).ConfigureAwait(false);
             Assert.That(consumer.RetireCalls, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A callback is not the final authorization or Invoke budget boundary.
+        /// </summary>
+        [TestCase("primary")]
+        [TestCase("answering")]
+        [TestCase("timeout")]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelRechecksAdoptionAsync(string change)
+        {
+            var consumer = new RecordingRetainedModelConsumer();
+            return ExerciseHostedInlineFallbackAsync(consumer, async (session, _, fixture, source, _, ct) =>
+            {
+                consumer.AfterAcquisition = () =>
+                {
+                    if (change == "timeout")
+                    {
+                        source.Clock.Advance(1_000);
+                    }
+                    else
+                    {
+                        DeploymentState deployment = change == "primary" ? fixture.Primary : fixture.Target;
+                        deployment.Invoke!.Executable = false;
+                    }
+                };
+                StatusCode expected = change == "timeout" ? StatusCodes.BadTimeout : StatusCodes.BadUserAccessDenied;
+                CallMethodResult denied = await fixture.CallAsync(session, ct, timeout: 1_000, expected: expected)
+                    .ConfigureAwait(false);
+                Assert.That(denied.OutputArguments, Is.Empty);
+                Assert.That(consumer.Hold, Is.Not.Null);
+                Assert.That(consumer.Outcomes.Single(), Is.False);
+                NodeId id = consumer.Invocation!.Model.ModelNodeId;
+                await fixture.Manager.AddressSpace.RemoveNodeAsync(id, ct).ConfigureAwait(false);
+                await AssertUnknownModelAsync(session, id, ct).ConfigureAwait(false);
+            });
+        }
+
+        /// <summary>
+        /// The producer aborts an adopted result if its Invoke budget expires before storing a receipt.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelHoldLastTimeoutAbortsAdoptionAsync()
+        {
+            var backend = new HoldLastActor { Mode = HoldLastMode.Fresh };
+            var consumer = new RecordingRetainedModelConsumer { AfterAcquisition = () => backend.Clock.Advance(5_000) };
+            return WithOwnedAiSessionsAsync(async (session, _, server, telemetry, ct) =>
+            {
+                HoldLastEndpoint fixture = await FindHoldLastEndpointAsync(session, server, telemetry, ct)
+                    .ConfigureAwait(false);
+                AssertHoldLastFailure(await fixture.CallAsync(session, ct, timeout: 5_000).ConfigureAwait(false),
+                    "adoption exceeded the Invoke budget");
+                Assert.That(consumer.Outcomes.Single(), Is.False);
+                Assert.That(backend.ReceiptsIssued, Is.Zero);
+                NodeId id = consumer.Invocation!.Model.ModelNodeId;
+                IAsyncNodeManager? manager = (await ((IServerInternal)server).NodeManager
+                    .GetManagerHandleAsync(id, ct).ConfigureAwait(false)).nodeManager;
+                await ((AINodeManager)manager!).AddressSpace.RemoveNodeAsync(id, ct).ConfigureAwait(false);
+                await AssertUnknownModelAsync(session, id, ct).ConfigureAwait(false);
+            }, services =>
+            {
+                services.AddSingleton(new InferenceBackends(backend));
+                services.AddSingleton<TimeProvider>(backend.Clock);
+                services.AddSingleton<IRetainedInferenceModelConsumer>(consumer);
+            });
+        }
+
+        /// <summary>
+        /// Shutdown closes hold admission before waiting for an already running consumer.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelShutdownDrainsAdoptionAsync()
+        {
+            var consumer = new RacingRetainedModelConsumer();
+            return ExerciseHostedInlineFallbackAsync(consumer, async (_, _, fixture, _, _, ct) =>
+            {
+                Task<AIInvokeResult> invocation = fixture.PrimaryClient
+                    .InvokeAsync(s_holdLastBody, k_holdLastMedia, HoldLastParameters(), 9_000, cancellationToken: ct)
+                    .AsTask();
+                await consumer.Entered.Task.WaitAsync(ct).ConfigureAwait(false);
+                Task shutdown = fixture.Manager.PrepareForShutdownAsync().AsTask();
+                bool retiredEarly = consumer.Retired || shutdown.IsCompleted;
+                consumer.Continue.TrySetResult(true);
+                await shutdown.WaitAsync(ct).ConfigureAwait(false);
+                bool acquired = await consumer.Acquired.Task.WaitAsync(ct).ConfigureAwait(false);
+                Assert.That(retiredEarly, Is.False);
+                Assert.That(acquired, Is.False);
+                Assert.That(consumer.Retired, Is.True);
+                await Assert.ThatAsync(() => invocation, Throws.InstanceOf<ServiceResultException>())
+                    .ConfigureAwait(false);
+            });
         }
 
         private static async Task AssertModelTypeAsync(ISession session, NodeId modelId, CancellationToken ct)
@@ -396,13 +499,18 @@ namespace Opc.Ua.AI.Tests
                 {
                     return default;
                 }
-                if (!invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold))
+                if (!invocation.TryAcquireHold(Outcomes.Add, out IRetainedInferenceModelHold? hold))
                 {
                     throw new InvalidOperationException("The exact invocation could not retain its ModelType.");
                 }
                 Hold = hold;
+                AfterAcquisition?.Invoke();
                 return default;
             }
+
+            public Action? AfterAcquisition { get; set; }
+
+            public List<bool> Outcomes { get; } = [];
 
             public int Calls { get; private set; }
 
@@ -430,12 +538,15 @@ namespace Opc.Ua.AI.Tests
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Calls++;
-                Assert.That(invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold), Is.True);
+                Assert.That(invocation.TryAcquireHold(accepted => Aborted = !accepted,
+                    out IRetainedInferenceModelHold? hold), Is.True);
                 Hold = hold;
                 throw new InvalidOperationException("The dependent did not adopt the accepted result.");
             }
 
             public int Calls { get; private set; }
+
+            public bool Aborted { get; private set; }
 
             public IRetainedInferenceModelHold? Hold { get; private set; }
 
@@ -454,7 +565,9 @@ namespace Opc.Ua.AI.Tests
             {
                 Entered.TrySetResult(true);
                 await Continue.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                bool acquired = invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold);
+                bool acquired = invocation.TryAcquireHold(
+                    _ => Assert.Fail("A retired producer cannot adopt a result."),
+                    out IRetainedInferenceModelHold? hold);
                 Acquired.TrySetResult(acquired);
                 hold?.Dispose();
                 if (!acquired)
@@ -472,8 +585,11 @@ namespace Opc.Ua.AI.Tests
             public TaskCompletionSource<bool> Acquired { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+            public bool Retired { get; private set; }
+
             public ValueTask RetireRetainedInferenceModelsAsync()
             {
+                Retired = true;
                 return default;
             }
         }

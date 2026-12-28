@@ -10,6 +10,7 @@ using NUnit.Framework;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.AI.Tests
 {
@@ -243,6 +244,80 @@ namespace Opc.Ua.AI.Tests
             Assert.That(status.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(outputs, Is.Empty);
             Assert.That(manager.CountIndexed<ModelState>(), Is.EqualTo(before));
+        }
+
+        /// <summary>
+        /// A rejected dependent must retire while the provisional hold still protects the original node.
+        /// </summary>
+        [Test]
+        public async Task RejectedAdoptionRetiresBeforeReleasingItsHoldAsync()
+        {
+            var actor = new InlineActor { Target = CreateTarget("primary", "v1", []) };
+            using AINodeManager manager = await CreateAsync(actor).ConfigureAwait(false);
+            (ServiceResult status, List<Variant> outputs) = await InvokeAsync(manager).ConfigureAwait(false);
+            RetainedInferenceModel model = GetRetainedModel(manager, status, outputs);
+            var events = new List<string>();
+            using var invocation = new RetainedInferenceModelInvocation(model, () => () => events.Add("released"));
+            Assert.That(invocation.TryAcquireHold(accepted => events.Add(accepted ? "accepted" : "retired"),
+                out IRetainedInferenceModelHold? hold), Is.True);
+            invocation.Seal();
+            Assert.That(events, Is.Empty);
+            invocation.Dispose();
+            hold!.Dispose();
+            Assert.That(events, Has.Count.EqualTo(2));
+            Assert.That(events[0], Is.EqualTo("retired"));
+            Assert.That(events[1], Is.EqualTo("released"));
+        }
+
+        /// <summary>
+        /// Ordinary inference remains available when the caller or custom host cannot adopt a dependency.
+        /// </summary>
+        [TestCase(MessageSecurityMode.None)]
+        [TestCase(MessageSecurityMode.Sign)]
+        [TestCase(MessageSecurityMode.SignAndEncrypt)]
+        public async Task ConsumerPreservesMetadataWithoutHostOrInvocationIdentityAsync(MessageSecurityMode mode)
+        {
+            var consumer = new Mock<IRetainedInferenceModelConsumer>(MockBehavior.Strict);
+            var actor = new InlineActor { Target = CreateTarget("primary", "v1", []) };
+            var options = new InferenceBackendOptions { Site = InferenceSite.OnServer, MaxInlinePayloadSize = 8 };
+            AIServerTestHarness.AddTestModel(options);
+            using AINodeManager manager = await AIServerTestHarness.CreateAsync(new AIServiceDefinition(
+                new InferenceBackends(actor), new AIOptions(), options, null, consumer.Object)).ConfigureAwait(false);
+            // Isolate caller eligibility from the custom-master fallback. Only the eligible
+            // SignAndEncrypt session runs against the harness's custom IMasterNodeManager.
+            Mock<IServerInternal> server = Mock.Get(manager.SystemContext.Server);
+            server.Setup(value => value.MainNodeManagerFactory.CreateServerNodeManager())
+                .Returns(Mock.Of<IServerNodeManager>());
+            await using MasterNodeManager? master = mode == MessageSecurityMode.SignAndEncrypt
+                ? null
+                : new MasterNodeManager(server.Object,
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() });
+            if (master is not null)
+            {
+                server.Setup(value => value.NodeManager).Returns(master);
+            }
+            var identity = new UserIdentity("inline-caller", []);
+            var effective = new RoleBasedIdentity(
+                identity, [Role.AuthenticatedUser], manager.SystemContext.NamespaceUris);
+            var endpoint = new EndpointDescription
+            {
+                SecurityMode = mode,
+                SecurityPolicyUri = SecurityPolicies.Basic256Sha256,
+                TransportProfileUri = Profiles.UaTcpTransport
+            };
+            Session session = TestSessions.Create(manager.SystemContext.Server, identity, effective,
+                new NodeId(42, manager.NamespaceIndex), endpoint, secureChannelId: "inline");
+            var channel = new SecureChannelContext("inline", endpoint, RequestEncoding.Binary);
+            using var operation = new OperationContext(
+                new RequestHeader(), channel, RequestType.Call, RequestLifetime.None, session);
+            ISystemContext context = mode == MessageSecurityMode.None
+                ? manager.SystemContext
+                : new ServerSystemContext(manager.SystemContext.Server, operation);
+            (ServiceResult status, List<Variant> outputs) = await InvokeAsync(manager, context).ConfigureAwait(false);
+            RetainedInferenceModel model = GetRetainedModel(manager, status, outputs);
+            Assert.That(model.CopyIdentity().Version, Is.EqualTo("v1"));
+            await manager.PrepareForShutdownAsync().ConfigureAwait(false);
+            consumer.VerifyNoOtherCalls();
         }
 
         private static Task<AINodeManager> CreateAsync(InlineActor actor)

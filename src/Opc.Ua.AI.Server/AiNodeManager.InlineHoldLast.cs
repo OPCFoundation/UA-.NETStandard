@@ -107,11 +107,10 @@ namespace Opc.Ua.AI.Server
                     return FailInlineHoldLast(deployment, clock);
                 }
 
-                bool modelResolves = receipt.ModelNode.TryGetTarget(out ModelState? originalNode) &&
-                    ReferenceEquals(FindPredefinedNode<ModelState>(receipt.Model.ModelNodeId), originalNode);
+                bool modelResolves = ResolvePublishedModel(receipt.Model) is not null;
                 InvokeMethodStateResult held = ProjectInlineResult(
                     CopyInlineAnswer(receipt.Answer), receipt.Model, held: true, modelResolves);
-                using RetainedInferenceModelInvocation? heldRetainedInvocation = modelResolves
+                using RetainedModelAdoption? heldRetainedInvocation = modelResolves
                     ? await OfferRetainedInferenceModelAsync(context, method, deployment, receipt.Model, ct)
                         .ConfigureAwait(false)
                     : null;
@@ -157,16 +156,15 @@ namespace Opc.Ua.AI.Server
                 CheckInlineOperation(operation, ct);
                 model = execution.Target is { } target ? RetainAnsweringModel(deployment.NodeId, target) : null;
             }
-            using RetainedInferenceModelInvocation? freshRetainedInvocation = model is null
+            using RetainedModelAdoption? freshRetainedInvocation = model is null
                 ? null
                 : await OfferRetainedInferenceModelAsync(context, method, deployment, model, ct)
                     .ConfigureAwait(false);
-            NodeId freshModelId = model?.ModelNodeId ?? NodeId.Null;
             HeldInlineReceipt? issued = null;
             if (owner?.ContinuityKey is not null && !key.IsNull && model is not null &&
                 result.ServiceResult.StatusCode == StatusCodes.Good && result.FinishReason == FinishReasonEnum.Stop &&
                 execution.Target is { } actual && IsImmutableInlineTarget(actual) &&
-                FindPredefinedNode<ModelState>(freshModelId) is { } modelNode &&
+                ResolvePublishedModel(model) is not null &&
                 HasCompleteInlineSafety(result.SafetyAssessment) &&
                 HasCurrentInlineIdentity(operation) &&
                 IsOwner(context, owner))
@@ -179,7 +177,7 @@ namespace Opc.Ua.AI.Server
                 }
                 issued = new HeldInlineReceipt(
                     m_inlineHoldLastIssuer, provider, deployment.NodeId, owner, key, actual, model,
-                    new WeakReference<ModelState>(modelNode), frozen, clock.GetTimestamp());
+                    frozen, clock.GetTimestamp());
                 provider.StoreHoldLastReceipt(issued);
                 result = CopyInlineAnswer(frozen);
             }
@@ -386,7 +384,6 @@ namespace Opc.Ua.AI.Server
             ByteString key,
             InferenceAnsweringTarget target,
             RetainedInferenceModel model,
-            WeakReference<ModelState> modelNode,
             InvokeMethodStateResult answer,
             long issued) : InlineHoldLastReceipt
         {
@@ -397,7 +394,6 @@ namespace Opc.Ua.AI.Server
             public ByteString Key { get; } = key;
             public InferenceAnsweringTarget Target { get; } = target;
             public RetainedInferenceModel Model { get; } = model;
-            public WeakReference<ModelState> ModelNode { get; } = modelNode;
             public InvokeMethodStateResult Answer { get; } = answer;
             public long Issued { get; } = issued;
             public bool IsCommitted => Volatile.Read(ref m_committed) != 0;

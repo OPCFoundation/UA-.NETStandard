@@ -63,11 +63,12 @@ namespace Opc.Ua.AI
         /// Associates captured evidence with the model node published by the local producer.
         /// </summary>
         internal RetainedInferenceModel(
-            NodeId deploymentNodeId, string deploymentId, NodeId modelNodeId, InferenceModelIdentity identity)
+            NodeId deploymentNodeId, string deploymentId, ModelState node, InferenceModelIdentity identity)
         {
             DeploymentNodeId = deploymentNodeId;
             DeploymentId = deploymentId;
-            ModelNodeId = modelNodeId;
+            ModelNodeId = node.NodeId;
+            PublishedNode = new WeakReference<ModelState>(node);
             m_identity = identity;
         }
 
@@ -85,6 +86,11 @@ namespace Opc.Ua.AI
         /// Gets the local ModelType instance retained for the producer's lifetime.
         /// </summary>
         public NodeId ModelNodeId { get; }
+
+        /// <summary>
+        /// Identifies the original instance without keeping a removed address space alive.
+        /// </summary>
+        internal WeakReference<ModelState> PublishedNode { get; }
 
         /// <summary>
         /// Gets the immutable captured identity without consulting AddressSpace state.
@@ -117,7 +123,7 @@ namespace Opc.Ua.AI
     public interface IRetainedInferenceModelConsumer
     {
         /// <summary>
-        /// Adopts or declines the exact retained-model dependency presented by the producer.
+        /// Stages or declines a retained-model dependency. Publish it only on acceptance.
         /// </summary>
         /// <param name="invocation">The capability for this accepted invocation.</param>
         /// <param name="cancellationToken">Cancels the dependent adoption before the result is accepted.</param>
@@ -160,69 +166,103 @@ namespace Opc.Ua.AI
         /// <summary>
         /// Attempts the sole hold acquisition while this invocation remains admitted.
         /// </summary>
-        public bool TryAcquireHold([NotNullWhen(true)] out IRetainedInferenceModelHold? hold)
+        /// <param name="onCompleted">
+        /// Called once after successful acquisition, with true to accept the dependent or false to abort.
+        /// On abort, retire the pending dependent before returning. The producer then releases the hold.
+        /// This synchronous notification must not throw.
+        /// </param>
+        /// <param name="hold">The provisional hold. On acceptance the consumer owns its disposal.</param>
+        /// <returns>Whether the producer granted the requested hold.</returns>
+        public bool TryAcquireHold(
+            Action<bool> onCompleted,
+            [NotNullWhen(true)] out IRetainedInferenceModelHold? hold)
         {
+            if (onCompleted is null)
+            {
+                throw new ArgumentNullException(nameof(onCompleted));
+            }
             lock (m_lock)
             {
                 hold = null;
-                if (m_state != 0 || m_hold is not null)
+                if (m_acquire is null)
                 {
                     return false;
                 }
                 Action? release = m_acquire();
+                m_acquire = null;
                 if (release is null)
                 {
                     return false;
                 }
+                m_onCompleted = onCompleted;
                 m_hold = new RetainedInferenceModelHold(release);
                 hold = m_hold;
                 return true;
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Aborts a provisional adoption. Does not release an accepted dependent's hold.
+        /// </summary>
         public void Dispose()
         {
-            Rollback();
+            Complete(accepted: false);
         }
 
         /// <summary>
-        /// Commits dependent ownership and permanently seals the capability.
+        /// Closes acquisition before the producer awaits its final authorization checks.
         /// </summary>
-        internal void Commit()
+        internal void Seal()
         {
             lock (m_lock)
             {
-                if (m_state != 0)
-                {
-                    throw new InvalidOperationException("The retained-model invocation is already completed.");
-                }
-                m_state = 1;
+                m_acquire = null;
             }
         }
 
         /// <summary>
-        /// Releases a hold acquired during an invocation that was aborted or cancelled.
+        /// Notifies the consumer outside the admission lock, while its provisional hold still protects the node.
         /// </summary>
-        internal void Rollback()
+        internal void Complete(bool accepted)
         {
+            Action<bool>? onCompleted;
             RetainedInferenceModelHold? hold;
             lock (m_lock)
             {
-                if (m_state != 0)
+                if (m_completed)
                 {
+                    if (accepted)
+                    {
+                        throw new InvalidOperationException("The retained-model invocation is already completed.");
+                    }
                     return;
                 }
-                m_state = 2;
+                m_completed = true;
+                m_acquire = null;
+                onCompleted = m_onCompleted;
+                m_onCompleted = null;
                 hold = m_hold;
+                m_hold = null;
             }
-            hold?.Dispose();
+            try
+            {
+                onCompleted?.Invoke(accepted);
+                if (accepted)
+                {
+                    hold = null;
+                }
+            }
+            finally
+            {
+                hold?.Dispose();
+            }
         }
 
-        private readonly Func<Action?> m_acquire;
         private readonly Lock m_lock = new();
+        private Func<Action?>? m_acquire;
+        private Action<bool>? m_onCompleted;
         private RetainedInferenceModelHold? m_hold;
-        private int m_state;
+        private bool m_completed;
 
         /// <summary>
         /// Adapts the server-owned route admission to the dependent's public lifetime handle.
