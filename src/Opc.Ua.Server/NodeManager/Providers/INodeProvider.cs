@@ -54,7 +54,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The namespaces the provider owns; the first is its default namespace.
         /// </summary>
-        IReadOnlyList<string> NamespaceUris { get; }
+        ArrayOf<string> NamespaceUris { get; }
 
         /// <summary>
         /// Starts the provider: connect to the backend, and declare the references the
@@ -132,10 +132,10 @@ namespace Opc.Ua.Server
         /// attributes.
         /// </summary>
         /// <remarks>
-        /// The host does not copy the list. It keeps the list and a position in it while a client
-        /// pages through the references, so the list must not change after it was returned.
+        /// The host does not copy the array. It keeps the array and a position in it while a client
+        /// pages through the references, so the array must not change after it was returned.
         /// </remarks>
-        ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken);
@@ -214,11 +214,21 @@ namespace Opc.Ua.Server
     /// user of the subscription before it queues a value. A denied item reports the status only:
     /// an item on a Variable that is not readable is created and reports <c>Bad_NotReadable</c>
     /// (OPC 10000-4 5.13.2.1). The host cannot check an item that was created in another way, so
-    /// it refuses it with <c>Bad_NotSupported</c> and has the provider delete it.
+    /// it refuses it with <c>Bad_NotSupported</c>, has the provider delete it and disposes it.
     /// </para>
     /// <para>
-    /// The host validates the filters of the requests, so the provider only gets valid ones. A new
-    /// item applies its filter; to modify an item, pass the requested filter to
+    /// The values reach the client as the provider reports them. The provider applies the
+    /// <see cref="ISampledDataChangeMonitoredItem.IndexRange"/> and the
+    /// <see cref="ISampledDataChangeMonitoredItem.DataEncoding"/> of each item to its own copy of the
+    /// value before it reports it, for example with
+    /// <see cref="BaseVariableState.ApplyIndexRangeAndDataEncoding"/>, and reports the error of a
+    /// value it cannot transform, such as <c>Bad_IndexRangeNoData</c>, instead of the value.
+    /// </para>
+    /// <para>
+    /// The host checks that the node has the monitored attribute and validates the filters of the
+    /// requests, so the provider only gets valid ones. The user must be allowed to read the EURange
+    /// property for a deadband in percent. A new item applies its filter; to modify an item, pass
+    /// the requested filter to
     /// <see cref="ISampledDataChangeMonitoredItem.ModifyAttributes"/> and set the result as the
     /// error of the operation. The host answers an aggregate with
     /// <c>Bad_MonitoredItemFilterUnsupported</c>, because nothing calculates it from the values a

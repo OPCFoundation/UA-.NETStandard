@@ -554,8 +554,8 @@ manager throws an `InvalidOperationException`.
 - `GetReferencesAsync` returns every reference of a node, forward and inverse
   (`HasTypeDefinition` included). The host filters by direction, reference type
   and node class, pages with BrowseNext and answers TranslateBrowsePathsToNodeIds
-  from the same list, so Browse and path translation always agree. The host does
-  not copy the list. A continuation point keeps it, so do not change it after you
+  from the same array, so Browse and path translation always agree. The host does
+  not copy the array. A continuation point keeps it, so do not change it after you
   returned it. Browse leaves out targets the user may not browse, so set
   `RolePermissions` and `AccessRestrictions` in the metadata of nodes that are not
   visible to everybody.
@@ -587,14 +587,27 @@ manager throws an `InvalidOperationException`.
   `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the access is
   denied. When the check takes long, the reported values wait for it in their
   order: the filter, the sampling interval and the discard policy of the item apply
-  as if there were no wait, so no more values wait than its queue holds. The host
-  refuses an item that was created in another way with `Bad_NotSupported`, because
-  it cannot check its values.
+  as if there were no wait, so no more values wait than its queue holds. The filter
+  compares a value with the last one the subscriber was allowed to see. Pass the
+  cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
+  when the item is disabled or deleted. The host refuses an item that was created in
+  another way with `Bad_NotSupported` and disposes it, because it cannot check its
+  values.
+- An `IMonitoringNodeProvider` reports values the way the client asked for them. Apply
+  the `IndexRange` and the `DataEncoding` of the item to a copy of the value, for
+  example with `BaseVariableState.ApplyIndexRangeAndDataEncoding`, before you call
+  `QueueValue`. Report the error, such as `Bad_IndexRangeNoData`, when a value cannot
+  be transformed.
+- An item on an attribute that the `NodeClass` of the metadata does not have answers
+  `Bad_AttributeIdInvalid` before the provider gets the request.
 - The host validates the filter of a monitored item before the provider gets the
   request, and the item applies it. A percent deadband needs an `EURange` property
-  that the provider returns with `HasProperty`. An `AggregateFilter` answers
+  that the provider returns with `HasProperty`. The host reads it like a Read of the
+  user: another node manager can own or replace the property, and a user who may not
+  read it gets `Bad_DeadbandFilterInvalid`. An `AggregateFilter` answers
   `Bad_MonitoredItemFilterUnsupported`. To modify an item, pass the requested filter
-  to `ModifyAttributes` and set the result as the error of the operation.
+  to `ModifyAttributes` and set the result as the error of the operation. The item
+  takes a new `EURange` over with that call only.
 - The queue of an item is never larger than `MaxNotificationQueueSize` of the server
   configuration, whatever size the provider passes on.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items

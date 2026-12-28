@@ -324,7 +324,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             m_namespaceUri = namespaceUri;
         }
 
-        public IReadOnlyList<string> NamespaceUris => [m_namespaceUri];
+        public ArrayOf<string> NamespaceUris => [m_namespaceUri];
 
         /// <summary>The context the host passed to <see cref="StartAsync"/>.</summary>
         public INodeProviderContext Context { get; private set; } = null!;
@@ -481,14 +481,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return new ValueTask<NodeMetadata?>(metadata);
         }
 
-        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
             if (!TryGet(handle, out Node? node))
             {
-                return new ValueTask<IReadOnlyList<ProviderReference>>([]);
+                return new ValueTask<ArrayOf<ProviderReference>>([]);
             }
             lock (node.References)
             {
@@ -497,7 +497,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     new(ReferenceTypeIds.HasTypeDefinition, false, node.TypeDefinition)
                 };
                 references.AddRange(node.References);
-                return new ValueTask<IReadOnlyList<ProviderReference>>(references);
+                return new ValueTask<ArrayOf<ProviderReference>>(references);
             }
         }
 
@@ -669,8 +669,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         INodeProviderContext context,
         ApplicationConfiguration configuration,
         NodeId replaced,
-        Func<NodeId, NodeState>? replacement)
-        : AsyncCustomNodeManager(context, configuration, ProviderTierTestServer.RawNamespaceUri), INodeManagerNodeOverrides
+        Func<NodeId, NodeState>? replacement,
+        string namespaceUri)
+        : AsyncCustomNodeManager(context, configuration, namespaceUri), INodeManagerNodeOverrides
     {
         public ArrayOf<NodeId> OverriddenNodeIds { get; } = [replaced];
 
@@ -697,7 +698,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     /// </summary>
     public sealed class ReadOnlyNodeProvider(DictionaryNodeProvider inner) : INodeProvider
     {
-        public IReadOnlyList<string> NamespaceUris => inner.NamespaceUris;
+        public ArrayOf<string> NamespaceUris => inner.NamespaceUris;
 
         public NodeId Id(string path)
         {
@@ -726,7 +727,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return inner.GetMetadataAsync(context, handle, cancellationToken);
         }
 
-        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
         {
             return inner.GetReferencesAsync(context, handle, cancellationToken);

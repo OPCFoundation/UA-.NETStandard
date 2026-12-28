@@ -321,6 +321,10 @@ namespace Opc.Ua.Server
                         return StatusCodes.BadMonitoredItemFilterUnsupported;
                     }
                     queueSize = Math.Min(queueSize, staged.MaxQueueSize);
+                    if (filterToUse is DataChangeFilter { DeadbandType: (uint)DeadbandType.Percent })
+                    {
+                        range = staged.PreparedRange ?? range;
+                    }
                 }
                 MonitoringFilter? previousFilterToUse = FilterToUse;
                 AggregationFilterHandler? aggregateFilter = AggregateFilter;
@@ -453,7 +457,7 @@ namespace Opc.Ua.Server
                     m_dataChangeQueueHandler?.Dispose();
                     m_dataChangeQueueHandler = null;
                     // a value reported before must not appear when the item is enabled again.
-                    m_staged?.Clear();
+                    m_staged?.Reset();
                     m_overflowPending = false;
                     break;
                 default:
@@ -546,6 +550,7 @@ namespace Opc.Ua.Server
         private protected override void ClearQueues()
         {
             m_dataChangeQueueHandler?.Clear();
+            m_staged?.Forget();
             m_overflowPending = false;
             m_pendingAnnotationCounts = null;
             m_valuePublication?.Complete(published: false);
@@ -561,6 +566,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 dataChangeQueueHandler = m_dataChangeQueueHandler;
+                m_staged?.Reset();
             }
 
             dataChangeQueueHandler?.Dispose();
@@ -679,17 +685,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Sets the EURange of the node, which a deadband in percent refers to.
-        /// </summary>
-        internal void SetRange(Range range)
-        {
-            lock (m_lock)
-            {
-                m_range = range.High - range.Low;
-            }
-        }
-
-        /// <summary>
         /// Prepares an aggregate calculator before the node manager commits a monitored-item modification.
         /// </summary>
         internal AggregationFilterHandler.Modification? PrepareAggregateModification(ServerAggregateFilter filter)
@@ -763,30 +758,43 @@ namespace Opc.Ua.Server
                 {
                     return true;
                 }
-                ISession? session = Session ?? context.Session;
-                if (!ReferenceEquals(context.Session, session) ||
-                    !NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
+                if (!TryAdmitLocked(context))
                 {
                     return false;
                 }
-                if (m_subscription == null)
-                {
-                    if (m_notificationSession != null &&
-                        !NotificationAuthorization.IsCurrent(m_notificationSession, m_notificationAuthorization))
-                    {
-                        ClearQueuedNotifications();
-                    }
-                    m_notificationSession = session;
-                    m_notificationAuthorization = context.NotificationAuthorization;
-                }
                 QueueValueCore(in value, error, ignoreFilters, initialValue, sourceEmission, receivedAt);
-                if (!NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
+                if (!NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization))
                 {
                     ClearQueuedNotifications();
                     return false;
                 }
                 return true;
             }
+        }
+
+        /// <summary>
+        /// Whether the identity a value was authorized for still owns this item. An item that is not
+        /// part of its subscription yet belongs to that identity from now on.
+        /// </summary>
+        private bool TryAdmitLocked(OperationContext context)
+        {
+            ISession? session = Session ?? context.Session;
+            if (!ReferenceEquals(context.Session, session) ||
+                !NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
+            {
+                return false;
+            }
+            if (m_subscription == null)
+            {
+                if (m_notificationSession != null &&
+                    !NotificationAuthorization.IsCurrent(m_notificationSession, m_notificationAuthorization))
+                {
+                    ClearQueuedNotifications();
+                }
+                m_notificationSession = session;
+                m_notificationAuthorization = context.NotificationAuthorization;
+            }
+            return true;
         }
 
         /// <inheritdoc/>

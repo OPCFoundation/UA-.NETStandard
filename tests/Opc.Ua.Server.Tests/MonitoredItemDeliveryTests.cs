@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
@@ -32,6 +33,11 @@ namespace Opc.Ua.Server.Tests
         private static readonly StatusCode[] s_denied = [StatusCodes.BadUserAccessDenied];
         private static readonly StatusCode[] s_deniedThenGood = [StatusCodes.BadUserAccessDenied, StatusCodes.Good];
         private static readonly uint[] s_visibleMask = [1u];
+        private static readonly uint[] s_visibleMasks = [1u, 0u];
+        private static readonly double[] s_recovered = [29.0, 11.0];
+        private static readonly double[] s_enabled = [3.0];
+        private static readonly double[] s_repeated = [5.0];
+        private static readonly double[] s_withinOldRange = [15.0];
 
         /// <summary>
         /// A value the filter skips does not replace a change of the same sampling interval.
@@ -39,12 +45,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void FilterAppliesBeforeTheSamplingInterval()
         {
-            using var source = new Source(samplingInterval: 1000, filter: new DataChangeFilter
-            {
-                Trigger = DataChangeTrigger.StatusValue,
-                DeadbandType = (uint)DeadbandType.Absolute,
-                DeadbandValue = 10
-            });
+            using var source = new Source(samplingInterval: 1000, filter: Deadband(DeadbandType.Absolute));
             source.Report(0.0);
             source.Publish();
             source.DuringNextCheck(() =>
@@ -163,12 +164,154 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The deadband refers to the values the subscriber saw, not to one that turns out to be
+        /// denied after the next ones were reported.
+        /// </summary>
+        [Test]
+        public void DeadbandStartsAnewAfterADeniedValue()
+        {
+            using var source = new Source(filter: Deadband(DeadbandType.Absolute));
+            source.Report(0.0);
+            source.Publish();
+            source.DuringNextCheck(
+                () =>
+                {
+                    // both within the deadband of the denied value, but not of each other.
+                    source.Report(29.0);
+                    source.Report(11.0);
+                },
+                StatusCodes.BadUserAccessDenied);
+
+            source.Report(20.0);
+
+            List<DataValue> values = source.Publish();
+            Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(values.Skip(1).Select(Number), Is.EqualTo(s_recovered));
+        }
+
+        /// <summary>
+        /// The filter also starts anew when the item drops what an earlier identity was to see.
+        /// </summary>
+        [Test]
+        public void UnchangedValueIsNewsForAnotherIdentity()
+        {
+            using var source = new Source();
+            source.Report(5.0);
+            source.Publish();
+            source.DuringNextCheck(source.Item.ClearQueuedNotifications);
+
+            source.Report(5.0);
+
+            Assert.That(source.Publish().Select(Number), Is.EqualTo(s_repeated));
+        }
+
+        /// <summary>
+        /// A check that does not complete has no effect on an item that was disabled meanwhile. The
+        /// values reported after it was enabled again do not wait for it.
+        /// </summary>
+        [Test]
+        public async Task EnabledItemDoesNotWaitForTheCheckOfBeforeAsync()
+        {
+            using var source = new Source();
+            var stalled = new TaskCompletionSource<DeliveryAccess>(TaskCreationOptions.RunContinuationsAsynchronously);
+            source.HoldNextCheck(stalled.Task);
+            source.Report(1.0);
+            source.Report(2.0);
+            Assert.That(source.Item.IsCheckingDelivery, Is.True);
+
+            source.Item.SetMonitoringMode(MonitoringMode.Disabled);
+            source.Item.SetMonitoringMode(MonitoringMode.Reporting);
+            await CancelledAsync(source.LastCheck).ConfigureAwait(false);
+            source.Report(3.0);
+
+            Assert.That(source.Item.IsCheckingDelivery, Is.False);
+            stalled.SetResult(new DeliveryAccess(StatusCodes.Good));
+            await Task.Delay(50).ConfigureAwait(false);
+            Assert.That(source.Publish().Select(Number), Is.EqualTo(s_enabled));
+        }
+
+        /// <summary>
+        /// The check of an item that is deleted ends, so it does not keep the item.
+        /// </summary>
+        [Test]
+        public async Task DisposedItemCancelsTheCheckAsync()
+        {
+            using var source = new Source();
+            var stalled = new TaskCompletionSource<DeliveryAccess>(TaskCreationOptions.RunContinuationsAsynchronously);
+            source.HoldNextCheck(stalled.Task);
+            source.Report(1.0);
+
+            source.Item.Dispose();
+
+            await CancelledAsync(source.LastCheck).ConfigureAwait(false);
+            Assert.That(source.Item.IsCheckingDelivery, Is.False);
+            stalled.SetCanceled();
+        }
+
+        /// <summary>
+        /// The EURange changes together with the filter: not before the source modifies the item, and
+        /// not at all when it does not.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PreparedRangeAppliesWithTheFilterOnly(bool modified)
+        {
+            using var source = new Source(
+                filter: Deadband(DeadbandType.Percent), range: new Range { Low = 0, High = 100 });
+            source.Report(0.0);
+            source.Publish();
+            var range = new Range { Low = 0, High = 1000 };
+
+            source.Item.PrepareRange(range);
+            if (modified)
+            {
+                DataChangeFilter filter = Deadband(DeadbandType.Percent);
+                Assert.That(
+                    source.Item.ModifyAttributes(
+                        DiagnosticsMasks.None, TimestampsToReturn.Both, 3, filter, filter, null, 0, 10, true),
+                    Is.Null);
+            }
+            source.Item.ReleaseRange(range);
+
+            source.Report(15.0);
+            Assert.That(source.Publish().Select(Number), Is.EqualTo(modified ? [] : s_withinOldRange));
+        }
+
+        /// <summary>
+        /// Changes the subscriber cannot see take no room from those it can.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ChangesTheSubscriberCannotSeeDisplaceNoVisibleOne(bool discardOldest)
+        {
+            using var source = new Source(queueSize: 2, discardOldest, attributeId: Attributes.UserWriteMask)
+            {
+                WritableAttributes = 1
+            };
+            source.DuringNextCheck(() =>
+            {
+                for (uint hidden = 1; hidden <= 10; hidden++)
+                {
+                    source.Report(Variant.From(hidden << 1));
+                }
+            });
+
+            source.Report(Variant.From(1u));
+
+            List<DataValue> values = source.Publish();
+            Assert.That(
+                values.Select(value => value.WrappedValue.TryGetValue(out uint mask) ? mask : uint.MaxValue),
+                Is.EqualTo(s_visibleMasks));
+            Assert.That(values.Exists(value => value.StatusCode.Overflow), Is.False);
+        }
+
+        /// <summary>
         /// The filter compares what the subscriber sees.
         /// </summary>
         [Test]
         public void ChangeTheSubscriberCannotSeeIsNotReported()
         {
-            using var source = new Source { WritableAttributes = 1 };
+            using var source = new Source(attributeId: Attributes.UserWriteMask) { WritableAttributes = 1 };
 
             source.Report(Variant.From(3u));
             source.Report(Variant.From(7u));
@@ -203,6 +346,23 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        private static DataChangeFilter Deadband(DeadbandType type)
+        {
+            return new DataChangeFilter
+            {
+                Trigger = DataChangeTrigger.StatusValue,
+                DeadbandType = (uint)type,
+                DeadbandValue = 10
+            };
+        }
+
+        private static async Task CancelledAsync(CancellationToken check)
+        {
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using CancellationTokenRegistration registration = check.Register(() => cancelled.TrySetResult(true));
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false);
+        }
+
         private static double Number(DataValue value)
         {
             Assert.That(value.WrappedValue.TryGetValue(out double number), Is.True, value.StatusCode.ToString());
@@ -218,7 +378,9 @@ namespace Opc.Ua.Server.Tests
                 uint queueSize = 10,
                 bool discardOldest = true,
                 double samplingInterval = 0,
-                MonitoringFilter? filter = null)
+                MonitoringFilter? filter = null,
+                Range? range = null,
+                uint attributeId = Attributes.Value)
             {
                 m_telemetry = NUnitTelemetryContext.Create();
                 m_queueFactory = new MonitoredItemQueueFactory(m_telemetry);
@@ -233,21 +395,27 @@ namespace Opc.Ua.Server.Tests
                     null!,
                     1,
                     2,
-                    new ReadValueId { NodeId = new NodeId("V", 1), AttributeId = Attributes.Value },
+                    new ReadValueId { NodeId = new NodeId("V", 1), AttributeId = attributeId },
                     DiagnosticsMasks.None,
                     TimestampsToReturn.Both,
                     MonitoringMode.Reporting,
                     3,
                     filter,
                     filter,
-                    null,
+                    range,
                     samplingInterval,
                     queueSize,
                     discardOldest,
                     sourceSamplingInterval: 0,
                     timeProvider: m_time);
-                Item.CheckDeliveries(null, kMaxQueueSize, _ =>
+                Item.CheckDeliveries(null, kMaxQueueSize, (_, check) =>
                 {
+                    LastCheck = check;
+                    if (m_held is { } held)
+                    {
+                        m_held = null;
+                        return new ValueTask<DeliveryAccess>(held);
+                    }
                     StatusCode status = StatusCodes.Good;
                     if (m_checks.Count > 0)
                     {
@@ -261,6 +429,15 @@ namespace Opc.Ua.Server.Tests
             public DataChangeMonitoredItem Item { get; }
 
             public uint WritableAttributes { get; set; } = uint.MaxValue;
+
+            /// <summary>Cancels the last check that started.</summary>
+            public CancellationToken LastCheck { get; private set; }
+
+            /// <summary>Lets the next check have the result of a task.</summary>
+            public void HoldNextCheck(Task<DeliveryAccess> result)
+            {
+                m_held = result;
+            }
 
             /// <summary>Runs an action while a check is under way, which then has the given result.</summary>
             public void DuringNextCheck(Action action, StatusCode result = default)
@@ -304,6 +481,7 @@ namespace Opc.Ua.Server.Tests
                 m_queueFactory.Dispose();
             }
 
+            private Task<DeliveryAccess>? m_held;
             private readonly FakeTimeProvider m_time = new();
             private readonly Queue<(Action Action, StatusCode Result)> m_checks = new();
             private readonly ITelemetryContext m_telemetry;

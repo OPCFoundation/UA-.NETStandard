@@ -333,6 +333,39 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A target in another node manager that several references lead to is returned once.
+        /// </summary>
+        [Test]
+        public async Task TranslateReturnsATargetOfAnotherNodeManagerOnceAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId station = InMemoryId("Plant.Line.Station");
+            NodeId[] types = [ReferenceTypeIds.Organizes, ReferenceTypeIds.HasComponent];
+            foreach (NodeId type in types)
+            {
+                raw.Refer("Tools", type, station);
+            }
+            try
+            {
+                RelativePathElement element = Element(
+                    ReferenceTypeIds.HierarchicalReferences, "Station", station.NamespaceIndex);
+                element.IncludeSubtypes = true;
+                BrowsePathResult result = await TranslateAsync(raw.Id("Tools"), element).ConfigureAwait(false);
+                Assert.That(
+                    result.Targets.ToList().Select(target => target.TargetId),
+                    Is.EqualTo(new ExpandedNodeId[] { station }));
+            }
+            finally
+            {
+                foreach (NodeId type in types)
+                {
+                    await raw.RemoveReferenceAsync(raw.Id("Tools"), type, false, station, default)
+                        .ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
         /// A target that several references lead to, or that was found before, is returned once.
         /// </summary>
         [Test]
@@ -397,8 +430,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             async Task<List<ProviderReference>> ReferencesAsync(NodeId nodeId)
             {
-                return [.. await raw.GetReferencesAsync(null, new NodeHandle { NodeId = nodeId }, default)
-                    .ConfigureAwait(false)];
+                return (await raw.GetReferencesAsync(null, new NodeHandle { NodeId = nodeId }, default)
+                    .ConfigureAwait(false)).ToList();
             }
         }
 
