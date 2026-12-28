@@ -694,7 +694,8 @@ namespace Opc.Ua.Server
         /// the server internals. Completed stages are retained so a later stop attempt
         /// only retries the stages that failed.
         /// </summary>
-        /// <param name="cancellationToken">Cancels the consumer drains.</param>
+        /// <param name="cancellationToken">Cancels the consumer drains and the wait for the
+        /// <see cref="IUrisVersionStore"/>.</param>
         public async ValueTask StopAsync(CancellationToken cancellationToken)
         {
             m_logger.ServerStopping();
@@ -825,16 +826,21 @@ namespace Opc.Ua.Server
             {
                 if ((progress.CompletedStages & ShutdownStage.NodeManagers) == 0)
                 {
-                    // the next run starts with a greater value than the last one saved.
+                    // the next run starts with a greater value than the last one saved. If the
+                    // wait is cancelled, the address space stays for a later stop attempt: its
+                    // cleanup may wait for the same save and cannot be cancelled.
+                    int previousFailures = failures.Count;
                     await RunShutdownStageAsync(
                         failures,
                         () => new ValueTask(ServerUrisVersion.WhenSavedAsync(serverInternal, cancellationToken)))
                         .ConfigureAwait(false);
-                    int previousFailures = failures.Count;
-                    await CompleteNodeManagerShutdownAsync(serverInternal, failures).ConfigureAwait(false);
-                    if (failures.Count == previousFailures && !m_nodeManagerLifecycle.HasPendingShutdownCleanup)
+                    if (failures.Count == previousFailures)
                     {
-                        progress.CompletedStages |= ShutdownStage.NodeManagers;
+                        await CompleteNodeManagerShutdownAsync(serverInternal, failures).ConfigureAwait(false);
+                        if (failures.Count == previousFailures && !m_nodeManagerLifecycle.HasPendingShutdownCleanup)
+                        {
+                            progress.CompletedStages |= ShutdownStage.NodeManagers;
+                        }
                     }
                 }
                 const ShutdownStage internals = ShutdownStage.NodeManagers | ShutdownStage.Registration |

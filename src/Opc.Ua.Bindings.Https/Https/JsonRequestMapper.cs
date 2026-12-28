@@ -80,39 +80,46 @@ namespace Opc.Ua.Bindings
         /// <param name="logger">The logger for the fault.</param>
         /// <param name="payload">The UTF-8 encoded request, if it was read.</param>
         /// <param name="exception">The error to report.</param>
+        /// <param name="context">The context the request is decoded with.</param>
         /// <returns>The fault response.</returns>
-        internal static ServiceFault CreateFault(ILogger logger, byte[]? payload, Exception exception)
+        internal static ServiceFault CreateFault(
+            ILogger logger,
+            byte[]? payload,
+            Exception exception,
+            IServiceMessageContext context)
         {
             return EndpointBase.CreateFault(
                 logger,
                 null,
                 exception,
-                payload == null ? 0 : RequestHandleReader.FromJson(payload));
+                payload == null ? 0 : RequestHandleReader.FromJson(payload, context));
         }
 
         /// <summary>
         /// Creates the ServiceFault for a message of the <c>opcua+openapi</c> sub-protocol
         /// that could not be decoded or processed, like
-        /// <see cref="CreateFault(ILogger, byte[], Exception)"/>.
+        /// <see cref="CreateFault(ILogger, byte[], Exception, IServiceMessageContext)"/>.
         /// </summary>
         /// <param name="logger">The logger for the fault.</param>
         /// <param name="payload">The UTF-8 encoded request.</param>
         /// <param name="hasEnvelope">Whether the request has the envelope of OPC 10000-6 G.3.</param>
         /// <param name="exception">The error to report.</param>
+        /// <param name="context">The context the request is decoded with.</param>
         /// <returns>The fault response.</returns>
         internal static ServiceFault CreateOpenApiFault(
             ILogger logger,
             byte[] payload,
             bool hasEnvelope,
-            Exception exception)
+            Exception exception,
+            IServiceMessageContext context)
         {
             return hasEnvelope
                 ? EndpointBase.CreateFault(
                     logger,
                     null,
                     exception,
-                    RequestHandleReader.FromOpenApiEnvelope(payload))
-                : CreateFault(logger, payload, exception);
+                    RequestHandleReader.FromOpenApiEnvelope(payload, context))
+                : CreateFault(logger, payload, exception, context);
         }
 
         /// <summary>

@@ -1092,7 +1092,8 @@ namespace Opc.Ua.Bindings
                 }
                 catch (ServiceResultException sre)
                 {
-                    IServiceResponse fault = JsonRequestMapper.CreateFault(m_logger, payload, sre);
+                    IServiceResponse fault = JsonRequestMapper.CreateFault(
+                        m_logger, payload, sre, m_quotas.MessageContext);
                     await WriteJsonResponseAsync(context, fault, ct).ConfigureAwait(false);
                     return;
                 }
@@ -3246,12 +3247,14 @@ namespace Opc.Ua.Bindings
                     }
                     catch (ServiceResultException sre)
                     {
-                        responseToSend = JsonRequestMapper.CreateFault(m_logger, messageBytes, sre);
+                        responseToSend = JsonRequestMapper.CreateFault(
+                            m_logger, messageBytes, sre, m_quotas.MessageContext);
                     }
                     catch (Exception ex)
                     {
                         m_logger.ErrorProcessingJsonRequest(ex);
-                        responseToSend = JsonRequestMapper.CreateFault(m_logger, messageBytes, ex);
+                        responseToSend = JsonRequestMapper.CreateFault(
+                            m_logger, messageBytes, ex, m_quotas.MessageContext);
                     }
 
                     byte[] responseBytes = JsonRequestMapper.EncodeResponse(
@@ -4220,12 +4223,14 @@ namespace Opc.Ua.Bindings
             }
             catch (ServiceResultException exception)
             {
-                response = JsonRequestMapper.CreateOpenApiFault(m_logger, messageBytes, hasEnvelope, exception);
+                response = JsonRequestMapper.CreateOpenApiFault(
+                    m_logger, messageBytes, hasEnvelope, exception, m_quotas.MessageContext);
             }
             catch (Exception exception)
             {
                 m_logger.ErrorProcessingOpenApiRequest(exception);
-                response = JsonRequestMapper.CreateOpenApiFault(m_logger, messageBytes, hasEnvelope, exception);
+                response = JsonRequestMapper.CreateOpenApiFault(
+                    m_logger, messageBytes, hasEnvelope, exception, m_quotas.MessageContext);
             }
             ct.ThrowIfCancellationRequested();
             byte[] payload = JsonRequestMapper.EncodeResponse(response, m_quotas.MessageContext, hasEnvelope);

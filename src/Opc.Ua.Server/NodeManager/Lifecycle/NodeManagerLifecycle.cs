@@ -1484,6 +1484,10 @@ namespace Opc.Ua.Server
             // raised from the table versions, so a publication that appends only server
             // uris raises it as well and a reload of the same namespaces does not.
             PropertyState<uint>? urisVersion = ServerUrisVersion.Advance(server);
+
+            // with a store it can be read once it is saved; the model change reported next
+            // makes Clients read it.
+            await ServerUrisVersion.WhenSavedAsync(server, CancellationToken.None).ConfigureAwait(false);
             if (urisVersion is not null)
             {
                 await reconciliation.RunAsync(
@@ -1494,10 +1498,6 @@ namespace Opc.Ua.Server
                         includeChildren: false,
                         CancellationToken.None)).ConfigureAwait(false);
             }
-
-            // with a store it is raised and reported once it is saved; the model change
-            // reported next makes Clients read it.
-            await ServerUrisVersion.WhenSavedAsync(server, CancellationToken.None).ConfigureAwait(false);
         }
 
         private async ValueTask DisposeNodeManagerAsync(

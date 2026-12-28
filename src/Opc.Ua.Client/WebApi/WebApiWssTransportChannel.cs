@@ -566,7 +566,7 @@ namespace Opc.Ua.Client.WebApi
         {
             if (!OpenApiMessageEnvelope.IsEnvelope(payload, context))
             {
-                return RequestHandleReader.FromJsonResponse(payload);
+                return RequestHandleReader.FromJsonResponse(payload, context);
             }
             try
             {
@@ -584,7 +584,8 @@ namespace Opc.Ua.Client.WebApi
                     if (isBody)
                     {
                         // the response starts here; what follows it is ignored
-                        return RequestHandleReader.FromJsonResponse(payload[(int)reader.TokenStartIndex..]);
+                        return RequestHandleReader.FromJsonResponse(
+                            payload[(int)reader.TokenStartIndex..], context);
                     }
                     reader.Skip();
                 }

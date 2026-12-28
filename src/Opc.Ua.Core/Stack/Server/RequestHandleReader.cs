@@ -84,10 +84,12 @@ namespace Opc.Ua
         /// Reading stops at the first malformed token.
         /// </summary>
         /// <param name="message">The UTF-8 encoded message.</param>
+        /// <param name="context">The message context, whose nesting limit the decoder
+        /// applies as well.</param>
         /// <returns>The RequestHandle, or 0 if it cannot be read.</returns>
-        public static uint FromJson(ReadOnlySpan<byte> message)
+        public static uint FromJson(ReadOnlySpan<byte> message, IServiceMessageContext context)
         {
-            return FromJson(message, "RequestHeader", SessionlessInvokeRequest.IsEnvelope);
+            return FromJson(message, context, "RequestHeader", SessionlessInvokeRequest.IsEnvelope);
         }
 
         /// <summary>
@@ -95,22 +97,28 @@ namespace Opc.Ua
         /// mapping, which has the request in its Body field (OPC 10000-6 G.3).
         /// </summary>
         /// <param name="message">The UTF-8 encoded message.</param>
+        /// <param name="context">The message context, whose nesting limit the decoder
+        /// applies as well.</param>
         /// <returns>The RequestHandle, or 0 if it cannot be read.</returns>
-        public static uint FromOpenApiEnvelope(ReadOnlySpan<byte> message)
+        public static uint FromOpenApiEnvelope(ReadOnlySpan<byte> message, IServiceMessageContext context)
         {
-            return FromJson(message, "RequestHeader", _ => true, isEnvelope: true);
+            return FromJson(message, context, "RequestHeader", _ => true, isEnvelope: true);
         }
 
         /// <summary>
         /// Reads the RequestHandle from the ResponseHeader of a JSON response.
         /// </summary>
-        public static uint FromJsonResponse(ReadOnlySpan<byte> message)
+        /// <param name="message">The UTF-8 encoded message.</param>
+        /// <param name="context">The message context, whose nesting limit the decoder
+        /// applies as well.</param>
+        public static uint FromJsonResponse(ReadOnlySpan<byte> message, IServiceMessageContext context)
         {
-            return FromJson(message, "ResponseHeader", SessionlessInvokeResponse.IsEnvelope);
+            return FromJson(message, context, "ResponseHeader", SessionlessInvokeResponse.IsEnvelope);
         }
 
         private static uint FromJson(
             ReadOnlySpan<byte> message,
+            IServiceMessageContext context,
             string headerName,
             Func<NodeId, bool> isEnvelopeType,
             bool? isEnvelope = null)
@@ -125,7 +133,8 @@ namespace Opc.Ua
                 var reader = new Utf8JsonReader(message, new JsonReaderOptions
                 {
                     AllowTrailingCommas = true,
-                    CommentHandling = JsonCommentHandling.Skip
+                    CommentHandling = JsonCommentHandling.Skip,
+                    MaxDepth = context.MaxEncodingNestingLevels
                 });
 
                 // The object at each of the first nesting levels: kMessage,

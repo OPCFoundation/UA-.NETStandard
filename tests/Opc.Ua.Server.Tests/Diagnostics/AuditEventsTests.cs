@@ -162,6 +162,35 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         }
 
         /// <summary>
+        /// An authenticator may put the credentials into the text of its exception, so the
+        /// event only has the StatusCode.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SessionlessAuthenticationEventHasNoExceptionText(bool hasStatusCode)
+        {
+            const string text = "the password 'secret' is wrong";
+            CapturingAuditEventServer server = CreateAuditServer();
+
+            server.ReportAuditSessionlessAuthenticationEvent(
+                s_logger,
+                AuditEntryId,
+                null,
+                UserDisplayName,
+                hasStatusCode
+                    ? new ServiceResultException(StatusCodes.BadUserAccessDenied, text)
+                    : new InvalidOperationException(text));
+
+            var auditEvent = (AuditSecurityEventState)server.Events[^1];
+            StatusCode expected = hasStatusCode ? StatusCodes.BadUserAccessDenied : StatusCodes.Bad;
+            Assert.That(auditEvent.StatusCodeId?.Value, Is.EqualTo(expected));
+            Assert.That(auditEvent.Status?.Value, Is.False);
+            Assert.That(auditEvent.ClientUserId?.Value, Is.EqualTo(UserDisplayName));
+            Assert.That(auditEvent.Message?.Value.Text, Does.Contain(expected.ToString()));
+            Assert.That(auditEvent.Message?.Value.Text, Does.Not.Contain("secret"));
+        }
+
+        /// <summary>
         /// Part 4 §6.5.8: a HistoryUpdate operation rejected before it reaches a node
         /// manager is audited as a failed invocation with the event type of its details.
         /// </summary>
