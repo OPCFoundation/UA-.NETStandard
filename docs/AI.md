@@ -432,6 +432,18 @@ current server accepts inline payloads only. It returns `BadNotSupported` for
 URI-only input rather than accepting it and running a backend with no request
 body.
 
+Remote inference requires an authenticated user by default. This applies to
+`Invoke`, `InvokeAsync` and `BeginTransfer`. The server checks the deployment
+and method permissions and asks `IServerAuthorizationPolicy` for `AIInference`
+on the deployment NodeId. An isolated test host can set
+`AIOptions.AllowAnonymousInference = true`. This does not grant Call permission
+or override the hosted server's anonymous read-only policy.
+
+Before a queued job calls its provider, the server rechecks the original
+session, owner, channel and current permissions. A refused job halts with
+`LastError` and no provider call. Revocation does not cancel a provider that
+has already started. A fallback dispatch requires permission on both targets.
+
 Inference transfers belong to their creating session and identity. Every file
 operation, including a new `Open`, checks that ownership; a file handle alone is
 not authority. `Execute` also rechecks the original deployment and invocation
@@ -472,11 +484,14 @@ The sample in
 the node manager with `AddAI`. By default it uses the `ChatClient` path and the
 sample composition root supplies a small `IChatClient` over the
 OpenAI-compatible endpoint. `verify_backend.py` is a throwaway endpoint that
-speaks enough of that contract for local validation:
+speaks enough of that contract for local validation. The [sample client](../samples/AI/README.md)
+connects anonymously. Only opt in on an isolated test host with the necessary
+Call permissions:
 
 ```powershell
 python samples/AI/verify_backend.py 5273
-dotnet run --project samples/AI/ModelManagementServer
+dotnet run --project samples/AI/ModelManagementServer -- `
+  --host localhost --AiModelManagement:AllowAnonymousInference=true
 dotnet run --project samples/AI/ModelManagementClient
 ```
 

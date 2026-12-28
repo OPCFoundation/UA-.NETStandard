@@ -207,6 +207,12 @@ namespace Opc.Ua.XRegistry.Server
         public int MaxRegisteredResources { get; set; } = 4096;
 
         /// <summary>
+        /// Allows anonymous callers to request native registry changes, for example on a test host.
+        /// The encrypted channel requirement, host policy and node permissions still apply.
+        /// </summary>
+        public bool AllowAnonymousWrite { get; set; }
+
+        /// <summary>
         /// Whether reading a resource also requires a <c>SignAndEncrypt</c> secure channel.
         /// </summary>
         /// <remarks>

@@ -136,6 +136,9 @@ opcUa.AddAI(
     {
         ai.PrimaryDeploymentId = "visual-inspection-primary";
         ai.FallbackDeploymentId = "visual-inspection-fallback";
+        ai.AllowAnonymousInference = bool.TryParse(
+            builder.Configuration["AiModelManagement:AllowAnonymousInference"], out bool allowAnonymous) &&
+            allowAnonymous;
         ai.EnableFallback = false;
         ai.EnableCatalogue = false;
         ai.EnableLearningLoop = true;

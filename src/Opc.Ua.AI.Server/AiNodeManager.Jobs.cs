@@ -32,6 +32,7 @@ namespace Opc.Ua.AI.Server
         /// </remarks>
         private async ValueTask<InvokeAsyncMethodStateResult> StartJobAsync(
             ISystemContext context,
+            MethodState method,
             NodeId objectId,
             ByteString payload,
             string payloadUri,
@@ -77,6 +78,13 @@ namespace Opc.Ua.AI.Server
                     ServiceResult = StatusCodes.BadInvalidArgument,
                     Job = NodeId.Null
                 };
+            }
+
+            ServiceResult access = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
+            {
+                return new InvokeAsyncMethodStateResult { ServiceResult = access, Job = NodeId.Null };
             }
 
             InferenceOwner? owner = CaptureOwner(context, sessionBound: false);
@@ -156,8 +164,12 @@ namespace Opc.Ua.AI.Server
             // belongs to the job. Faults are recorded on the job rather than thrown
             // into a void, so an unobserved task cannot swallow one.
             byte[] body = payload.Memory.ToArray();
+            OperationContext? operation = (context as ServerSystemContext)?.OperationContext;
+            ISession? session = operation?.Session;
+            SecureChannelContext? channel = operation?.ChannelContext;
+            NodeId methodId = method.NodeId;
             _ = Task.Run(
-                () => RunJobAsync(job, deployment, body, contentType, normalized),
+                () => RunJobAsync(job, deployment, methodId, owner, session, channel, body, contentType, normalized),
                 CancellationToken.None);
 
             if (!stale.IsNull)
@@ -176,6 +188,10 @@ namespace Opc.Ua.AI.Server
         private async Task RunJobAsync(
             InferenceJobState job,
             DeploymentState deployment,
+            NodeId methodId,
+            InferenceOwner owner,
+            ISession? session,
+            SecureChannelContext? channel,
             byte[] payload,
             string contentType,
             IReadOnlyDictionary<string, string> parameters)
@@ -190,7 +206,32 @@ namespace Opc.Ua.AI.Server
                     await Task.Delay(m_options.AsyncInferenceDelay).ConfigureAwait(false);
                 }
 
+                // The admitting Call has returned. Use a fresh authorization snapshot, not its
+                // disposed request lifetime or the identity that was effective before the delay.
+                using OperationContext? dispatch = session != null && channel != null
+                    ? new OperationContext(
+                        new RequestHeader(), channel, RequestType.Call, RequestLifetime.None, session)
+                    : null;
+                ServerSystemContext caller = dispatch == null ? SystemContext : SystemContext.Copy(dispatch);
+                if (!owner.SessionId.IsNull &&
+                    (dispatch?.ChannelContext == null ||
+                        dispatch.Session.SecureChannelId != dispatch.ChannelContext.SecureChannelId ||
+                        !IsOwner(caller, owner) ||
+                        !ServiceResult.IsGood(await AuthorizeDeploymentAsync(
+                            caller, deployment, methodId, CancellationToken.None).ConfigureAwait(false))))
+                {
+                    lock (m_sync)
+                    {
+                        Child<PropertyState<LocalizedText>>(job, BrowseNames.LastError).Value =
+                            new LocalizedText("Inference is no longer authorized.");
+                        CompleteJob(job);
+                    }
+                    return;
+                }
+
                 InferenceOutcome outcome = await RunWithFallbackAsync(
+                    caller,
+                    methodId,
                     deployment,
                     payload,
                     contentType,

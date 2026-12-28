@@ -9,6 +9,8 @@ using Opc.Ua;
 using Opc.Ua.AI;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
+using Opc.Ua.Server;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.AI.Tests
 {
@@ -28,6 +30,35 @@ namespace Opc.Ua.AI.Tests
     [SetUICulture("en-us")]
     public sealed class FallbackTests
     {
+        /// <summary>
+        /// Permission on the primary deployment alone cannot dispatch the request to an alternate.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FallbackChecksTheAlternateMethodBeforeDispatchAsync(bool permitted)
+        {
+            var primary = new FakeInferenceBackend("primary") { Healthy = false };
+            var fallback = new FakeInferenceBackend("fallback");
+            using AINodeManager nm = await CreateAsync(primary, fallback).ConfigureAwait(false);
+            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            var alternate = nm.FindPredefinedNode<DeploymentState>(nm.FallbackDeploymentId);
+            alternate.Invoke!.UserExecutable = permitted;
+            var endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
+            var session = TestSessions.Create(nm.SystemContext.Server, new UserIdentity("operator", []),
+                endpoint: endpoint);
+            var channel = new SecureChannelContext(session.SecureChannelId, endpoint, RequestEncoding.Binary);
+            using var operation = new OperationContext(
+                new RequestHeader(), channel, RequestType.Call, RequestLifetime.None, session);
+            InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext.Copy(operation)), deployment.Invoke, deployment.NodeId,
+                ByteString.From("{}"u8), string.Empty, "application/json", [], 5000).ConfigureAwait(false);
+
+            Assert.That(primary.Requests, Has.Count.EqualTo(1));
+            Assert.That(fallback.Requests, Has.Count.EqualTo(permitted ? 1 : 0));
+            Assert.That(result.ServiceResult.StatusCode,
+                Is.EqualTo(permitted ? StatusCodes.Good : StatusCodes.BadRequestNotAllowed));
+        }
+
         [Test]
         public async Task AHealthyPrimaryAnswersAndReportsItsOwnModelAsync()
         {

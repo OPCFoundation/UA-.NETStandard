@@ -48,6 +48,7 @@ namespace Opc.Ua.AI.Server
                     (context, method, objectId, payload, payloadUri, contentType, parameters) =>
                         StartJobAsync(
                             context.SystemContext,
+                            method,
                             objectId,
                             payload,
                             payloadUri,
@@ -188,10 +189,19 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
+            ServiceResult access = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
+            {
+                return new InvokeMethodStateResult { ServiceResult = access };
+            }
+
             InferenceOutcome outcome;
             try
             {
                 outcome = await RunWithFallbackAsync(
+                    context,
+                    method.NodeId,
                     deployment,
                     body,
                     contentType,

@@ -7,6 +7,11 @@ A node manager that publishes the model catalogue, datasets, deployments and inf
 
 Part of the [OPC UA .NET Standard](https://github.com/OPCFoundation/UA-.NETStandard) stack.
 
+Remote inference requires an authenticated user by default. The host can
+restrict each deployment with the `AIInference` authorization decision.
+`AIOptions.AllowAnonymousInference` is an explicit test-host opt-in and
+does not override node permissions.
+
 > **Draft.** The *OPC UA - AI Model Management and Inference* companion
 > specification is a working draft. Its namespace URI and every NodeId are
 > provisional, and every ObjectType and BrowseName can change when the working

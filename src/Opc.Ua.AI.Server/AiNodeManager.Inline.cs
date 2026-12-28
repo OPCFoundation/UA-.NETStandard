@@ -87,6 +87,12 @@ namespace Opc.Ua.AI.Server
             {
                 return new InvokeMethodStateResult { ServiceResult = validation };
             }
+            authorization = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(authorization))
+            {
+                return new InvokeMethodStateResult { ServiceResult = authorization };
+            }
             if (holdLast is not null)
             {
                 return await InvokeHoldLastAsync(context, method, deployment, binding, holdLast, request, started, ct)

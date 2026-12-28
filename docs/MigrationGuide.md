@@ -50,6 +50,14 @@ migrations, is
 The normal build uses the checked-in RC models below. Build the client, server,
 and tools together; do not mix generated assemblies from earlier previews.
 
+**Caller authentication:** Native [xRegistry writes](XRegistry.md#transport-security)
+and [AI inference](AI.md) now require authenticated remote callers by default.
+Configure user authentication and grant the required method permissions.
+For isolated conformance hosts, `XRegistryServerOptions.AllowAnonymousWrite`
+and `AIOptions.AllowAnonymousInference` opt in separately. Neither bypasses
+the host's access policy. Custom `IServerAuthorizationPolicy` implementations
+should handle `XRegistryWrite` and `AIInference` or defer to the supplied rule.
+
 | Model | Source revision | Checked-in model |
 |---|---|---|
 | xRegistry 1.0.0 RC | Cloud Integration `13f3ce66df2b5544797a8ad7e7fc0b16c693cd90`, blob `9628cc7070241c3f567e6c599121d2352dc804f9` | [`Opc.Ua.XRegistry.NodeSet2.xml`](../src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml) |

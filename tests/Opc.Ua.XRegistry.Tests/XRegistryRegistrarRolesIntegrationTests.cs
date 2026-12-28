@@ -40,6 +40,27 @@ namespace Opc.Ua.XRegistry.Tests
     [SetUICulture("en-us")]
     public sealed class XRegistryRegistrarRolesIntegrationTests
     {
+        /// <summary>
+        /// An encrypted channel does not by itself authorize the anonymous user to register a group.
+        /// </summary>
+        [Test]
+        public async Task NativeAnonymousRegistrationRequiresExplicitOptInAsync()
+        {
+            var native = new NativeFixture(allowAnonymousWrite: false);
+            await using (native.ConfigureAwait(false))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+                CancellationToken ct = timeout.Token;
+                await native.StartAsync(ct).ConfigureAwait(false);
+                RegistryTypeClient registry = native.Client.GetRegistry(native.Client.RegistryNodeId);
+                await Assert.ThatAsync(
+                    async () => await registry.CreateGroupAsync("schemas", ct).ConfigureAwait(false),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
+            }
+        }
+
         [TestCase("v7")]
         [TestCase("pump")]
         public async Task NativeCreateGetOrCreateAndDeletePreservesLogicalAndExactRolesAsync(string firstVersionId)
@@ -1724,13 +1745,14 @@ namespace Opc.Ua.XRegistry.Tests
 
         private sealed class NativeFixture : IAsyncDisposable
         {
-            public NativeFixture()
+            public NativeFixture(bool allowAnonymousWrite = true)
             {
                 Telemetry = NUnitTelemetryContext.Create(true);
                 m_services = new ServiceCollection()
                     .AddXRegistryContentIdProvider<XRegistryServerTestHarness.FakeContentIdProvider>()
                     .AddXRegistryServer(options =>
                     {
+                        options.AllowAnonymousWrite = allowAnonymousWrite;
                         options.EventsEnabled = true;
                         options.EventSourceUrl = kEventSourceUrl;
                     })

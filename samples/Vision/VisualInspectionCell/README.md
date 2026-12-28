@@ -53,12 +53,15 @@ graph TD
 Prerequisites: .NET 10 SDK.
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- --insecure
+dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- `
+  --insecure --AiModelManagement:AllowAnonymousInference=true
 ```
 
 The default endpoint is `opc.tcp://localhost:62865/VisualInspectionCell`.
 `--host <name>` and `--port <number>` configure the endpoint host and port. The
-anonymous operator role is mapped for the local sample.
+anonymous operator role is mapped for the local sample. The paired agent uses
+that role. On an isolated test host, explicitly allow it to request inference
+as shown above. Certificate acceptance does not grant inference access.
 
 `--insecure` is a demo convenience. It accepts untrusted certificates and must
 not be used for production systems.
@@ -78,6 +81,7 @@ agent's certificate in the server's PKI store first.
 | `--port <number>` | Endpoint port. Default `62865`. |
 | `--inferenceLocation OnServer\|EdgeOffServer` | Selects the advertised Vision inference location. Default `OnServer`. |
 | `--insecure` | Demo-only certificate convenience. |
+| `--AiModelManagement:AllowAnonymousInference=true` | Allow anonymous demo inference. Off by default. |
 | `--pki-root <absolute-path>` | Use a private certificate-store root instead of the hosting default. Does not enable automatic peer trust. |
 | `--run-seconds <1-3600>` | Stop the hosted server after a bounded run. Omit for the normal interactive lifetime. |
 
@@ -86,7 +90,8 @@ unused loopback port, without `--insecure`:
 
 ```powershell
 dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- `
-  --host 127.0.0.1 --port 62865 --pki-root D:\owned-vision-run\pki --run-seconds 120
+  --host 127.0.0.1 --port 62865 --pki-root D:\owned-vision-run\pki --run-seconds 120 `
+  --AiModelManagement:AllowAnonymousInference=true
 ```
 
 Establish trust explicitly in the client's and server's private peer stores

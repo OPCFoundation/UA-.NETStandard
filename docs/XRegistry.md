@@ -496,8 +496,19 @@ the shared byte layer without an on-disk migration. See
 Registry **writes always require a `SignAndEncrypt` secure channel**. A document and its
 content lookup are integrity-critical, so `CreateGroup`, `GetOrCreateGroup`,
 `CreateResource`, `GetOrCreateResource`, `Delete`, `AddAttribute`, `RemoveAttribute`, opening a file
-for writing, `Write` and `Close` are all rejected with `BadSecurityModeInsufficient` on a channel that
+for writing, `Write` and a committing `Close` are rejected with `BadSecurityModeInsufficient` on a channel that
 is merely signed or unprotected. This is not configurable.
+
+Native registration also requires an authenticated user by default. The
+`XRegistryWrite` decision on `IServerAuthorizationPolicy` receives the target
+object's NodeId in `ServerAuthorizationRequest.ApplicationId`. The server
+rechecks permission when a dirty handle closes, including the pinned Version
+for a logical Resource. Denial discards the upload and releases the writer
+without changing the document or epoch. Clean closes follow the read policy.
+
+An isolated test host can set `XRegistryServerOptions.AllowAnonymousWrite = true`.
+This does not relax encryption, session ownership, node permissions or the
+host's authorization policy. In-process bootstrap does not require a remote user.
 
 Reads are permitted on any secure channel by default, because a registry is usually a public
 catalogue. Set `RequireEncryptionForReads` when the documents themselves are confidential:

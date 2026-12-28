@@ -4,7 +4,7 @@
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// The named administrative decisions an <see cref="IServerAuthorizationPolicy"/> makes.
+    /// The named authorization decisions an <see cref="IServerAuthorizationPolicy"/> makes.
     /// </summary>
     /// <remarks>
     /// The default rules of <see cref="ServerAuthorizationPolicy"/> are listed on each value.
@@ -134,6 +134,18 @@ namespace Opc.Ua.Server
         /// Part 21 device onboarding administration (registrar acceptance, provisioning).
         /// The GDS supplies the standard rule.
         /// </summary>
-        DeviceOnboarding
+        DeviceOnboarding,
+
+        /// <summary>
+        /// Mutating a native xRegistry object, including committing an upload.
+        /// The registration manager supplies the caller rule and target NodeId.
+        /// </summary>
+        XRegistryWrite,
+
+        /// <summary>
+        /// Admitting or dispatching inference. The AI manager supplies the caller
+        /// rule and the target deployment NodeId.
+        /// </summary>
+        AIInference
     }
 }

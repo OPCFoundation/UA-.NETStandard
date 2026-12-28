@@ -66,6 +66,13 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
+            ServiceResult access = await AuthorizeDeploymentAsync(context, deployment, invocationMethod.NodeId, ct)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
+            {
+                return new BeginTransferMethodStateResult { ServiceResult = access, Accepted = false };
+            }
+
             InferenceOwner? owner = CaptureOwner(context, sessionBound: true);
             if (owner is null)
             {
@@ -283,6 +290,8 @@ namespace Opc.Ua.AI.Server
             try
             {
                 outcome = await RunWithFallbackAsync(
+                    context,
+                    entry.InvocationMethodId,
                     deployment,
                     payload,
                     entry.ContentType,

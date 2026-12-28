@@ -150,7 +150,27 @@ namespace Opc.Ua.AI.Server
         }
 
         /// <summary>
-        /// Reauthorizes the deployment and original entry method before a transfer dispatches inference.
+        /// Applies the authenticated caller rule independently of the host's additional restrictions.
+        /// </summary>
+        private ServiceResult CheckInferenceCaller(ISystemContext context)
+        {
+            if (context is not ServerSystemContext
+                {
+                    OperationContext: { Session: { } session, UserIdentity: { } identity } operation
+                } ||
+                session.IsClosing || session.HasExpired ||
+                !ReferenceEquals(identity, session.EffectiveIdentity) ||
+                (!m_options.AllowAnonymousInference && identity.TokenType == UserTokenType.Anonymous) ||
+                (operation.NotificationAuthorization != null &&
+                    !NotificationAuthorization.IsCurrent(session, operation.NotificationAuthorization)))
+            {
+                return StatusCodes.BadUserAccessDenied;
+            }
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Checks the current caller, deployment and original entry method before dispatching inference.
         /// </summary>
         private async ValueTask<ServiceResult> AuthorizeDeploymentAsync(
             ISystemContext context,
@@ -163,9 +183,19 @@ namespace Opc.Ua.AI.Server
                 return ServiceResult.Good;
             }
 
-            if (context is not ServerSystemContext { OperationContext: { } operation })
+            if (context is not ServerSystemContext { OperationContext: { } operation } ||
+                !ServiceResult.IsGood(CheckInferenceCaller(context)))
             {
                 return StatusCodes.BadUserAccessDenied;
+            }
+
+            var request = new ServerAuthorizationRequest(
+                ServerAuthorizationDecision.AIInference, deployment.NodeId, CheckInferenceCaller);
+            ServiceResult policy = await ServerAuthorizationPolicy.ResolveServer(Server)
+                .AuthorizeAsync(context, request, ct).ConfigureAwait(false);
+            if (!ServiceResult.IsGood(policy))
+            {
+                return ServiceResult.IsBad(policy) ? policy : StatusCodes.BadUserAccessDenied;
             }
 
             MethodState? invocationMethod = FindPredefinedNode<MethodState>(invocationMethodId);
@@ -217,7 +247,7 @@ namespace Opc.Ua.AI.Server
                 }
             }
 
-            return ServiceResult.Good;
+            return CheckInferenceCaller(context);
         }
 
         /// <summary>
