@@ -882,6 +882,52 @@ namespace TestApp.Incremental
         }
 
         /// <summary>
+        /// Same-named ModelDesign types must not hide the base visitor, even if a property renamed it.
+        /// </summary>
+        [TestCase("Inherited")]
+        [TestCase("VisitParentFields")]
+        public void SameNamedModelVisitorsKeepInheritedAndDeclaredFields(string inherited)
+        {
+            const string derived = """
+                <opc:ModelDesign xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"
+                    xmlns:ua="http://opcfoundation.org/UA/" xmlns:base="urn:parent"
+                    xmlns="urn:child" TargetNamespace="urn:child">
+                  <opc:Namespaces>
+                    <opc:Namespace Name="ChildModel" Prefix="ChildModel">urn:child</opc:Namespace>
+                    <opc:Namespace Name="ParentModel" Prefix="ParentModel">urn:parent</opc:Namespace>
+                    <opc:Namespace Name="OpcUa" Prefix="Opc.Ua"
+                        XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd"
+                        >http://opcfoundation.org/UA/</opc:Namespace>
+                  </opc:Namespaces>
+                  <opc:DataType SymbolicName="Parent" BaseType="base:Parent">
+                    <opc:Fields><opc:Field Name="Declared" DataType="ua:BaseDataType" /></opc:Fields>
+                  </opc:DataType>
+                </opc:ModelDesign>
+                """;
+            string parent = kVisitorModel.Replace("VisitParentFields", inherited, StringComparison.Ordinal);
+            var options = new CSharpParseOptions(LanguageVersion.Preview);
+            CSharpCompilation compilation = OptimizationLevel.Release.CreateCompilation()
+                .AddSyntaxTrees(CSharpSyntaxTree.ParseText(CompilerUtils.OpcUa, options));
+            GeneratorDriver driver = CreateVisitorModelDriver(
+                options,
+                [EmbeddedText.Create("Child.xml", derived), EmbeddedText.Create("Parent.xml", parent)]);
+            driver.RunGeneratorsAndUpdateCompilation(
+                compilation, out Compilation output, out ImmutableArray<Diagnostic> diagnostics);
+            Assert.That(diagnostics, Is.Empty);
+            Assert.That(output.GetDiagnostics().Where(d => d.Id == "CS0108"), Is.Empty);
+
+            Type type = Assembly.Load(Emit(output)).GetType("ChildModel.Parent", throwOnError: true)!;
+            Assert.That(type.BaseType!.FullName, Is.EqualTo("ParentModel.Parent"));
+            var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
+            var visitor = new FieldNumberVisitor();
+            instance.VisitFields(visitor);
+            string[] expected = [inherited, "Declared"];
+            Assert.That(visitor.Fields, Is.EqualTo(expected));
+            Assert.That(type.GetProperty(inherited)!.GetValue(instance), Is.EqualTo(Variant.From(1)));
+            Assert.That(type.GetProperty("Declared")!.GetValue(instance), Is.EqualTo(Variant.From(2)));
+        }
+
+        /// <summary>
         /// The consumer sees only the producer's metadata, not its syntax or generated sources.
         /// </summary>
         [TestCase(false, false, TestName = "DerivedVisitorIncludesFieldsFromReferencedDataType")]
@@ -893,19 +939,14 @@ namespace TestApp.Incremental
             var options = new CSharpParseOptions(LanguageVersion.Preview);
             CSharpCompilation producer = OptimizationLevel.Release.CreateCompilation()
                 .AddSyntaxTrees(CSharpSyntaxTree.ParseText(CompilerUtils.OpcUa, options));
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(new ModelSourceGenerator())
-                .WithUpdatedParseOptions(options);
+            GeneratorDriver driver;
             if (model)
             {
-                driver = driver.AddAdditionalTexts([EmbeddedText.Create("Parent.xml", kVisitorModel)])
-                    .WithUpdatedAnalyzerConfigOptions(new AnalyzerOptionsProvider(new Dictionary<string, string>
-                    {
-                        ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
-                        ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
-                    }));
+                driver = CreateVisitorModelDriver(options, [EmbeddedText.Create("Parent.xml", kVisitorModel)]);
             }
             else
             {
+                driver = CSharpGeneratorDriver.Create(new ModelSourceGenerator()).WithUpdatedParseOptions(options);
                 producer = producer.AddSyntaxTrees(CSharpSyntaxTree.ParseText(kVisitorParent, options));
             }
             driver.RunGeneratorsAndUpdateCompilation(
@@ -1468,6 +1509,23 @@ namespace TestApp.InitDefaults
             Assert.That(generated, Does.Contain("private string __Name;"));
             Assert.That(generated, Does.Contain("private int __Port;"));
             Assert.That(generated, Does.Contain("private bool __Enabled;"));
+        }
+
+        /// <summary>
+        /// Generates the model types used in visitor tests without server or event APIs.
+        /// </summary>
+        private static GeneratorDriver CreateVisitorModelDriver(
+            CSharpParseOptions options,
+            ImmutableArray<AdditionalText> models)
+        {
+            return CSharpGeneratorDriver.Create(new ModelSourceGenerator())
+                .WithUpdatedParseOptions(options)
+                .AddAdditionalTexts(models)
+                .WithUpdatedAnalyzerConfigOptions(new AnalyzerOptionsProvider(new Dictionary<string, string>
+                {
+                    ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
+                    ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
+                }));
         }
 
         /// <summary>

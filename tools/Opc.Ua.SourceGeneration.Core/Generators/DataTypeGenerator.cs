@@ -2252,16 +2252,35 @@ namespace Opc.Ua.SourceGeneration
                     break;
                 }
             }
-            Parameter[] fields = [.. hierarchy.SelectMany(GetFields)];
-            Parameter[] values = [.. fields.Where(f => EncodeableValueKind(f) != null)];
-            if (values.Length == 0)
+
+            var members = new HashSet<string>(StringComparer.Ordinal);
+            List<Parameter> values = [];
+            string? visitorName = null;
+            foreach (DataTypeDesign current in hierarchy)
+            {
+                foreach (Parameter field in GetFields(current))
+                {
+                    members.Add(field.GetPropertyName());
+                    if (EncodeableValueKind(field) != null)
+                    {
+                        values.Add(field);
+                    }
+                }
+
+                // Only same-named types can generate the same helper. Reserve each one
+                // before adding derived properties so its suffix matches its declaring model.
+                if (values.Count > 0 && current.SymbolicName.Name == type.SymbolicName.Name &&
+                    !current.IsPartOfOpcUaTypesLibrary())
+                {
+                    visitorName = GetEncodeableValueVisitorName(current.SymbolicName.Name, members.Contains);
+                    members.Add(visitorName);
+                }
+            }
+            if (visitorName == null)
             {
                 return false;
             }
-            context.Template.AddReplacement(
-                Tokens.EncodeableValueVisitor,
-                GetEncodeableValueVisitorName(
-                    type.SymbolicName.Name, name => fields.Any(f => f.GetPropertyName() == name)));
+            context.Template.AddReplacement(Tokens.EncodeableValueVisitor, visitorName);
             context.Template.AddReplacement(
                 Tokens.EncodeableValueFields, values, fieldContext => WriteEncodeableValueField(fieldContext, type));
             return context.Template.Render();

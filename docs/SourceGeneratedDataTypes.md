@@ -315,6 +315,10 @@ names that do not hide inherited members. If an older base assembly has no acces
 decoder captures a nested body, replay returns `BadNotSupported` instead of a partially resolved value.
 Regenerate the base assembly and rebuild the derived type to enable traversal. Ordinary decoding is unaffected.
 
+For ModelDesign structures, the visitor uses inherited public properties directly. When a derived type
+and a base type in another model share a class name, the generator gives their traversal helpers distinct
+names without changing property names or field names on the wire.
+
 ### Internal Class
 
 Classes declared as `internal` produce `internal` generated members.
