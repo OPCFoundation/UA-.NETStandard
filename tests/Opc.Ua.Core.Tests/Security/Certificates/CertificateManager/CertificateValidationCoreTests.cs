@@ -652,6 +652,24 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         [Test]
+        public async Task ValidateAsyncBrokenSignatureBelowRolloverCaWithSameKeyStaysChainIncompleteAsync()
+        {
+            // The new CA verifies with its own key, but names the old one, which is missing.
+            using var key = RSA.Create(2048);
+            using Certificate rollover = CreateRootWithKey(key, s_rootTo, missingSerialNumber: [5, 6, 7, 8]);
+            using Certificate valid = CreateSignedBy(rollover, ecdsa: false);
+            using Certificate broken = BreakSignature(valid);
+            CertificateValidationCore core = NewCoreTrusting(rollover, engineFindsNoIssuer: true);
+            using CertificateCollection chain = Chain(broken);
+
+            CertificateValidationResult result = await core.ValidateAsync(
+                chain, null, null, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(CertificateValidationHelpers.CheckSignature(rollover, rollover), Is.True);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+        }
+
+        [Test]
         public async Task ValidateAsyncIssuerWithKeyOfMissingCaStaysChainIncompleteAsync()
         {
             // The key of the known CA verifies the leaf, which names a CA with another issuer.
@@ -1978,12 +1996,14 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         /// <summary>
-        /// Roots with the same key differ only in the end of their validity.
+        /// Roots with the same key differ only in the end of their validity. With
+        /// <paramref name="missingSerialNumber"/> the certificate names a predecessor as its signer.
         /// </summary>
         private static Certificate CreateRootWithKey(
             RSA key,
             DateTime notAfter,
-            bool withKeyIdentifier = true)
+            bool withKeyIdentifier = true,
+            byte[]? missingSerialNumber = null)
         {
             var name = new X500DistinguishedName("CN=CVC Reissued Root CA");
             var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -1993,6 +2013,12 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             if (withKeyIdentifier)
             {
                 request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+            }
+            if (missingSerialNumber != null)
+            {
+                request.CertificateExtensions.Add(
+                    new Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension(
+                        null!, name, missingSerialNumber));
             }
             using X509Certificate2 publicOnly = request.Create(
                 name,

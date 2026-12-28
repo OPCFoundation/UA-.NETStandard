@@ -2073,12 +2073,13 @@ namespace Opc.Ua
             bool isInvalid = false;
             for (int ii = 0; ii <= issuers.Count; ii++)
             {
-                // The root is its own signer. Its signature proves that, but not for the other
-                // certificates: a missing CA can have the key of a known one.
+                // The root is its own signer. Its signature proves that if it names no signer.
+                // Otherwise the names decide: a missing CA can have the key of a known one.
                 bool isRoot = ii == issuers.Count;
                 Certificate signer = isRoot ? root : issuers[ii].Certificate;
                 bool? isValid = CertificateValidationHelpers.CheckSignature(certificate, signer);
-                if (!(isRoot && isValid == true) && !IsNamedSigner(certificate, signer))
+                bool? isNamedSigner = IsNamedSigner(certificate, signer);
+                if (isNamedSigner == false || (isNamedSigner == null && !(isRoot && isValid == true)))
                 {
                     // Another certificate signed this one, so an issuer is missing.
                     return false;
@@ -2094,14 +2095,18 @@ namespace Opc.Ua
         /// Unlike <see cref="Match"/>, this checks a key identifier also if the signer has none,
         /// and the name of the signer's own issuer: a serial number is only unique for one issuer.
         /// </summary>
-        private static bool IsNamedSigner(Certificate certificate, Certificate signer)
+        /// <returns>Null if the certificate has no authority key identifier.</returns>
+        private static bool? IsNamedSigner(Certificate certificate, Certificate signer)
         {
             try
             {
                 X509AuthorityKeyIdentifierExtension? authority =
                     certificate.FindExtension<X509AuthorityKeyIdentifierExtension>();
-                if (authority == null ||
-                    !Match(signer, certificate.IssuerName, authority.SerialNumber, authority.KeyIdentifier))
+                if (authority == null)
+                {
+                    return null;
+                }
+                if (!Match(signer, certificate.IssuerName, authority.SerialNumber, authority.KeyIdentifier))
                 {
                     return false;
                 }
