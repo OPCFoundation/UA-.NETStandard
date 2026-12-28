@@ -170,6 +170,95 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// A server accepts a limited number of URIs. A client that knows more lists those the
+        /// request uses, whatever type the index is in.
+        /// </summary>
+        [Test]
+        public async Task ManyUrisAreNotListedAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: false);
+            for (int ii = 0; ii < SessionlessInvokeRequest.MaxUris; ii++)
+            {
+                client.NamespaceUris.Append("urn:sessionless:many:" + ii);
+                client.ServerUris.Append("urn:sessionless:manyservers:" + ii);
+            }
+            ushort b = client.NamespaceUris.GetIndexOrAppend(UriB);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            ushort remote = client.ServerUris.GetIndexOrAppend(RemoteUri);
+            WriteRequest? received = null;
+            server.Handler = request =>
+            {
+                received = (WriteRequest)request;
+                return new WriteResponse { Results = [StatusCodes.Good] };
+            };
+
+            await client.WriteAsync(
+                null,
+                [
+                    new WriteValue
+                    {
+                        NodeId = new NodeId("a", a),
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(new ExtensionObject(new ReadValueId
+                        {
+                            NodeId = new NodeId("undefined", 9999),
+                            DataEncoding = new QualifiedName("b", b)
+                        })))
+                    },
+                    new WriteValue
+                    {
+                        NodeId = new NodeId("a", a),
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(new ExpandedNodeId(new NodeId("r", a), null, remote)))
+                    }
+                ],
+                CancellationToken.None).ConfigureAwait(false);
+
+            SessionlessInvokeRequest sent = server.Requests.Single();
+            WriteValue[] values = received!.NodesToWrite.ToArray()!;
+            ReadValueId structure = default;
+            Assert.That(
+                values[0].Value.WrappedValue.TryGetValue(out ExtensionObject extension) &&
+                extension.TryGetValue(out structure, server.ServerContext),
+                Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(sent.NamespaceUris.ToArray(), Is.EqualTo(new[] { UriB, UriA }));
+                Assert.That(sent.ServerUris.ToArray(), Is.EqualTo(new[] { RemoteUri }));
+                Assert.That(values[0].NodeId, Is.EqualTo(new NodeId("a", server.NamespaceIndex(UriA))));
+                Assert.That(structure.NodeId.NamespaceIndex, Is.EqualTo(ushort.MaxValue));
+                Assert.That(
+                    structure.DataEncoding,
+                    Is.EqualTo(new QualifiedName("b", server.NamespaceIndex(UriB))));
+                Assert.That(
+                    values[1].Value.WrappedValue.TryGetValue(out ExpandedNodeId id) ? id : default,
+                    Is.EqualTo(new ExpandedNodeId(
+                        new NodeId("r", server.NamespaceIndex(UriA)), null, server.ServerIndex(RemoteUri))));
+            });
+        }
+
+        /// <summary>
+        /// The read of the tables lists no URIs, so it works however many the client knows.
+        /// </summary>
+        [Test]
+        public async Task TheTablesAreReadWithoutUrisAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            for (int ii = 0; ii <= SessionlessInvokeRequest.MaxUris; ii++)
+            {
+                client.NamespaceUris.Append("urn:sessionless:many:" + ii);
+            }
+
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { 0u, server.Version }));
+            Assert.That(server.Requests.Select(r => r.NamespaceUris.Count), Is.All.Zero);
+            Assert.That(server.Requests.Select(r => r.ServerUris.Count), Is.All.Zero);
+        }
+
+        /// <summary>
         /// A series of calls reads the tables once, also when the calls start together, and
         /// lists no URIs.
         /// </summary>
@@ -253,6 +342,46 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// The status does not say that the server refused the version, so a call that can have
+        /// side effects is not repeated, even if the version changed. The next call reads it again.
+        /// </summary>
+        [Test]
+        public async Task ACallWithSideEffectsIsNotRepeatedAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            int calls = 0;
+            server.Handler = request =>
+            {
+                calls++;
+                server.InsertNamespace("urn:sessionless:inserted:" + request.GetType().Name);
+                return FakeServer.Fault(StatusCodes.BadInvalidArgument);
+            };
+            server.Requests.Clear();
+            uint first = server.Version;
+
+            foreach (Func<Task> call in new Func<Task>[]
+            {
+                async () => await client.CallAsync(null, [new CallMethodRequest()], default).ConfigureAwait(false),
+                async () => await client.WriteAsync(null, [new WriteValue()], default).ConfigureAwait(false)
+            })
+            {
+                calls = 0;
+                ServiceResultException exception =
+                    (await Assert.ThrowsAsync<ServiceResultException>(call).ConfigureAwait(false))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(calls, Is.EqualTo(1));
+            }
+
+            server.Handler = _ => FakeServer.Response(new Variant(1));
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            Assert.That(
+                server.Requests.Select(r => r.UrisVersion),
+                Is.EqualTo(new[] { first, 0u, first + 1, 0u, first + 2 }));
+        }
+
+        /// <summary>
         /// A repeated call that is refused again is not repeated a second time.
         /// </summary>
         [Test]
@@ -288,7 +417,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
 
             Assert.That(server.Requests, Has.Count.EqualTo(3));
             Assert.That(server.Requests.Select(r => r.UrisVersion), Is.All.Zero);
-            Assert.That(server.Requests.Select(r => r.NamespaceUris.Count), Is.All.GreaterThan(0));
+            Assert.That(server.Requests.Skip(1).Select(r => r.NamespaceUris.Count), Is.All.GreaterThan(0));
         }
 
         /// <summary>
@@ -330,39 +459,206 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// Tables that were read before the connection was lost are not used after it, also when
+        /// the response arrives later: a server that started again can have the same version for
+        /// other tables.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TablesOfAnEarlierConnectionAreNotUsedAsync(bool explicitReconnect)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            Mock<IManagedTransportChannel> channel = CreateManagedChannel(server);
+            SessionlessClient? reconnecting = null;
+            int reads = 0;
+            channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(async (IServiceRequest request, CancellationToken ct) =>
+                {
+                    IServiceResponse response = await server.Channel.SendRequestAsync(request, ct)
+                        .ConfigureAwait(false);
+                    if (((SessionlessInvokeRequest)request).UrisVersion == 0 && reads++ == 0)
+                    {
+                        server.Restart();
+                        if (explicitReconnect)
+                        {
+                            await reconnecting!.TransportChannel.ReconnectAsync(null, ct).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            RaiseStateChanged(channel, ChannelState.Ready, ChannelState.TransportReconnecting);
+                            RaiseStateChanged(channel, ChannelState.TransportReconnecting, ChannelState.Ready);
+                        }
+                    }
+                    return response;
+                });
+            using var client = new SessionlessClient(channel.Object, m_telemetry, s_versionMode);
+            reconnecting = client;
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            NodeId received = default;
+            server.Handler = request =>
+            {
+                received = ((ReadRequest)request).NodesToRead[0].NodeId;
+                return FakeServer.Response(new Variant(1));
+            };
+
+            await ReadAsync(client, new NodeId("x", a)).ConfigureAwait(false);
+
+            Assert.That(received, Is.EqualTo(new NodeId("x", server.NamespaceIndex(UriA))));
+            Assert.That(
+                server.Requests.Select(r => r.UrisVersion),
+                Is.EqualTo(new[] { 0u, 0u, server.Version }));
+        }
+
+        /// <summary>
+        /// While a channel reconnects, the server can still answer over the old connection. The
+        /// tables in that answer are not used later.
+        /// </summary>
+        [Test]
+        public async Task TablesReadDuringAReconnectAreNotUsedAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            Mock<IManagedTransportChannel> channel = CreateManagedChannel(server);
+            var reconnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            channel.Setup(c => c.ReconnectAsync(It.IsAny<ITransportWaitingConnection>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask(reconnected.Task));
+            using var client = new SessionlessClient(channel.Object, m_telemetry, s_versionMode);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            var received = new List<NodeId>();
+            server.Handler = request =>
+            {
+                received.Add(((ReadRequest)request).NodesToRead[0].NodeId);
+                return FakeServer.Response(new Variant(1));
+            };
+
+            Task reconnect = client.TransportChannel.ReconnectAsync().AsTask();
+            await ReadAsync(client, new NodeId("x", a)).ConfigureAwait(false);
+            Assert.That(server.Requests[^1].UrisVersion, Is.Zero, "the URIs are listed meanwhile");
+            Assert.That(received[0], Is.EqualTo(new NodeId("x", server.NamespaceIndex(UriA))));
+
+            server.Restart();
+            reconnected.SetResult(true);
+            await reconnect.ConfigureAwait(false);
+            server.Requests.Clear();
+            await ReadAsync(client, new NodeId("x", a)).ConfigureAwait(false);
+
+            Assert.That(received[1], Is.EqualTo(new NodeId("x", server.NamespaceIndex(UriA))));
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { 0u, server.Version }));
+        }
+
+        /// <summary>
+        /// A call that waited for the connection is prepared again for the new one. It was not
+        /// sent before, so that is right for a Call as well.
+        /// </summary>
+        [Test]
+        public async Task ACallThatWaitedForTheConnectionIsPreparedAgainAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            Mock<IManagedTransportChannel> channel = CreateManagedChannel(server);
+            bool lost = false;
+            channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((IServiceRequest request, CancellationToken ct) =>
+                {
+                    if (lost)
+                    {
+                        lost = false;
+                        server.Restart();
+                        RaiseStateChanged(channel, ChannelState.Ready, ChannelState.TransportReconnecting);
+                    }
+                    return server.Channel.SendRequestAsync(request, ct);
+                });
+            using var client = new SessionlessClient(channel.Object, m_telemetry, s_versionMode);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            server.Requests.Clear();
+            var received = new List<NodeId>();
+            server.Handler = request =>
+            {
+                received.Add(((CallRequest)request).MethodsToCall[0].ObjectId);
+                return new CallResponse { Results = [new CallMethodResult()] };
+            };
+
+            lost = true;
+            await client.CallAsync(null, [new CallMethodRequest { ObjectId = new NodeId("x", a) }], default)
+                .ConfigureAwait(false);
+
+            Assert.That(received, Is.EqualTo(new[] { new NodeId("x", server.NamespaceIndex(UriA)) }));
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { 0u, server.Version }));
+        }
+
+        /// <summary>
+        /// The URIs are listed when the connection is lost each time the tables were read.
+        /// </summary>
+        [Test]
+        public async Task TheUrisAreListedWhenTheConnectionIsLostAgainAndAgainAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            Mock<IManagedTransportChannel> channel = CreateManagedChannel(server);
+            channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((IServiceRequest request, CancellationToken ct) =>
+                {
+                    RaiseStateChanged(channel, ChannelState.Ready, ChannelState.TransportReconnecting);
+                    return server.Channel.SendRequestAsync(request, ct);
+                });
+            using var client = new SessionlessClient(channel.Object, m_telemetry, s_versionMode);
+            client.NamespaceUris.GetIndexOrAppend(UriA);
+
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            // three attempts to read the tables, then the call
+            Assert.That(server.Requests, Has.Count.EqualTo(4));
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.All.Zero);
+            Assert.That(server.Requests[^1].NamespaceUris.Count, Is.GreaterThan(0));
+        }
+
+        /// <summary>
+        /// Not every channel reports that it lost its connection, but its requests fail then.
+        /// </summary>
+        [Test]
+        public async Task AFailedRequestDropsTheVersionAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            server.Handler = _ => throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+            await AssertFailsAsync(client, StatusCodes.BadConnectionClosed).ConfigureAwait(false);
+            server.Handler = _ => FakeServer.Response(new Variant(1));
+            server.Requests.Clear();
+
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { 0u, server.Version }));
+        }
+
+        /// <summary>
         /// A managed channel reconnects on its own. The client then reads the version again.
         /// </summary>
         [Test]
         public async Task AReconnectOfAManagedChannelDropsTheVersionAsync()
         {
             var server = new FakeServer(m_encoding, m_telemetry);
-            var channel = new Mock<IManagedTransportChannel>();
-            channel.SetupGet(c => c.MessageContext).Returns(server.ClientContext);
-            channel.SetupGet(c => c.EndpointDescription).Returns(server.Channel.EndpointDescription);
-            channel
-                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
-                .Returns((IServiceRequest request, CancellationToken ct) =>
-                    server.Channel.SendRequestAsync(request, ct));
+            Mock<IManagedTransportChannel> channel = CreateManagedChannel(server);
             using (var client = new SessionlessClient(channel.Object, m_telemetry, s_versionMode))
             {
                 await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
-                server.Requests.Clear();
 
-                channel.Raise(
-                    c => c.StateChanged += null,
-                    channel.Object,
-                    new ChannelStateChange(ChannelState.TransportConnecting, ChannelState.Ready, null, 0));
-                await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
-                Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { server.Version }));
-                server.Requests.Clear();
-
-                channel.Raise(
-                    c => c.StateChanged += null,
-                    channel.Object,
-                    new ChannelStateChange(ChannelState.Ready, ChannelState.TransportReconnecting, null, 1));
-                await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
-                Assert.That(
-                    server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { 0u, server.Version }));
+                // the second is a lease that is moved to another channel
+                foreach ((ChannelState previous, ChannelState next) in new[]
+                {
+                    (ChannelState.Ready, ChannelState.TransportReconnecting),
+                    (ChannelState.Disconnected, ChannelState.Ready)
+                })
+                {
+                    server.Requests.Clear();
+                    RaiseStateChanged(channel, previous, next);
+                    await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+                    await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+                    Assert.That(
+                        server.Requests.Select(r => r.UrisVersion),
+                        Is.EqualTo(new[] { 0u, server.Version, server.Version }));
+                }
             }
 
             channel.VerifyRemove(
@@ -544,26 +840,27 @@ namespace Opc.Ua.Core.Tests.Stack.Client
 
         /// <summary>
         /// A managed channel repeats a Read in an envelope after the connection was lost, like
-        /// one without it, but never a Call.
+        /// one without it, but never a Call. The tables are read again before a Read with a
+        /// version is repeated: the server that started again has other tables with that version.
         /// </summary>
-        [Test]
-        public async Task AManagedChannelRepeatsAReadButNoCallAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AManagedChannelRepeatsAReadButNoCallAsync(bool useVersion)
         {
             var server = new FakeServer(m_encoding, m_telemetry);
             var transport = new Mock<IChannel>();
             transport.SetupGet(c => c.SupportedFeatures).Returns(TransportChannelFeatures.Reconnect);
             transport.SetupGet(c => c.MessageContext).Returns(server.ClientContext);
             transport.SetupGet(c => c.EndpointDescription).Returns(server.Channel.EndpointDescription);
-            var sent = new List<IServiceRequest>();
-            bool lost = false;
+            int lost = 0;
             transport
                 .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
                 .Returns((IServiceRequest request, CancellationToken ct) =>
                 {
-                    sent.Add(request);
-                    if (lost)
+                    if (lost == 1)
                     {
-                        lost = false;
+                        lost++;
+                        server.Restart();
                         throw new ServiceResultException(StatusCodes.BadConnectionClosed);
                     }
                     return server.Channel.SendRequestAsync(request, ct);
@@ -585,25 +882,63 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                     await manager.GetAsync(
                         new ClientChannelReconnectParticipant("test", endpoint), CancellationToken.None)
                         .ConfigureAwait(false),
-                    m_telemetry);
-
-                lost = true;
+                    m_telemetry,
+                    useVersion ? s_versionMode : null);
+                ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
                 await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
-                Assert.That(sent, Has.Count.EqualTo(2));
+                server.Requests.Clear();
+                NodeId received = default;
+                server.Handler = request =>
+                {
+                    received = ((ReadRequest)request).NodesToRead[0].NodeId;
+                    return FakeServer.Response(new Variant(1));
+                };
 
-                sent.Clear();
-                lost = true;
+                lost = 1;
+                await ReadAsync(client, new NodeId("x", a)).ConfigureAwait(false);
+                Assert.That(lost, Is.EqualTo(2));
+                Assert.That(received, Is.EqualTo(new NodeId("x", server.NamespaceIndex(UriA))));
+                Assert.That(
+                    server.Requests.Select(r => r.UrisVersion),
+                    Is.EqualTo(useVersion ? new[] { 0u, server.Version } : [0u]));
+
+                server.Requests.Clear();
+                lost = 1;
                 ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
                     async () => await client.CallAsync(null, [new CallMethodRequest()], default)
                         .ConfigureAwait(false)))!;
                 Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadConnectionClosed));
-                Assert.That(sent, Has.Count.EqualTo(1));
+                Assert.That(lost, Is.EqualTo(2));
+                Assert.That(server.Requests, Is.Empty);
             }
         }
 
         private SessionlessClient CreateClient(FakeServer server, bool useVersion)
         {
             return new SessionlessClient(server.Channel, m_telemetry, useVersion ? s_versionMode : null);
+        }
+
+        private static Mock<IManagedTransportChannel> CreateManagedChannel(FakeServer server)
+        {
+            var channel = new Mock<IManagedTransportChannel>();
+            channel.SetupGet(c => c.MessageContext).Returns(server.ClientContext);
+            channel.SetupGet(c => c.EndpointDescription).Returns(server.Channel.EndpointDescription);
+            channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((IServiceRequest request, CancellationToken ct) =>
+                    server.Channel.SendRequestAsync(request, ct));
+            return channel;
+        }
+
+        private static void RaiseStateChanged(
+            Mock<IManagedTransportChannel> channel,
+            ChannelState previous,
+            ChannelState next)
+        {
+            channel.Raise(
+                c => c.StateChanged += null,
+                channel.Object,
+                new ChannelStateChange(previous, next, null, 0));
         }
 
         private static async Task<ReadResponse> ReadAsync(
@@ -676,6 +1011,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             public ServiceMessageContext ClientContext { get; }
 
             /// <summary>
+            /// The context of the server.
+            /// </summary>
+            public IServiceMessageContext ServerContext => m_context;
+
+            /// <summary>
             /// The envelopes received, decoded.
             /// </summary>
             public List<SessionlessInvokeRequest> Requests { get; } = [];
@@ -718,6 +1058,16 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 m_context.NamespaceUris.Update(
                     [Ua.Namespaces.OpcUa, uri, .. m_context.NamespaceUris.ToArray().Skip(1)]);
                 Version++;
+            }
+
+            /// <summary>
+            /// Changes the indexes of all namespaces, but not the version, like a server that
+            /// starts again and does not store its version.
+            /// </summary>
+            public void Restart()
+            {
+                InsertNamespace("urn:sessionless:restart:" + m_context.NamespaceUris.Count);
+                Version--;
             }
 
             public static ReadResponse Response(params Variant[] values)

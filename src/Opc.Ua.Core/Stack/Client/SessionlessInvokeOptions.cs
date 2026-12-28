@@ -25,9 +25,14 @@ namespace Opc.Ua
         /// </para>
         /// <para>
         /// Set this for a series of calls: the client reads the two arrays and their version
-        /// before the first call, and leaves the URIs out of all requests and responses. It
-        /// reads them again when the Server refuses the version because the arrays changed. The
-        /// URIs are listed as well when the Server has no version.
+        /// before the first call, and leaves the URIs out of all requests and responses. The URIs
+        /// are listed as well when the Server has no version.
+        /// </para>
+        /// <para>
+        /// The client reads the arrays again after the connection was lost, and after a call
+        /// failed with Bad_InvalidArgument, which can mean that they changed. It repeats the call
+        /// once then if that has no side effects, as for a Read or a Browse. The caller decides
+        /// whether to repeat another one, for example a Write or a Call.
         /// </para>
         /// </remarks>
         public bool UseUrisVersion { get; init; }

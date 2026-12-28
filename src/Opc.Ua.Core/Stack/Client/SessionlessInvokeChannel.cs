@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -93,13 +94,23 @@ namespace Opc.Ua
         }
 
         /// <inheritdoc/>
-        public ValueTask ReconnectAsync(
+        public async ValueTask ReconnectAsync(
             ITransportWaitingConnection? connection = null,
             CancellationToken ct = default)
         {
-            // the Server may have been restarted
-            m_serverTables = null;
-            return m_channel.ReconnectAsync(connection, ct);
+            // The Server may have been restarted. The old connection can still answer until the
+            // new one is there, so no tables are kept meanwhile.
+            Interlocked.Increment(ref m_reconnects);
+            OnConnectionLost();
+            try
+            {
+                await m_channel.ReconnectAsync(connection, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref m_reconnects);
+                OnConnectionLost();
+            }
         }
 
         /// <inheritdoc/>
@@ -129,7 +140,7 @@ namespace Opc.Ua
 
             return m_options.UseUrisVersion
                 ? InvokeWithVersionAsync(request, serviceId, ct)
-                : InvokeAsync(request, serviceId, null, ct);
+                : InvokeWithUrisAsync(request, serviceId, ct);
         }
 
         /// <inheritdoc/>
@@ -150,15 +161,20 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Drops the tables when the connection is lost: a Server that starts again could use
-        /// their version for others.
+        /// Every change of the state means that the channel had, has or gets another connection.
         /// </summary>
         private void OnStateChanged(IManagedTransportChannel channel, ChannelStateChange change)
         {
-            if (change.NewState != ChannelState.Ready)
-            {
-                m_serverTables = null;
-            }
+            OnConnectionLost();
+        }
+
+        /// <summary>
+        /// Makes the tables of the Server outdated, also those that are being read: a Server that
+        /// starts again could use their version for others.
+        /// </summary>
+        private void OnConnectionLost()
+        {
+            Interlocked.Exchange(ref m_connection, new SessionlessInvokeConnection()).Lose();
         }
 
         /// <summary>
@@ -177,43 +193,79 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Invokes the Service with the URIs of the indexes in the message. That is right for
+        /// every Server and every connection.
+        /// </summary>
+        private ValueTask<IServiceResponse> InvokeWithUrisAsync(
+            IServiceRequest request,
+            uint serviceId,
+            CancellationToken ct)
+        {
+            // there is always a response, because no tables are used that can be outdated
+            return InvokeAsync(request, serviceId, GetUris(request), ct)!;
+        }
+
+        /// <summary>
         /// Invokes the Service with the indexes of the version of the Server's tables that was
-        /// read last. When the Server refuses the version, reads them again and repeats the call
-        /// once: the Server has not executed it.
+        /// read last. Reads the tables again if they are outdated.
         /// </summary>
         private async ValueTask<IServiceResponse> InvokeWithVersionAsync(
             IServiceRequest request,
             uint serviceId,
             CancellationToken ct)
         {
-            ServerTables? tables = m_serverTables;
-            if (tables == null)
+            IServiceResponse? refusal = null;
+            uint refusedVersion = 0;
+            for (int attempt = 0; attempt < kMaxAttempts; attempt++)
             {
-                (tables, ServiceFault? fault) = await ReadServerTablesAsync(null, request, ct)
+                (ServerTables? tables, ServiceFault? fault) = await GetServerTablesAsync(request, ct)
                     .ConfigureAwait(false);
                 if (tables == null)
                 {
-                    return fault!;
+                    return refusal ?? fault!;
                 }
+                if (tables.Version == 0)
+                {
+                    break;
+                }
+                if (refusal != null && tables.Version == refusedVersion)
+                {
+                    // the request is invalid for another reason
+                    return refusal;
+                }
+
+                IServiceResponse? response = await InvokeAsync(request, serviceId, GetUris(tables), ct)
+                    .ConfigureAwait(false);
+                if (response == null)
+                {
+                    // the connection was lost before the request was sent over it
+                    continue;
+                }
+                if (refusal != null || !IsVersionRefused(response))
+                {
+                    return response;
+                }
+
+                // The version can be outdated. A Server has not executed the request then, but the
+                // status does not say so, and the version can also have changed since it executed
+                // the request. So only a request without side effects is repeated.
+                Interlocked.CompareExchange(ref m_serverTables, null, tables);
+                if (!ManagedTransportChannelLease.IsIdempotentRequest(request))
+                {
+                    return response;
+                }
+                refusal = response;
+                refusedVersion = tables.Version;
             }
 
-            IServiceResponse response = await InvokeAsync(request, serviceId, tables, ct).ConfigureAwait(false);
-            if (tables.Version == 0 || !IsVersionRefused(response))
-            {
-                return response;
-            }
-
-            // The same status is used for requests that are invalid for another reason.
-            (ServerTables? current, _) = await ReadServerTablesAsync(tables, request, ct).ConfigureAwait(false);
-            return current == null || current.Version == tables.Version
-                ? response
-                : await InvokeAsync(request, serviceId, current, ct).ConfigureAwait(false);
+            // The Server has no version, or the connection is lost again and again.
+            return await InvokeWithUrisAsync(request, serviceId, ct).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Whether the Server refused a request because its urisVersion is not the current one.
-        /// OPC 10000-4 §6.3.2 has Bad_VersionTimeInvalid for it, which has no value, so a Server
-        /// can only answer with Bad_InvalidArgument.
+        /// Whether the Server can have refused a request because its urisVersion is not the
+        /// current one. OPC 10000-4 §6.3.2 has Bad_VersionTimeInvalid for it, which has no value,
+        /// so a Server can only answer with Bad_InvalidArgument, which has other reasons as well.
         /// </summary>
         private static bool IsVersionRefused(IServiceResponse response)
         {
@@ -226,39 +278,50 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="request">The request of the Service.</param>
         /// <param name="serviceId">The identifier of the DataType of the request.</param>
-        /// <param name="tables">The tables of the Server the message refers to by their version;
-        /// <c>null</c>, or tables without a version, to list the URIs in the message.</param>
+        /// <param name="uris">What the indexes in the message refer to.</param>
         /// <param name="ct">The cancellation token.</param>
+        /// <returns>The response; <c>null</c> if the tables <paramref name="uris"/> refers to are
+        /// outdated and the request was not sent.</returns>
         /// <exception cref="ServiceResultException">The response has no envelope.</exception>
-        private async ValueTask<IServiceResponse> InvokeAsync(
+        private async ValueTask<IServiceResponse?> InvokeAsync(
             IServiceRequest request,
             uint serviceId,
-            ServerTables? tables,
+            MessageUris uris,
             CancellationToken ct)
         {
-            if (tables?.Version == 0)
-            {
-                tables = null;
-            }
-
-            // The tables only grow, so all indexes in the request are among these.
-            ArrayOf<string?> namespaceUris = WithoutIndexZero(MessageContext.NamespaceUris);
-            ArrayOf<string?> serverUris = WithoutIndexZero(MessageContext.ServerUris);
+            ServerTables? tables = uris.Tables;
+            var body = new SessionlessInvokeBody(
+                request,
+                MessageContext,
+                uris.NamespaceMappings,
+                uris.ServerMappings,
+                tables?.Connection);
             var envelope = new SessionlessInvokeRequest
             {
                 UrisVersion = tables?.Version ?? 0,
-                NamespaceUris = tables == null ? namespaceUris : [],
-                ServerUris = tables == null ? serverUris : [],
+                NamespaceUris = uris.NamespaceUris,
+                ServerUris = uris.ServerUris,
                 LocaleIds = m_options.LocaleIds!,
                 ServiceId = serviceId,
-                Request = new SessionlessInvokeBody(
-                    request,
-                    MessageContext,
-                    tables?.Namespaces.CreateIndexMapping(namespaceUris),
-                    tables?.Servers.CreateIndexMapping(serverUris))
+                Request = body
             };
 
-            IServiceResponse message = await m_channel.SendRequestAsync(envelope, ct).ConfigureAwait(false);
+            IServiceResponse message;
+            try
+            {
+                message = await m_channel.SendRequestAsync(envelope, ct).ConfigureAwait(false);
+            }
+            catch (ServiceResultException) when (body.IsOutdated)
+            {
+                return null;
+            }
+            catch
+            {
+                // not every channel reports that it lost its connection
+                OnConnectionLost();
+                throw;
+            }
+
             if (message is ServiceFault)
             {
                 // a fault is sent without the envelope
@@ -284,40 +347,113 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Reads the NamespaceArray and the ServerArray of the Server with their version, or
-        /// returns those another call read meanwhile.
+        /// Lists the URIs of the indexes a request can use, or only those it does use if there
+        /// are more than a Server accepts.
         /// </summary>
-        /// <param name="outdated">The tables the caller has.</param>
+        private MessageUris GetUris(IServiceRequest request)
+        {
+            // The tables only grow, so all indexes in the request are among these.
+            ArrayOf<string?> namespaceUris = WithoutIndexZero(MessageContext.NamespaceUris);
+            ArrayOf<string?> serverUris = WithoutIndexZero(MessageContext.ServerUris);
+            if (namespaceUris.Count <= SessionlessInvokeRequest.MaxUris &&
+                serverUris.Count <= SessionlessInvokeRequest.MaxUris)
+            {
+                return new MessageUris(namespaceUris, serverUris);
+            }
+
+            bool[] usedNamespaces = new bool[namespaceUris.Count + 1];
+            bool[] usedServers = new bool[serverUris.Count + 1];
+            BinaryEncoder.FindIndexes(request, MessageContext, usedNamespaces, usedServers);
+            return new MessageUris(
+                Select(namespaceUris, usedNamespaces, out ushort[] namespaceMappings),
+                Select(serverUris, usedServers, out ushort[] serverMappings),
+                namespaceMappings,
+                serverMappings);
+        }
+
+        /// <summary>
+        /// Refers to the tables of the Server by their version.
+        /// </summary>
+        private MessageUris GetUris(ServerTables tables)
+        {
+            return new MessageUris(
+                [],
+                [],
+                tables.Namespaces.CreateIndexMapping(WithoutIndexZero(MessageContext.NamespaceUris)),
+                tables.Servers.CreateIndexMapping(WithoutIndexZero(MessageContext.ServerUris)),
+                tables);
+        }
+
+        /// <summary>
+        /// Selects the URIs whose index is used.
+        /// </summary>
+        /// <param name="uris">The URIs of the indexes 1, 2, ….</param>
+        /// <param name="used">Whether an index is used.</param>
+        /// <param name="mappings">The index in the result for each index.</param>
+        private static ArrayOf<string?> Select(ArrayOf<string?> uris, bool[] used, out ushort[] mappings)
+        {
+            var selected = new List<string?>();
+            mappings = new ushort[used.Length];
+            for (int ii = 1; ii < used.Length; ii++)
+            {
+                if (used[ii])
+                {
+                    selected.Add(uris[ii - 1]);
+                }
+                mappings[ii] = used[ii] ? (ushort)selected.Count : IndexMapping.Unknown;
+            }
+            return selected.ToArray();
+        }
+
+        /// <summary>
+        /// Returns the NamespaceArray and the ServerArray of the Server with their version. Reads
+        /// them if none were read on this connection.
+        /// </summary>
         /// <param name="request">The request that needs the tables.</param>
         /// <param name="ct">The cancellation token.</param>
         /// <returns>The tables, or the fault the Server answered with.</returns>
-        private async ValueTask<(ServerTables?, ServiceFault?)> ReadServerTablesAsync(
-            ServerTables? outdated,
+        private async ValueTask<(ServerTables?, ServiceFault?)> GetServerTablesAsync(
             IServiceRequest request,
             CancellationToken ct)
         {
+            if (m_serverTables is { Connection.IsLost: false } current)
+            {
+                return (current, null);
+            }
+
             await m_readLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                ServerTables? tables = m_serverTables;
-                if (tables != null && !ReferenceEquals(tables, outdated))
+                for (int attempt = 0; attempt < kMaxAttempts; attempt++)
                 {
-                    return (tables, null);
-                }
+                    // another call can have read them meanwhile
+                    if (m_serverTables is { Connection.IsLost: false } tables)
+                    {
+                        return (tables, null);
+                    }
 
-                IServiceResponse response = await InvokeAsync(
-                    CreateReadRequest(request.RequestHeader),
-                    DataTypes.ReadRequest,
-                    null,
-                    ct).ConfigureAwait(false);
-                if (response is not ReadResponse read || StatusCode.IsBad(read.ResponseHeader.ServiceResult))
-                {
-                    return (null, new ServiceFault { ResponseHeader = response.ResponseHeader });
-                }
+                    SessionlessInvokeConnection connection = m_connection;
+                    // the request uses no index but 0, so it lists no URIs
+                    IServiceResponse response = (await InvokeAsync(
+                        CreateReadRequest(request.RequestHeader),
+                        DataTypes.ReadRequest,
+                        new MessageUris([], []),
+                        ct).ConfigureAwait(false))!;
+                    if (response is not ReadResponse read ||
+                        StatusCode.IsBad(read.ResponseHeader.ServiceResult))
+                    {
+                        return (null, new ServiceFault { ResponseHeader = response.ResponseHeader });
+                    }
 
-                tables = ServerTables.Create(read.Results);
-                m_serverTables = tables;
-                return (tables, null);
+                    // Tables that are published after the connection was lost are not used.
+                    if (!connection.IsLost && Volatile.Read(ref m_reconnects) == 0)
+                    {
+                        tables = ServerTables.Create(connection, read.Results);
+                        m_serverTables = tables;
+                        return (tables, null);
+                    }
+                }
+                return (ServerTables.CreateWithoutVersion(m_connection), null);
             }
             finally
             {
@@ -394,12 +530,22 @@ namespace Opc.Ua
         /// </summary>
         private sealed class ServerTables
         {
-            private ServerTables(uint version, StringTable namespaces, StringTable servers)
+            private ServerTables(
+                SessionlessInvokeConnection connection,
+                uint version,
+                StringTable namespaces,
+                StringTable servers)
             {
+                Connection = connection;
                 Version = version;
                 Namespaces = namespaces;
                 Servers = servers;
             }
+
+            /// <summary>
+            /// The connection the tables were read on.
+            /// </summary>
+            public SessionlessInvokeConnection Connection { get; }
 
             /// <summary>
             /// The version of the tables; 0 if the Server has none.
@@ -419,7 +565,7 @@ namespace Opc.Ua
             /// <summary>
             /// Creates the tables from the values of UrisVersion, NamespaceArray and ServerArray.
             /// </summary>
-            public static ServerTables Create(ArrayOf<DataValue> values)
+            public static ServerTables Create(SessionlessInvokeConnection connection, ArrayOf<DataValue> values)
             {
                 return values.Count == 3 &&
                     StatusCode.IsGood(values[0].StatusCode) &&
@@ -429,16 +575,51 @@ namespace Opc.Ua
                     values[1].WrappedValue.TryGetValue(out ArrayOf<string> namespaceUris) &&
                     values[2].WrappedValue.TryGetValue(out ArrayOf<string> serverUris)
                     ? new ServerTables(
+                        connection,
                         version,
                         new StringTable(namespaceUris.ToArray() ?? []),
                         new StringTable(serverUris.ToArray() ?? []))
-                    : new ServerTables(0, new StringTable(), new StringTable());
+                    : CreateWithoutVersion(connection);
+            }
+
+            /// <summary>
+            /// Creates tables that no request can refer to.
+            /// </summary>
+            public static ServerTables CreateWithoutVersion(SessionlessInvokeConnection connection)
+            {
+                return new ServerTables(connection, 0, new StringTable(), new StringTable());
             }
         }
+
+        /// <summary>
+        /// What the namespace and server indexes in a message refer to.
+        /// </summary>
+        /// <param name="NamespaceUris">The namespace URIs of the indexes 1, 2, ….</param>
+        /// <param name="ServerUris">The server URIs of the indexes 1, 2, ….</param>
+        /// <param name="NamespaceMappings">The namespace index in the message for each index of
+        /// this channel; <c>null</c> if they are the same.</param>
+        /// <param name="ServerMappings">The server index in the message for each index of this
+        /// channel; <c>null</c> if they are the same.</param>
+        /// <param name="Tables">The tables of the Server the message refers to by their version;
+        /// <c>null</c> if the message lists the URIs.</param>
+        private readonly record struct MessageUris(
+            ArrayOf<string?> NamespaceUris,
+            ArrayOf<string?> ServerUris,
+            ushort[]? NamespaceMappings = null,
+            ushort[]? ServerMappings = null,
+            ServerTables? Tables = null);
+
+        /// <summary>
+        /// How often the tables are read, or a request is prepared, for one call while the
+        /// connection is lost again and again.
+        /// </summary>
+        private const int kMaxAttempts = 3;
 
         private readonly ITransportChannel m_channel;
         private readonly SessionlessInvokeOptions m_options;
         private readonly SemaphoreSlim m_readLock = new(1, 1);
         private volatile ServerTables? m_serverTables;
+        private volatile SessionlessInvokeConnection m_connection = new();
+        private int m_reconnects;
     }
 }

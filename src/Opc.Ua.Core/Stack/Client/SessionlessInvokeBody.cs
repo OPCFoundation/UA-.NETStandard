@@ -19,22 +19,31 @@ namespace Opc.Ua
         /// <paramref name="context"/>; <c>null</c> to send the indexes as they are.</param>
         /// <param name="serverMappings">The server index to send for each index of
         /// <paramref name="context"/>; <c>null</c> to send the indexes as they are.</param>
+        /// <param name="connection">The only connection the indexes are valid on; <c>null</c> if
+        /// they are valid on every connection.</param>
         public SessionlessInvokeBody(
             IServiceRequest request,
             IServiceMessageContext context,
             ushort[]? namespaceMappings,
-            ushort[]? serverMappings)
+            ushort[]? serverMappings,
+            SessionlessInvokeConnection? connection = null)
         {
             Request = request;
             m_context = context;
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
+            m_connection = connection;
         }
 
         /// <summary>
         /// The request of the Service.
         /// </summary>
         public IServiceRequest Request { get; private set; }
+
+        /// <summary>
+        /// Whether the message was not sent because the connection its indexes are valid on is lost.
+        /// </summary>
+        public bool IsOutdated { get; private set; }
 
         /// <inheritdoc/>
         public RequestHeader RequestHeader
@@ -65,8 +74,21 @@ namespace Opc.Ua
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// A channel encodes a message after it has chosen the connection to send it over, and
+        /// again when it repeats the message. So this is the place to notice that the connection
+        /// is another one than the indexes are valid on, before anything is sent.
+        /// </remarks>
         public void Encode(IEncoder encoder)
         {
+            if (m_connection?.IsLost == true)
+            {
+                IsOutdated = true;
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInvalidState,
+                    "The urisVersion was read before the connection was lost.");
+            }
+
             switch (encoder)
             {
                 case BinaryEncoder binary:
@@ -109,5 +131,6 @@ namespace Opc.Ua
         private readonly IServiceMessageContext m_context;
         private readonly ushort[]? m_namespaceMappings;
         private readonly ushort[]? m_serverMappings;
+        private readonly SessionlessInvokeConnection? m_connection;
     }
 }

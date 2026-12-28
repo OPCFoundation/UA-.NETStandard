@@ -285,8 +285,11 @@ request header:
 
 `SessionlessClient` calls the Services of [Which Services](#which-services) in the
 [SessionlessInvoke envelope](#the-sessionlessinvoke-envelope). It has the same
-methods as a Session, so it also works with the generated proxies and with
-everything else that takes an `ISessionClient`.
+methods as a Session and works with everything that takes an `ISessionClient`.
+That includes the methods of the generated proxies, but not their typed variables
+(`ClientVariable<T>`) and the enumeration of their child objects: these need an
+`ISession` and throw an `ArgumentException`. Use `ReadAsync`, `WriteAsync` and
+`BrowseAsync` of the client instead.
 
 ```csharp
 var factory = new SessionlessClientFactory(configuration, channelManager, telemetry);
@@ -327,8 +330,10 @@ namespace or server the server does not know is sent as an unknown index: only
 the operations that use it fail.
 
 **A series of calls.** By default every request and response lists the URIs, which
-is right for a single call. For a series, let the client refer to the tables of
-the server by their version:
+is right for a single call. If the client knows more than 1024 namespaces or
+servers, the most a server built with this stack accepts in a list, a request lists
+only those it uses. For a series, let the client refer to the tables of the server
+by their version:
 
 ```csharp
 var options = new SessionlessInvokeOptions
@@ -340,14 +345,20 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
 ```
 
 - The client reads the UrisVersion, the NamespaceArray and the ServerArray in one
-  call before the first request, and again after the connection was lost.
+  call before the first request, and again after the connection was lost. A request
+  is never sent with a version that was read on an earlier connection. HTTPS has no
+  lasting connection: there the client only notices that a server started again if a
+  request failed meanwhile. A server that
+  [keeps its UrisVersion](#keeping-the-urisversion-across-restarts) never uses a
+  version for other tables.
 - When the server answers with `Bad_InvalidArgument`, the version may be outdated.
-  The client reads the tables again and, if the version is another one, repeats the
-  request once. The server has not run the refused request, so this is safe for a
-  Call or a Write as well.
+  The client reads the tables again and, if the version is another one, repeats a
+  Read, a Browse or a TranslateBrowsePathsToNodeIds once.
+- Every other request, for example a Write or a Call, fails with
+  `Bad_InvalidArgument` then, because the status does not prove that the server has
+  not run it. The client reads the tables again before the next request, so the
+  caller can repeat the request if that is safe.
 - A server without a UrisVersion gets the lists.
-- Use this option if there are more than 1024 namespaces, the most a server built
-  with this stack accepts in a list.
 
 **Access token.** `AccessToken` is sent with every request and can be replaced at
 any time, for example before it expires. The client never sends it over a channel

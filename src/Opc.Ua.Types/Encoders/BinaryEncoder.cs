@@ -308,13 +308,49 @@ namespace Opc.Ua
             ushort[]? namespaceMappings,
             ushort[]? serverMappings) where T : IEncodeable
         {
+            IServiceMessageContext outerContext = Context;
+            ushort[]? outerNamespaceMappings = m_namespaceMappings;
+            ushort[]? outerServerMappings = m_serverMappings;
+            bool outerUndefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
+            try
+            {
+                Context = context;
+                m_namespaceMappings = namespaceMappings;
+                m_serverMappings = serverMappings;
+                m_undefinedIndexesAreUnknown = true;
+                value.Encode(this);
+            }
+            finally
+            {
+                Context = outerContext;
+                m_namespaceMappings = outerNamespaceMappings;
+                m_serverMappings = outerServerMappings;
+                m_undefinedIndexesAreUnknown = outerUndefinedIndexesAreUnknown;
+            }
+        }
+
+        /// <summary>
+        /// Finds the namespace and server indexes a value uses.
+        /// </summary>
+        /// <param name="value">The value.</param>
+        /// <param name="context">The context the value belongs to.</param>
+        /// <param name="namespaces">Set to <c>true</c> at each namespace index in the value. An
+        /// index beyond the end is left out.</param>
+        /// <param name="servers">Set to <c>true</c> at each server index in the value, like
+        /// <paramref name="namespaces"/>.</param>
+        internal static void FindIndexes(
+            IEncodeable value,
+            IServiceMessageContext context,
+            bool[] namespaces,
+            bool[] servers)
+        {
             using var encoder = new BinaryEncoder(context);
-            encoder.m_namespaceMappings = namespaceMappings;
-            encoder.m_serverMappings = serverMappings;
-            encoder.m_undefinedIndexesAreUnknown = true;
-            encoder.m_nestingLevel = m_nestingLevel;
+            // empty mappings keep every index
+            encoder.m_namespaceMappings = [];
+            encoder.m_serverMappings = [];
+            encoder.m_usedNamespaces = namespaces;
+            encoder.m_usedServers = servers;
             value.Encode(encoder);
-            WriteBytes(encoder.CloseAndReturnBuffer() ?? []);
         }
 
         /// <summary>
@@ -914,8 +950,7 @@ namespace Opc.Ua
 
             if (m_namespaceMappings != null)
             {
-                namespaceIndex = IndexMapping.Map(
-                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
+                namespaceIndex = MapNamespaceIndex(namespaceIndex);
             }
 
             // get the node encoding.
@@ -946,13 +981,12 @@ namespace Opc.Ua
 
             if (m_namespaceMappings != null)
             {
-                namespaceIndex = IndexMapping.Map(
-                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
+                namespaceIndex = MapNamespaceIndex(namespaceIndex);
             }
 
             if (m_serverMappings != null)
             {
-                serverIndex = IndexMapping.Map(m_serverMappings, serverIndex, m_undefinedIndexesAreUnknown);
+                serverIndex = MapServerIndex(serverIndex);
             }
 
             // get the node encoding.
@@ -1008,8 +1042,7 @@ namespace Opc.Ua
 
             if (m_namespaceMappings != null)
             {
-                namespaceIndex = IndexMapping.Map(
-                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
+                namespaceIndex = MapNamespaceIndex(namespaceIndex);
             }
 
             WriteUInt16(null, namespaceIndex);
@@ -1318,6 +1351,8 @@ namespace Opc.Ua
                 encoder.m_namespaceMappings = m_namespaceMappings;
                 encoder.m_serverMappings = m_serverMappings;
                 encoder.m_undefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
+                encoder.m_usedNamespaces = m_usedNamespaces;
+                encoder.m_usedServers = m_usedServers;
                 encoder.m_nestingLevel = m_nestingLevel;
 
                 encoder.WriteEncodeable(encodeable);
@@ -2901,6 +2936,30 @@ namespace Opc.Ua
 #endif
         }
 
+        /// <summary>
+        /// Returns the index to write for a namespace index. Only called if there are mappings.
+        /// </summary>
+        private ushort MapNamespaceIndex(ushort index)
+        {
+            if (m_usedNamespaces != null && index < m_usedNamespaces.Length)
+            {
+                m_usedNamespaces[index] = true;
+            }
+            return IndexMapping.Map(m_namespaceMappings, index, m_undefinedIndexesAreUnknown);
+        }
+
+        /// <summary>
+        /// Returns the index to write for a server index. Only called if there are mappings.
+        /// </summary>
+        private uint MapServerIndex(uint index)
+        {
+            if (m_usedServers != null && index < (uint)m_usedServers.Length)
+            {
+                m_usedServers[index] = true;
+            }
+            return IndexMapping.Map(m_serverMappings, index, m_undefinedIndexesAreUnknown);
+        }
+
         private void WriteBytes(ReadOnlySpan<byte> value)
         {
             if (m_closed)
@@ -3103,6 +3162,8 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
+        private bool[]? m_usedNamespaces;
+        private bool[]? m_usedServers;
         private uint m_nestingLevel;
     }
 

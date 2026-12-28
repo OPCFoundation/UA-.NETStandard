@@ -331,7 +331,10 @@ namespace Opc.Ua
             return response;
         }
 
-        private static bool IsIdempotentRequest(IServiceRequest request)
+        /// <summary>
+        /// Whether a request can be sent again although the server may have processed it.
+        /// </summary>
+        internal static bool IsIdempotentRequest(IServiceRequest request)
         {
             // Only requests with no server-side side effects are safe to
             // transparently re-send after a transport drop: the request may
@@ -344,6 +347,8 @@ namespace Opc.Ua
             // higher-level recovery loop (for example the subscription
             // engine's own re-create) decide how to retry. A request in a
             // SessionlessInvoke envelope is judged by the request it carries.
+            // One with a urisVersion is not re-sent over another connection:
+            // it refuses to be encoded, and its channel builds a new one.
             return SessionlessInvokeBody.Unwrap(request) is ReadRequest
                 or BrowseRequest
                 or TranslateBrowsePathsToNodeIdsRequest

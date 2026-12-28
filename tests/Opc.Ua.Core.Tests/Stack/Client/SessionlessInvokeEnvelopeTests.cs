@@ -76,6 +76,100 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             });
         }
 
+        /// <summary>
+        /// The indexes of a version are only valid on the connection it was read on.
+        /// </summary>
+        [Test]
+        public void ABodyIsNotEncodedForAnotherConnection()
+        {
+            var connection = new SessionlessInvokeConnection();
+            var body = new SessionlessInvokeBody(new ReadRequest(), m_context, null, null, connection);
+            var envelope = new SessionlessInvokeRequest { UrisVersion = 1, Request = body };
+            Assert.That(BinaryEncoder.EncodeMessage(envelope, m_context), Is.Not.Empty);
+            Assert.That(body.IsOutdated, Is.False);
+
+            connection.Lose();
+
+            AssertThrows(() => BinaryEncoder.EncodeMessage(envelope, m_context), StatusCodes.BadInvalidState);
+            Assert.That(body.IsOutdated, Is.True);
+        }
+
+        /// <summary>
+        /// The body has indexes and mappings of its own. Those of the encoder are used again
+        /// after it, also if it cannot be encoded.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheEncoderKeepsItsOwnMappings(bool fails)
+        {
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            context.NamespaceUris.Append("urn:sessionless:outer");
+            var ofCaller = new NamespaceTable();
+            ofCaller.Append("urn:sessionless:other");
+            ofCaller.Append("urn:sessionless:outer");
+            var body = new SessionlessInvokeBody(
+                fails
+                    ? new HistoryReadRequest { HistoryReadDetails = new ExtensionObject(new FailingEncodeable()) }
+                    : new BrowseNextRequest(),
+                m_context,
+                [0, 7],
+                null);
+            using var encoder = new BinaryEncoder(context);
+            encoder.SetMappingTables(ofCaller, null);
+
+            encoder.WriteNodeId(null, new NodeId(5, 1));
+            int start = encoder.Position;
+            if (fails)
+            {
+                AssertThrows(() => body.Encode(encoder), StatusCodes.BadEncodingError);
+            }
+            else
+            {
+                body.Encode(encoder);
+            }
+            int end = encoder.Position;
+            encoder.WriteNodeId(null, new NodeId(5, 1));
+            byte[] message = encoder.CloseAndReturnBuffer()!;
+
+            Assert.That(encoder.Context, Is.SameAs(context));
+            Assert.That(
+                message.AsSpan(end).ToArray(),
+                Is.EqualTo(message.AsSpan(0, start).ToArray()));
+            Assert.That(message[1], Is.EqualTo(2), "the encoder maps the index");
+        }
+
+#if NET
+        /// <summary>
+        /// The body is encoded in the buffers of the message, not in one of its own.
+        /// </summary>
+        [Test]
+        public void ALargeBinaryBodyIsNotCopied()
+        {
+            const int size = 1 << 20;
+            var request = new WriteRequest
+            {
+                NodesToWrite =
+                [
+                    new WriteValue { Value = new DataValue(new Variant(new ByteString(new byte[size]))) }
+                ]
+            };
+            m_context.MaxByteStringLength = size;
+            var envelope = new SessionlessInvokeRequest { Request = Body(request) };
+            byte[] buffer = new byte[size + 1024];
+            long allocated = 0;
+            for (int ii = 0; ii < 3; ii++)
+            {
+                using var stream = new MemoryStream(buffer);
+                using var encoder = new BinaryEncoder(stream, m_context, true);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                encoder.EncodeMessage(envelope, envelope.TypeId);
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+
+            Assert.That(allocated, Is.LessThan(size / 10));
+        }
+#endif
+
         [Test]
         public void TheBodyIsNeitherDecodedNorEncodedAsXml()
         {
@@ -208,6 +302,35 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 encoder.EncodeMessage(envelope, envelope.TypeId);
             }
             return (SessionlessInvokeResponse)ServiceResponseDecoder.FromJson(stream.ToArray(), m_context);
+        }
+
+        private sealed class FailingEncodeable : IEncodeable
+        {
+            public ExpandedNodeId TypeId => DataTypeIds.ReadRawModifiedDetails;
+
+            public ExpandedNodeId BinaryEncodingId => ObjectIds.ReadRawModifiedDetails_Encoding_DefaultBinary;
+
+            public ExpandedNodeId XmlEncodingId => ExpandedNodeId.Null;
+
+            public void Encode(IEncoder encoder)
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingError);
+            }
+
+            public void Decode(IDecoder decoder)
+            {
+                throw new NotSupportedException();
+            }
+
+            public bool IsEqual(IEncodeable? encodeable)
+            {
+                return ReferenceEquals(this, encodeable);
+            }
+
+            public object Clone()
+            {
+                return this;
+            }
         }
 
         private static void AssertThrows(Action code, StatusCode expected)
