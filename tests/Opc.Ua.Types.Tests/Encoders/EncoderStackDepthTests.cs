@@ -436,6 +436,89 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         [Test]
+        public void DecodersBoundXmlElementDepthInInlineMatrixAtTheSameLimit(
+            [Values(Codec.Binary, Codec.Json)] Codec codec,
+            [Values("XmlElement", "Body", "Holder", "HolderByTypeId")] string content,
+            [Values(0, 1)] int beyond)
+        {
+            // the object that holds the array and the dimensions takes no nesting
+            // level, a structure and its variant take one each.
+            bool isHolder = content.StartsWith("Holder", StringComparison.Ordinal);
+            var element = XmlElement.From(CreateNestedXml(
+                DefaultEncodingLimits.MaxEncodingNestingLevels + (isHolder ? -1 : 1) + beyond));
+            var typeId = new ExpandedNodeId(88901, 0);
+            int[] dimensions = [1, 1];
+            Variant value = content == "Body"
+                ? Variant.From(new ExtensionObject[]
+                    { new(new ExpandedNodeId(4712, 0), element) }.ToMatrixOf(dimensions))
+                : Variant.From(new XmlElement[] { element }.ToMatrixOf(dimensions));
+            MatrixOf<Holder> holders = new Holder[]
+                { new() { Value = new Variant(element) } }.ToMatrixOf(dimensions);
+            object? input = null;
+
+            ServiceResultException sre = RunOnThread(
+                kBuilderStack,
+                () =>
+                {
+                    ServiceMessageContext context = CreateContext(kUnboundedLimit);
+                    if (codec == Codec.Binary)
+                    {
+                        using var encoder = new BinaryEncoder(context);
+                        WriteMatrix(encoder);
+                        input = encoder.CloseAndReturnBuffer();
+                    }
+                    else
+                    {
+                        using var encoder = new JsonEncoder(context, JsonEncoderOptions.Verbose);
+                        WriteMatrix(encoder);
+                        input = encoder.CloseAndReturnText();
+                    }
+                });
+            Assert.That(sre, Is.Null, sre?.ToString());
+
+            int count = 0;
+            sre = RunOnThread(
+                kOneMegabyte,
+                () =>
+                {
+                    ServiceMessageContext context = CreateContext(null);
+                    using IDecoder decoder = codec == Codec.Binary
+                        ? new BinaryDecoder((byte[])input!, context)
+                        : new JsonDecoder((string)input!, context);
+                    count = content switch
+                    {
+                        "Holder" => decoder.ReadEncodeableMatrix<Holder>("Value").Count,
+                        "HolderByTypeId" =>
+                            decoder.ReadEncodeableMatrix<Holder>("Value", typeId).Count,
+                        _ => decoder.ReadVariantValue("Value", value.TypeInfo).IsNull ? 0 : 1
+                    };
+                });
+
+            if (beyond == 0)
+            {
+                Assert.That(sre, Is.Null, sre?.ToString());
+                Assert.That(count, Is.EqualTo(1));
+            }
+            else
+            {
+                Assert.That(sre, Is.Not.Null);
+                Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+
+            void WriteMatrix(IEncoder encoder)
+            {
+                if (isHolder)
+                {
+                    encoder.WriteEncodeableMatrix("Value", holders);
+                }
+                else
+                {
+                    encoder.WriteVariantValue("Value", value);
+                }
+            }
+        }
+
+        [Test]
         public void XmlExtensionObjectBodyIsDecodedAsItsDomReadsIt(
             [Values(
                 "\uFEFF",

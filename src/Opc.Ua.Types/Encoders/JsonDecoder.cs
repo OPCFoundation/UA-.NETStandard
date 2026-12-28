@@ -2018,7 +2018,7 @@ namespace Opc.Ua
                                             if (!m_options.ParseStrict &&
                                                 uaBody.ValueKind != JsonValueKind.Undefined)
                                             {
-                                                PushSeparateBody(uaBody);
+                                                PushWrapper(uaBody);
                                             }
                                             encodeable.Decode(this);
                                             value = new ExtensionObject(typeId, encodeable);
@@ -2033,7 +2033,7 @@ namespace Opc.Ua
                                             if (!m_options.ParseStrict &&
                                                 uaBody.ValueKind != JsonValueKind.Undefined)
                                             {
-                                                PopSeparateBody();
+                                                PopWrapper();
                                             }
                                         }
                                     }
@@ -2078,21 +2078,23 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Enter the UaBody object of an extension object that is not inlined.
+        /// Enter an object that only wraps a value in the JSON encoding and is not a
+        /// nesting level of the value: a UaBody that is not inlined, or the object
+        /// with the Array and Dimensions of an inline matrix.
         /// </summary>
-        private void PushSeparateBody(JsonElement uaBody)
+        private void PushWrapper(JsonElement element)
         {
-            m_stack.Push(uaBody);
-            m_separateBodies++;
+            m_stack.Push(element);
+            m_wrappers++;
         }
 
         /// <summary>
-        /// Leave the object entered with <see cref="PushSeparateBody"/>.
+        /// Leave the object entered with <see cref="PushWrapper"/>.
         /// </summary>
-        private void PopSeparateBody()
+        private void PopWrapper()
         {
             m_stack.Pop();
-            m_separateBodies--;
+            m_wrappers--;
         }
 
         /// <summary>
@@ -3105,7 +3107,7 @@ namespace Opc.Ua
                                                     // Return default
                                                     return true;
                                                 case JsonValueKind.Object:
-                                                    PushSeparateBody(uaBody);
+                                                    PushWrapper(uaBody);
                                                     try
                                                     {
                                                         value.Decode(this);
@@ -3114,7 +3116,7 @@ namespace Opc.Ua
                                                     {
                                                         // keep the element stack balanced
                                                         // when the body throws.
-                                                        PopSeparateBody();
+                                                        PopWrapper();
                                                     }
                                                     return true;
                                             }
@@ -3345,7 +3347,7 @@ namespace Opc.Ua
                     values = default;
                     return true;
                 case JsonValueKind.Object:
-                    m_stack.Push(element);
+                    PushWrapper(element);
                     try
                     {
                         if (TryGetInt32ArrayFromElement(
@@ -3376,7 +3378,7 @@ namespace Opc.Ua
                     }
                     finally
                     {
-                        m_stack.Pop();
+                        PopWrapper();
                     }
                 default:
                     values = default;
@@ -3398,7 +3400,7 @@ namespace Opc.Ua
                     values = default;
                     return true;
                 case JsonValueKind.Object:
-                    m_stack.Push(element);
+                    PushWrapper(element);
                     try
                     {
                         if (TryGetInt32ArrayFromElement(
@@ -3428,7 +3430,7 @@ namespace Opc.Ua
                     }
                     finally
                     {
-                        m_stack.Pop();
+                        PopWrapper();
                     }
                 default:
                     values = default;
@@ -4041,7 +4043,7 @@ namespace Opc.Ua
                     value = default;
                     return false;
                 }
-                m_stack.Push(element);
+                PushWrapper(element);
                 element = GetPropertyElement(JsonProperties.Array);
                 dimensionElement = GetPropertyElement(JsonProperties.Dimensions);
             }
@@ -4276,7 +4278,7 @@ namespace Opc.Ua
                 if (readRawValue)
                 {
                     // Pop the array object
-                    m_stack.Pop();
+                    PopWrapper();
                 }
             }
         }
@@ -4340,7 +4342,7 @@ namespace Opc.Ua
         /// <summary>
         /// Get xml element from json element. The nesting level it is read at is
         /// the size of the stack without <paramref name="uncountedFrames"/> and
-        /// without the separate bodies, whose extension object is counted already.
+        /// without the objects entered with <see cref="PushWrapper"/>.
         /// </summary>
         private bool TryGetXmlElementFromElement(
             JsonElement element,
@@ -4349,7 +4351,7 @@ namespace Opc.Ua
         {
             if (TryGetStringFromElement(element, out string? xmlString))
             {
-                uint nestingLevel = (uint)Math.Max(0, m_stack.Count - uncountedFrames - m_separateBodies);
+                uint nestingLevel = (uint)Math.Max(0, m_stack.Count - uncountedFrames - m_wrappers);
                 EncodingLimits.CheckXmlElementDepth(
                     xmlString,
                     EncodingLimits.GetMaxXmlElementDepth(Context, nestingLevel));
@@ -4891,7 +4893,7 @@ namespace Opc.Ua
         private long m_binaryBodyBytes;
         private readonly long m_inputLength;
         private readonly Stack<JsonElement> m_stack = new();
-        private int m_separateBodies;
+        private int m_wrappers;
         private readonly JsonDocument m_document;
         private readonly JsonDecoderOptions m_options;
         private bool m_disposed;
