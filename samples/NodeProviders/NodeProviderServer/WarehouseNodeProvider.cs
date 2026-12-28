@@ -214,6 +214,11 @@ namespace NodeProviderServer
             {
                 CallMethodResult result = Withdraw(operation);
                 operation.SetResult(result, result.StatusCode);
+                if (operation.Error?.StatusCode == StatusCodes.BadResponseTooLarge)
+                {
+                    // the whole request fails: do not withdraw more.
+                    break;
+                }
             }
             return default;
         }
