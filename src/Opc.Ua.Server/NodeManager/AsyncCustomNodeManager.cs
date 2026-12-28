@@ -810,6 +810,8 @@ namespace Opc.Ua.Server
                     throw new ArgumentException(
                         "The source node must be owned by another node manager.", nameof(sourceId));
                 }
+                // before the target gets its half, which would otherwise remain alone.
+                NodeProviderNodeManager.EnsureKeepsExternalReferences(sourceManager, sourceId);
             }
             var reference = new LocalReference(sourceId, referenceTypeId, isInverse, target.NodeId);
             if (stagingServer?.IsStaging == true)
@@ -828,29 +830,12 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId, out bool addedToTarget);
-            bool addedToSource = false;
-            localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId, out addedToSource);
-            try
-            {
-                await Server.NodeManager.AddReferencesAsync(
-                    sourceId,
-                    [new NodeStateReference(referenceTypeId, isInverse, target.NodeId)],
-                    cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                // the owner of the source did not take the reference, so neither direction remains.
-                if (addedToTarget)
-                {
-                    target.RemoveReference(referenceTypeId, !isInverse, sourceId);
-                }
-                if (addedToSource)
-                {
-                    localSource!.RemoveReference(referenceTypeId, isInverse, target.NodeId);
-                }
-                throw;
-            }
+            target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
+            localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId);
+            await Server.NodeManager.AddReferencesAsync(
+                sourceId,
+                [new NodeStateReference(referenceTypeId, isInverse, target.NodeId)],
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

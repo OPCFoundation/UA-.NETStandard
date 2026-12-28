@@ -1096,9 +1096,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether the provider keeps the references other providers add to its nodes.
+        /// Refuses a reference on a node of a raw provider that does not keep the references other
+        /// providers add.
         /// </summary>
-        internal bool KeepsExternalReferences => m_provider is IExternalReferenceTarget;
+        /// <param name="owner">The node manager of the node.</param>
+        /// <param name="nodeId">The node that would get the reference.</param>
+        /// <exception cref="ServiceResultException">The provider does not keep it.</exception>
+        internal static void EnsureKeepsExternalReferences(IAsyncNodeManager? owner, NodeId nodeId)
+        {
+            if (owner is NodeProviderNodeManager { m_provider: not IExternalReferenceTarget })
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNotSupported,
+                    "The provider of node {0} does not keep references other node managers add.",
+                    nodeId);
+            }
+        }
 
         /// <inheritdoc/>
         /// <remarks>
