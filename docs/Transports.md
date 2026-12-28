@@ -379,8 +379,9 @@ verification. This also applies to TLS-only JSON bindings.
 On .NET 10 and later, a TLS connection whose peer certificate is checked by the
 OPC UA certificate validator does not download missing intermediate
 certificates. The peer must send its intermediates during the handshake, or they
-must be installed in a certificate store of the operating system. This applies
-to the client certificates of the HTTPS and WSS listeners and to the server
+must be available locally: in the issuer or trusted certificate store that the
+validator is configured with, or in a certificate store of the operating system.
+This applies to the client certificates of the HTTPS and WSS listeners and to the server
 certificates of the HTTPS, WSS and WebApi clients.
 `CertificateValidationOptions.AllowCertificateDownload` does not control the TLS
 handshake. HTTPS clients that leave the decision about the server certificate to

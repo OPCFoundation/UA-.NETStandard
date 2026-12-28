@@ -579,8 +579,9 @@ uses the replacements:
   `true`. This default now applies on .NET Framework as well. On .NET 10 and
   later, HTTPS and WSS connections checked by the OPC UA certificate validator do
   not download them during the TLS handshake either, regardless of that option.
-  Configure TLS peers to send their intermediate certificates or install them
-  locally. See [Transports](Transports.md#security-configuration).
+  Configure TLS peers to send their intermediate certificates, or add them to the
+  issuer store of the application or to a certificate store of the operating
+  system. See [Transports](Transports.md#security-configuration).
 - **Event filters of monitored items.** CreateMonitoredItems and
   ModifyMonitoredItems answer an invalid `EventFilter` with
   `Bad_MonitoredItemFilterInvalid` instead of `Bad_EventFilterInvalid`

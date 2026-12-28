@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -193,7 +194,23 @@ namespace Opc.Ua.Gds.Tests
             Assert.That(chain.ToArray(), Is.EqualTo(new[] { ByteString.From(ca.RawData) }));
         }
 
-        private async Task<ArrayOf<ByteString>> BuildAsync(Certificate ca, Certificate leaf)
+        [Test]
+        public async Task CancellationStopsReadingTheIssuerStoresAsync()
+        {
+            using Certificate root = CreateCa("Root");
+            using Certificate ca = CreateCa("Subordinate", root);
+            using Certificate leaf = CreateLeaf(ca);
+            await AddAsync("issuers", root).ConfigureAwait(false);
+
+            Assert.That(
+                async () => await BuildAsync(ca, leaf, new CancellationToken(true)).ConfigureAwait(false),
+                Throws.InstanceOf<OperationCanceledException>());
+        }
+
+        private async Task<ArrayOf<ByteString>> BuildAsync(
+            Certificate ca,
+            Certificate leaf,
+            CancellationToken cancellationToken = default)
         {
             var messageContext = ServiceMessageContext.Create(m_telemetry);
             var server = new Mock<IServerInternal>();
@@ -225,8 +242,8 @@ namespace Opc.Ua.Gds.Tests
                 server.Object.AsNodeProviderContext(), configuration, database, database, group.Object);
             try
             {
-                return await nodeManager.BuildIssuerCertificateChainAsync(leaf, group.Object, s_certificateType)
-                    .ConfigureAwait(false);
+                return await nodeManager.BuildIssuerCertificateChainAsync(
+                    leaf, group.Object, s_certificateType, cancellationToken).ConfigureAwait(false);
             }
             finally
             {

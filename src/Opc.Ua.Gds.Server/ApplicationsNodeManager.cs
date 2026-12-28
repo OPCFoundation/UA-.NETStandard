@@ -854,7 +854,8 @@ namespace Opc.Ua.Gds.Server
         internal async ValueTask<ArrayOf<ByteString>> BuildIssuerCertificateChainAsync(
             Certificate certificate,
             ICertificateGroup certificateGroup,
-            NodeId certificateTypeNodeId)
+            NodeId certificateTypeNodeId,
+            CancellationToken cancellationToken)
         {
             var issuerChain = new List<ByteString>();
             var clones = new List<X509Certificate2>();
@@ -883,8 +884,8 @@ namespace Opc.Ua.Gds.Server
 
                 if (hasParent)
                 {
-                    using CertificateCollection parents = await LoadGroupIssuersAsync(certificateGroup)
-                        .ConfigureAwait(false);
+                    using CertificateCollection parents = await LoadGroupIssuersAsync(
+                        certificateGroup, cancellationToken).ConfigureAwait(false);
                     foreach (Certificate parent in parents)
                     {
                         X509Certificate2 clone = X509CertificateLoader.LoadCertificate(parent.RawData);
@@ -935,6 +936,10 @@ namespace Opc.Ua.Gds.Server
                         }
                     }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -1051,7 +1056,9 @@ namespace Opc.Ua.Gds.Server
         /// Loads the CA certificates from the configured stores of a group. A
         /// store that cannot be read is skipped.
         /// </summary>
-        private async Task<CertificateCollection> LoadGroupIssuersAsync(ICertificateGroup certificateGroup)
+        private async Task<CertificateCollection> LoadGroupIssuersAsync(
+            ICertificateGroup certificateGroup,
+            CancellationToken cancellationToken)
         {
             var stores = new List<CertificateStoreIdentifier?>
             {
@@ -1080,7 +1087,8 @@ namespace Opc.Ua.Gds.Server
                 try
                 {
                     using ICertificateStore store = OpenStore(identifier);
-                    using CertificateCollection certificates = await store.EnumerateAsync().ConfigureAwait(false);
+                    using CertificateCollection certificates = await store.EnumerateAsync(cancellationToken)
+                        .ConfigureAwait(false);
                     foreach (Certificate candidate in certificates)
                     {
                         if (X509Utils.IsIssuerAllowed(candidate))
@@ -1088,6 +1096,11 @@ namespace Opc.Ua.Gds.Server
                             issuers.Add(candidate);
                         }
                     }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    issuers.Dispose();
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -3167,7 +3180,7 @@ namespace Opc.Ua.Gds.Server
                 await RecordIssuedCertificateAsync(applicationId, certificate).ConfigureAwait(false);
 
                 result.IssuerCertificates = await BuildIssuerCertificateChainAsync(
-                    certificate, certificateGroup, certificateTypeNodeId).ConfigureAwait(false);
+                    certificate, certificateGroup, certificateTypeNodeId, cancellationToken).ConfigureAwait(false);
                 return result;
             }
             finally
