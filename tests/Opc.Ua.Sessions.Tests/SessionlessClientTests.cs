@@ -227,6 +227,49 @@ namespace Opc.Ua.Sessions.Tests
         }
 
         /// <summary>
+        /// The server cannot refer to a namespace that it does not know. The operations on a node
+        /// in it fail. A value keeps no more than the encoding defines: JSON has the URI, which the
+        /// server keeps as text (OPC 10000-6 §5.4.2.10), and binary has only the index.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ANamespaceTheServerDoesNotKnowIsNotAnotherOneAsync(bool useVersion)
+        {
+            const string uri = "urn:sessionless:client-only";
+            using SessionlessClient client = await ConnectAsync(useVersion).ConfigureAwait(false);
+            var unknown = new NodeId("node", client.NamespaceUris.GetIndexOrAppend(uri));
+            NodeId variable = Node(client, "Scalar_Static_NodeId");
+
+            WriteResponse write = await client.WriteAsync(
+                null,
+                [
+                    new WriteValue
+                    {
+                        NodeId = variable,
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(unknown))
+                    },
+                    new WriteValue
+                    {
+                        NodeId = unknown,
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(1))
+                    }
+                ],
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(write.Results[0], Is.EqualTo(StatusCodes.Good));
+            Assert.That(write.Results[1], Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+
+            ReadResponse read = await ReadAsync(client, (variable, Attributes.Value)).ConfigureAwait(false);
+            Assert.That(read.Results[0].WrappedValue.TryGetValue(out NodeId stored), Is.True);
+            Assert.That(
+                stored,
+                Is.EqualTo(m_profile is Profiles.HttpsJsonTransport or Profiles.UaWssJsonTransport
+                    ? new NodeId("nsu=" + uri + ";s=node", 0)
+                    : new NodeId("node", ushort.MaxValue)));
+        }
+
+        /// <summary>
         /// The client notices that the tables of the server have changed.
         /// </summary>
         [Test]

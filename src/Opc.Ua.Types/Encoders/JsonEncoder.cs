@@ -230,7 +230,9 @@ namespace Opc.Ua
         /// </summary>
         /// <typeparam name="T">The type of the value.</typeparam>
         /// <param name="value">The value.</param>
-        /// <param name="context">The context the value belongs to.</param>
+        /// <param name="context">The context the value belongs to. If there is a mapping, its
+        /// tables get the URIs they do not have of the JSON bodies that are decoded to translate
+        /// the indexes in them.</param>
         /// <param name="namespaceMappings">The namespace index to write for each index in
         /// <paramref name="context"/>, <see cref="IndexMapping.Unknown"/> for the indexes beyond its end;
         /// <c>null</c> to write the indexes as they are. It only applies to an index that is not
@@ -1525,8 +1527,9 @@ namespace Opc.Ua
             }
             if (m_translatesBodies || value.HasOtherIndexesThan(Context))
             {
-                // the indexes in an encoded body are not those to write.
-                value = value.WithDecodedBody(Context);
+                // The indexes in an encoded body are not those to write. The context gets the URIs
+                // in a JSON body, so that they are written again.
+                value = value.WithDecodedBody(Context, appendUris: m_translatesBodies);
             }
             value.TryGetValue(out IEncodeable? encodeable);
 

@@ -1182,11 +1182,14 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             Assert.That(a, Is.Not.EqualTo(server.NamespaceIndex(UriA)), "the test needs different indexes");
             server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
             client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            ExtensionObject body = Structure.Encoded(encoding, a, client.MessageContext);
+            if (!CanSend(encoding))
+            {
+                await AssertCannotBeSentAsync(client, server, body).ConfigureAwait(false);
+                return;
+            }
 
-            Structure received = await WriteStructureAsync(
-                client,
-                server,
-                Structure.Encoded(encoding, a, client.MessageContext)).ConfigureAwait(false);
+            Structure received = await WriteStructureAsync(client, server, body).ConfigureAwait(false);
 
             Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
             Assert.That(
@@ -1209,13 +1212,9 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             Assert.That(a, Is.Not.EqualTo(server.NamespaceIndex(UriA)), "the test needs different indexes");
             ExtensionObject body = Structure.Encoded(encoding, a, client.MessageContext);
 
-            if (encoding == ExtensionObjectEncoding.Json && m_encoding == RequestEncoding.Binary)
+            if (!CanSend(encoding))
             {
-                // only JSON messages can have such a body
-                ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
-                    () => WriteAsync(client, server, body)).ConfigureAwait(false))!;
-                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
-                Assert.That(server.Requests, Has.Count.EqualTo(1));
+                await AssertCannotBeSentAsync(client, server, body).ConfigureAwait(false);
                 return;
             }
             if (encoding == ExtensionObjectEncoding.Json)
@@ -1276,7 +1275,14 @@ namespace Opc.Ua.Core.Tests.Stack.Client
 
             Assert.That(response.Results[0].WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
             // it means nothing to both as long as they have the same tables
-            Assert.That(await WriteAsync(client, server, body).ConfigureAwait(false), Is.EqualTo(body));
+            ExtensionObject written = await WriteAsync(client, server, body).ConfigureAwait(false);
+            Assert.That(
+                encoding == ExtensionObjectEncoding.Binary
+                    ? body.TryGetAsBinary(out ByteString sent) &&
+                        written.TryGetAsBinary(out ByteString received) && received == sent
+                    : body.TryGetAsXml(out XmlElement sentXml) &&
+                        written.TryGetAsXml(out XmlElement receivedXml) && receivedXml == sentXml,
+                Is.True);
 
             Assert.That(client.NamespaceUris.GetIndexOrAppend("urn:sessionless:own"), Is.EqualTo(undefined));
             ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
@@ -1341,10 +1347,56 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             Assert.That(server.Requests, Is.Empty);
 
             client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            if (!CanSend(encoding))
+            {
+                await AssertCannotBeSentAsync(client, server, body).ConfigureAwait(false);
+                return;
+            }
             Structure received = await WriteStructureAsync(client, server, body).ConfigureAwait(false);
 
             Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
             Assert.That(server.Requests.Single().NamespaceUris.ToArray(), Is.EqualTo(new[] { UriA }));
+        }
+
+        /// <summary>
+        /// A URI in a JSON body that the client does not know reaches the server, also if the client
+        /// decodes the body to translate an index in it.
+        /// </summary>
+        [Test]
+        public async Task AUriTheClientDoesNotKnowIsSentInAJsonBodyAsync(
+            [Values] bool useVersion,
+            [Values] bool hasManyUris,
+            [Values] bool hasIndex)
+        {
+            if (m_encoding == RequestEncoding.Binary)
+            {
+                Assert.Ignore("Only JSON messages can have a JSON body.");
+            }
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            for (int ii = 0; hasManyUris && ii < SessionlessInvokeRequest.MaxUris; ii++)
+            {
+                client.NamespaceUris.Append("urn:sessionless:many:" + ii);
+            }
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            Assert.That(a, Is.Not.EqualTo(server.NamespaceIndex(UriA)), "the test needs different indexes");
+            Assert.That(client.NamespaceUris.GetIndex(UriB), Is.Negative);
+            client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+            string json = "{\"Node\":\"nsu=" + UriB + ";s=node\"";
+            if (hasIndex)
+            {
+                json += ",\"Inner\":{\"UaTypeId\":\"nsu=" + UriA + ";i=1\",\"Node\":\"ns=" + a + ";s=node\"}";
+            }
+
+            Structure received = await WriteStructureAsync(
+                client, server, new ExtensionObject(new Structure().TypeId, json + "}")).ConfigureAwait(false);
+
+            Assert.That(received.Node, Is.EqualTo(new NodeId("node", server.NamespaceIndex(UriB))));
+            Assert.That(
+                received.Inner.TryGetValue(out Structure? inner, server.ServerContext) ? inner.Node : default,
+                Is.EqualTo(hasIndex ? new NodeId("node", server.NamespaceIndex(UriA)) : default));
+            Assert.That(server.Requests[^1].UrisVersion, Is.EqualTo(useVersion ? server.Version : 0));
         }
 
         /// <summary>
@@ -1444,6 +1496,29 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                     ? inner.Node
                     : default,
                 Is.EqualTo(new NodeId("node", a)));
+        }
+
+        /// <summary>
+        /// Whether a message can have a body with this encoding. Only JSON messages can have a
+        /// JSON body.
+        /// </summary>
+        private bool CanSend(ExtensionObjectEncoding encoding)
+        {
+            return encoding != ExtensionObjectEncoding.Json || m_encoding == RequestEncoding.Json;
+        }
+
+        private static async Task AssertCannotBeSentAsync(
+            SessionlessClient client,
+            FakeServer server,
+            ExtensionObject body)
+        {
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => WriteAsync(client, server, body)).ConfigureAwait(false))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+            Assert.That(
+                server.Requests.Select(r => r.ServiceId),
+                Is.All.EqualTo(DataTypes.ReadRequest),
+                "only the tables are read");
         }
 
         /// <summary>

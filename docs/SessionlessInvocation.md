@@ -331,9 +331,15 @@ and refuses those of the [REST binding](WebApi.md), which have no envelope.
 **Indexes.** The indexes in requests and responses are those of
 `client.NamespaceUris` and `client.ServerUris`, not those of the server. Get the
 index for a URI with `GetIndexOrAppend`. The client appends the URIs the server
-uses, so an index keeps its meaning even if the server changes its tables. A
-namespace or server the server does not know is sent as an unknown index: only
-the operations that use it fail.
+uses, so an index keeps its meaning even if the server changes its tables.
+
+**Namespaces the server does not know.** The binary encoding sends one as an unknown
+index, the JSON encoding as its URI, as OPC 10000-6
+[§5.4.2.10](https://reference.opcfoundation.org/specs/OPC-10000-6/5.4.2.10) requires.
+Only the operations on such nodes fail. In a value, for example that of a Write, the
+server cannot keep such a NodeId: a server built with this stack stores the index 65535
+from a binary message, and a String NodeId in namespace 0 with the whole text
+(`nsu=<uri>;s=<name>`) from a JSON message.
 
 **Structures of unknown types.** A structure whose type is not registered with the
 client arrives undecoded. `TryGetValue` with `client.MessageContext` translates its
@@ -343,7 +349,11 @@ registered, such a structure can only be sent while the client has the same name
 and servers with the same indexes as the server it is from. Otherwise the call fails
 with `Bad_EncodingError`.
 An undecoded body that the caller creates has the indexes of the client, like the rest
-of the request.
+of the request. A JSON body can only be sent with the JSON encoding, as in a Session. It
+can have URIs that the client does not know.
+Undecoded bodies are only equal if their indexes mean the same as well. So a body from
+the server differs from one the caller created, and from the same body in a response from
+before the server got another namespace. Decode bodies to compare their values.
 
 **A series of calls.** By default every request and response lists the URIs, which
 is right for a single call. If the client knows more than 1024 namespaces or

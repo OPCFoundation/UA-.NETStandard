@@ -70,27 +70,34 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Whether the indexes in two bodies mean the same.
+        /// Whether every index means the same in two bodies.
         /// </summary>
         /// <param name="left">The indexes of the first body; <c>null</c> for those of the
         /// context.</param>
         /// <param name="right">The indexes of the second body, like <paramref name="left"/>.</param>
         /// <remarks>
-        /// An index beyond the end of the mappings counts as one of the context. No valid message
-        /// has such an index, so bodies do not differ only because a table grew between them.
+        /// The indexes in the bodies are not known, so all that a body can have are compared. An
+        /// index beyond the end of a mapping is <see cref="IndexMapping.Unknown"/>, but one of a
+        /// body without a mapping is that of the context. So bodies also differ if a table grew
+        /// between them.
         /// </remarks>
         public static bool HaveSameIndexes(MappedExtensionObjectBody? left, MappedExtensionObjectBody? right)
         {
             return ReferenceEquals(left, right) ||
-                (HaveSameIndexes(left?.NamespaceMappings ?? [], right?.NamespaceMappings ?? []) &&
-                    HaveSameIndexes(left?.ServerMappings ?? [], right?.ServerMappings ?? []));
+                (HaveSameIndexes(left?.NamespaceMappings, right?.NamespaceMappings) &&
+                    HaveSameIndexes(left?.ServerMappings, right?.ServerMappings));
         }
 
-        private static bool HaveSameIndexes(ushort[] left, ushort[] right)
+        private static bool HaveSameIndexes(ushort[]? left, ushort[]? right)
         {
+            if (left == null || right == null)
+            {
+                return left == right;
+            }
             for (int ii = 0; ii < Math.Max(left.Length, right.Length); ii++)
             {
-                if ((ii < left.Length ? left[ii] : ii) != (ii < right.Length ? right[ii] : ii))
+                if (IndexMapping.Map(left, (uint)ii, undefinedIsUnknown: true) !=
+                    IndexMapping.Map(right, (uint)ii, undefinedIsUnknown: true))
                 {
                     return false;
                 }

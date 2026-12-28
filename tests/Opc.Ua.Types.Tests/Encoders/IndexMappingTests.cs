@@ -166,7 +166,6 @@ namespace Opc.Ua.Types.Tests.Encoders
                 sent, message, context, keep: true, CreateContext(), s_sameNamespaces, s_noServers);
 
             Assert.That(received.Inner.HasOtherIndexesThan(context), Is.False);
-            Assert.That(received.Inner, Is.EqualTo(sent.Inner));
             Assert.That(received.Inner.GetHashCode(), Is.EqualTo(sent.Inner.GetHashCode()));
             Assert.That(
                 Decode(Encode(received, message, context), message, context).Inner,
@@ -243,12 +242,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     binary.WriteFields(value, context, s_sameNamespaces, s_noServers);
                     return binary.CloseAndReturnBuffer()!;
                 }
-                using var stream = new MemoryStream();
-                using (var json = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
-                {
-                    json.WriteFields(value, context, s_sameNamespaces, s_noServers);
-                }
-                return stream.ToArray();
+                return WriteFieldsAsJson(value, context);
             }
         }
 
@@ -299,6 +293,64 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(
                 inner!.Node,
                 append ? Is.EqualTo(new NodeId("node", 4)) : Is.Not.EqualTo(new NodeId("node", 4)));
+        }
+
+        /// <summary>
+        /// A URI in a JSON body that the context does not know is written again when the indexes of
+        /// the message are translated, also if the body is decoded for that.
+        /// </summary>
+        [Test]
+        public void AnUnknownUriInAJsonBodyIsWrittenAgain([Values] bool hasIndex, [Values] bool isReceived)
+        {
+            const string node = "nsu=urn:indexmapping:new;s=node";
+            ServiceMessageContext context = CreateContext();
+            context.Factory.AddEncodeableType(typeof(Sample));
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            string json = "{\"Node\":\"" + node + "\"";
+            if (hasIndex)
+            {
+                json += ",\"Inner\":{\"UaTypeId\":\"nsu=" + Uri + ";i=11\",\"Node\":\"ns=" +
+                    (isReceived ? s_peerNode : s_node).NamespaceIndex + ";s=node\"}";
+            }
+            var body = new ExtensionObject(new Sample().TypeId, json + "}");
+            if (isReceived)
+            {
+                body = body.WithIndexMappings(s_namespaces, s_servers, appendUris: true);
+            }
+            var value = new Sample { Node = s_node, Inner = body };
+
+            // the tables have the URI only after the mappings were created
+            Assert.That(FindIndexes(body, context), Is.EqualTo(hasIndex ? s_twoUsed : s_firstUsed));
+            string message = Encoding.UTF8.GetString(WriteFieldsAsJson(value, context));
+
+            Assert.That(message, Does.Contain("\"Node\":\"" + node + "\""));
+            Assert.That(message, Does.Not.Contain("ns=" + IndexMapping.Unknown));
+            if (hasIndex)
+            {
+                Assert.That(message, Does.Contain("\"Node\":\"nsu=" + InnerUri + ";s=node\"}"));
+            }
+        }
+
+        /// <summary>
+        /// A JSON body needs a JSON message, whether the indexes are translated or not.
+        /// </summary>
+        [Test]
+        public void AJsonBodyIsNotWrittenToABinaryMessage([Values] bool hasIndex, [Values] bool hasMappings)
+        {
+            ServiceMessageContext context = CreateContext();
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            var value = new Sample
+            {
+                Inner = new ExtensionObject(
+                    new InnerSample().TypeId,
+                    hasIndex ? "{\"Node\":\"ns=2;s=node\"}" : "{\"Node\":\"nsu=" + InnerUri + ";s=node\"}")
+            };
+            using var encoder = new BinaryEncoder(context);
+
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => encoder.WriteFields(
+                    value, context, hasMappings ? s_namespaces : null, hasMappings ? s_servers : null))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
         }
 
         /// <summary>
@@ -380,9 +432,14 @@ namespace Opc.Ua.Types.Tests.Encoders
                 Assert.That(body, Is.Not.EqualTo(mapped));
                 Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings(s_namespaces, null)));
                 Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings(null, s_servers)));
-                // the tables can have grown between two messages
-                Assert.That(mapped, Is.EqualTo(body.WithIndexMappings([0, 2, 1, 3], [0, 3, 2])));
-                Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings([0, 2, 1, 4], s_servers)));
+                // an index the shorter mapping does not have is unknown
+                Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings([0, 2, 1, 3], s_servers)));
+                Assert.That(body.WithIndexMappings([0, 2, 1, 3], s_servers), Is.Not.EqualTo(mapped));
+                Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings(s_namespaces, [0, 3, 2])));
+                Assert.That(
+                    mapped,
+                    Is.EqualTo(body.WithIndexMappings([0, 2, 1, IndexMapping.Unknown], s_servers)));
+                Assert.That(body.WithIndexMappings(s_sameNamespaces, s_noServers), Is.Not.EqualTo(body));
                 Assert.That(
                     mapped.GetHashCode(),
                     Is.EqualTo(body.WithIndexMappings([0, 2, 1], [0, 3]).GetHashCode()));
@@ -396,11 +453,35 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         /// <summary>
+        /// Bodies are only equal if they are also equal after they were decoded.
+        /// </summary>
+        [Test]
+        public void ABodyWithAnIndexOnlyOneMappingHasDiffers()
+        {
+            ServiceMessageContext context = CreateContext();
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            ExtensionObject body = Encoded(ExtensionObjectEncoding.Binary, new NodeId("node", 3), context);
+            ExtensionObject before = body.WithIndexMappings(s_namespaces, s_servers);
+            ExtensionObject after = body.WithIndexMappings([0, 2, 1, 3], s_servers);
+
+            Assert.That(before.TryGetValue(out InnerSample? unknown, context), Is.True);
+            Assert.That(after.TryGetValue(out InnerSample? known, context), Is.True);
+            Assert.That(unknown!.Node, Is.EqualTo(new NodeId("node", IndexMapping.Unknown)));
+            Assert.That(known!.Node, Is.EqualTo(new NodeId("node", 3)));
+            Assert.That(before, Is.Not.EqualTo(after));
+        }
+
+        /// <summary>
         /// There is nothing to translate in these.
         /// </summary>
         [Test]
-        public void ABodyWithoutIndexesKeepsNoMappings()
+        public void ABodyWithoutIndexesKeepsNoMappings([Values] bool isTypeKnown)
         {
+            ServiceMessageContext context = CreateContext();
+            if (isTypeKnown)
+            {
+                context.Factory.AddEncodeableType(typeof(InnerSample));
+            }
             ExpandedNodeId typeId = new InnerSample().TypeId;
             foreach (ExtensionObject value in new ExtensionObject[]
             {
@@ -413,10 +494,10 @@ namespace Opc.Ua.Types.Tests.Encoders
                 foreach (bool appendUris in new[] { false, true })
                 {
                     ExtensionObject mapped = value.WithIndexMappings(s_namespaces, s_servers, appendUris);
-                    Assert.That(mapped.HasOtherIndexesThan(CreateContext()), Is.False);
+                    Assert.That(mapped.HasOtherIndexesThan(context), Is.False);
                     Assert.That(mapped, Is.EqualTo(value));
                 }
-                Assert.That(value.WithDecodedBody(CreateContext()), Is.EqualTo(value));
+                Assert.That(value.WithDecodedBody(context), Is.EqualTo(value));
             }
         }
 
@@ -508,6 +589,16 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(allocated, Is.LessThan(size / 8));
         }
 #endif
+
+        private static byte[] WriteFieldsAsJson(Sample value, ServiceMessageContext context)
+        {
+            using var stream = new MemoryStream();
+            using (var json = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+            {
+                json.WriteFields(value, context, s_sameNamespaces, s_noServers);
+            }
+            return stream.ToArray();
+        }
 
         private static bool[] FindIndexes(ExtensionObject value, IServiceMessageContext context)
         {

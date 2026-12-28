@@ -283,7 +283,8 @@ namespace Opc.Ua
 
         private bool TryDecodeValue(
             IServiceMessageContext messageContext,
-            [NotNullWhen(true)] out IEncodeable? encodeable)
+            [NotNullWhen(true)] out IEncodeable? encodeable,
+            bool appendUris = false)
         {
             try
             {
@@ -294,7 +295,7 @@ namespace Opc.Ua
                     XmlElement xml =>
                         DecodeXml(xml, messageContext),
                     string json =>
-                        DecodeJson(json, messageContext),
+                        DecodeJson(json, messageContext, appendUris),
                     _ => default
                 };
                 return encodeable != null &&
@@ -382,7 +383,7 @@ namespace Opc.Ua
             }
         }
 
-        private IEncodeable? DecodeJson(string json, IServiceMessageContext messageContext)
+        private IEncodeable? DecodeJson(string json, IServiceMessageContext messageContext, bool appendUris)
         {
             if (!messageContext.Factory.TryGetEncodeableType(TypeId, out _))
             {
@@ -393,7 +394,7 @@ namespace Opc.Ua
             using var decoder = new JsonDecoder(
                 "{\"" + JsonProperties.UaBody + "\":" + json + "}",
                 messageContext,
-                new JsonDecoderOptions { UpdateNamespaceTable = mapped?.AppendUris == true });
+                new JsonDecoderOptions { UpdateNamespaceTable = appendUris || mapped?.AppendUris == true });
             if (mapped != null)
             {
                 decoder.SetIndexMappings(mapped.NamespaceMappings, mapped.ServerMappings, keepWithBodies: true);
@@ -739,26 +740,26 @@ namespace Opc.Ua
         /// <summary>
         /// Returns the extension object with its body decoded, so that an encoder can translate
         /// the namespace and server indexes in the body. A JSON body without indexes is not
-        /// decoded if its type is not known.
+        /// decoded: nothing in it is to translate.
         /// </summary>
         /// <param name="messageContext">The context the extension object belongs to.</param>
+        /// <param name="appendUris">Whether a namespace or server URI in a JSON body that the
+        /// context does not know is appended to its tables. Otherwise the decoded body does not
+        /// have the URI: a NodeId becomes a string in namespace 0 (OPC 10000-6 §5.4.2.10).</param>
         /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
         /// if the body cannot be decoded.</exception>
         [Pure]
-        internal ExtensionObject WithDecodedBody(IServiceMessageContext messageContext)
+        internal ExtensionObject WithDecodedBody(IServiceMessageContext messageContext, bool appendUris = false)
         {
             object? body = ResolvedBody;
-            if (body is null or IEncodeable or ByteString { IsNull: true } or XmlElement { IsEmpty: true })
+            if (body is null or IEncodeable or ByteString { IsNull: true } or XmlElement { IsEmpty: true } ||
+                (body is string json && !IndexMapping.MayHaveIndexes(json)))
             {
                 return this;
             }
-            if (TryDecodeValue(messageContext, out IEncodeable? encodeable))
+            if (TryDecodeValue(messageContext, out IEncodeable? encodeable, appendUris))
             {
                 return new ExtensionObject(TypeId, encodeable);
-            }
-            if (body is string json && !IndexMapping.MayHaveIndexes(json))
-            {
-                return this;
             }
             throw ServiceResultException.Create(
                 StatusCodes.BadEncodingError,
