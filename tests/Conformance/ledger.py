@@ -16,7 +16,7 @@ from pathlib import Path
 from catalog import HERE, ROOT, digest, load, require, unique_keys
 
 
-REPORT = ROOT / "docs" / "CompanionCtt.md"
+REPORT = HERE / "readme.md"
 LEDGER = HERE / "evidence.json"
 STATES = ("implemented", "partial", "blocked", "missing", "unreviewed")
 LANES = ("windows-net11.0", "linux-net11.0", "windows-net48")
@@ -214,13 +214,17 @@ def compare(previous, current):
 
 def check_base(base, entries):
     require(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base), "Expected the immutable base commit")
-    relative = LEDGER.relative_to(ROOT).as_posix()
-    if subprocess.check_output(["git", "ls-tree", base, "--", relative], cwd=ROOT):
+    # A base revision from before the move stores the ledger and its pins one level deeper.
+    for directory in (HERE, HERE / "CompanionCtt"):
+        relative = (directory / LEDGER.name).relative_to(ROOT).as_posix()
+        if not subprocess.check_output(["git", "ls-tree", base, "--", relative], cwd=ROOT):
+            continue
         data = subprocess.check_output(["git", "show", f"{base}:{relative}"], cwd=ROOT)
         compare(json.loads(data, object_pairs_hook=unique_keys)["cases"], entries)
-        pins = (HERE / "sources.json").relative_to(ROOT).as_posix()
+        pins = (directory / "sources.json").relative_to(ROOT).as_posix()
         old = subprocess.check_output(["git", "show", f"{base}:{pins}"], cwd=ROOT)
         require(json.loads(old) == load(HERE / "sources.json"), "Changed source pins require a fresh baseline review")
+        return
 
 
 def trx_results(path, wanted):
@@ -320,7 +324,7 @@ def case_row(source, case, entry):
     for test in entry.get("tests", []):
         line, _ = test_location(test)
         label = ".".join(test["method"].split(".")[-2:])
-        link = f"[`{label}`](../../{test['file']}#L{line})"
+        link = f"[`{label}`](../../../{test['file']}#L{line})"
         variants = f"; {len(test['variants'])} variants" if "variants" in test else ""
         if "fixtures" in test:
             variants += f"; {len(test['fixtures'])} fixtures"
@@ -336,7 +340,7 @@ def case_row(source, case, entry):
 def reports(parts, cases, entries):
     interop = sum(key.startswith("CIT-") for key in cases)
     index = [BANNER, "# Companion CTT coverage", "",
-             "Generated from the [procedure inventory and test ledger](../tests/Conformance/CompanionCtt/).",
+             "Generated from the [procedure inventory](inventory/) and [test ledger](evidence.json).",
              "These are SDK regression tests, not certification results. Source links require member access.",
              "An implementation mapping is not a run result. CI separately checks the exact passing test variants.",
              f"The {len(cases):,} procedures include {len(cases) - interop:,} CTT cases and "
@@ -349,9 +353,9 @@ def reports(parts, cases, entries):
         rows = [row for row in cases.values() if row["part"] == part]
         counts = Counter(entries[row["id"]]["status"] for row in rows)
         title = f"{source['document']} ({part})"
-        index.append(f"| [{title}](CompanionCtt/{part}.md) | {len(rows)} | " +
+        index.append(f"| [{title}](inventory/{part}.md) | {len(rows)} | " +
                      " | ".join(str(counts[state]) for state in STATES) + " |")
-        lines = [BANNER, f"# {title}", "", f"[All catalogs](../CompanionCtt.md) | Source `{source['commit']}`",
+        lines = [BANNER, f"# {title}", "", f"[All catalogs](../{REPORT.name}) | Source `{source['commit']}`",
                  "", "E numbers identify expected results; S numbers identify supplementary source lines.",
                  "A mapping on a partial case covers only the observations described, not the full procedure.",
                  "Supporting checks run in CI but do not establish a complete numbered result."]
@@ -374,20 +378,21 @@ def reports(parts, cases, entries):
                 lines.extend(case_row(source, row, entries[row["id"]]) for row in selected)
             else:
                 lines.append("None.")
-        yield REPORT.parent / "CompanionCtt" / f"{part}.md", "\n".join(lines) + "\n"
+        yield HERE / "inventory" / f"{part}.md", "\n".join(lines) + "\n"
     counts = Counter(entry["status"] for entry in entries.values())
     index.append(f"| **All** | **{len(cases)}** | " +
                  " | ".join(f"**{counts[state]}**" for state in STATES) + " |")
     index.extend(["", "Partial tests have some assertion evidence. Blocked cases require an unavailable",
                   "prerequisite. Missing cases have no sufficient test. Unreviewed cases have not yet been",
                   "matched to assertions; they are neither passes nor proven absences. All four remain open.",
-                  "", "See [maintaining this ledger](DeveloperGuide.md#companion-ctt-evidence)."])
+                  "", "See [maintaining this ledger](../../docs/DeveloperGuide.md#companion-ctt-evidence)."])
     yield REPORT, "\n".join(index) + "\n"
 
 
 def accept(entries, executed):
     open_cases = [key for key, entry in entries.items() if entry["status"] != "implemented"]
-    require(not open_cases, f"Strict acceptance: {len(open_cases)} open cases. See docs/CompanionCtt.md.")
+    require(not open_cases,
+            f"Strict acceptance: {len(open_cases)} open cases. See {REPORT.relative_to(ROOT).as_posix()}.")
     require(executed, "Strict acceptance requires current passing execution evidence")
 
 

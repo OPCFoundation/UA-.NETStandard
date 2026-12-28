@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 # SPDX-License-Identifier: MIT
 
-"""Run with python -B -m unittest discover -s tests/Conformance/CompanionCtt."""
+"""Run with python -B -m unittest discover -s tests/Conformance."""
 
 import copy
 import tempfile
