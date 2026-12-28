@@ -1938,6 +1938,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Runs an action with the filter of an operation.
             /// </summary>
+            /// <typeparam name="T">The result of the action.</typeparam>
             /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
             /// <exception cref="InvalidOperationException">The request has completed.</exception>
             public T Apply<T>(
