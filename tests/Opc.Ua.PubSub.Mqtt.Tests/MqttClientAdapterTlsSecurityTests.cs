@@ -340,6 +340,24 @@ namespace Opc.Ua.PubSub.Mqtt.Tests
         }
 
         /// <summary>
+        /// A validation that is still running when the adapter releases its issuers has the same result.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public void SecurityF05LegacyTrustOutlivesDisposedTrustChain()
+        {
+            using X509Certificate2 issuer = CreateIssuer("CN=SecurityF05 Trusted Issuer");
+            using X509Certificate2 broker = CreateBrokerCertificate(issuer);
+            using X509Chain platformChain = CreatePlatformChain(issuer, broker);
+            var trustChain = new X509Certificate2Collection(X509CertificateLoader.LoadCertificate(issuer.RawData));
+            MqttClientTcpOptions channel = CreateTlsChannel(trustChain);
+            trustChain[0].Dispose();
+
+            Assert.That(InvokeInstalledValidation(
+                channel, broker, platformChain, SslPolicyErrors.RemoteCertificateChainErrors), Is.True);
+        }
+
+        /// <summary>
         /// Disabling certificate validation remains an explicit opt-out rather than the custom-trust default.
         /// </summary>
         [Test]

@@ -6,6 +6,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+#if NETFRAMEWORK
+using System.Threading;
+using System.Threading.Tasks;
+#endif
 using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
 
@@ -69,6 +73,67 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 () => CertificateChainBuilder.Build(pki.Leaf, policy, allowDownload: false, out _),
                 Throws.ArgumentException);
         }
+
+        [Test]
+        public void DisposedCertificatesAreRejected()
+        {
+            using var pki = new Pki("Complete");
+            X509ChainPolicy policy = CreatePolicy(pki, X509VerificationFlags.NoFlag, false);
+            pki.Leaf.Dispose();
+
+            Assert.That(
+                () => CertificateChainBuilder.Build(pki.Leaf, policy, allowDownload: false, out _),
+                Throws.InstanceOf<ArgumentException>());
+        }
+
+#if NETFRAMEWORK
+        /// <summary>
+        /// A certificate that is disposed while the chain is built either still
+        /// contributes to the chain or is rejected.
+        /// </summary>
+        [Test]
+        public async Task ConcurrentDisposeDoesNotAffectNativeCallsAsync()
+        {
+            using var pki = new Pki("Complete");
+            byte[] leaf = pki.Leaf.RawData;
+            byte[][] issuers = [.. pki.Issuers.Select(i => i.RawData)];
+
+            for (int ii = 0; ii < 500; ii++)
+            {
+                using X509Certificate2 certificate = X509CertificateLoader.LoadCertificate(leaf);
+                var policy = new X509ChainPolicy { RevocationMode = X509RevocationMode.NoCheck };
+                foreach (byte[] issuer in issuers)
+                {
+                    policy.ExtraStore.Add(X509CertificateLoader.LoadCertificate(issuer));
+                }
+                using var start = new Barrier(2);
+                int delay = ii % 50 * 20;
+                Task dispose = Task.Run(() =>
+                {
+                    start.SignalAndWait();
+                    Thread.SpinWait(delay);
+                    certificate.Dispose();
+                    foreach (X509Certificate2 extra in policy.ExtraStore)
+                    {
+                        extra.Dispose();
+                    }
+                });
+
+                start.SignalAndWait();
+                try
+                {
+                    using X509Chain chain = CertificateChainBuilder.Build(
+                        certificate, policy, allowDownload: false, out _);
+                    Assert.That(chain.ChainElements, Is.Not.Empty);
+                }
+                catch (ArgumentException)
+                {
+                    // disposed before it was read
+                }
+                await dispose.ConfigureAwait(false);
+            }
+        }
+#endif
 
         private static X509ChainPolicy CreatePolicy(Pki pki, X509VerificationFlags flags, bool serverUsage)
         {

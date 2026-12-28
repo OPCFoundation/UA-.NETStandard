@@ -5,6 +5,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 #if !NET8_0_OR_GREATER
+using System.Linq;
 using System.Net.Security;
 #endif
 using System.Runtime.InteropServices;
@@ -204,8 +205,25 @@ namespace Opc.Ua.PubSub.Mqtt.Internal
                     o.WithTrustChain(trustChain);
 #else
                     bool validate = tls is null || tls.ValidateServerCertificate;
+                    // The adapter may dispose the trust chain while a handshake is still
+                    // being validated, so every validation uses its own copies.
+                    byte[][] trustedIssuers = [.. trustChain.Cast<X509Certificate2>().Select(c => c.RawData)];
                     o.WithCertificateValidationHandler(context =>
-                        ValidateAgainstTrustChain(context, trustChain, validate));
+                    {
+                        var issuers = new X509Certificate2Collection();
+                        try
+                        {
+                            foreach (byte[] issuer in trustedIssuers)
+                            {
+                                issuers.Add(X509CertificateLoader.LoadCertificate(issuer));
+                            }
+                            return ValidateAgainstTrustChain(context, issuers, validate);
+                        }
+                        finally
+                        {
+                            DisposeTrustChain(issuers);
+                        }
+                    });
 #endif
                 }
             });

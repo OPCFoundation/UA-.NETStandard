@@ -75,16 +75,17 @@ namespace Opc.Ua
         /// <see cref="X509Chain.Build(X509Certificate2)"/> of .NET Framework uses, plus
         /// the flags that .NET sets for DisableCertificateDownloads.
         /// </summary>
+        /// <remarks>
+        /// The native calls only see copies of the certificates. The raw handle of a
+        /// certificate of the caller would become invalid when it is disposed meanwhile.
+        /// </remarks>
         private static X509Chain BuildOffline(
             X509Certificate2 certificate,
             X509ChainPolicy policy,
             out bool isValid)
         {
-            // A disposed certificate has no native handle.
-            if (certificate.Handle == IntPtr.Zero)
-            {
-                throw new ArgumentException("The certificate context is invalid.", nameof(certificate));
-            }
+            using X509Certificate2 leaf = X509CertificateLoader.LoadCertificate(
+                GetEncoded(certificate, nameof(certificate)));
 
             var usages = new IntPtr[policy.ApplicationPolicy.Count];
             GCHandle usagesHandle = default;
@@ -123,23 +124,24 @@ namespace Opc.Ua
                     }
                     foreach (X509Certificate2 extra in policy.ExtraStore)
                     {
-                        if (extra.Handle == IntPtr.Zero)
-                        {
-                            throw new ArgumentException("An extra certificate context is invalid.", nameof(policy));
-                        }
-                        if (!CertAddCertificateLinkToStore(
-                            store, extra.Handle, kCertStoreAddAlways, IntPtr.Zero))
+                        byte[] encoded = GetEncoded(extra, nameof(policy));
+                        if (!CertAddEncodedCertificateToStore(
+                            store,
+                            kX509AsnEncoding | kPkcs7AsnEncoding,
+                            encoded,
+                            (uint)encoded.Length,
+                            kCertStoreAddAlways,
+                            IntPtr.Zero))
                         {
                             throw new CryptographicException(Marshal.GetHRForLastWin32Error());
                         }
-                        GC.KeepAlive(extra);
                     }
                 }
 
                 long time = policy.VerificationTime.ToFileTime();
                 if (!CertGetCertificateChain(
                     IntPtr.Zero,
-                    certificate.Handle,
+                    leaf.Handle,
                     ref time,
                     store,
                     ref parameters,
@@ -149,7 +151,7 @@ namespace Opc.Ua
                 {
                     throw new CryptographicException(Marshal.GetHRForLastWin32Error());
                 }
-                GC.KeepAlive(certificate);
+                GC.KeepAlive(leaf);
 
                 var policyParameters = new CERT_CHAIN_POLICY_PARA
                 {
@@ -189,6 +191,22 @@ namespace Opc.Ua
                 {
                     Marshal.FreeHGlobal(usage);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Returns the encoded certificate, which is read through its safe handle.
+        /// </summary>
+        /// <exception cref="ArgumentException">The certificate is disposed.</exception>
+        private static byte[] GetEncoded(X509Certificate2 certificate, string parameterName)
+        {
+            try
+            {
+                return certificate.RawData;
+            }
+            catch (Exception ex) when (ex is CryptographicException or ObjectDisposedException)
+            {
+                throw new ArgumentException("A certificate context is invalid.", parameterName, ex);
             }
         }
 
@@ -259,11 +277,13 @@ namespace Opc.Ua
         [DllImport("crypt32.dll", ExactSpelling = true, SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool CertAddCertificateLinkToStore(
+        private static extern bool CertAddEncodedCertificateToStore(
             IntPtr hCertStore,
-            IntPtr pCertContext,
+            uint dwCertEncodingType,
+            byte[] pbCertEncoded,
+            uint cbCertEncoded,
             uint dwAddDisposition,
-            IntPtr ppStoreContext);
+            IntPtr ppCertContext);
 
         [DllImport("crypt32.dll", ExactSpelling = true, SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
