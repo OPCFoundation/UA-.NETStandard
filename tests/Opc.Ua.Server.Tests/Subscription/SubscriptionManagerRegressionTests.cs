@@ -819,7 +819,7 @@ namespace Opc.Ua.Server.Tests
                         {
                             _ = pipeline.Publish(context, out _, out _);
                         }
-                        catch (ServiceResultException)
+                        catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadSubscriptionIdInvalid)
                         {
                             // the session does not own the subscription (any more).
                         }
