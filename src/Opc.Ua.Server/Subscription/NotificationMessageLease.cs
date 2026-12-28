@@ -65,6 +65,40 @@ namespace Opc.Ua.Server
         internal int References => Volatile.Read(ref m_references);
 
         /// <summary>
+        /// Chooses the representation once, while the queue is still the sole owner.
+        /// Returns whether the retransmission mirror needs the reduced payload.
+        /// </summary>
+        internal bool FitForFirstPublish(NotificationBudget budget, int sequenceCount)
+        {
+            if (m_rented.Items is not { OptionalIndices: { Count: > 0 } indices } buffer)
+            {
+                return false;
+            }
+            buffer.OptionalIndices = null;
+            if (budget.Fits(Message, sequenceCount))
+            {
+                return false;
+            }
+
+            var original = new DataValue[indices.Count];
+            for (int i = 0; i < indices.Count; i++)
+            {
+                int index = indices[i];
+                original[i] = buffer.Items[index].Value;
+                buffer.Items[index].Value = ResponseSizeEstimator.OmitInlineValue(original[i]);
+            }
+            if (budget.Fits(Message, sequenceCount))
+            {
+                return true;
+            }
+            for (int i = 0; i < indices.Count; i++)
+            {
+                buffer.Items[indices[i]].Value = original[i];
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Adds a reference for a new owner. Only an existing owner may add one, so the
         /// count is never raised from zero.
         /// </summary>
@@ -121,6 +155,27 @@ namespace Opc.Ua.Server
 
         private readonly RentedNotificationArrays m_rented;
         private int m_references;
+    }
+
+    /// <summary>
+    /// The Publish request that actually delivers a message. A default budget is unlimited.
+    /// </summary>
+    internal readonly record struct NotificationBudget(OperationContext Context, IServerContext Server)
+    {
+        /// <summary>
+        /// Counts the advertised sequence numbers and the final header strings in addition
+        /// to the notification. Request framing and acknowledgement diagnostics are already reserved.
+        /// </summary>
+        internal bool Fits(NotificationMessage message, int sequenceCount)
+        {
+            if (Context == null || Context.Execution.ResponseBytesRemaining < 0)
+            {
+                return true;
+            }
+            long limit = Context.Execution.ResponseBytesRemaining - (4L * sequenceCount);
+            return limit > 0 && ResponseSizeEstimator.Measure(
+                message, Server.MessageContext, limit, Context.Execution.CreatedStringTable) <= limit;
+        }
     }
 
     /// <summary>

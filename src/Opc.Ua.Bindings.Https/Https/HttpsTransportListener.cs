@@ -2926,17 +2926,8 @@ namespace Opc.Ua.Bindings
                 }
 
                 using TcpListenerChannel.PendingRequestScope usage = channel.TrackPendingRequest();
-                var context = new SecureChannelContext(
-                    channel.GlobalChannelId,
-                    channel.EndpointDescription,
-                    RequestEncoding.Binary,
-                    channel.ClientCertificateRawData,
-                    channel.ServerCertificateRawData,
-                    channel.ChannelThumbprint,
-                    peerAddress: (channel.Transport?.RemoteEndpoint as IPEndPoint)?.Address);
-
                 IServiceResponse response = await m_callback
-                    .ProcessRequestAsync(context, request)
+                    .ProcessRequestAsync(channel.GetRequestContext(), request)
                     .ConfigureAwait(false);
 
                 if (!await serverChannel.SendResponseAsync(requestId, response).ConfigureAwait(false))

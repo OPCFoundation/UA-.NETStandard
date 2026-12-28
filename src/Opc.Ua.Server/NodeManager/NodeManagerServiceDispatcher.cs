@@ -1906,6 +1906,7 @@ namespace Opc.Ua.Server
                 var partition = OwnerPartition.Create(count);
                 ReadOperation[]? operations = null;
                 OperationBatch<ReadValueId, DataValue>? batch = null;
+                List<int>? optionalValues = null;
 
                 // the parsed index ranges, allocated for the first request item that has one.
                 NumericRange[]? indexRanges = null;
@@ -1982,10 +1983,21 @@ namespace Opc.Ua.Server
                                     state.context, state.maxAge, slice, state.cancellationToken))
                             .ConfigureAwait(false);
 
-                        // the values kept for the response are charged against the response
-                        // byte budget of the service once, after every owner has read them.
-                        ChargeReadResponse(
-                            context, partition, nodesToRead, handles, nodes, values, errors, count, timestampsToReturn);
+                        // Keep only the eligible indices before returning the routing arrays.
+                        if (context.Execution.ResponseBytesRemaining >= 0)
+                        {
+                            for (int i = 0; i < count; i++)
+                            {
+                                if (partition.IsRouted(i) && nodesToRead[i].AttributeId == Attributes.Value &&
+                                    (nodes[i] ?? handles[i]?.Node) is BaseVariableState
+                                        { OmitValueOnResponseOverflow: true } &&
+                                    ServiceResult.IsGoodOrUncertain(errors[i]) &&
+                                    StatusCode.IsNotBad(values[i].StatusCode) && !values[i].WrappedValue.IsNull)
+                                {
+                                    (optionalValues ??= []).Add(i);
+                                }
+                            }
+                        }
                     }
                 }
                 finally
@@ -2069,6 +2081,11 @@ namespace Opc.Ua.Server
                     diagnostics = diagnosticInfos;
                 }
 
+                if (context.Execution.ResponseBytesRemaining >= 0)
+                {
+                    ChargeReadResponse(context, values, errors, count, diagnostics, optionalValues);
+                }
+
                 if (buffer == null)
                 {
                     return (values, diagnostics);
@@ -2126,95 +2143,45 @@ namespace Opc.Ua.Server
         /// <exception cref="ServiceResultException">The values exceed the budget.</exception>
         private void ChargeReadResponse(
             OperationContext context,
-            OwnerPartition partition,
-            ArrayOf<ReadValueId> requests,
-            NodeHandle?[] handles,
-            NodeState?[] nodes,
             DataValue[] values,
             ServiceResult[] errors,
             int count,
-            TimestampsToReturn timestampsToReturn)
+            ArrayOf<DiagnosticInfo> diagnostics,
+            List<int>? optionalValues)
         {
             long remaining = context.Execution.ResponseBytesRemaining;
-            if (remaining >= 0)
+            long responseBytes = ResponseSizeEstimator.ResponseFramingSize;
+            StringTable? strings = context.Execution.CreatedStringTable;
+            if (optionalValues == null && diagnostics.IsEmpty && strings is not { Count: > 0 })
             {
-                long responseBytes = 0;
                 for (int i = 0; i < count && responseBytes <= remaining; i++)
                 {
-                    if (!partition.IsRouted(i) || ReferenceEquals(errors[i], s_nodeIdUnknown))
-                    {
-                        continue;
-                    }
-                    if (!CanOmit(i))
-                    {
-                        responseBytes += ResponseSizeEstimator.EstimateValue(values[i]);
-                        continue;
-                    }
-
-                    // Only a response with optional data needs exact sizing. No earlier value was optional.
-                    responseBytes = MeasureReadResponse(values, count, remaining, timestampsToReturn);
-                    if (responseBytes > remaining)
+                    responseBytes += ResponseSizeEstimator.Estimate(values[i]);
+                }
+            }
+            else
+            {
+                var response = new ReadResponse
+                {
+                    Results = new ArrayOf<DataValue>(values.AsMemory(0, count)),
+                    DiagnosticInfos = diagnostics
+                };
+                responseBytes = ResponseSizeEstimator.Measure(response, Server.MessageContext, remaining, strings);
+                if (responseBytes > remaining && optionalValues != null)
+                {
+                    foreach (int i in optionalValues)
                     {
                         values[i] = ResponseSizeEstimator.OmitInlineValue(values[i]);
-                        for (int j = i + 1; j < count; j++)
-                        {
-                            if (partition.IsRouted(j) && CanOmit(j))
-                            {
-                                values[j] = ResponseSizeEstimator.OmitInlineValue(values[j]);
-                            }
-                        }
-                        responseBytes = MeasureReadResponse(values, count, remaining, timestampsToReturn);
+                        errors[i] = new ServiceResult(values[i].StatusCode);
                     }
-                    break;
+                    responseBytes = ResponseSizeEstimator.Measure(response, Server.MessageContext, remaining, strings);
                 }
-                context.Execution.TryChargeResponse(responseBytes);
             }
-
-            if (context.Execution.ResponseBudgetExceeded)
+            if (!context.Execution.TryChargeResponse(responseBytes))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadResponseTooLarge,
                     "The values of the Read exceed the response size limit.");
-            }
-
-            bool CanOmit(int index)
-            {
-                return requests[index].AttributeId == Attributes.Value &&
-                    (nodes[index] ?? handles[index]?.Node) is BaseVariableState { OmitValueOnResponseOverflow: true } &&
-                    ServiceResult.IsGood(errors[index]) && StatusCode.IsGood(values[index].StatusCode) &&
-                    !values[index].WrappedValue.IsNull;
-            }
-        }
-
-        private long MeasureReadResponse(
-            DataValue[] values, int count, long limit, TimestampsToReturn timestampsToReturn)
-        {
-            if (limit < ResponseSizeEstimator.ResponseFramingSize)
-            {
-                return long.MaxValue;
-            }
-            using var stream = new ResponseByteCountingStream { Limit = limit - ResponseSizeEstimator.ResponseFramingSize };
-            using var encoder = new BinaryEncoder(stream, Server.MessageContext, leaveOpen: true);
-            try
-            {
-                for (int i = 0; i < count; i++)
-                {
-                    DataValue value = values[i];
-                    if (timestampsToReturn is not TimestampsToReturn.Server and not TimestampsToReturn.Both)
-                    {
-                        value = value.WithServerTimestamp(DateTimeUtc.MinValue);
-                    }
-                    if (timestampsToReturn is not TimestampsToReturn.Source and not TimestampsToReturn.Both)
-                    {
-                        value = value.WithSourceTimestamp(DateTimeUtc.MinValue);
-                    }
-                    encoder.WriteDataValue(null, value);
-                }
-                return stream.Length + ResponseSizeEstimator.ResponseFramingSize;
-            }
-            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
-            {
-                return long.MaxValue;
             }
         }
 
@@ -2986,6 +2953,15 @@ namespace Opc.Ua.Server
             using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             int count = methodsToCall.Count;
+            long responseLimit = context.Execution.ResponseBytesRemaining;
+            long framing = ResponseSizeEstimator.ResponseFramingSize +
+                ((long)count * ResponseSizeEstimator.MinCallMethodResultSize);
+            if (responseLimit >= 0 && !context.Execution.TryChargeResponse(framing))
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadResponseTooLarge,
+                    "The framing of the Call exceeds the response size limit.");
+            }
             bool diagnosticsExist = false;
             var results = new CallMethodResult[count];
             DiagnosticInfo[]? diagnosticInfos = null;
@@ -3110,19 +3086,19 @@ namespace Opc.Ua.Server
                         "The results of the Call exceed the response size limit.");
                 }
 
+                bool requiresSizing = false;
                 for (int ii = 0; ii < count; ii++)
                 {
                     // set an error code for calls that were not handled by their owner.
                     if (ReferenceEquals(errors[ii], s_nodeIdUnknown))
                     {
-                        results[ii] = new CallMethodResult();
                         errors[ii] = StatusCodes.BadNodeIdUnknown;
                     }
 
+                    results[ii] ??= new CallMethodResult();
                     // update the diagnostic info and ensure the status code in the result is the same as the error code.
                     if (errors[ii] != null && errors[ii].Code != StatusCodes.Good.Code)
                     {
-                        results[ii] ??= new CallMethodResult();
                         results[ii].StatusCode = errors[ii].Code;
                     }
                     if (MethodCallResultBuilder.HasDiagnosticDetails(errors[ii]) &&
@@ -3132,7 +3108,23 @@ namespace Opc.Ua.Server
                             ServerUtils.CreateDiagnosticInfo(Server, context, errors[ii], m_logger)!;
                         diagnosticsExist = true;
                     }
+                    if (responseLimit >= 0 &&
+                        ((partition.IsRouted(ii) && methods[ii]?.OnResponseBudgetFallback != null) ||
+                        !results[ii].InputArgumentResults.IsEmpty || !results[ii].InputArgumentDiagnosticInfos.IsEmpty))
+                    {
+                        requiresSizing = true;
+                    }
                 }
+
+                UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
+                ArrayOf<DiagnosticInfo> diagnostics = diagnosticInfos.ToArrayOf();
+                if (responseLimit >= 0 &&
+                    (requiresSizing || diagnosticInfos != null || context.Execution.CreatedStringTable?.Count > 0))
+                {
+                    MethodCallResultBuilder.FitResponse(
+                        context, Server.MessageContext, responseLimit, results, methods, diagnostics, m_logger);
+                }
+                return (results, diagnostics);
             }
             finally
             {
@@ -3145,16 +3137,6 @@ namespace Opc.Ua.Server
                 ArrayPool<MethodState?>.Shared.Return(methods, clearArray: true);
                 ArrayPool<ServiceResult>.Shared.Return(errors, clearArray: true);
             }
-
-            // Clear the array only when no requested diagnostic information remains.
-            UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
-
-            ArrayOf<DiagnosticInfo> diagnostics = default;
-            if (diagnosticInfos != null)
-            {
-                diagnostics = diagnosticInfos;
-            }
-            return (results, diagnostics);
         }
 
         /// <summary>
@@ -6173,5 +6155,12 @@ namespace Opc.Ua.Server
             Message = "Could not release a history continuation point of a failed HistoryRead request.")]
         public static partial void HistoryContinuationReleaseFailed(
             this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Reports a failed optional projection without retrying the application method.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.NodeManagerServiceDispatcher + 2, Level = LogLevel.Warning,
+            Message = "A method's response budget fallback failed; retaining its original outputs.")]
+        public static partial void ResponseBudgetFallbackFailed(this ILogger logger, Exception exception);
     }
 }

@@ -9275,7 +9275,7 @@ namespace Opc.Ua.Server
 
             return MethodCallResultBuilder.Apply(
                 callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger,
-                method.OnResponseBudgetFallback, Server.MessageContext);
+                method.OnResponseBudgetFallback != null);
         }
 
         /// <summary>

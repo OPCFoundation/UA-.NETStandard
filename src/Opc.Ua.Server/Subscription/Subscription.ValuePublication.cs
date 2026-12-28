@@ -70,7 +70,8 @@ namespace Opc.Ua.Server
         /// <paramref name="message"/> and assigns the observations tracked among them.
         /// Called under the subscription lock.
         /// </summary>
-        private void AdvanceDataChangeOrdinal(NotificationMessage? message, int count)
+        private void AdvanceDataChangeOrdinal(
+            NotificationMessage? message, int count, List<int>? optionalIndices = null)
         {
             long first = m_publishDataChangeOrdinal;
             m_publishDataChangeOrdinal += count;
@@ -84,6 +85,8 @@ namespace Opc.Ua.Server
                     publication.NotificationOrdinal < m_publishDataChangeOrdinal)
                 {
                     publication.Message = message;
+                    // The waiter requires this exact sample, even on an otherwise optional item.
+                    optionalIndices?.Remove((int)(publication.NotificationOrdinal - first));
                 }
             }
         }

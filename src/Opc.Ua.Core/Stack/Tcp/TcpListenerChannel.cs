@@ -574,6 +574,13 @@ namespace Opc.Ua.Bindings
             byte[]? thumbprint = ChannelThumbprint;
             IUaSCByteTransport? transport = Transport;
             int maxResponseMessageSize = MaxResponseMessageSize;
+            int maxResponseChunkCount = MaxResponseChunkCount;
+            if (maxResponseChunkCount > 0)
+            {
+                long capacity = (long)maxResponseChunkCount * GetSymmetricPayloadSize(SendBufferSize);
+                maxResponseMessageSize = (int)Math.Min(
+                    capacity, maxResponseMessageSize > 0 ? maxResponseMessageSize : int.MaxValue);
+            }
 
             RequestContext? cached = Volatile.Read(ref m_requestContext);
             if (cached != null &&

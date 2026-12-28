@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
-
-using System;
 
 namespace Opc.Ua.Server
 {
@@ -23,8 +22,7 @@ namespace Opc.Ua.Server
         /// <param name="result">The result populated for the Call service response.</param>
         /// <param name="context">The receiving operation's diagnostics mask and string table.</param>
         /// <param name="logger">The contextual logger used when encoding diagnostics.</param>
-        /// <param name="fallback">The optional method-specific projection to smaller successful outputs.</param>
-        /// <param name="messageContext">The binary encoder context for projecting optional outputs.</param>
+        /// <param name="canReduce">Whether the dispatcher can project smaller outputs after dispatch.</param>
         public static ServiceResult Apply(
             ServiceResult? operation,
             ArrayOf<ServiceResult> argumentResults,
@@ -32,8 +30,7 @@ namespace Opc.Ua.Server
             CallMethodResult result,
             OperationContext? context,
             ILogger logger,
-            Func<ArrayOf<Variant>, ArrayOf<Variant>>? fallback = null,
-            IServiceMessageContext? messageContext = null)
+            bool canReduce)
         {
             operation ??= ServiceResult.Good;
             if (ServiceResult.IsBad(operation) && operation.StatusCode != StatusCodes.BadInvalidArgument)
@@ -69,72 +66,84 @@ namespace Opc.Ua.Server
             }
             if (ServiceResult.IsGoodOrUncertain(operation))
             {
-                // the outputs stay referenced until the response is sent: a call whose
-                // results exceed the response byte budget keeps none of them.
-                if (context is not null && context.Execution.ResponseBytesRemaining >= 0)
+                // The dispatcher reserved every result's framing. Charge required output
+                // bytes now so an impossible batch stops before invoking more methods.
+                if (!canReduce && context != null && context.Execution.ResponseBytesRemaining >= 0 &&
+                    !context.Execution.TryChargeResponse(
+                        ResponseSizeEstimator.Estimate(outputs) - ResponseSizeEstimator.MinCallMethodResultSize))
                 {
-                    if (fallback is null || messageContext is null)
-                    {
-                        if (!context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(outputs)))
-                        {
-                            return StatusCodes.BadResponseTooLarge;
-                        }
-                    }
-                    else if (!TryFitOutputs(context, messageContext, fallback, ref outputs))
-                    {
-                        return StatusCodes.BadResponseTooLarge;
-                    }
+                    return StatusCodes.BadResponseTooLarge;
                 }
                 result.OutputArguments = outputs;
             }
             return operation;
         }
 
-        private static bool TryFitOutputs(
+        /// <summary>
+        /// Fits the finalized batch, including failed operations, argument diagnostics and
+        /// header strings. A result is projected at most once, without repeating its method.
+        /// </summary>
+        internal static void FitResponse(
             OperationContext context,
             IServiceMessageContext messageContext,
-            Func<ArrayOf<Variant>, ArrayOf<Variant>> fallback,
-            ref ArrayOf<Variant> outputs)
+            long limit,
+            CallMethodResult[] results,
+            MethodState?[] methods,
+            ArrayOf<DiagnosticInfo> diagnostics,
+            ILogger logger)
         {
-            long size = EncodeOutputSize(outputs, messageContext, context.Execution.ResponseBytesRemaining);
-            if (context.Execution.TryChargeResponse(size, exhaustOnFailure: false))
+            // The empty results array contributes its length. Each entry is encoded separately
+            // so reducing several entries never requires repeatedly encoding the entire batch.
+            var envelope = new CallResponse { DiagnosticInfos = diagnostics };
+            long size = ResponseSizeEstimator.Measure(
+                envelope, messageContext, limit, context.Execution.CreatedStringTable);
+            for (int i = 0; i < results.Length; i++)
             {
-                return true;
+                size += ResponseSizeEstimator.Measure(results[i], messageContext, limit);
             }
-            ArrayOf<Variant> smaller = fallback(outputs);
-            if (smaller.IsNull || smaller.Count != outputs.Count)
-            {
-                context.Execution.TryChargeResponse(long.MaxValue);
-                return false;
-            }
-            outputs = smaller;
-            size = EncodeOutputSize(outputs, messageContext, context.Execution.ResponseBytesRemaining);
-            return context.Execution.TryChargeResponse(size);
-        }
 
-        private static long EncodeOutputSize(
-            ArrayOf<Variant> outputs, IServiceMessageContext context, long remaining)
-        {
-            if (ResponseSizeEstimator.Estimate(outputs) > remaining)
+            // Prefer keeping earlier results intact, but revisit them if a later
+            // result is required or cannot supply a usable projection.
+            for (int i = results.Length - 1; size > limit && i >= 0; i--)
             {
-                return long.MaxValue;
-            }
-            using var stream = new ResponseByteCountingStream
-            {
-                Limit = remaining - ResponseSizeEstimator.MinCallMethodResultSize
-            };
-            using var encoder = new BinaryEncoder(stream, context, leaveOpen: true);
-            try
-            {
-                foreach (Variant output in outputs)
+                CallMethodResult result = results[i];
+                if (StatusCode.IsBad(result.StatusCode) || result.OutputArguments.IsEmpty ||
+                    methods[i]?.OnResponseBudgetFallback is not { } fallback)
                 {
-                    encoder.WriteVariant(null, output);
+                    continue;
                 }
-                return stream.Length + ResponseSizeEstimator.MinCallMethodResultSize;
+                ArrayOf<Variant> original = result.OutputArguments;
+                ArrayOf<Variant> smaller;
+                try
+                {
+                    smaller = fallback(original);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    logger.ResponseBudgetFallbackFailed(ex);
+                    continue;
+                }
+                if (smaller.IsNull || smaller.Count != original.Count)
+                {
+                    continue;
+                }
+                long before = ResponseSizeEstimator.Measure(result, messageContext, limit);
+                result.OutputArguments = smaller;
+                long after = ResponseSizeEstimator.Measure(result, messageContext, limit);
+                if (after >= before)
+                {
+                    result.OutputArguments = original;
+                    continue;
+                }
+                size -= before - after;
             }
-            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+
+            long charged = limit - context.Execution.ResponseBytesRemaining;
+            if (size > charged && !context.Execution.TryChargeResponse(size - charged))
             {
-                return long.MaxValue;
+                throw new ServiceResultException(
+                    StatusCodes.BadResponseTooLarge,
+                    "The results of the Call exceed the response size limit.");
             }
         }
 
