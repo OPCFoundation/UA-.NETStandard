@@ -206,6 +206,12 @@ The extension method on `IOpcUaServerBuilder` is:
 | `AsyncInferenceDelay`, `MaxRetainedJobs` | Bounds and timing for asynchronous inference jobs |
 | `SourceId` | Identifier of the model source |
 
+`MaxRetainedJobs` counts running and completed jobs. At capacity, a new job
+replaces the oldest completed job. If all slots are busy, `InvokeAsync` returns
+`BadTooManyOperations` without starting more work. `Execute` accepts a transfer
+only in the `Building` state. A retry during or after execution returns `Good`
+with `Accepted` set to `false` and leaves the transfer unchanged.
+
 Use `AIClient.EnumerateSourcesAsync` to find endpoints. A configured model is
 not a catalog import. `AIModelSnapshot.ImportedVersionId` refers to the exact
 catalog Version linked by `ImportedFrom`, not an inference endpoint.

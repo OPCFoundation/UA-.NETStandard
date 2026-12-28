@@ -180,7 +180,10 @@ namespace Opc.Ua.AI.Tests
                         "application/json",
                         ArrayOf<Opc.Ua.KeyValuePair>.Empty).ConfigureAwait(false);
 
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 started.Add(result.Job);
+                await JobAndSourceTests.WaitForHaltedAsync(nm.FindPredefinedNode<InferenceJobState>(result.Job))
+                    .ConfigureAwait(false);
             }
 
             int live = 0;

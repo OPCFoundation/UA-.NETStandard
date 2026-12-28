@@ -297,10 +297,59 @@ namespace Opc.Ua.AI.Tests
         }
 
         /// <summary>
+        /// Concurrent and completed retries leave the original execution and its result intact.
+        /// </summary>
+        [Test]
+        public async Task TransferDispatchesOnlyOnceAsync()
+        {
+            var backend = new BlockingFakeBackend();
+            using AINodeManager manager = await AIServerTestHarness.CreateAsync(
+                new InferenceBackends(backend), new AIOptions { EnableFallback = false })
+                .ConfigureAwait(false);
+            var deployment = manager.FindPredefinedNode<DeploymentState>(manager.PrimaryDeploymentId);
+            var context = new NodeCallbackContext(manager.SystemContext, CancellationToken.None);
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                context, deployment.BeginTransfer, deployment.NodeId, "application/json", 2).ConfigureAwait(false);
+            var transfer = manager.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
+            WriteRequest(manager, transfer, "{}");
+            Task<ExecuteMethodStateResult> original = ExecuteAsync();
+            try
+            {
+                await backend.Entered.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                Task<ExecuteMethodStateResult> retry = ExecuteAsync();
+                Assert.That(backend.Calls, Is.EqualTo(1));
+                ExecuteMethodStateResult duplicate = await retry.WaitAsync(TimeSpan.FromSeconds(10))
+                    .ConfigureAwait(false);
+                Assert.That(duplicate.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(duplicate.Accepted, Is.False);
+                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Executing));
+            }
+            finally
+            {
+                backend.Release();
+            }
+            Assert.That((await original.ConfigureAwait(false)).Accepted, Is.True);
+            ExecuteMethodStateResult completed = await ExecuteAsync().ConfigureAwait(false);
+            Assert.That(completed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(completed.Accepted, Is.False);
+            Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Completed));
+            Assert.That(backend.Calls, Is.EqualTo(1));
+
+            Task<ExecuteMethodStateResult> ExecuteAsync()
+            {
+                return transfer.Execute!.OnCall!(context, transfer.Execute, transfer.NodeId).AsTask();
+            }
+        }
+
+        /// <summary>
         /// A backend that lets a test hold an inference open.
         /// </summary>
         private sealed class BlockingFakeBackend : IInferenceBackend
         {
+            private int m_calls;
+
+            public int Calls => Volatile.Read(ref m_calls);
+
             private readonly TaskCompletionSource m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -325,6 +374,7 @@ namespace Opc.Ua.AI.Tests
             public async ValueTask<InferenceResult> InvokeAsync(
                 InferenceRequest request, CancellationToken ct)
             {
+                Interlocked.Increment(ref m_calls);
                 m_entered.TrySetResult();
                 await m_release.Task.ConfigureAwait(false);
 
