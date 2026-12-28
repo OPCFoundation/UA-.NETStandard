@@ -93,7 +93,7 @@ namespace Opc.Ua.Gds.Tests
             using Certificate root = CreateCa("Root");
             if (rootWasRenewed)
             {
-                using Certificate renewed = RenewWithSameKey(root);
+                using Certificate renewed = RenewWithSameKey(root, DateTimeOffset.UtcNow.AddYears(1));
                 await AddAsync("authorities", renewed).ConfigureAwait(false);
             }
             using RSA publicKey = root.GetRSAPublicKey()!;
@@ -107,6 +107,37 @@ namespace Opc.Ua.Gds.Tests
             using Certificate ca = publicCa.CopyWithPrivateKey(privateKey);
             using Certificate leaf = CreateLeaf(ca);
             await AddAsync("issuers", root).ConfigureAwait(false);
+
+            ArrayOf<ByteString> chain = await BuildAsync(ca, leaf).ConfigureAwait(false);
+
+            Assert.That(chain.ToArray(), Is.EqualTo(new[]
+            {
+                ByteString.From(ca.RawData),
+                ByteString.From(root.RawData)
+            }));
+        }
+
+        [Test]
+        public async Task ChainOfSubordinateCaWithTheKeyOfItsRootPrefersTheValidRootAsync()
+        {
+            using Certificate root = CreateCa("Root");
+            using Certificate expired = RenewWithSameKey(root, DateTimeOffset.UtcNow.AddDays(-2));
+            await AddAsync("authorities", expired).ConfigureAwait(false);
+            await AddAsync("issuers", root).ConfigureAwait(false);
+            using RSA publicKey = root.GetRSAPublicKey()!;
+            using RSA privateKey = root.GetRSAPrivateKey()!;
+            // without a serial number both roots match; the raw data starts with the tag and the length.
+            byte[] keyIdentifier = root.FindExtension<X509SubjectKeyIdentifierExtension>()!.RawData
+                .AsSpan(2).ToArray();
+            using Certificate publicCa = CertificateBuilder
+                .Create($"CN=Subordinate, O={Guid.NewGuid():N}")
+                .AddExtension(new X509AuthorityKeyIdentifierExtension(keyIdentifier))
+                .SetCAConstraint()
+                .SetIssuer(root)
+                .SetRSAPublicKey(publicKey)
+                .CreateForRSA();
+            using Certificate ca = publicCa.CopyWithPrivateKey(privateKey);
+            using Certificate leaf = CreateLeaf(ca);
 
             ArrayOf<ByteString> chain = await BuildAsync(ca, leaf).ConfigureAwait(false);
 
@@ -198,7 +229,7 @@ namespace Opc.Ua.Gds.Tests
                 : builder.SetIssuer(issuer).SetRSAKeySize(2048).CreateForRSA();
         }
 
-        private static Certificate RenewWithSameKey(Certificate certificate)
+        private static Certificate RenewWithSameKey(Certificate certificate, DateTimeOffset notAfter)
         {
             using RSA key = certificate.GetRSAPrivateKey()!;
             var request = new CertificateRequest(
@@ -211,8 +242,7 @@ namespace Opc.Ua.Gds.Tests
                     request.CertificateExtensions.Add(extension);
                 }
             }
-            using X509Certificate2 renewed = request.CreateSelfSigned(
-                DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+            using X509Certificate2 renewed = request.CreateSelfSigned(notAfter.AddYears(-2), notAfter);
             return Certificate.FromRawData(renewed.RawData);
         }
 

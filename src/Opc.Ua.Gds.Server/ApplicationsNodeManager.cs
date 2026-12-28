@@ -919,13 +919,14 @@ namespace Opc.Ua.Gds.Server
                         X509Certificate2 issuer = chain.ChainElements[i].Certificate;
                         linked &= NamesIssuer(chain.ChainElements[i - 1].Certificate, issuer);
                         issuerChain.Add(ByteString.From(issuer.RawData));
-                        // the platform may have found it in its own stores.
-                        candidates.Add(issuer);
+                        // prefer the choice of the platform, which can be from its own stores.
+                        candidates.Insert(i - 1, issuer);
                     }
 
-                    // Windows finds issuers by key and leaves out a CA that
-                    // has the same key as its issuer.
-                    if (!linked)
+                    // Windows finds issuers by key. With a CA that has the same
+                    // key as its issuer it leaves out the CA or ends the chain there.
+                    X509Certificate2 last = chain.ChainElements[^1].Certificate;
+                    if (!linked || !NamesIssuer(last, last))
                     {
                         List<ByteString> issuers = FindNamedIssuers(leaf, candidates);
                         if (issuers.Count >= issuerChain.Count)
@@ -964,11 +965,13 @@ namespace Opc.Ua.Gds.Server
         /// <summary>
         /// Follows the issuer names, key identifiers and signatures from <paramref name="certificate"/>
         /// up to a self-signed certificate or the last issuer in <paramref name="candidates"/>.
+        /// Prefers the first candidate that is valid now.
         /// </summary>
         private static List<ByteString> FindNamedIssuers(
             X509Certificate2 certificate,
             X509Certificate2Collection candidates)
         {
+            DateTime now = DateTime.Now;
             var issuers = new List<ByteString>();
             X509Certificate2? current = certificate;
             while (current != null && !IsIssuer(current, current))
@@ -976,12 +979,21 @@ namespace Opc.Ua.Gds.Server
                 X509Certificate2? issuer = null;
                 foreach (X509Certificate2 candidate in candidates)
                 {
-                    if (!issuers.Contains(ByteString.From(candidate.RawData)) && IsIssuer(candidate, current))
+                    bool isValid = candidate.NotBefore <= now && now <= candidate.NotAfter;
+                    if ((isValid || issuer == null) &&
+                        !issuers.Contains(ByteString.From(candidate.RawData)) &&
+                        IsIssuer(candidate, current))
                     {
                         issuer = candidate;
-                        issuers.Add(ByteString.From(candidate.RawData));
-                        break;
+                        if (isValid)
+                        {
+                            break;
+                        }
                     }
+                }
+                if (issuer != null)
+                {
+                    issuers.Add(ByteString.From(issuer.RawData));
                 }
                 current = issuer;
             }
