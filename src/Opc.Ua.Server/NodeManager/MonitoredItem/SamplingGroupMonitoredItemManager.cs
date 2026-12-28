@@ -792,11 +792,12 @@ namespace Opc.Ua.Server
                     return (StatusCodes.BadInvalidState, false);
                 }
                 sourceBound = true;
-                if (adoption?.Range is { } range &&
-                    monitoredItem.DataChangeItem is { } dataItem &&
-                    MonitoredItemFastPath.TryGetNative(dataItem, out DataChangeMonitoredItem? native))
+                if (adoption?.Bound is { } bound && monitoredItem.DataChangeItem is { } dataItem)
                 {
-                    native.SetRange(range);
+                    // the source queues the value the item continues with, so the group does not take
+                    // an immediate sample.
+                    bound();
+                    m_samplingGroupManager.MarkInitialValueQueued(dataItem);
                 }
                 if (isEvent)
                 {

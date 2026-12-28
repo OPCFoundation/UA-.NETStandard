@@ -72,7 +72,7 @@ namespace Opc.Ua.Server
             m_logger = server.Telemetry.CreateLogger<SamplingGroup>();
             m_backgroundWork = new BackgroundTaskScope(nameof(SamplingGroup), server.Telemetry);
             m_nodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
-            m_validatesEverySample = nodeManager is NodeProviderNodeManager;
+            m_providerHost = nodeManager as NodeProviderNodeManager;
             m_systemContextTemplate = new ServerSystemContext(server);
             m_samplingRates = samplingRates ??
                 throw new ArgumentNullException(nameof(samplingRates));
@@ -581,7 +581,10 @@ namespace Opc.Ua.Server
                 long frequency = m_timeProvider.TimestampFrequency;
                 var schedule = SamplingSchedule.Create(samplingInterval, frequency, m_timeProvider.GetTimestamp());
 
-                while (m_server.IsRunning && !cancellationToken.IsCancellationRequested)
+                // the items of a stored subscription are restored before the server runs: their group
+                // waits for it, and ends once the server does not run any more.
+                bool hasRun = m_server.IsRunning;
+                while ((m_server.IsRunning || !hasRun) && !cancellationToken.IsCancellationRequested)
                 {
                     long startTimestamp = m_timeProvider.GetTimestamp();
 
@@ -620,6 +623,16 @@ namespace Opc.Ua.Server
                         }
 
                         items = m_itemSnapshot ??= [.. m_items.Values];
+                    }
+
+                    if (!hasRun)
+                    {
+                        hasRun = m_server.IsRunning;
+                        if (!hasRun)
+                        {
+                            schedule.Advance(m_timeProvider.GetTimestamp());
+                            continue;
+                        }
                     }
 
                     // sample the values.
@@ -865,7 +878,12 @@ namespace Opc.Ua.Server
             if (node == null)
             {
                 // Provider-specific non-NodeState handles retain their existing Read and role validation contracts.
-                return (permission, null, 0);
+                // A raw provider can change the access to the node while it reads the value.
+                return m_providerHost == null
+                    ? (permission, null, 0)
+                    : (await m_providerHost.ValidateReadAccessAsync(
+                        readContext, item.ManagerHandle, item.AttributeId, cancellationToken)
+                        .ConfigureAwait(false), null, 0);
             }
             try
             {
@@ -1567,7 +1585,7 @@ namespace Opc.Ua.Server
                     long nodeVersion = node?.PermissionVersion ?? 0;
                     ServiceResult? permissionResult = verdict.Result;
                     if (permissionResult == null ||
-                        m_group.m_validatesEverySample ||
+                        m_group.m_providerHost != null ||
                         ii % m_revalidationStride == slice ||
                         verdict.Epoch != epoch ||
                         verdict.NodeVersion != nodeVersion ||
@@ -1787,10 +1805,10 @@ namespace Opc.Ua.Server
         private readonly IAsyncNodeManager m_nodeManager;
 
         /// <summary>
-        /// Whether no permission verdict is reused: nothing tells the server that a raw provider
-        /// changed the permissions of a node.
+        /// The host of a raw provider, or null for any other node manager. No verdict is reused for a
+        /// raw provider: nothing tells the server that it changed the access to a node.
         /// </summary>
-        private readonly bool m_validatesEverySample;
+        private readonly NodeProviderNodeManager? m_providerHost;
 
         /// <summary>Stable fallback template for provider-specific sampling managers.</summary>
         private readonly ServerSystemContext m_systemContextTemplate;

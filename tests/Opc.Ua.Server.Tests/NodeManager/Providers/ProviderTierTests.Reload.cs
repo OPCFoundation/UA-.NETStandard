@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -99,11 +100,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// A request that is still running when the provider stops creates no item, and nothing
-        /// samples the stopped provider.
+        /// The provider does not stop while a request reads from it to create or to restore an item.
+        /// The request then has no item, and nothing samples the stopped provider.
         /// </summary>
         [Test]
-        public async Task RequestsDuringTheStopStartNoSamplingAsync()
+        public async Task RequestsDuringTheStopStartNoSamplingAsync([Values] bool restores)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider provider = null!;
@@ -119,26 +120,46 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await release.Task.ConfigureAwait(false);
             };
 
-            Task<MonitoredItemCreateResult> creation = client.MonitorAsync(provider.Id(SpeedPath));
+            StoredMonitoredItem stored = StoreItem(provider.Id(SpeedPath), 1);
+            var items = new IMonitoredItem[1];
+            Task request = restores ? RestoreAsync() : CreateAsync();
+            Task deletion;
             try
             {
                 await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                await host.DeleteAddressSpaceAsync(timeout.Token).ConfigureAwait(false);
+                deletion = host.DeleteAddressSpaceAsync(timeout.Token).AsTask();
+                await Task.Delay(200, timeout.Token).ConfigureAwait(false);
+                Assert.That(provider.Stopped, Is.False);
             }
             finally
             {
                 release.SetResult(true);
             }
+            await deletion.ConfigureAwait(false);
 
-            Assert.That(
-                (await creation.ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
-            StoredMonitoredItem stored = StoreItem(provider.Id(SpeedPath), 1);
-            var items = new IMonitoredItem[1];
-            await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity()).ConfigureAwait(false);
+            Assert.That(provider.ReadsAtStop, Is.Zero);
+            await request.ConfigureAwait(false);
             Assert.That(stored.IsRestored, Is.False);
             Assert.That(items[0], Is.Null);
+            // the same for the requests that come later.
+            await RestoreAsync().ConfigureAwait(false);
+            Assert.That(stored.IsRestored, Is.False);
+            await CreateAsync().ConfigureAwait(false);
             await SamplingStoppedAsync(provider).ConfigureAwait(false);
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            async Task RestoreAsync()
+            {
+                await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity(), timeout.Token)
+                    .ConfigureAwait(false);
+            }
+
+            async Task CreateAsync()
+            {
+                MonitoredItemCreateResult created = await client.MonitorAsync(provider.Id(SpeedPath))
+                    .ConfigureAwait(false);
+                Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            }
         }
 
         /// <summary>
@@ -198,7 +219,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     var next = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialSpeed = 7.0 };
                     next.BeforeRead = () =>
                     {
-                        if (Interlocked.Increment(ref reads) == 2)
+                        // each time the interval and the value: the fourth read is the last one.
+                        if (Interlocked.Increment(ref reads) == 4)
                         {
                             next.Overlays[SpeedPath] = Revoke(unreadable);
                         }
@@ -263,19 +285,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             static DictionaryNodeProvider Create(AttributeWriteMask visible)
             {
-                var created = new DictionaryNodeProvider(ReloadNamespaceUri)
+                AttributeWriteMask mask = visible | AttributeWriteMask.RolePermissions;
+                var created = new DictionaryNodeProvider(ReloadNamespaceUri);
+                created.OwnAttributes[Attributes.UserWriteMask] = Variant.From((uint)mask);
+                created.Overlays[SpeedPath] = metadata =>
                 {
-                    UserWriteMask = visible | AttributeWriteMask.RolePermissions
+                    metadata.WriteMask = mask;
+                    AllowWriteAttribute(metadata);
                 };
-                // allows to write the attributes, but not the permissions.
-                created.Overlays[SpeedPath] = metadata => metadata.RolePermissions =
-                [
-                    new RolePermissionType
-                    {
-                        RoleId = ObjectIds.WellKnownRole_Anonymous,
-                        Permissions = (uint)(PermissionType.Browse | PermissionType.WriteAttribute)
-                    }
-                ];
                 return created;
             }
         }
@@ -342,7 +359,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             // the item moves in both cases: without access it reports the denial.
             Assert.That(ServiceResult.IsGood(result), Is.True);
-            Assert.That(provider.Received, Has.Count.EqualTo(denied ? 0 : 1));
+            Assert.That(
+                provider.Received.Count(operation => operation == "Read " + SpeedPath),
+                Is.EqualTo(denied ? 0 : 1));
             await ((IAsyncDisposable)host).DisposeAsync().ConfigureAwait(false);
             using var context = new OperationContext(items[0]);
             await current.DeleteMonitoredItemsAsync(
@@ -380,21 +399,29 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The EURange can belong to another node manager, which the reload does not touch.
+        /// The EURange can belong to another node manager, which the reload does not touch. A property
+        /// of the provider that cannot be read does not hide it.
         /// </summary>
         [Test]
-        public async Task PercentDeadbandUsesTheEuRangeOfAnotherNodeManagerAsync()
+        public async Task PercentDeadbandUsesTheEuRangeOfAnotherNodeManagerAsync([Values] bool ownFails)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider provider = null!;
             // 10 % of the foreign range are 20, and of the own one 200.
             DictionaryNodeProvider Create()
             {
-                return provider = new DictionaryNodeProvider(ReloadNamespaceUri)
+                provider = new DictionaryNodeProvider(ReloadNamespaceUri)
                 {
                     LevelHigh = 2000,
-                    ForeignRange = m_server.RawProvider.Id("Tools.Level.EURange")
+                    ForeignRange = m_server.RawProvider.Id(LevelRangePath),
+                    HasBothRanges = ownFails
                 };
+                if (ownFails)
+                {
+                    provider.Overlays[LevelRangePath] =
+                        _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+                }
+                return provider;
             }
             NodeManagerSlot slot = await AddProviderAsync(Create, timeout.Token).ConfigureAwait(false);
             await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
@@ -419,11 +446,27 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// Why the EURange of a node is not available.
+        /// </summary>
+        public enum RangeFailure
+        {
+            /// <summary>The references of the node cannot be read.</summary>
+            References,
+
+            /// <summary>The metadata of the property cannot be read.</summary>
+            Property,
+
+            /// <summary>The subscriber may not read the property.</summary>
+            Denied
+        }
+
+        /// <summary>
         /// When the EURange cannot be read, or not by the subscriber, the filter is refused for the
-        /// item that needs it; the other items continue with the replacement.
+        /// item that needs it, although the replaced provider still has the range; the other items
+        /// continue with the replacement.
         /// </summary>
         [Test]
-        public async Task UnreadableEuRangeAffectsItsItemOnlyAsync([Values] bool denied)
+        public async Task UnreadableEuRangeAffectsItsItemOnlyAsync([Values] RangeFailure failure)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider provider = null!;
@@ -443,11 +486,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     provider = new DictionaryNodeProvider(ReloadNamespaceUri)
                     {
                         InitialSpeed = 7.0,
-                        Unreachable = denied ? null : LevelPath
+                        Unreachable = failure == RangeFailure.References ? LevelPath : null
                     };
-                    if (denied)
+                    if (failure != RangeFailure.References)
                     {
-                        provider.Overlays["Tools.Level.EURange"] = DenyAccess;
+                        provider.Overlays[LevelRangePath] = failure == RangeFailure.Denied
+                            ? DenyAccess
+                            : _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
                     }
                     return provider;
                 },
@@ -460,7 +505,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
             Assert.That(
                 refused.StatusCode,
-                Is.EqualTo(denied ? StatusCodes.BadDeadbandFilterInvalid : StatusCodes.BadDeviceFailure));
+                Is.EqualTo(failure == RangeFailure.Denied
+                    ? StatusCodes.BadDeadbandFilterInvalid
+                    : StatusCodes.BadDeviceFailure));
             MonitoredItemCreateResult accepted = await level
                 .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Absolute, 10)).ConfigureAwait(false);
             Assert.That(accepted.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -603,6 +650,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static StatusCode RevokedStatus(bool unreadable)
         {
             return unreadable ? StatusCodes.BadNotReadable : StatusCodes.BadUserAccessDenied;
+        }
+
+        /// <summary>
+        /// Everybody may write the attributes of the node, but not its permissions.
+        /// </summary>
+        private static void AllowWriteAttribute(NodeMetadata metadata)
+        {
+            metadata.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.WriteAttribute)
+                }
+            ];
         }
 
         private static void DenyAccess(NodeMetadata metadata)

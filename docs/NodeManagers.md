@@ -580,7 +580,8 @@ the methods of the condition find the branch by the EventId.
   context, return what its user may do (UserAccessLevel, UserWriteMask,
   UserExecutable); with a null context, what the node allows. The host asks for
   both and requires both; it answers `Bad_UserAccessDenied` when only the user is
-  denied.
+  denied. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that `ReadAsync`
+  answers itself is limited to what the node allows.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -625,26 +626,27 @@ the methods of the condition find the branch by the EventId.
   at runtime.
 - To limit how fast the host samples the Value of a variable, answer the
   `MinimumSamplingInterval` attribute in `ReadAsync`. The host reads it when an item is
-  created or modified. Without an answer, or with one that is not positive, only the
-  limits of the server apply.
+  created, modified or restored, and when a replacement of the provider takes it over.
+  Without an answer, or with one that is not positive, only the limits of the server apply.
 - An item on an attribute that the `NodeClass` of the metadata does not have answers
   `Bad_AttributeIdInvalid`. An `AggregateFilter` answers
   `Bad_MonitoredItemFilterUnsupported`.
 - A deadband in percent needs an `EURange` property that the provider returns with
   `HasProperty`. The host reads it like a Read of the user: another node manager can own
   or replace the property, and a user who may not read it gets
-  `Bad_DeadbandFilterInvalid`.
+  `Bad_DeadbandFilterInvalid`. A range with a bad status is no range.
 - Nothing tells the host that a provider changed a permission, so the host asks for the
   metadata of a sampled node after every read, the first one included, and checks the
-  permissions before it reports a sample.
+  permissions and the `AccessLevel` before it reports a sample.
 - A durable item is restored with the `EURange` the provider returns now. An item whose
   filter does not fit any more is not restored.
 - An item continues with the replacement of its provider under the terms of the replacement: the
   host checks the access of the subscriber before it reads the first value, and the item
   reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
   When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
-- The host calls `StopAsync` and disposes the provider after the last sample returned. Observe the
-  cancellation in `ReadAsync`: the host stops waiting after 30 seconds.
+- The host calls `StopAsync` and disposes the provider after the last sample returned, and after the
+  last request that creates, modifies, restores or takes over an item. Observe the cancellation in
+  `ReadAsync` and `GetMetadataAsync`: the host stops waiting after 30 seconds.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
   provider then creates the items with the `IProviderMonitoredItemFactory` of the
@@ -692,7 +694,11 @@ the methods of the condition find the branch by the EventId.
   be read. When there are such references, the replacement has to implement
   `IExternalReferenceTarget`; without it the reload fails with a `NotSupportedException`.
   The old provider serves until the replacement is published, so both get the references that
-  change in between.
+  change in between: first the old one, then the replacement. When one of them fails, the host
+  takes the change back at the others, and the caller gets the failure.
+- When a provider goes for good, the host removes the other side of the references on its nodes.
+  It asks for the metadata of these nodes before `StopAsync`, because another node manager with the
+  same namespace can own them.
 - The host changes the references of a provider one at a time, and names a target on
   this server with its namespace index.
 - A provider that is no `IExternalReferenceTarget` cannot keep references other node

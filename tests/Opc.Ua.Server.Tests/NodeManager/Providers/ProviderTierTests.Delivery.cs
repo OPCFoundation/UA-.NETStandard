@@ -171,14 +171,18 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             static Action<NodeMetadata> Allow(PermissionType permissions)
             {
-                return metadata => metadata.RolePermissions =
-                [
-                    new RolePermissionType
-                    {
-                        RoleId = ObjectIds.WellKnownRole_Anonymous,
-                        Permissions = (uint)permissions
-                    }
-                ];
+                return metadata =>
+                {
+                    metadata.WriteMask = AttributeWriteMask.DisplayName | AttributeWriteMask.RolePermissions;
+                    metadata.RolePermissions =
+                    [
+                        new RolePermissionType
+                        {
+                            RoleId = ObjectIds.WellKnownRole_Anonymous,
+                            Permissions = (uint)permissions
+                        }
+                    ];
+                };
             }
         }
 
@@ -195,17 +199,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Variant ofFirst = UserValue(attributeId, PermissionType.Browse | PermissionType.Read);
             Variant ofSecond = UserValue(attributeId, PermissionType.Browse);
             Variant current = ofFirst;
-            provider.Overlay = metadata => metadata.RolePermissions =
-            [
-                new RolePermissionType
-                {
-                    RoleId = ObjectIds.WellKnownRole_Anonymous,
-                    Permissions = (uint)(PermissionType.Browse |
-                        PermissionType.Read |
-                        PermissionType.ReadRolePermissions |
-                        PermissionType.WriteAttribute)
-                }
-            ];
+            provider.Overlay = metadata =>
+            {
+                metadata.WriteMask = AttributeWriteMask.DisplayName | AttributeWriteMask.Description;
+                metadata.RolePermissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_Anonymous,
+                        Permissions = (uint)(PermissionType.Browse |
+                            PermissionType.Read |
+                            PermissionType.ReadRolePermissions |
+                            PermissionType.WriteAttribute)
+                    }
+                ];
+            };
             await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
             int reads = 0;
             provider.UserValue = context =>

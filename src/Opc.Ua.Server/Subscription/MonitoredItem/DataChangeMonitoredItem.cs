@@ -719,6 +719,25 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The <see cref="MinimumSamplingInterval"/> of an item whose source is polled at the interval of
+        /// the item; 0 stands for a source that reports the changes itself.
+        /// </summary>
+        internal const int PolledSourceInterval = 1;
+
+        /// <summary>
+        /// Continues with a source that is polled at the given interval, whatever the previous one did.
+        /// </summary>
+        internal void SetPolling(double samplingInterval)
+        {
+            lock (m_lock)
+            {
+                m_sourceSamplingInterval = PolledSourceInterval;
+                SetSamplingInterval(samplingInterval);
+                m_dataChangeQueueHandler?.SetSamplingInterval(m_samplingInterval);
+            }
+        }
+
+        /// <summary>
         /// Prepares an aggregate calculator before the node manager commits a monitored-item modification.
         /// </summary>
         internal AggregationFilterHandler.Modification? PrepareAggregateModification(ServerAggregateFilter filter)

@@ -87,10 +87,10 @@ namespace Opc.Ua.Server
         internal NodeManagerGeneration? Generation { get; set; }
 
         /// <summary>
-        /// Gets or sets the EURange the adopting source has for the node, which applies to the deadband of
-        /// the item once the attempt binds it.
+        /// Gets or sets what the adopting source does once the attempt has bound the item, before the item
+        /// is sampled: it applies its settings to the item and queues the value the item continues with.
         /// </summary>
-        internal Range? Range { get; set; }
+        internal Action? Bound { get; set; }
     }
 
     /// <summary>

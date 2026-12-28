@@ -385,7 +385,8 @@ namespace Opc.Ua.Server
     /// The host names a target on this server with its namespace index. It makes one call at a time,
     /// so a call must not wait for another change of a reference on a node of the provider. From the
     /// preparation of a reload until the last request of the replaced provider has completed, both
-    /// providers get every change.
+    /// providers get every change: first the one that is replaced, then the replacement. When one of
+    /// them throws, the host takes the change back at the others with the opposite call.
     /// </para>
     /// </remarks>
     public interface IExternalReferenceTarget

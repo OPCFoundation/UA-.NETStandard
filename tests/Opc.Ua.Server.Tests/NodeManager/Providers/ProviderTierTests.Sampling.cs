@@ -1,0 +1,358 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
+
+namespace Opc.Ua.Server.Tests.NodeManager.Providers
+{
+    /// <summary>
+    /// What the host of a raw provider makes of the answers of the provider: access that changes
+    /// during a read, attributes of the user, the EURange, and the interval of an item that another
+    /// source served before.
+    /// </summary>
+    public sealed partial class ProviderTierTests
+    {
+        private const string LevelRangePath = "Tools.Level.EURange";
+
+        /// <summary>
+        /// The provider can make a variable unreadable while it reads a sample, for everybody or for
+        /// the user only. The subscriber gets the denial instead of the value: from the periodic
+        /// samples, and from the one that is taken at once when an item is enabled.
+        /// </summary>
+        [Test]
+        public async Task ReadAccessRevokedDuringASampleHidesTheValueAsync(
+            [Values] bool forUser,
+            [Values] bool enabled)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            if (enabled)
+            {
+                await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
+                await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            }
+            try
+            {
+                raw.BeforeRead = () =>
+                {
+                    (forUser ? raw.UserOverlays : raw.Overlays)[SpeedPath] = Revoke(unreadable: true);
+                    raw.SetValue(SpeedPath, Variant.From(100.0));
+                    return default;
+                };
+                if (enabled)
+                {
+                    await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Reporting).ConfigureAwait(false);
+                }
+
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(
+                    denied.StatusCode,
+                    Is.EqualTo(forUser ? StatusCodes.BadUserAccessDenied : StatusCodes.BadNotReadable));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                raw.ClearOverlays();
+                raw.SetValue(SpeedPath, Variant.From(42.0));
+            }
+        }
+
+        /// <summary>
+        /// The first value of an attribute that depends on the user is read once more for the
+        /// subscriber. The provider can hide the node during that read too.
+        /// </summary>
+        [Test]
+        public async Task AccessRevokedDuringTheLastReadHidesAnAttributeOfTheUserAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            int reads = 0;
+            raw.BeforeRead = () =>
+            {
+                if (Interlocked.Increment(ref reads) == 2)
+                {
+                    raw.Overlays[SpeedPath] = DenyAccess;
+                }
+                return default;
+            };
+            try
+            {
+                MonitoredItemCreateResult item = await client
+                    .MonitorAsync(raw.Id(SpeedPath), attributeId: Attributes.UserAccessLevel).ConfigureAwait(false);
+                Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// What the provider itself says about the user does not exceed what the node allows, because
+        /// the host refuses the rest. Below that the provider decides.
+        /// </summary>
+        [Test]
+        public async Task AttributesOfTheUserDoNotExceedTheNodeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id(SpeedPath);
+            NodeId echo = raw.Id("Tools.Echo");
+            const AttributeWriteMask names = AttributeWriteMask.DisplayName | AttributeWriteMask.Description;
+            try
+            {
+                Answer(AccessLevels.CurrentReadOrWrite, names, true);
+                Allow(AccessLevels.CurrentRead, AttributeWriteMask.DisplayName, false);
+                await ExpectAsync(AccessLevels.CurrentRead, AttributeWriteMask.DisplayName, false)
+                    .ConfigureAwait(false);
+
+                Answer(AccessLevels.CurrentRead, AttributeWriteMask.Description, false);
+                Allow(AccessLevels.CurrentReadOrWrite, names, true);
+                await ExpectAsync(AccessLevels.CurrentRead, AttributeWriteMask.Description, false)
+                    .ConfigureAwait(false);
+
+                Answer(AccessLevels.CurrentReadOrWrite, names, true);
+                await ExpectAsync(AccessLevels.CurrentReadOrWrite, names, true).ConfigureAwait(false);
+            }
+            finally
+            {
+                raw.OwnAttributes.Clear();
+                raw.ClearOverlays();
+            }
+
+            void Answer(byte access, AttributeWriteMask mask, bool executable)
+            {
+                raw.OwnAttributes[Attributes.UserAccessLevel] = Variant.From(access);
+                raw.OwnAttributes[Attributes.UserWriteMask] = Variant.From((uint)mask);
+                raw.OwnAttributes[Attributes.UserExecutable] = Variant.From(executable);
+            }
+
+            void Allow(byte access, AttributeWriteMask mask, bool executable)
+            {
+                raw.Overlays[SpeedPath] = metadata =>
+                {
+                    metadata.AccessLevel = access;
+                    metadata.WriteMask = mask;
+                    AllowWriteAttribute(metadata);
+                };
+                raw.Overlays["Tools.Echo"] = metadata => metadata.Executable = executable;
+            }
+
+            async Task ExpectAsync(byte access, AttributeWriteMask mask, bool executable)
+            {
+                Assert.That(
+                    (await ReadAttributeAsync(speed, Attributes.UserAccessLevel).ConfigureAwait(false)).WrappedValue,
+                    Is.EqualTo(Variant.From(access)));
+                Assert.That(
+                    (await ReadAttributeAsync(speed, Attributes.UserWriteMask).ConfigureAwait(false)).WrappedValue,
+                    Is.EqualTo(Variant.From((uint)mask)));
+                Assert.That(
+                    (await ReadAttributeAsync(echo, Attributes.UserExecutable).ConfigureAwait(false)).WrappedValue,
+                    Is.EqualTo(Variant.From(executable)));
+            }
+        }
+
+        /// <summary>
+        /// A property that cannot be looked up does not hide the EURange that follows it, and its
+        /// failure counts when there is none.
+        /// </summary>
+        [Test]
+        public async Task EuRangeIsFoundBehindAPropertyThatFailsAsync([Values] bool hasRange)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            raw.Overlays["Tools.Echo"] = _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+            raw.ForgetReferences(LevelPath, ReferenceTypeIds.HasProperty);
+            raw.Refer(LevelPath, ReferenceTypeIds.HasProperty, raw.Id("Tools.Echo"));
+            if (hasRange)
+            {
+                raw.Refer(LevelPath, ReferenceTypeIds.HasProperty, raw.Id(LevelRangePath));
+            }
+            var items = new IMonitoredItem[1];
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                StoredMonitoredItem stored = StorePercentItem();
+
+                await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity()).ConfigureAwait(false);
+                MonitoredItemCreateResult created = await client
+                    .MonitorAsync(raw.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+
+                Assert.That(stored.IsRestored, Is.EqualTo(hasRange));
+                Assert.That(
+                    created.StatusCode, Is.EqualTo(hasRange ? StatusCodes.Good : StatusCodes.BadDeviceFailure));
+                if (hasRange)
+                {
+                    Assert.That(items[0].DataChangeItem!.ToStorableMonitoredItem().Range, Is.EqualTo(200));
+                    await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                raw.ClearOverlays();
+                raw.ForgetReferences(LevelPath, ReferenceTypeIds.HasProperty);
+                raw.Refer(LevelPath, ReferenceTypeIds.HasProperty, raw.Id(LevelRangePath));
+            }
+        }
+
+        /// <summary>
+        /// A provider can return the last EURange it had together with a bad status. It is no range a
+        /// deadband can rely on, as for a new item.
+        /// </summary>
+        [Test]
+        public async Task EuRangeWithABadStatusIsNoRangeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            raw.Statuses[LevelRangePath] = StatusCodes.BadNoCommunication;
+            try
+            {
+                StoredMonitoredItem stored = StorePercentItem();
+                await host.RestoreMonitoredItemsAsync([stored], new IMonitoredItem[1], new UserIdentity())
+                    .ConfigureAwait(false);
+                Assert.That(stored.IsRestored, Is.False);
+
+                MonitoredItemCreateResult created = await client
+                    .MonitorAsync(raw.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+                Assert.That(StatusCode.IsBad(created.StatusCode), Is.True);
+            }
+            finally
+            {
+                raw.Statuses.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A stored item brings the settings of the source it had. The host samples it nevertheless
+        /// when that source reported its changes itself, and no faster than the variable supports.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemIsSampledAsTheProviderSupportsAsync([Values(0, 5000)] double minimumInterval)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            StoredMonitoredItem stored = StoreItem(raw.Id(SpeedPath), 1);
+            stored.SourceSamplingInterval = 0;
+            stored.SamplingInterval = 0;
+            raw.MinimumSamplingIntervals[SpeedPath] = minimumInterval;
+            var items = new IMonitoredItem[1];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity()).ConfigureAwait(false);
+
+                Assert.That(stored.IsRestored, Is.True);
+                double interval = items[0].DataChangeItem!.SamplingInterval;
+                if (minimumInterval > 0)
+                {
+                    Assert.That(interval, Is.GreaterThanOrEqualTo(minimumInterval));
+                }
+                else
+                {
+                    Assert.That(interval, Is.Positive.And.LessThan(5000));
+                    await SampledAsync(raw).ConfigureAwait(false);
+                }
+                await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+            }
+            finally
+            {
+                raw.MinimumSamplingIntervals.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A node manager with nodes in memory reports the changes itself. When a raw provider replaces
+        /// it, the host has to sample the items it takes over.
+        /// </summary>
+        [Test]
+        public async Task ItemOfASourceThatReportsItsChangesIsSampledAfterTheTakeoverAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Add(CreateObservedFactory(new CountingObserver()))], timeout.Token)
+                .ConfigureAwait(false);
+            NodeManagerSlot slot = added.Registrations[0].Slot;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(
+                NodeId.Create("Variable", ReloadNamespaceUri, m_server.CurrentInstance.NamespaceUris))
+                .ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(1.0));
+
+            DictionaryNodeProvider provider = null!;
+            await ReplaceProviderAsync(
+                slot,
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri) { ExtraVariable = "Variable" },
+                timeout.Token).ConfigureAwait(false);
+
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(5.0));
+            provider.SetValue("Variable", Variant.From(6.0));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(6.0));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The value an item continues with comes before every sample of the replacement, and stands
+        /// for the first one. The next one follows no earlier than the variable supports.
+        /// </summary>
+        [Test]
+        public async Task TakeoverReadsNoSampleBesidesTheFirstValueAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(provider.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(item.RevisedSamplingInterval, Is.LessThan(5000));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+
+            await ReplaceProviderAsync(
+                slot,
+                () =>
+                {
+                    provider = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialSpeed = 7.0 };
+                    provider.MinimumSamplingIntervals[SpeedPath] = 60000;
+                    return provider;
+                },
+                timeout.Token).ConfigureAwait(false);
+
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
+            await Task.Delay(500, timeout.Token).ConfigureAwait(false);
+            // one before the replacement is published, and one when it takes the item over.
+            Assert.That(provider.Received.Count(operation => operation == "Read " + SpeedPath), Is.EqualTo(2));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        private StoredMonitoredItem StorePercentItem()
+        {
+            StoredMonitoredItem stored = StoreItem(m_server.RawProvider.Id(LevelPath), 1);
+            stored.OriginalFilter = Deadband(DeadbandType.Percent, 10);
+            stored.FilterToUse = Deadband(DeadbandType.Percent, 10);
+            stored.Range = 5;
+            return stored;
+        }
+
+        private static async Task DeleteRestoredAsync(IAsyncNodeManager host, IMonitoredItem item)
+        {
+            using var context = new OperationContext(item);
+            await host.DeleteMonitoredItemsAsync(
+                context, NodeManagerOperations.CreateMonitoredItem([item], out _)).ConfigureAwait(false);
+            item.Dispose();
+        }
+    }
+}

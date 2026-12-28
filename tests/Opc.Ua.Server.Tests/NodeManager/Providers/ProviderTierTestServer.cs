@@ -382,10 +382,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public INodeProviderContext Context { get; private set; } = null!;
 
         /// <summary>
-        /// The UserWriteMask the provider returns for every node itself, whoever the user is; the host
-        /// answers it while this is not set.
+        /// The attributes the provider returns for every node itself, whoever the user is; the host
+        /// answers the others.
         /// </summary>
-        public AttributeWriteMask? UserWriteMask { get; set; }
+        public ConcurrentDictionary<uint, Variant> OwnAttributes { get; } = new();
+
+        /// <summary>The status of the values that are not good, by path.</summary>
+        public ConcurrentDictionary<string, StatusCode> Statuses { get; } = new();
 
         /// <summary>The namespace index of the provider.</summary>
         public ushort NamespaceIndex { get; private set; }
@@ -405,8 +408,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The EURange of the node Level when another node manager owns it.</summary>
         public NodeId ForeignRange { get; init; }
 
+        /// <summary>Whether the node Level has the own EURange besides the one of another node manager.</summary>
+        public bool HasBothRanges { get; init; }
+
         /// <summary>The path of an additional object, or nothing.</summary>
         public string? Extra { get; init; }
+
+        /// <summary>The path of an additional variable with the value 5, or nothing.</summary>
+        public string? ExtraVariable { get; init; }
 
         /// <summary>The path of a node whose references cannot be read, or nothing.</summary>
         public string? Unreachable { get; set; }
@@ -495,11 +504,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 NodeClass.Variable,
                 VariableTypeIds.PropertyType,
                 Variant.FromStructure(new Range { Low = 0, High = LevelHigh }));
-            if (ForeignRange.IsNull)
+            if (ForeignRange.IsNull || HasBothRanges)
             {
                 Link("Tools.Level", ReferenceTypeIds.HasProperty, "Tools.Level.EURange");
             }
-            else
+            if (!ForeignRange.IsNull)
             {
                 m_nodes["Tools.Level"].References.Add(
                     new ProviderReference(ReferenceTypeIds.HasProperty, false, ForeignRange));
@@ -512,6 +521,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             if (Extra != null)
             {
                 Add(Extra, NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
+            }
+            if (ExtraVariable != null)
+            {
+                Add(ExtraVariable, NodeClass.Variable, VariableTypeIds.BaseDataVariableType, Variant.From(5.0));
             }
             if (Omitted != null)
             {
@@ -649,24 +662,28 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             foreach (ReadOperation operation in operations)
             {
-                Received.Enqueue("Read " + operation.Handle!.NodeId.IdentifierAsString);
+                string path = operation.Handle!.NodeId.IdentifierAsString;
+                Received.Enqueue(operation.Request.AttributeId == Attributes.MinimumSamplingInterval
+                    ? "Read the interval of " + path
+                    : "Read " + path);
                 if (!TryGet(operation.Handle, out Node? node))
                 {
                     operation.SetError(StatusCodes.BadNodeIdUnknown);
                 }
                 else if (operation.Request.AttributeId == Attributes.Value && node.NodeClass == NodeClass.Variable)
                 {
-                    operation.SetResult(new DataValue(node.Value));
+                    operation.SetResult(Statuses.TryGetValue(path, out StatusCode status)
+                        ? new DataValue(node.Value, status)
+                        : new DataValue(node.Value));
                 }
                 else if (operation.Request.AttributeId == Attributes.MinimumSamplingInterval &&
-                    operation.Handle.NodeId.TryGetValue(out string path) &&
                     MinimumSamplingIntervals.TryGetValue(path, out double interval))
                 {
                     operation.SetResult(new DataValue(Variant.From(interval)));
                 }
-                else if (operation.Request.AttributeId == Attributes.UserWriteMask && UserWriteMask is { } mask)
+                else if (OwnAttributes.TryGetValue(operation.Request.AttributeId, out Variant value))
                 {
-                    operation.SetResult(new DataValue(Variant.From((uint)mask)));
+                    operation.SetResult(new DataValue(value));
                 }
                 // the host answers the other attributes with the metadata.
             }
