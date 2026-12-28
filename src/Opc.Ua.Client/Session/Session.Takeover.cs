@@ -429,7 +429,7 @@ namespace Opc.Ua.Client
             {
                 return Task.CompletedTask;
             }
-            return RetireServerSessionAsync(
+            return CloseServerSessionAsync(
                 new RetiredServerSession(sessionId, authenticationToken, channel),
                 disposeChannel: false,
                 ct);

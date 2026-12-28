@@ -1097,6 +1097,45 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// The Server being left is lost after the switch decided to close the session there:
+        /// the switch does not wait for that request on a channel that is being recovered.
+        /// </summary>
+        [Test]
+        public async Task SwitchDoesNotWaitForCloseOnRecoveringChannelAsync()
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using var channels = new ClientChannelManager(set.Client.Config, set.Telemetry);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            // Also limits the close request, which must not end by its timeout here.
+            inner.KeepAliveInterval = 600_000;
+            await set.Primary.DisposeAsync().ConfigureAwait(false);
+            using var stopRecovery = new CancellationTokenSource();
+            Task recovery = channels.ReconnectAsync(inner.ManagedChannel!, stopRecovery.Token).AsTask();
+            Assert.That(inner.ChannelRecoveryInProgress, Is.True);
+
+            await inner.RecreateInPlaceAsync(
+                set.Backup.Endpoint,
+                new RetryBudget(TimeSpan.FromSeconds(30)),
+                connection: null,
+                timeout.Token,
+                retirePreviousSession: true,
+                expectedPeerUri: set.Backup.ApplicationUri).WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(inner.RedundantPeerUri, Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(inner.Connected, Is.True);
+            await stopRecovery.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAny(recovery).WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Sessions that share one channel fail over while the channel manager recovers it:
         /// all at once from a lost Server, or one of them from a Server that still runs, which
         /// leaves the other sessions where they are.

@@ -614,10 +614,27 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Closes <paramref name="retired"/>, unless the channel it is bound to is being
+        /// recovered by now: the request would wait for a Server that may be gone, so the
+        /// session is left to time out there.
+        /// </summary>
+        private async Task RetireServerSessionAsync(RetiredServerSession retired, bool disposeChannel)
+        {
+            if (retired.Channel is not ManagedTransportChannelLease { Entry.RecoveryInProgress: true })
+            {
+                await CloseServerSessionAsync(retired, disposeChannel).ConfigureAwait(false);
+            }
+            else if (disposeChannel)
+            {
+                await CloseRetainedChannelAsync(retired.Channel).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Sends CloseSession for <paramref name="retired"/> on the channel it is bound to
         /// and deletes its subscriptions there.
         /// </summary>
-        private async Task RetireServerSessionAsync(
+        private async Task CloseServerSessionAsync(
             RetiredServerSession retired,
             bool disposeChannel,
             CancellationToken ct = default)
