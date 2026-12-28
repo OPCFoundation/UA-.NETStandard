@@ -1977,7 +1977,9 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 : builder.SetRSAKeySize(2048).CreateForRSA();
         }
 
-        /// <summary>Roots with the same key differ only in the end of their validity.</summary>
+        /// <summary>
+        /// Roots with the same key differ only in the end of their validity.
+        /// </summary>
         private static Certificate CreateRootWithKey(
             RSA key,
             DateTime notAfter,
@@ -2012,7 +2014,9 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 : builder.SetIssuer(issuer).SetRSAKeySize(2048).CreateForRSA();
         }
 
-        /// <summary>A certificate that names its signer by the given identifiers only.</summary>
+        /// <summary>
+        /// A certificate that names its signer by the given identifiers only.
+        /// </summary>
         private static Certificate CreateSignedBy(
             Certificate issuer,
             byte[]? keyIdentifier,
@@ -2097,7 +2101,9 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             return writer.Encode();
         }
 
-        /// <summary>A copy whose signature, at the end of the DER encoding, is changed.</summary>
+        /// <summary>
+        /// A copy whose signature, at the end of the DER encoding, is changed.
+        /// </summary>
         private static Certificate BreakSignature(Certificate certificate)
         {
             byte[] der = [.. certificate.RawData];
