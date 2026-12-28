@@ -2922,37 +2922,36 @@ namespace Opc.Ua.Server
             int count = methodsToCall.Count;
             bool diagnosticsExist = false;
             var results = new CallMethodResult[count];
-            var diagnosticInfos = new List<DiagnosticInfo>(count);
-            var errors = new ServiceResult[count];
-            var handles = new NodeHandle?[count];
-            var nodes = new NodeState?[count];
-            var methods = new MethodState?[count];
-
-            PrepareValidationCache(
-                methodsToCall,
-                out Dictionary<NodeId, Variant[]> uniqueNodesReadAttributes);
-
+            DiagnosticInfo[]? diagnosticInfos = null;
             ServerSystemContext? callAuditContext = null;
+
+            // several calls mostly name the same object: they share its permission attributes. A
+            // single call checks the permissions without a cache, as a Read of one node does.
+            Dictionary<NodeId, Variant[]>? uniqueNodesReadAttributes = null;
+            if (count > 1)
+            {
+                PrepareValidationCache(methodsToCall, out uniqueNodesReadAttributes);
+            }
+
+            NodeHandle?[] handles = ArrayPool<NodeHandle?>.Shared.Rent(count);
+            NodeState?[] nodes = ArrayPool<NodeState?>.Shared.Rent(count);
+            MethodState?[] methods = ArrayPool<MethodState?>.Shared.Rent(count);
+            ServiceResult[] errors = ArrayPool<ServiceResult>.Shared.Rent(count);
             var partition = OwnerPartition.Create(count);
             CallOperation[]? operations = null;
+            OperationBatch<CallMethodRequest, CallMethodResult>? batch = null;
             try
             {
                 for (int ii = 0; ii < count; ii++)
                 {
-                    if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                    {
-                        diagnosticInfos.Add(null!);
-                    }
-
                     // validate and route the request: the object is resolved once and the
                     // permissions are checked on what was resolved.
                     (ServiceResult error, IAsyncNodeManager? owner, NodeHandle? handle, NodeState? node, MethodState? method) = await RouteCallAsync(
                         context,
                         methodsToCall[ii],
                         uniqueNodesReadAttributes,
-                        // With resolver-based method lookup and an attribute cache, GetPermissionMetadataAsync
-                        // reads and caches the required permission attributes without the permissionsOnly shortcut.
-                        false,
+                        // without a cache the permission attributes are only read with permissionsOnly.
+                        permissionsOnly: uniqueNodesReadAttributes == null,
                         cancellationToken).ConfigureAwait(false);
 
                     if (error.StatusCode == StatusCodes.BadNodeIdUnknown)
@@ -2996,11 +2995,8 @@ namespace Opc.Ua.Server
                         // add diagnostics if requested.
                         if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                         {
-                            diagnosticInfos[ii] = ServerUtils.CreateDiagnosticInfo(
-                                Server,
-                                context,
-                                errors[ii],
-                                m_logger)!;
+                            (diagnosticInfos ??= new DiagnosticInfo[count])[ii] =
+                                ServerUtils.CreateDiagnosticInfo(Server, context, errors[ii], m_logger)!;
                             diagnosticsExist = true;
                         }
 
@@ -3016,11 +3012,8 @@ namespace Opc.Ua.Server
                 // call each owner with the calls routed to it.
                 if (partition.RoutedCount != 0)
                 {
-                    var batch = new OperationBatch<CallMethodRequest, CallMethodResult>(
-                        methodsToCall, handles, nodes, results, errors)
-                    {
-                        Methods = methods
-                    };
+                    batch = OperationBatch<CallMethodRequest, CallMethodResult>.Rent(
+                        methodsToCall, handles, nodes, results, errors, indexRanges: null, methods);
                     operations = partition.RentOperations<CallOperation>();
                     partition.BeginPlacement();
                     for (int ii = 0; ii < count; ii++)
@@ -3042,52 +3035,60 @@ namespace Opc.Ua.Server
                                 : owner.CallAsync(state.context, slice, state.cancellationToken))
                         .ConfigureAwait(false);
                 }
+
+                // a response that exceeds the response byte budget cannot be sent.
+                if (context.Execution.ResponseBudgetExceeded)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadResponseTooLarge,
+                        "The results of the Call exceed the response size limit.");
+                }
+
+                for (int ii = 0; ii < count; ii++)
+                {
+                    // set an error code for calls that were not handled by their owner.
+                    if (ReferenceEquals(errors[ii], s_nodeIdUnknown))
+                    {
+                        results[ii] = new CallMethodResult();
+                        errors[ii] = StatusCodes.BadNodeIdUnknown;
+                    }
+
+                    // update the diagnostic info and ensure the status code in the result is the same as the error code.
+                    if (errors[ii] != null && errors[ii].Code != StatusCodes.Good.Code)
+                    {
+                        results[ii] ??= new CallMethodResult();
+                        results[ii].StatusCode = errors[ii].Code;
+                    }
+                    if (MethodCallResultBuilder.HasDiagnosticDetails(errors[ii]) &&
+                        (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
+                    {
+                        (diagnosticInfos ??= new DiagnosticInfo[count])[ii] =
+                            ServerUtils.CreateDiagnosticInfo(Server, context, errors[ii], m_logger)!;
+                        diagnosticsExist = true;
+                    }
+                }
             }
             finally
             {
+                // every node manager call has completed: none of them uses the batch any more.
+                batch?.Return();
                 OwnerPartition.ReturnOperations(operations);
                 partition.Return();
-            }
-
-            // a response that exceeds the response byte budget cannot be sent.
-            if (context.Execution.ResponseBudgetExceeded)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadResponseTooLarge,
-                    "The results of the Call exceed the response size limit.");
-            }
-
-            for (int ii = 0; ii < count; ii++)
-            {
-                // set an error code for calls that were not handled by their owner.
-                if (ReferenceEquals(errors[ii], s_nodeIdUnknown))
-                {
-                    results[ii] = new CallMethodResult();
-                    errors[ii] = StatusCodes.BadNodeIdUnknown;
-                }
-
-                // update the diagnostic info and ensure the status code in the result is the same as the error code.
-                if (errors[ii] != null && errors[ii].Code != StatusCodes.Good.Code)
-                {
-                    results[ii] ??= new CallMethodResult();
-                    results[ii].StatusCode = errors[ii].Code;
-                }
-                if (MethodCallResultBuilder.HasDiagnosticDetails(errors[ii]) &&
-                    (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                {
-                    diagnosticInfos[ii] = ServerUtils.CreateDiagnosticInfo(
-                        Server,
-                        context,
-                        errors[ii],
-                        m_logger)!;
-                    diagnosticsExist = true;
-                }
+                ArrayPool<NodeHandle?>.Shared.Return(handles, clearArray: true);
+                ArrayPool<NodeState?>.Shared.Return(nodes, clearArray: true);
+                ArrayPool<MethodState?>.Shared.Return(methods, clearArray: true);
+                ArrayPool<ServiceResult>.Shared.Return(errors, clearArray: true);
             }
 
             // Clear the array only when no requested diagnostic information remains.
             UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
 
-            return (results, diagnosticInfos);
+            ArrayOf<DiagnosticInfo> diagnostics = default;
+            if (diagnosticInfos != null)
+            {
+                diagnostics = diagnosticInfos;
+            }
+            return (results, diagnostics);
         }
 
         /// <summary>
@@ -3536,34 +3537,17 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    if (ExceedsSelectClauseLimit(filter!))
-                    {
-                        errors[ii] = StatusCodes.BadEventFilterInvalid;
-                        continue;
-                    }
-
                     // validate the event filter.
-                    EventFilter.Result result = filter!.Validate(
-                        new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
-
-                    if (ServiceResult.IsBad(result.Status))
+                    (ServiceResult? filterError, EventFilterResult? filterResult) = await ValidateEventFilterAsync(
+                        context, filter!, cancellationToken).ConfigureAwait(false);
+                    if (filterResult != null)
                     {
-                        errors[ii] = result.Status;
-                        filterResults[ii] = result.ToEventFilterResult(
-                            context.DiagnosticsMask,
-                            context.StringTable,
-                            m_logger);
-                        continue;
+                        filterResults[ii] = filterResult;
                     }
-
-                    // Part 4 §7.22.3: rejected select clauses are reported per clause while
-                    // the item is still created (their event fields are returned as null).
-                    if (result.HasSelectClauseErrors)
+                    if (filterError != null)
                     {
-                        filterResults[ii] = result.ToEventFilterResult(
-                            context.DiagnosticsMask,
-                            context.StringTable,
-                            m_logger);
+                        errors[ii] = filterError;
+                        continue;
                     }
 
                     // check if a valid node.
@@ -4255,49 +4239,25 @@ namespace Opc.Ua.Server
                 MonitoredItemModifyRequest itemToModify = itemsToModify[ii];
                 done[ii] = true;
 
-                // check for a valid filter.
-                if (itemToModify.RequestedParameters.Filter.IsNull)
-                {
-                    errors[ii] = StatusCodes.BadEventFilterInvalid;
-                    continue;
-                }
-
                 // all event subscriptions required an event filter.
-
-                if (!itemToModify.RequestedParameters.Filter.TryGetValue(out EventFilter? filter))
+                if (itemToModify.RequestedParameters.Filter.IsNull ||
+                    !itemToModify.RequestedParameters.Filter.TryGetValue(out EventFilter? filter))
                 {
-                    errors[ii] = StatusCodes.BadEventFilterInvalid;
-                    continue;
-                }
-
-                if (ExceedsSelectClauseLimit(filter!))
-                {
-                    errors[ii] = StatusCodes.BadEventFilterInvalid;
+                    errors[ii] = StatusCodes.BadMonitoredItemFilterInvalid;
                     continue;
                 }
 
                 // validate the event filter.
-                EventFilter.Result result = filter!.Validate(
-                    new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
-
-                if (ServiceResult.IsBad(result.Status))
+                (ServiceResult? filterError, EventFilterResult? filterResult) = await ValidateEventFilterAsync(
+                    context, filter!, cancellationToken).ConfigureAwait(false);
+                if (filterResult != null)
                 {
-                    errors[ii] = result.Status;
-                    filterResults[ii] = result.ToEventFilterResult(
-                        context.DiagnosticsMask,
-                        context.StringTable,
-                        m_logger);
-                    continue;
+                    filterResults[ii] = filterResult;
                 }
-
-                // Part 4 §7.22.3: rejected select clauses are reported per clause while
-                // the item is still modified (their event fields are returned as null).
-                if (result.HasSelectClauseErrors)
+                if (filterError != null)
                 {
-                    filterResults[ii] = result.ToEventFilterResult(
-                        context.DiagnosticsMask,
-                        context.StringTable,
-                        m_logger);
+                    errors[ii] = filterError;
+                    continue;
                 }
 
                 // Re-subscribe before committing the new parameters: a Bad operation result
@@ -5818,6 +5778,11 @@ namespace Opc.Ua.Server
             // If it happens that nodemanager does not fully implement GetPermissionMetadata,
             // fallback to GetNodeMetadataAsync
             NodeMetadata? nodeMetadata;
+            if (permissionsOnly)
+            {
+                // a request with one operation has no cache, but the interface promises one.
+                uniqueNodesServiceAttributes ??= [];
+            }
             try
             {
                 nodeMetadata = await nodeManager.GetPermissionMetadataAsync(
@@ -6046,6 +6011,50 @@ namespace Opc.Ua.Server
         /// Server-wide queue and sampling limits for items without a bound source.
         /// </summary>
         private readonly ServerConfiguration m_configuration;
+
+        /// <summary>
+        /// Validates the event filter of a monitored item.
+        /// </summary>
+        /// <remarks>
+        /// CreateMonitoredItems and ModifyMonitoredItems report an invalid filter as
+        /// Bad_MonitoredItemFilterInvalid (Part 4 §5.13.2.4, §5.13.3.4). Rejected select clauses
+        /// are reported in the filter result while the item is still created or modified, as long
+        /// as one clause is valid (Part 4 §7.22.3); their event fields are returned as null.
+        /// </remarks>
+        /// <param name="context">The operation context.</param>
+        /// <param name="filter">The event filter.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The error, or null for an accepted filter, and the filter result to return
+        /// if there is one.</returns>
+        private async ValueTask<(ServiceResult? Error, EventFilterResult? Result)> ValidateEventFilterAsync(
+            OperationContext context,
+            EventFilter filter,
+            CancellationToken cancellationToken)
+        {
+            if (ExceedsSelectClauseLimit(filter))
+            {
+                return (StatusCodes.BadMonitoredItemFilterInvalid, null);
+            }
+
+            EventFilter.Result result = filter.Validate(
+                new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
+            await EventFieldTypeValidation.RejectIndexRangesOnScalarFieldsAsync(
+                filter,
+                result,
+                Server.DefaultSystemContext,
+                Server.TypeTree,
+                (typeId, ct) => FindNodeInAddressSpaceAsync(context, typeId, ct),
+                cancellationToken).ConfigureAwait(false);
+
+            bool rejected = ServiceResult.IsBad(result.Status);
+            return (
+                rejected
+                    ? new ServiceResult(StatusCodes.BadMonitoredItemFilterInvalid, result.Status.LocalizedText)
+                    : null,
+                rejected || result.HasSelectClauseErrors
+                    ? result.ToEventFilterResult(context.DiagnosticsMask, context.StringTable, m_logger)
+                    : null);
+        }
 
         /// <summary>
         /// Returns whether an event filter has more select clauses than the server accepts
