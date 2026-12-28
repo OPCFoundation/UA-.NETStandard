@@ -153,8 +153,17 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             var healthy = new ControlledEventSource("Healthy");
             var pending = new ControlledEventSource("Pending");
-            await AddSourcesAsync(healthy).ConfigureAwait(false);
-            await AddSourcesAsync(pending).ConfigureAwait(false);
+            if (serverNotifier)
+            {
+                await AddSourcesAsync(healthy).ConfigureAwait(false);
+                await AddSourcesAsync(pending).ConfigureAwait(false);
+            }
+            else
+            {
+                // node managers subscribe concurrently, one node manager subscribes its items in order: the
+                // healthy item is subscribed when the pending source starts.
+                await AddSourcesAsync(healthy, pending).ConfigureAwait(false);
+            }
             using var cancellation = new CancellationTokenSource();
             Task<CreateMonitoredItemsResponse> creation = m_services.CreateMonitoredItemsAsync(
                 NewRequestHeader(),
