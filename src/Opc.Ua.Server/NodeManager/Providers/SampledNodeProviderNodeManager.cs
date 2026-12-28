@@ -77,7 +77,7 @@ namespace Opc.Ua.Server
                     }
                     MonitoredItemCreateRequest request = operation.Request;
                     uint attributeId = request.ItemToMonitor.AttributeId;
-                    (ServiceResult error, NodeMetadata? metadata) = await ValidateSourceNodeAsync(
+                    (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
                         context, handle, attributeId, cancellationToken).ConfigureAwait(false);
                     if (metadata != null)
                     {
@@ -94,7 +94,7 @@ namespace Opc.Ua.Server
                     }
                     MonitoringParameters parameters = request.RequestedParameters;
                     AsyncCustomNodeManager.ValidateMonitoringFilterResult filter = await ValidateFilterAsync(
-                        context, handle, metadata, attributeId, parameters.Filter, cancellationToken)
+                        context, handle, metadata, attributeId, parameters.Filter, isRouted: true, cancellationToken)
                         .ConfigureAwait(false);
                     if (StatusCode.IsBad(filter.StatusCode))
                     {
@@ -165,7 +165,7 @@ namespace Opc.Ua.Server
                     {
                         continue;
                     }
-                    (ServiceResult error, NodeMetadata? metadata) = await ValidateSourceNodeAsync(
+                    (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
                         context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
                     if (metadata == null)
                     {
@@ -174,8 +174,13 @@ namespace Opc.Ua.Server
                     }
                     MonitoringParameters parameters = operation.Request.RequestedParameters;
                     AsyncCustomNodeManager.ValidateMonitoringFilterResult filter = await ValidateFilterAsync(
-                        context, handle, metadata, item.AttributeId, parameters.Filter, cancellationToken)
-                        .ConfigureAwait(false);
+                        context,
+                        handle,
+                        metadata,
+                        item.AttributeId,
+                        parameters.Filter,
+                        isRouted: true,
+                        cancellationToken).ConfigureAwait(false);
                     if (StatusCode.IsBad(filter.StatusCode))
                     {
                         operation.SetError(filter.StatusCode);
@@ -293,7 +298,7 @@ namespace Opc.Ua.Server
                     }
                     // an item whose node is missing stays unresolved: the server adopts it once the
                     // node is back.
-                    (_, NodeMetadata? metadata) = await ValidateSourceNodeAsync(
+                    (_, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
                         null, handle, stored.AttributeId, cancellationToken).ConfigureAwait(false);
                     if (metadata == null)
                     {
@@ -446,7 +451,7 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2000
             OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(monitoredItem);
 #pragma warning restore CA2000
-            (ServiceResult error, NodeMetadata? metadata) = await ValidateSourceNodeAsync(
+            (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
                 context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
             if (metadata == null)
             {
@@ -456,7 +461,8 @@ namespace Opc.Ua.Server
                 ? new ExtensionObject(original)
                 : default;
             AsyncCustomNodeManager.ValidateMonitoringFilterResult validation = await ValidateFilterAsync(
-                context, handle, metadata, item.AttributeId, filter, cancellationToken).ConfigureAwait(false);
+                context, handle, metadata, item.AttributeId, filter, isRouted: false, cancellationToken)
+                .ConfigureAwait(false);
             if (StatusCode.IsBad(validation.StatusCode))
             {
                 // ends this item only: another status would refuse the replacement for all items.
@@ -524,33 +530,6 @@ namespace Opc.Ua.Server
             return ServiceResult.IsBad(result)
                 ? result
                 : NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, permission);
-        }
-
-        /// <summary>
-        /// The metadata of the node of an item, or the error that refuses the item.
-        /// </summary>
-        private async ValueTask<(ServiceResult Error, NodeMetadata? Metadata)> ValidateSourceNodeAsync(
-            OperationContext? context,
-            NodeHandle handle,
-            uint attributeId,
-            CancellationToken cancellationToken)
-        {
-            NodeMetadata? metadata;
-            try
-            {
-                metadata = await Provider.GetMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ServiceResultException exception)
-            {
-                return (new ServiceResult(exception), null);
-            }
-            if (metadata == null)
-            {
-                return (StatusCodes.BadNodeIdUnknown, null);
-            }
-            return Attributes.IsValid(metadata.NodeClass, attributeId)
-                ? (ServiceResult.Good, metadata)
-                : (StatusCodes.BadAttributeIdInvalid, null);
         }
 
         /// <summary>

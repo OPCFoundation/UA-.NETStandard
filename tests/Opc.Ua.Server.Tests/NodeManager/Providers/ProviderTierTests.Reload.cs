@@ -198,6 +198,45 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The EURange can belong to another node manager, which the reload does not touch.
+        /// </summary>
+        [Test]
+        public async Task PercentDeadbandUsesTheEuRangeOfAnotherNodeManagerAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            // 10 % of the foreign range are 20, and of the own one 200.
+            DictionaryNodeProvider Create()
+            {
+                return provider = new DictionaryNodeProvider(ReloadNamespaceUri)
+                {
+                    LevelHigh = 2000,
+                    ForeignRange = m_server.RawProvider.Id("Tools.Level.EURange")
+                };
+            }
+            NodeManagerSlot slot = await AddProviderAsync(Create, timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult created = await client
+                .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+            Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.Good));
+            await ReportsAboveTheDeadbandAsync().ConfigureAwait(false);
+
+            await ReplaceProviderAsync(slot, Create, timeout.Token).ConfigureAwait(false);
+
+            await ReportsAboveTheDeadbandAsync().ConfigureAwait(false);
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            async Task ReportsAboveTheDeadbandAsync()
+            {
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+                provider.SetValue(LevelPath, Variant.From(115.0));
+                await SampledAsync(provider).ConfigureAwait(false);
+                provider.SetValue(LevelPath, Variant.From(125.0));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(125.0));
+            }
+        }
+
+        /// <summary>
         /// When the EURange cannot be read, the filter is refused for the item that needs it; the
         /// other items continue with the replacement.
         /// </summary>

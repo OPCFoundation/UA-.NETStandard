@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -61,6 +60,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ReadOnlyMemory<MonitoredItemCreateOperation> create = CreateItem(out _);
             ReadOnlyMemory<MonitoredItemModifyOperation> modify = ModifyItem(out _);
             ReadOnlyMemory<MonitoredItemOperation> items = Items(out _);
+            SetupMetadata(provider, NodeClass.Variable);
             provider.Setup(p => p.CreateMonitoredItemsAsync(
                 m_operationContext,
                 It.Is<IProviderMonitoredItemFactory>(factory =>
@@ -111,21 +111,26 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The host checks the values of the items its factory created only.
+        /// The host checks the values of the items its factory created only. The others leave
+        /// nothing behind, also when the provider or an item fails while it is deleted.
         /// </summary>
-        [Test]
-        public async Task ItemsTheFactoryDidNotCreateAreRefusedAndDeletedAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ItemsTheFactoryDidNotCreateAreRefusedAndDeletedAsync(bool deletionFails)
         {
-            IMonitoredItem item = Mock.Of<IMonitoredItem>();
+            var items = new[] { new Mock<IMonitoredItem>(), new Mock<IMonitoredItem>() };
+            items[0].Setup(item => item.Dispose()).Throws<InvalidOperationException>();
             var deleted = new List<IMonitoredItem>();
             var provider = new Mock<IMonitoringNodeProvider>();
+            SetupMetadata(provider, NodeClass.Variable);
             provider.Setup(p => p.CreateMonitoredItemsAsync(
                 It.IsAny<OperationContext>(), It.IsAny<IProviderMonitoredItemFactory>(),
                 It.IsAny<ReadOnlyMemory<MonitoredItemCreateOperation>>(), It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, IProviderMonitoredItemFactory _,
                     ReadOnlyMemory<MonitoredItemCreateOperation> operations, CancellationToken _) =>
                 {
-                    operations.Span[0].SetResult(item);
+                    operations.Span[0].SetResult(items[0].Object);
+                    operations.Span[1].SetResult(items[1].Object);
                     return default;
                 });
             provider.Setup(p => p.DeleteMonitoredItemsAsync(
@@ -133,19 +138,66 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, ReadOnlyMemory<MonitoredItemOperation> operations, CancellationToken _) =>
                 {
-                    deleted.Add(operations.Span[0].MonitoredItem);
-                    return default;
+                    foreach (MonitoredItemOperation operation in operations.Span)
+                    {
+                        deleted.Add(operation.MonitoredItem);
+                    }
+                    return deletionFails ? throw new InvalidOperationException("The backend is gone.") : default;
                 });
             IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
-            MonitoredItemCreateOperation[] create = CreateItem(out ServiceResult[] errors);
+            MonitoredItemCreateOperation[] create = CreateItems(2, out ServiceResult[] errors);
 
             await host.CreateMonitoredItemsAsync(
                 m_operationContext, 7, 250, TimestampsToReturn.Server, create, false, new MonitoredItemIdFactory())
                 .ConfigureAwait(false);
 
-            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
-            Assert.That(create[0].MonitoredItem, Is.Null);
-            Assert.That(deleted, Is.EqualTo(new[] { item }));
+            Assert.That(
+                errors.Select(error => error.StatusCode), Is.All.EqualTo((StatusCode)StatusCodes.BadNotSupported));
+            Assert.That(create.Select(operation => operation.MonitoredItem), Is.All.Null);
+            Assert.That(deleted, Is.EqualTo(items.Select(item => item.Object)));
+            foreach (Mock<IMonitoredItem> item in items)
+            {
+                item.Verify(refused => refused.Dispose(), Times.Once);
+            }
+        }
+
+        /// <summary>
+        /// An attribute the node does not have, or a node that is gone, does not reach the provider.
+        /// </summary>
+        [Test]
+        public async Task ItemsOnAttributesTheNodeDoesNotHaveDoNotReachTheProviderAsync()
+        {
+            Assert.That(
+                await CreateAsync(NodeClass.Variable, Attributes.Executable).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.BadAttributeIdInvalid));
+            Assert.That(
+                await CreateAsync(NodeClass.Object, Attributes.Value).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.BadAttributeIdInvalid));
+            Assert.That(
+                await CreateAsync(null, Attributes.Value).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.BadNodeIdUnknown));
+
+            async Task<StatusCode> CreateAsync(NodeClass? nodeClass, uint attributeId)
+            {
+                var provider = new Mock<IMonitoringNodeProvider>(MockBehavior.Strict);
+                SetupMetadata(provider, nodeClass);
+                IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
+                MonitoredItemCreateOperation[] create = NodeManagerOperations.CreateMonitoredItemCreate(
+                    [
+                        new MonitoredItemCreateRequest
+                        {
+                            ItemToMonitor = new ReadValueId { NodeId = s_nodeId, AttributeId = attributeId }
+                        }
+                    ],
+                    [new NodeHandle { NodeId = s_nodeId }],
+                    out _,
+                    out _,
+                    out ServiceResult[] errors);
+                await host.CreateMonitoredItemsAsync(
+                    m_operationContext, 7, 250, TimestampsToReturn.Server, create, false, new MonitoredItemIdFactory())
+                    .ConfigureAwait(false);
+                return errors[0].StatusCode;
+            }
         }
 
         /// <summary>
@@ -381,16 +433,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// A page only touches its own references, and the next one goes on in the same list.
+        /// The next page goes on in the same references.
         /// </summary>
         [Test]
-        public async Task BrowseGoesThroughTheListOfTheProviderPageByPageAsync()
+        public async Task BrowseGoesThroughTheReferencesOfTheProviderPageByPageAsync()
         {
-            var references = new CountingList(1000);
+            ExpandedNodeId[] expected = [.. Enumerable.Range(1, 1000).Select(
+                index => new ExpandedNodeId((uint)index, 0, "urn:opcfoundation.org:tests:remote", 1))];
+            ArrayOf<ProviderReference> references = Array.ConvertAll(
+                expected, target => new ProviderReference(ReferenceTypeIds.Organizes, false, target));
             Mock<INodeProvider> provider = CreateProvider();
             provider.Setup(p => p.GetReferencesAsync(
                 It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<IReadOnlyList<ProviderReference>>(references));
+                .Returns(new ValueTask<ArrayOf<ProviderReference>>(references));
             IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
             using ContinuationPoint point = CreateContinuationPoint(nodeClassMask: 0);
             point.MaxResultsToReturn = 10;
@@ -403,47 +458,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     .ConfigureAwait(false);
                 targets.AddRange(found.ConvertAll(reference => reference.NodeId));
                 Assert.That(next, page < 100 ? Is.SameAs(point) : Is.Null);
-                // the first reference of the next page tells that there is one.
-                Assert.That(references.Reads, Is.LessThanOrEqualTo(page * 11));
             }
 
-            Assert.That(targets, Is.EqualTo(Enumerable.Range(0, 1000).Select(CountingList.Target)));
+            Assert.That(targets, Is.EqualTo(expected));
             provider.Verify(p => p.GetReferencesAsync(
                 It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()), Times.Once);
-        }
-
-        /// <summary>
-        /// References to nodes of another server that are created when they are read.
-        /// </summary>
-        private sealed class CountingList(int count) : IReadOnlyList<ProviderReference>
-        {
-            public int Reads { get; private set; }
-
-            public int Count => count;
-
-            public ProviderReference this[int index]
-            {
-                get
-                {
-                    Reads++;
-                    return new ProviderReference(ReferenceTypeIds.Organizes, false, Target(index));
-                }
-            }
-
-            public static ExpandedNodeId Target(int index)
-            {
-                return new ExpandedNodeId((uint)index + 1, 0, "urn:opcfoundation.org:tests:remote", 1);
-            }
-
-            public IEnumerator<ProviderReference> GetEnumerator()
-            {
-                throw new NotSupportedException("The host must not go through the whole list.");
-            }
-
-            IEnumerator IEnumerable.GetEnumerator()
-            {
-                return GetEnumerator();
-            }
         }
 
         [Test]
@@ -523,7 +542,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(factory.NamespacesUris.Count, Is.Zero);
             IAsyncNodeManager host = await factory.CreateAsync(m_context.Object, new ApplicationConfiguration())
                 .ConfigureAwait(false);
-            Assert.That(host.NamespaceUris, Is.SameAs(provider.NamespaceUris));
+            Assert.That(host.NamespaceUris, Is.EqualTo(provider.NamespaceUris.ToArray()));
 
             IAsyncNodeManagerFactory broken = NodeProviders.CreateFactory((context, configuration) => null!);
             Assert.That(
@@ -559,7 +578,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }));
             provider.Setup(p => p.GetReferencesAsync(
                 It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<IReadOnlyList<ProviderReference>>(
+                .Returns(new ValueTask<ArrayOf<ProviderReference>>(
                     [new ProviderReference(ReferenceTypeIds.Organizes, false, s_remoteId), .. references]));
             return provider;
         }
@@ -575,10 +594,37 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             };
         }
 
+        /// <summary>
+        /// Lets every node of a provider have the given node class, or none of them exist.
+        /// </summary>
+        private static void SetupMetadata(Mock<IMonitoringNodeProvider> provider, NodeClass? nodeClass)
+        {
+            provider.Setup(p => p.GetMetadataAsync(
+                It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext? _, NodeHandle handle, CancellationToken _) =>
+                    new ValueTask<NodeMetadata?>(nodeClass == null
+                        ? null
+                        : new NodeMetadata(handle, handle.NodeId) { NodeClass = nodeClass.Value }));
+        }
+
         private static MonitoredItemCreateOperation[] CreateItem(out ServiceResult[] errors)
         {
+            return CreateItems(1, out errors);
+        }
+
+        private static MonitoredItemCreateOperation[] CreateItems(int count, out ServiceResult[] errors)
+        {
+            MonitoredItemCreateRequest[] requests = [.. Enumerable.Range(0, count).Select(
+                _ => new MonitoredItemCreateRequest
+                {
+                    ItemToMonitor = new ReadValueId { NodeId = s_nodeId, AttributeId = Attributes.Value }
+                })];
             return NodeManagerOperations.CreateMonitoredItemCreate(
-                [new MonitoredItemCreateRequest()], [new NodeHandle { NodeId = s_nodeId }], out _, out _, out errors);
+                requests,
+                Array.ConvertAll(requests, _ => new NodeHandle { NodeId = s_nodeId }),
+                out _,
+                out _,
+                out errors);
         }
 
         private static MonitoredItemModifyOperation[] ModifyItem(out ServiceResult[] errors)

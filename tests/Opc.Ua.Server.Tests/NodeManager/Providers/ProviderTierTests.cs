@@ -307,11 +307,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task BrowseHidesTargetsTheUserMayNotBrowseAsync()
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
-            IReadOnlyList<ProviderReference> references = await raw
+            ArrayOf<ProviderReference> references = await raw
                 .GetReferencesAsync(null, new NodeHandle { NodeId = raw.Id("Plant.Line") }, default)
                 .ConfigureAwait(false);
             Assert.That(
-                references.Select(r => r.TargetId), Does.Contain((ExpandedNodeId)raw.Id("Plant.Line.Secret")));
+                references.ToList().Select(r => r.TargetId), Does.Contain((ExpandedNodeId)raw.Id("Plant.Line.Secret")));
 
             foreach (NodeId line in new[] { raw.Id("Plant.Line"), InMemoryId("Plant.Line") })
             {
@@ -812,10 +812,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
-        private sealed class ReplacingFactory(NodeId replaced, Func<NodeId, NodeState>? replacement = null)
+        private sealed class ReplacingFactory(
+            NodeId replaced,
+            Func<NodeId, NodeState>? replacement = null,
+            string namespaceUri = ProviderTierTestServer.RawNamespaceUri)
             : IAsyncNodeManagerFactory
         {
-            public ArrayOf<string> NamespacesUris => [ProviderTierTestServer.RawNamespaceUri];
+            public ArrayOf<string> NamespacesUris => [namespaceUri];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
                 INodeProviderContext server,
@@ -823,7 +826,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new ReplacingNodeManager(server, configuration, replaced, replacement));
+                    new ReplacingNodeManager(server, configuration, replaced, replacement, namespaceUri));
             }
         }
 

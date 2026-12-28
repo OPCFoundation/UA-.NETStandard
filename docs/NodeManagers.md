@@ -585,8 +585,8 @@ the methods of the condition find the branch by the EventId.
 - `GetReferencesAsync` returns every reference of a node, forward and inverse
   (`HasTypeDefinition` included). The host filters by direction, reference type
   and node class, pages with BrowseNext and answers TranslateBrowsePathsToNodeIds
-  from the same list, so Browse and path translation always agree. The host does
-  not copy the list. A continuation point keeps it, so do not change it after you
+  from the same array, so Browse and path translation always agree. The host does
+  not copy the array. A continuation point keeps it, so do not change it after you
   returned it. Browse leaves out targets the user may not browse, so set
   `RolePermissions` and `AccessRestrictions` in the metadata of nodes that are not
   visible to everybody.
@@ -617,10 +617,16 @@ the methods of the condition find the branch by the EventId.
   count. The provider validates that the method belongs to the object.
 - The host owns the data change monitored items. It samples the nodes with
   `ReadAsync` at the sampling rates and queue limits of the server configuration,
-  in one call for all items with the same rate, and applies deadbands (a deadband in
-  percent needs an `EURange` property that the provider returns with `HasProperty`). It restores the items of durable
-  subscriptions, and the items continue when the provider is reloaded at runtime.
-  Aggregate filters answer `Bad_MonitoredItemFilterUnsupported`.
+  in one call for all items with the same rate, and applies deadbands. It restores the
+  items of durable subscriptions, and the items continue when the provider is reloaded
+  at runtime.
+- An item on an attribute that the `NodeClass` of the metadata does not have answers
+  `Bad_AttributeIdInvalid`. An `AggregateFilter` answers
+  `Bad_MonitoredItemFilterUnsupported`.
+- A deadband in percent needs an `EURange` property that the provider returns with
+  `HasProperty`. The host reads it like a Read of the user: another node manager can own
+  or replace the property, and a user who may not read it gets
+  `Bad_DeadbandFilterInvalid`.
 - Nothing tells the host that a provider changed a permission, so the host asks for the
   metadata of a sampled node and checks the permissions before it reports a sample.
 - An item continues with the replacement of its provider under the terms of the replacement: the
@@ -638,12 +644,20 @@ the methods of the condition find the branch by the EventId.
   access is denied. When the check takes long, the reported values wait for it in
   their order: the filter, the sampling interval and the discard policy of the item
   apply as if there were no wait, so no more values wait than its queue holds. The
-  host refuses an item that was created in another way with `Bad_NotSupported`,
-  because it cannot check its values.
-- The host validates the filter of a monitored item before an
-  `IMonitoringNodeProvider` gets the request, and the item applies it. To modify an
-  item, pass the requested filter to `ModifyAttributes` and set the result as the
-  error of the operation.
+  filter compares a value with the last one the subscriber was allowed to see. Pass the
+  cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
+  when the item is disabled or deleted. The host refuses an item that was created in
+  another way with `Bad_NotSupported` and disposes it, because it cannot check its
+  values.
+- An `IMonitoringNodeProvider` reports values the way the client asked for them. Apply
+  the `IndexRange` and the `DataEncoding` of the item to a copy of the value, for
+  example with `BaseVariableState.ApplyIndexRangeAndDataEncoding`, before you call
+  `QueueValue`. Report the error, such as `Bad_IndexRangeNoData`, when a value cannot
+  be transformed.
+- The host validates the attribute and the filter of a monitored item before an
+  `IMonitoringNodeProvider` gets the request, and the item applies the filter. To modify
+  an item, pass the requested filter to `ModifyAttributes` and set the result as the
+  error of the operation. The item takes a new `EURange` over with that call only.
 - The queue of an item is never larger than `MaxNotificationQueueSize` of the server
   configuration, whatever size the provider passes on.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items

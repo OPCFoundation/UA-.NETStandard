@@ -3,7 +3,7 @@
 
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,13 +16,26 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     {
         public const string NamespaceUri = "urn:opcfoundation.org:tests:providers:pushing";
 
-        public IReadOnlyList<string> NamespaceUris => [NamespaceUri];
+        public ArrayOf<string> NamespaceUris => [NamespaceUri];
 
         /// <summary>The variable.</summary>
         public NodeId Sensor { get; private set; }
 
         /// <summary>The EURange property of the variable; it has none while this is not set.</summary>
         public Range? EURange { get; set; }
+
+        /// <summary>The property itself.</summary>
+        public NodeId RangeId { get; private set; }
+
+        /// <summary>A change to the metadata of the property.</summary>
+        public Action<NodeMetadata>? RangeOverlay { get; set; }
+
+        /// <summary>The error of every modification while it is set.</summary>
+        public ServiceResult? ModifyError { get; set; }
+
+        /// <summary>Whether values of an item wait for the access check.</summary>
+        public bool IsCheckingDelivery =>
+            m_items.Values.Any(item => ((DataChangeMonitoredItem)item).IsCheckingDelivery);
 
         /// <summary>A change to the metadata of the variable.</summary>
         public Action<NodeMetadata>? Overlay { get; set; }
@@ -58,7 +71,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             INodeProviderContext context, ExternalReferences references, CancellationToken cancellationToken)
         {
             Sensor = new NodeId("Sensor", (ushort)context.NamespaceUris.GetIndexOrAppend(NamespaceUri));
-            m_range = new NodeId("Sensor.EURange", Sensor.NamespaceIndex);
+            RangeId = new NodeId("Sensor.EURange", Sensor.NamespaceIndex);
             return default;
         }
 
@@ -70,15 +83,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public ValueTask<NodeHandle?> ResolveAsync(NodeId nodeId, CancellationToken cancellationToken)
         {
             return new ValueTask<NodeHandle?>(
-                nodeId == Sensor || nodeId == m_range ? new NodeHandle { NodeId = nodeId, Validated = true } : null);
+                nodeId == Sensor || nodeId == RangeId ? new NodeHandle { NodeId = nodeId, Validated = true } : null);
         }
 
         public async ValueTask<NodeMetadata?> GetMetadataAsync(
             OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
         {
-            if (handle.NodeId == m_range)
+            if (handle.NodeId == RangeId)
             {
-                return new NodeMetadata(handle, handle.NodeId)
+                var range = new NodeMetadata(handle, handle.NodeId)
                 {
                     NodeClass = NodeClass.Variable,
                     BrowseName = QualifiedName.From(BrowseNames.EURange),
@@ -88,6 +101,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     ValueRank = ValueRanks.Scalar,
                     AccessLevel = AccessLevels.CurrentRead
                 };
+                RangeOverlay?.Invoke(range);
+                return range;
             }
             if (MetadataGate is { } gate)
             {
@@ -107,12 +122,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return metadata;
         }
 
-        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
         {
-            return new ValueTask<IReadOnlyList<ProviderReference>>(
+            return new ValueTask<ArrayOf<ProviderReference>>(
                 EURange != null && handle.NodeId == Sensor
-                    ? [new ProviderReference(ReferenceTypeIds.HasProperty, false, m_range)]
+                    ? [new ProviderReference(ReferenceTypeIds.HasProperty, false, RangeId)]
                     : []);
         }
 
@@ -124,7 +139,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             foreach (ReadOperation operation in operations.Span)
             {
-                if (operation.Request.NodeId == m_range && operation.Request.AttributeId == Attributes.Value)
+                if (operation.Request.NodeId == RangeId && operation.Request.AttributeId == Attributes.Value)
                 {
                     operation.SetResult(new DataValue(Variant.FromStructure(EURange!)));
                     continue;
@@ -159,6 +174,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             foreach (MonitoredItemModifyOperation operation in operations.Span)
             {
+                if (ModifyError != null)
+                {
+                    operation.SetError(ModifyError);
+                    continue;
+                }
                 MonitoringParameters parameters = operation.Request.RequestedParameters;
                 _ = parameters.Filter.TryGetValue(out MonitoringFilter? filter);
                 operation.SetError(m_items[operation.MonitoredItem.Id].ModifyAttributes(
@@ -212,7 +232,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
-        private NodeId m_range;
         private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_items = new();
     }
 }

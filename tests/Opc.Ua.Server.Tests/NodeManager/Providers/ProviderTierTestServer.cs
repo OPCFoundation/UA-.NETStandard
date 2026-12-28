@@ -376,7 +376,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             m_namespaceUri = namespaceUri;
         }
 
-        public IReadOnlyList<string> NamespaceUris => [m_namespaceUri];
+        public ArrayOf<string> NamespaceUris => [m_namespaceUri];
 
         /// <summary>The context the host passed to <see cref="StartAsync"/>.</summary>
         public INodeProviderContext Context { get; private set; } = null!;
@@ -395,6 +395,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>The upper end of the EURange of the node Level.</summary>
         public double LevelHigh { get; init; } = 200;
+
+        /// <summary>The EURange of the node Level when another node manager owns it.</summary>
+        public NodeId ForeignRange { get; init; }
 
         /// <summary>The path of an additional object, or nothing.</summary>
         public string? Extra { get; init; }
@@ -480,7 +483,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 NodeClass.Variable,
                 VariableTypeIds.PropertyType,
                 Variant.FromStructure(new Range { Low = 0, High = LevelHigh }));
-            Link("Tools.Level", ReferenceTypeIds.HasProperty, "Tools.Level.EURange");
+            if (ForeignRange.IsNull)
+            {
+                Link("Tools.Level", ReferenceTypeIds.HasProperty, "Tools.Level.EURange");
+            }
+            else
+            {
+                m_nodes["Tools.Level"].References.Add(
+                    new ProviderReference(ReferenceTypeIds.HasProperty, false, ForeignRange));
+            }
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(
@@ -577,14 +588,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return new ValueTask<NodeMetadata?>(metadata);
         }
 
-        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
             if (!TryGet(handle, out Node? node))
             {
-                return new ValueTask<IReadOnlyList<ProviderReference>>([]);
+                return new ValueTask<ArrayOf<ProviderReference>>([]);
             }
             if (Unreachable != null && handle.NodeId == Id(Unreachable))
             {
@@ -597,7 +608,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     new(ReferenceTypeIds.HasTypeDefinition, false, node.TypeDefinition)
                 };
                 references.AddRange(node.References);
-                return new ValueTask<IReadOnlyList<ProviderReference>>(references);
+                return new ValueTask<ArrayOf<ProviderReference>>(references);
             }
         }
 
@@ -767,8 +778,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         INodeProviderContext context,
         ApplicationConfiguration configuration,
         NodeId replaced,
-        Func<NodeId, NodeState>? replacement)
-        : AsyncCustomNodeManager(context, configuration, ProviderTierTestServer.RawNamespaceUri), INodeManagerNodeOverrides
+        Func<NodeId, NodeState>? replacement,
+        string namespaceUri)
+        : AsyncCustomNodeManager(context, configuration, namespaceUri), INodeManagerNodeOverrides
     {
         public ArrayOf<NodeId> OverriddenNodeIds { get; } = [replaced];
 
@@ -798,7 +810,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The provider with the nodes.</summary>
         public DictionaryNodeProvider Inner => inner;
 
-        public IReadOnlyList<string> NamespaceUris => inner.NamespaceUris;
+        public ArrayOf<string> NamespaceUris => inner.NamespaceUris;
 
         public NodeId Id(string path)
         {
@@ -827,7 +839,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return inner.GetMetadataAsync(context, handle, cancellationToken);
         }
 
-        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
         {
             return inner.GetReferencesAsync(context, handle, cancellationToken);

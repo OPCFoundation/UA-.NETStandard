@@ -760,6 +760,7 @@ namespace Opc.Ua.Server
                 {
                     return StatusCodes.BadQueryTooComplex;
                 }
+                HashSet<ExpandedNodeId>? found = null;
                 foreach (NodeId externalTarget in externalTargetIds)
                 {
                     var description = new ReferenceDescription();
@@ -767,7 +768,8 @@ namespace Opc.Ua.Server
                             context, externalTarget, NodeClass.Unspecified, BrowseResultMask.BrowseName,
                             description, cancellationToken)
                         .ConfigureAwait(false);
-                    if (description.BrowseName == element.TargetName && !targetIds.Contains(externalTarget))
+                    if (description.BrowseName == element.TargetName &&
+                        (found ??= new HashSet<ExpandedNodeId>(targetIds)).Add(externalTarget))
                     {
                         targetIds.Add(externalTarget);
                         if (!budget.TryCharge(1))

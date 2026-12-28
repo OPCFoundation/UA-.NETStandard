@@ -372,18 +372,163 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A deadband in percent would reveal the EURange to a user who may not read it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DeadbandNeedsAnEURangeTheUserMayReadAsync(bool modified)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.EURange = new Range { Low = 0, High = 200 };
+            ExtensionObject filter = PercentDeadband();
+            Action<NodeMetadata>[] denials =
+            [
+                metadata => metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions,
+                metadata => metadata.AccessLevel = AccessLevels.CurrentWrite,
+                metadata => metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired
+            ];
+            try
+            {
+                await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                if (modified)
+                {
+                    await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+                }
+                foreach (Action<NodeMetadata> denial in denials)
+                {
+                    provider.RangeOverlay = denial;
+                    Assert.That(await RequestAsync().ConfigureAwait(false), Is.EqualTo(StatusCodes.BadDeadbandFilterInvalid));
+                }
+                provider.RangeOverlay = null;
+                Assert.That(await RequestAsync().ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+
+                Task<StatusCode> RequestAsync()
+                {
+                    return modified ? client.ModifyAsync(10, filter) : client.MonitorAsync(provider.Sensor, filter: filter);
+                }
+            }
+            finally
+            {
+                provider.RangeOverlay = null;
+                provider.EURange = null;
+            }
+        }
+
+        /// <summary>
+        /// The deadband refers to the EURange a client reads, also when another node manager
+        /// replaces the property.
+        /// </summary>
+        [Test]
+        public async Task DeadbandUsesTheReplacementOfTheEURangeAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 0.0;
+            provider.EURange = new Range { Low = 0, High = 1000 };
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(new ReplacingFactory(
+                        provider.RangeId,
+                        nodeId => new PropertyState(null)
+                        {
+                            NodeId = nodeId,
+                            BrowseName = QualifiedName.From(BrowseNames.EURange),
+                            DisplayName = LocalizedText.From(BrowseNames.EURange),
+                            TypeDefinitionId = VariableTypeIds.PropertyType,
+                            DataType = DataTypeIds.Range,
+                            ValueRank = ValueRanks.Scalar,
+                            AccessLevel = AccessLevels.CurrentRead,
+                            UserAccessLevel = AccessLevels.CurrentRead,
+                            Value = Variant.FromStructure(new Range { Low = 0, High = 200 })
+                        },
+                        PushingNodeProvider.NamespaceUri))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                Assert.That(
+                    await client.MonitorAsync(provider.Sensor, filter: PercentDeadband()).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+                await client.PublishAsync(1).ConfigureAwait(false);
+
+                provider.Push(15.0);
+                provider.Push(25.0);
+                List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                Assert.That(values.Select(Value), Is.EqualTo(s_overDeadband));
+            }
+            finally
+            {
+                provider.EURange = null;
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// An item keeps the EURange of its filter when the provider refuses the modification.
+        /// </summary>
+        [Test]
+        public async Task RefusedModificationKeepsTheEURangeOfTheItemAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 0.0;
+            provider.EURange = new Range { Low = 0, High = 200 };
+            try
+            {
+                await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                await client.MonitorAsync(provider.Sensor, filter: PercentDeadband()).ConfigureAwait(false);
+                await client.PublishAsync(1).ConfigureAwait(false);
+
+                provider.EURange = new Range { Low = 0, High = 2000 };
+                provider.ModifyError = StatusCodes.BadTooManyOperations;
+                Assert.That(
+                    await client.ModifyAsync(10, PercentDeadband()).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadTooManyOperations));
+
+                provider.Push(15.0);
+                provider.Push(25.0);
+                List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                Assert.That(values.Select(Value), Is.EqualTo(s_overDeadband));
+
+                provider.ModifyError = null;
+                Assert.That(
+                    await client.ModifyAsync(10, PercentDeadband()).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+                provider.Push(200.0);
+                provider.Push(250.0);
+                values = await client.PublishAsync(1).ConfigureAwait(false);
+                Assert.That(values.Select(Value), Is.EqualTo(s_overNewDeadband));
+            }
+            finally
+            {
+                provider.ModifyError = null;
+                provider.EURange = null;
+            }
+        }
+
+        /// <summary>
+        /// A Variable has no Executable attribute, so no item is created for it.
+        /// </summary>
+        [Test]
+        public async Task ItemOnAnAttributeTheNodeDoesNotHaveIsRefusedAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            Assert.That(
+                await client.MonitorAsync(provider.Sensor, attributeId: Attributes.Executable).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadAttributeIdInvalid));
+        }
+
+        /// <summary>
         /// A filter that is not valid for the node, or that the host cannot apply, is refused.
         /// </summary>
         [Test]
         public async Task FiltersThatCannotBeAppliedAreRefusedAsync()
         {
             PushingNodeProvider provider = m_server.PushingProvider;
-            var percent = new ExtensionObject(new DataChangeFilter
-            {
-                Trigger = DataChangeTrigger.StatusValue,
-                DeadbandType = (uint)DeadbandType.Percent,
-                DeadbandValue = 10
-            });
+            ExtensionObject percent = PercentDeadband();
             var absolute = new ExtensionObject(new DataChangeFilter
             {
                 Trigger = DataChangeTrigger.StatusValue,
@@ -420,8 +565,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Is.EqualTo(StatusCodes.BadMonitoredItemFilterUnsupported));
         }
 
+        private static ExtensionObject PercentDeadband()
+        {
+            return new ExtensionObject(new DataChangeFilter
+            {
+                Trigger = DataChangeTrigger.StatusValue,
+                DeadbandType = (uint)DeadbandType.Percent,
+                DeadbandValue = 10
+            });
+        }
+
         /// <summary>
-        /// Holds back the checks of the provider's items until the result is disposed.
+        /// Holds back the checks of the provider's items until the result is disposed, which waits
+        /// for the checks, so the next Publish finds every value.
         /// </summary>
         private static Gate HoldBackMetadata(PushingNodeProvider provider)
         {
@@ -440,6 +596,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 m_provider.MetadataGate = null;
                 m_open.SetResult(true);
+                Assert.That(
+                    SpinWait.SpinUntil(() => !m_provider.IsCheckingDelivery, TimeSpan.FromSeconds(30)), Is.True);
             }
 
             private readonly PushingNodeProvider m_provider;
@@ -588,5 +746,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static readonly double[] s_waitingValues = [2.0, 3.0, 4.0, 5.0];
         private static readonly double[] s_enabledValues = [5.0];
         private static readonly double[] s_overDeadband = [25.0];
+        private static readonly double[] s_overNewDeadband = [250.0];
     }
 }
