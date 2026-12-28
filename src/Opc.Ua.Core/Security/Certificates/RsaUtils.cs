@@ -522,23 +522,28 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Helper to test for RSASignaturePadding.Pss support, some platforms do not support it.
+        /// Tests for RSASignaturePadding.Pss support by verifying a known signature,
+        /// some platforms do not support it.
         /// </summary>
-        internal static bool TryVerifyRSAPssSign(RSA publicKey, RSA privateKey)
+        /// <remarks>
+        /// The probe runs once in every process that builds a security configuration. Signing would
+        /// need a private key, and generating one takes tens of milliseconds, which was the largest single
+        /// cost of configuring an application. The key pair behind the values is discarded.
+        /// </remarks>
+        internal static bool TryVerifyKnownRSAPssSignature()
         {
             try
             {
-                var randomSource = new Test.RandomSource();
-                const int blockSize = 0x10;
-                byte[] testBlock = new byte[blockSize];
-                randomSource.NextBytes(testBlock, 0, blockSize);
-                byte[] signature = privateKey.SignData(
-                    testBlock,
-                    HashAlgorithmName.SHA256,
-                    RSASignaturePadding.Pss);
-                return publicKey.VerifyData(
-                    testBlock,
-                    signature,
+                using var rsa = RSA.Create();
+                rsa.ImportParameters(new RSAParameters
+                {
+                    Modulus = Convert.FromBase64String(kPssProbeModulus),
+                    Exponent = [0x01, 0x00, 0x01]
+                });
+                byte[] data = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+                return rsa.VerifyData(
+                    data,
+                    Convert.FromBase64String(kPssProbeSignature),
                     HashAlgorithmName.SHA256,
                     RSASignaturePadding.Pss);
             }
@@ -558,10 +563,27 @@ namespace Opc.Ua
             // but not supported with Mono
             return !Utils.IsRunningOnMono();
 #else
-            using var rsa = RSA.Create();
-            return TryVerifyRSAPssSign(rsa, rsa);
+            return TryVerifyKnownRSAPssSignature();
 #endif
         });
+
+        /// <summary>
+        /// The public modulus of the 2048 bit key that signed <see cref="kPssProbeSignature"/>.
+        /// </summary>
+        private const string kPssProbeModulus =
+            "ttCRlcdlzgS32K4KzJR0V99u/V9RskylLziY7UpXPB83iOLHo4CHA0QHVBgIHjoP8nisfO+OKT7Gl7+lG68T/B3/dUtEz4Jn" +
+            "YFnLldUrupDLDKuhch3if5JTyLpZiW8J/9518bNiYSLVQZ+IzpchGQHpcjSPrCU1KnVnMzqMOoXICgDL7arDv+YVHRF7Bh6B" +
+            "oFhWREaeenjGFFBorweufFqjKLgQN66Dt9K8zL6R50IYe3GIhkEbogK+vZ7UnveUH27O1RxmcSMfcX/tgbg1O70b5iSZX0Cm" +
+            "QU8iJl07bJzOZQk1fsY8OwAwDU7EQrKlcjKExLDwhko2MTZGFiXMDQ==";
+
+        /// <summary>
+        /// The RSASSA-PSS signature (SHA-256, 32 byte salt) of the bytes 0 to 15.
+        /// </summary>
+        private const string kPssProbeSignature =
+            "T53A95GmtoHw2sioXCHx9vkJUBdChdXkEZyK9G6ytOwo1RYfss1REffIyMLhCiRdRxhjEcGIF4NwI8p07xxpmubQjMj3AFb9" +
+            "OOLjn/icfhzRcjMwPaBNC9vRUn+gUz+Ju7yP9cHq997YTUNuucvclTZpK3DL7galoDn0ZD/D2IGdwExetTATwKPOYvlXdXFR" +
+            "EvoXtVAXy4g4//x5uPlUca5QJYYWzbuElLiv1slTAVPWsBl9/9TyaKmerQHCwviQQHViyVfd8SoI4u1AQ44r7cImtjLxNUyP" +
+            "6FUYctp1EKU3lJ255rLGdZHegdcje1rmPSILNEuteFdVBkftywLTnA==";
     }
 
     /// <summary>
