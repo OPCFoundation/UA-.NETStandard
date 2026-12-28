@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,6 +15,11 @@ namespace Opc.Ua.Server
     /// </summary>
     internal interface IManagedNodeHost
     {
+        /// <summary>
+        /// Reserves an owner's node set against dependency acquisition during asynchronous mutation.
+        /// </summary>
+        IDisposable? BeginManagedNodeMutation(IAsyncNodeManager owner, ArrayOf<NodeId> nodeIds);
+
         /// <summary>
         /// Reserves a materialized instance's identifiers before its owner initializes external state.
         /// </summary>
@@ -43,6 +49,17 @@ namespace Opc.Ua.Server
             PredefinedNodeDictionary dictionary,
             NodeState node,
             NodeId serviceReservation = default);
+
+        /// <summary>
+        /// Replaces the indexed node unless an accepted dependent retains its exact identity.
+        /// </summary>
+        NodeState? ReplaceManagedNode(
+            IAsyncNodeManager owner, PredefinedNodeDictionary dictionary, NodeId nodeId, NodeState node);
+
+        /// <summary>
+        /// Removes the exact indexed instance unless a dependent retains its identifier.
+        /// </summary>
+        bool TryRemoveManagedNode(IAsyncNodeManager owner, PredefinedNodeDictionary dictionary, NodeState node);
 
         /// <summary>
         /// Releases claims for the exact instances explicitly removed from a live address space.

@@ -336,6 +336,52 @@ restart. The exact generated `Invoke` returns `ModelUsedIdentity` from that same
 preserves the provider's finalization `ResultTimestamp`. This path does not activate a target,
 change `UsesModel`, or apply to legacy, fallback, transfer, or job inference.
 
+#### Hold a retained model for a dependent result
+
+An in-process consumer that must outlive one accepted synchronous call registers one
+`IRetainedInferenceModelConsumer` with the hosted AI services. The local inline, exact
+`FallBackTo` and `HoldLast` producers invoke it only after the exact operation is authorized
+and its immutable answering target has been published. Inside that callback the consumer may
+call `TryAcquireHold` once and attach the returned `IRetainedInferenceModelHold` to its
+dependent result:
+
+```csharp
+public ValueTask OnRetainedInferenceModelAsync(
+    RetainedInferenceModelInvocation invocation,
+    CancellationToken cancellationToken)
+{
+    if (!invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold))
+    {
+        throw new InvalidOperationException("The exact model route is no longer available.");
+    }
+
+    m_dependentResult.ModelHold = hold;
+    return ValueTask.CompletedTask;
+}
+
+public ValueTask RetireRetainedInferenceModelsAsync()
+{
+    m_dependentResult.Retire();
+    return ValueTask.CompletedTask;
+}
+```
+
+The capability is one-shot and sealed when the producer accepts the invocation. Raw `ModelUsed`
+NodeIds, copied metadata, stale callbacks and the public source interface cannot mint it. The server
+checks route visibility and the exact indexed node when acquiring a hold.
+Remove, replacement, handoff, direct or merged namespace withdrawal, and local replacement or
+deletion refuse before changing the route while a hold is live. Disposing the hold permits later
+withdrawal. During ordered server shutdown the serving producer calls
+`RetireRetainedInferenceModelsAsync` before withdrawal so the consumer can retire its dependent
+results and release their holds; a staged replacement candidate never invokes that method. If
+retirement fails or a hold remains, normal route publication still refuses withdrawal. At final
+disposal, the master releases outstanding holds, logs their count and disposes all managers.
+Disposing a hold afterwards has no effect. A consumer callback that aborts releases acquisitions
+from that failed invocation automatically. A held `HoldLast` answer
+offers a hold only while its original `ModelType` node still resolves. Hosts without a registered
+consumer retain the previous metadata-only behavior; stock providers do not create holds. Async
+job inference does not offer holds.
+
 ### Opt into local FallBackTo for synchronous Invoke
 
 Register two distinct trusted in-process providers through `InferenceBackends` (or
