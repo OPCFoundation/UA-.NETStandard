@@ -150,11 +150,11 @@ namespace Opc.Ua.Fuzzing
             Assert.DoesNotThrow(() => FuzzableCode.LibfuzzBinaryEncoderIndempotentSegmented(input));
         }
 
-        [TestCase(typeof(ReadRequest))]
-        [TestCase(typeof(ReadResponse))]
-        [TestCase(typeof(WriteRequest))]
-        [TestCase(typeof(PublishResponse))]
-        [TestCase(typeof(ThreeDVector))]
+        [TestCase(typeof(ReadRequestActivator))]
+        [TestCase(typeof(ReadResponseActivator))]
+        [TestCase(typeof(WriteRequestActivator))]
+        [TestCase(typeof(PublishResponseActivator))]
+        [TestCase(typeof(ThreeDVectorActivator))]
         public void GeneratedProtocolCoverageMatchesTheBuildMode(Type type)
         {
 #if OPCUA_FUZZING_COVERAGE
@@ -166,6 +166,24 @@ namespace Opc.Ua.Fuzzing
                 type.IsDefined(typeof(System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute), false),
                 Is.EqualTo(excluded),
                 "FuzzCoverage must affect the generated production types, not only the test assembly.");
+        }
+
+        /// <summary>
+        /// A coverage exclusion on the generated part of a partial type would also exclude its hand-written part.
+        /// </summary>
+        [TestCase(typeof(ReadRequest))]
+        [TestCase(typeof(PublishResponse))]
+        [TestCase(typeof(ThreeDVector))]
+#if !OPCUA_FUZZING_COVERAGE
+        [TestCase(typeof(ConditionState))]
+        [TestCase(typeof(FiniteStateMachineState))]
+        [TestCase(typeof(SessionClient))]
+#endif
+        public void GeneratedPartialTypesAreNotExcludedFromCoverage(Type type)
+        {
+            Assert.That(
+                type.IsDefined(typeof(System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute), false),
+                Is.False);
         }
     }
 }
