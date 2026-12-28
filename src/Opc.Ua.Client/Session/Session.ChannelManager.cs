@@ -388,7 +388,7 @@ namespace Opc.Ua.Client
         {
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var callback = new ChannelRecoveryCallback(cancellation);
-            lock (m_channelRecoveryCallbacks)
+            lock (m_channelRecoveryLock)
             {
                 if (ReferenceEquals(m_abandonedRecoveryChannel, channel))
                 {
@@ -418,7 +418,7 @@ namespace Opc.Ua.Client
             }
             finally
             {
-                lock (m_channelRecoveryCallbacks)
+                lock (m_channelRecoveryLock)
                 {
                     abandoned = callback.Abandoned && !ct.IsCancellationRequested;
                     if (abandoned)
@@ -443,7 +443,7 @@ namespace Opc.Ua.Client
         /// </param>
         private void CompleteChannelSwitch(bool endsAbandonment)
         {
-            lock (m_channelRecoveryCallbacks)
+            lock (m_channelRecoveryLock)
             {
                 if (endsAbandonment)
                 {
@@ -463,7 +463,7 @@ namespace Opc.Ua.Client
             CancellationToken ct)
         {
             ChannelRecoveryCallback[] callbacks;
-            lock (m_channelRecoveryCallbacks)
+            lock (m_channelRecoveryLock)
             {
                 m_abandonedRecoveryChannel = channel;
                 callbacks = [.. m_channelRecoveryCallbacks];
@@ -512,7 +512,7 @@ namespace Opc.Ua.Client
             {
                 if (Interlocked.Exchange(ref m_disposed, 1) == 0)
                 {
-                    lock (owner.m_channelRecoveryCallbacks)
+                    lock (owner.m_channelRecoveryLock)
                     {
                         owner.m_abandonedRecoveryChannel = null;
                     }
@@ -792,6 +792,7 @@ namespace Opc.Ua.Client
         private int m_reconnectLockInterrupts;
         private int m_subscriptionRecoveryDeferrals;
         private ChannelRecoveryOwner? m_channelRecoveryOwner;
+        private readonly Lock m_channelRecoveryLock = new();
         private readonly List<ChannelRecoveryCallback> m_channelRecoveryCallbacks = [];
 
         /// <summary>
