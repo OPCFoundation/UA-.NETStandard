@@ -71,6 +71,7 @@ namespace Opc.Ua
                 m_userAccessLevel = instance.m_userAccessLevel;
                 m_minimumSamplingInterval = instance.m_minimumSamplingInterval;
                 m_historizing = instance.m_historizing;
+                OmitValueOnResponseOverflow = instance.OmitValueOnResponseOverflow;
                 m_valueTouched = instance.m_valueTouched;
                 // after the copy, which takes no lock: a decode that read a version taken
                 // before or during it no longer matches.
@@ -269,6 +270,7 @@ namespace Opc.Ua
                 state.UserAccessLevel = UserAccessLevel;
                 state.MinimumSamplingInterval = MinimumSamplingInterval;
                 state.Historizing = Historizing;
+                state.OmitValueOnResponseOverflow = OmitValueOnResponseOverflow;
             }
             base.CopyTo(target);
         }

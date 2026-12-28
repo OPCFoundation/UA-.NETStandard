@@ -945,7 +945,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The response byte budget of Browse, BrowseNext, Call, Read and HistoryRead: the
+        /// The response byte budget of Browse, BrowseNext, Call, Read, Publish and HistoryRead: the
         /// smaller of the server and negotiated channel message size limits
         /// for a binary encoded request, whose results it bounds from below. Other encodings
         /// can be smaller than that bound (JSON numbers), so they have no budget.
@@ -2099,16 +2099,8 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.methodsToCall,
                         server.OperationLimits.MaxNodesPerMethodCall);
-                    int responseLimit = server.GetResponseByteBudget(request.secureChannelContext);
-                    if (responseLimit > 0 && responseLimit <= ResponseSizeEstimator.ResponseFramingSize)
-                    {
-                        context.Execution.StartExhaustedResponseBudget();
-                    }
-                    else if (responseLimit > 0)
-                    {
-                        context.Execution.StartResponseBudget(
-                            responseLimit - ResponseSizeEstimator.ResponseFramingSize);
-                    }
+                    context.Execution.StartResponseBudget(
+                        server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
                         await server.ServerInternal.NodeManager.CallAsync(

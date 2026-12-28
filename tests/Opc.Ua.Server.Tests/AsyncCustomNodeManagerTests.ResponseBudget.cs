@@ -682,5 +682,416 @@ namespace Opc.Ua.Server.Tests
                 return new ValueTask<NodeState>(ValidationComplete(context, handle, variable, cache));
             }
         }
+
+        /// <summary>
+        /// A later required result can force projection of an earlier output that fit on its own.
+        /// </summary>
+        [Test]
+        public Task CallProjectsEarlierOutputForLaterRequiredResultAsync([Values] bool reduced)
+        {
+            return AssertCallProjectionAsync(reduced, secondProjectionUsable: null);
+        }
+
+        /// <summary>
+        /// Keep the first result intact unless the second projection fails to save any bytes.
+        /// </summary>
+        [Test]
+        public Task CallPrefersProjectingLaterOutputAsync([Values] bool secondProjectionUsable)
+        {
+            return AssertCallProjectionAsync(reduced: true, secondProjectionUsable);
+        }
+
+        private async Task AssertCallProjectionAsync(bool reduced, bool? secondProjectionUsable)
+        {
+            ITestNodeManager manager = CreateManager();
+            MasterNodeManager dispatcher = CreateDispatcher(manager);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                ushort ns = manager.NamespaceIndexes[0];
+                var owner = new BaseObjectState(null)
+                {
+                    NodeId = new NodeId("BudgetOwner", ns),
+                    BrowseName = new QualifiedName("BudgetOwner", ns)
+                };
+                var calls = new List<NodeId>();
+                var optionalPayload = new uint[1024];
+                optionalPayload[0] = 17;
+                var laterPayload = new uint[1024];
+                laterPayload[0] = 99;
+                CallMethodResult original = CallOutput(optionalPayload);
+                CallMethodResult projected = CallOutput([42u]);
+                CallMethodResult later = CallOutput(laterPayload);
+                CallMethodResult laterProjected = CallOutput([84u]);
+                MethodState first = AddMethod("First", optionalPayload);
+                MethodState second = AddMethod("Second", laterPayload);
+                var projections = new List<ArrayOf<Variant>>();
+                first.OnResponseBudgetFallback = outputs =>
+                {
+                    projections.Add(outputs);
+                    return projected.OutputArguments;
+                };
+                if (secondProjectionUsable.HasValue)
+                {
+                    second.OnResponseBudgetFallback = outputs =>
+                    {
+                        projections.Add(outputs);
+                        return secondProjectionUsable.Value ? laterProjected.OutputArguments : outputs;
+                    };
+                }
+                await manager.AddNodeAsync(manager.SystemContext, NodeId.Null, owner).ConfigureAwait(false);
+
+                bool projectFirst = reduced && secondProjectionUsable != true;
+                CallMethodResult expectedFirst = projectFirst ? projected : original;
+                CallMethodResult expectedSecond = secondProjectionUsable == true ? laterProjected : later;
+                int budget = CallResponseSize([expectedFirst, expectedSecond]);
+                if (reduced)
+                {
+                    Assert.That(CallResponseSize([original]), Is.LessThanOrEqualTo(budget));
+                    Assert.That(CallResponseSize([original, later]), Is.GreaterThan(budget));
+                }
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(budget);
+                (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnostics) =
+                    await dispatcher.CallAsync(context,
+                    [
+                        new CallMethodRequest { ObjectId = owner.NodeId, MethodId = first.NodeId },
+                        new CallMethodRequest { ObjectId = owner.NodeId, MethodId = second.NodeId }
+                    ]).ConfigureAwait(false);
+
+                Assert.That(calls, Is.EquivalentTo(new[] { first.NodeId, second.NodeId }));
+                var expectedProjections = new List<ArrayOf<Variant>>();
+                if (secondProjectionUsable.HasValue)
+                {
+                    expectedProjections.Add(later.OutputArguments);
+                }
+                if (projectFirst)
+                {
+                    expectedProjections.Add(original.OutputArguments);
+                }
+                Assert.That(projections, Is.EqualTo(expectedProjections));
+                Assert.That(results.Count, Is.EqualTo(2));
+                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(results[0].OutputArguments, Is.EqualTo(expectedFirst.OutputArguments));
+                Assert.That(results[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(results[1].OutputArguments, Is.EqualTo(expectedSecond.OutputArguments));
+                Assert.That(CallResponseSize(results, diagnostics, context.StringTable.ToArray()), Is.EqualTo(budget));
+
+                MethodState AddMethod(string name, ArrayOf<uint> payload)
+                {
+                    var method = new MethodState(owner)
+                    {
+                        NodeId = new NodeId(name, ns),
+                        BrowseName = new QualifiedName(name, ns)
+                    };
+                    method.OutputArguments =
+                        new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+                        {
+                            Value = [new Argument("Values", DataTypeIds.UInt32, ValueRanks.OneDimension, string.Empty)]
+                        };
+                    method.OnCall = MethodCall.FromSync((_, call) =>
+                    {
+                        calls.Add(call.Method.NodeId);
+                        call.OutputArguments[0] = payload;
+                        return ServiceResult.Good;
+                    });
+                    owner.AddChild(method);
+                    return method;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The invalid method occupies a result slot and can add an operation diagnostic and a header string.
+        /// </summary>
+        [TestCaseSource(nameof(s_errorBudgets))]
+        public async Task CallChargesInvalidMethodAndDiagnosticsAsync(DiagnosticsMasks mask, ErrorBudget limit)
+        {
+            (MasterNodeManager dispatcher, BaseObjectState owner, MethodState method, Counter calls) =
+                await CreateCallDispatcherAsync().ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                CallMethodResult original = CallOutput(new uint[1024]);
+                CallMethodResult projected = CallOutput([42u]);
+                var invalid = new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid };
+                int projections = 0;
+                method.OnResponseBudgetFallback = _ =>
+                {
+                    projections++;
+                    return projected.OutputArguments;
+                };
+                ArrayOf<CallMethodRequest> requests =
+                [
+                    new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId },
+                    new CallMethodRequest { ObjectId = owner.NodeId, MethodId = NodeId.Null }
+                ];
+                const string symbol = nameof(StatusCodes.BadMethodInvalid);
+                int budget = GetErrorBudget(mask, limit, symbol, (reduce, infos, strings) =>
+                    CallResponseSize([reduce ? projected : original, invalid], infos, strings));
+                if (mask == DiagnosticsMasks.None)
+                {
+                    Assert.That(CallResponseSize([original]), Is.LessThanOrEqualTo(budget));
+                }
+                using var context = new OperationContext(m_mockSession.Object, mask);
+                context.Execution.StartResponseBudget(budget);
+                if (limit == ErrorBudget.BelowReduced)
+                {
+                    ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                        async () => await dispatcher.CallAsync(context, requests).ConfigureAwait(false));
+                    Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                }
+                else
+                {
+                    (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnostics) =
+                        await dispatcher.CallAsync(context, requests).ConfigureAwait(false);
+                    CallMethodResult expected = limit == ErrorBudget.Full ? original : projected;
+                    Assert.That(results.Count, Is.EqualTo(2));
+                    Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                    Assert.That(results[0].OutputArguments, Is.EqualTo(expected.OutputArguments));
+                    Assert.That(results[1].StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+                    Assert.That(results[1].OutputArguments.IsEmpty, Is.True);
+                    AssertErrorDiagnostics(context, diagnostics, symbol);
+                    Assert.That(CallResponseSize(results, diagnostics, context.StringTable.ToArray()),
+                        Is.LessThanOrEqualTo(budget));
+                }
+                Assert.That(calls.Value, Is.EqualTo(1));
+                Assert.That(projections, Is.EqualTo(limit == ErrorBudget.Full ? 0 : 1));
+            }
+        }
+
+        /// <summary>
+        /// A throwing projection leaves the response too large; the method must not be retried.
+        /// </summary>
+        [Test]
+        public async Task CallReportsResponseTooLargeWhenFallbackThrowsAsync()
+        {
+            (MasterNodeManager dispatcher, BaseObjectState owner, MethodState method, Counter calls) =
+                await CreateCallDispatcherAsync().ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                int projections = 0;
+                method.OnResponseBudgetFallback = _ =>
+                {
+                    projections++;
+                    throw new System.InvalidOperationException("Projection failed.");
+                };
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(CallResponseSize([CallOutput(new uint[1024])]) - 1);
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await dispatcher.CallAsync(context,
+                        [new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId }])
+                        .ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                Assert.That(calls.Value, Is.EqualTo(1));
+                Assert.That(projections, Is.EqualTo(1));
+            }
+        }
+
+        /// <summary>
+        /// An unresolved node costs its final status and server timestamp, not an empty value.
+        /// </summary>
+        [TestCaseSource(nameof(s_errorBudgets))]
+        public async Task ReadChargesFinalUnknownNodeAndDiagnosticsAsync(DiagnosticsMasks mask, ErrorBudget limit)
+        {
+            (MasterNodeManager dispatcher, ArrayOf<ReadValueId> requests, Counter reads) =
+                await CreateReadDispatcherAsync(1, 512, optionalFirst: true).ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                requests += new ReadValueId
+                {
+                    NodeId = new NodeId("Missing", requests[0].NodeId.NamespaceIndex),
+                    AttributeId = Attributes.Value
+                };
+                DateTimeUtc stamp = m_timeProvider.GetUtcNow();
+                var original = new DataValue(ArrayOf.Wrapped(new double[512]), StatusCodes.Good, stamp, stamp);
+                var omitted = new DataValue(Variant.Null, StatusCodes.BadEncodingLimitsExceeded, stamp, stamp);
+                var unknown = DataValue.FromStatusCode(StatusCodes.BadNodeIdUnknown, stamp);
+                const string symbol = nameof(StatusCodes.BadNodeIdUnknown);
+                int budget = GetErrorBudget(mask, limit, symbol, (reduce, infos, strings) =>
+                    ReadResponseSize([reduce ? omitted : original, unknown], infos, strings));
+                if (mask == DiagnosticsMasks.None)
+                {
+                    Assert.That(ReadResponseSize([original, DataValue.Null]), Is.LessThanOrEqualTo(budget));
+                }
+                using var context = new OperationContext(m_mockSession.Object, mask);
+                context.Execution.StartResponseBudget(budget);
+                if (limit == ErrorBudget.BelowReduced)
+                {
+                    ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                        async () => await dispatcher.ReadAsync(context, 0, TimestampsToReturn.Both, requests)
+                            .ConfigureAwait(false));
+                    Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                }
+                else
+                {
+                    (ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnostics) =
+                        await dispatcher.ReadAsync(context, 0, TimestampsToReturn.Both, requests).ConfigureAwait(false);
+                    Assert.That(values.Count, Is.EqualTo(2));
+                    AssertBudgetedValue(values[0], original, limit != ErrorBudget.Full);
+                    Assert.That(values[1].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+                    Assert.That(values[1].WrappedValue.IsNull, Is.True);
+                    Assert.That(values[1].SourceTimestamp.IsNull, Is.True);
+                    Assert.That(values[1].ServerTimestamp.IsNull, Is.False);
+                    AssertErrorDiagnostics(context, diagnostics, symbol);
+                    Assert.That(ReadResponseSize(values, diagnostics, context.StringTable.ToArray()),
+                        Is.LessThanOrEqualTo(budget));
+                }
+                Assert.That(reads.Value, Is.EqualTo(1));
+            }
+        }
+
+        /// <summary>
+        /// A nonzero successful or uncertain read result must not overwrite the omission status.
+        /// </summary>
+        [Test]
+        public async Task ReadKeepsOmissionStatusForNonBadValuesAsync(
+            [ValueSource(nameof(s_nonBadReadStatuses))] StatusCode status, [Values] bool reduced)
+        {
+            (MasterNodeManager dispatcher, ArrayOf<ReadValueId> requests, Counter reads) =
+                await CreateReadDispatcherAsync(2, 512, optionalFirst: true).ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                (NodeHandle? handle, _) = await dispatcher.ResolveManagerHandleAsync(null, requests[0].NodeId)
+                    .ConfigureAwait(false);
+                var variable = (BaseVariableState)handle!.Node;
+                DateTimeUtc stamp = m_timeProvider.GetUtcNow();
+                variable.Value = s_value;
+                variable.ValueSource = VariableValueSource.Callback((_, _, request) =>
+                {
+                    reads.Value++;
+                    return new ValueTask<ValueReadResult>(new ValueReadResult(request.CachedValue, status, stamp)
+                    {
+                        Result = new ServiceResult(status)
+                    });
+                });
+                var original = new DataValue(s_value, status, stamp, stamp);
+                var required = new DataValue(ArrayOf.Wrapped(new double[512]), StatusCodes.Good, stamp, stamp);
+                int budget = ReadResponseSize([original, required]) - (reduced ? 1 : 0);
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(budget);
+                (ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnostics) =
+                    await dispatcher.ReadAsync(context, 0, TimestampsToReturn.Both, requests).ConfigureAwait(false);
+
+                Assert.That(reads.Value, Is.EqualTo(2));
+                Assert.That(values.Count, Is.EqualTo(2));
+                AssertBudgetedValue(values[0], original, reduced);
+                Assert.That(values[0].SourceTimestamp, Is.EqualTo(stamp));
+                AssertBudgetedValue(values[1], required, omitted: false);
+                Assert.That(ReadResponseSize(values, diagnostics, context.StringTable.ToArray()),
+                    Is.LessThanOrEqualTo(budget));
+            }
+        }
+
+        private static CallMethodResult CallOutput(ArrayOf<uint> values)
+        {
+            return new CallMethodResult { OutputArguments = [Variant.From(values)] };
+        }
+
+        private int CallResponseSize(
+            ArrayOf<CallMethodResult> results,
+            ArrayOf<DiagnosticInfo> diagnostics = default,
+            ArrayOf<string> strings = default)
+        {
+            return BinaryEncoder.EncodeMessage(new CallResponse
+            {
+                ResponseHeader = new ResponseHeader { StringTable = strings },
+                Results = results,
+                DiagnosticInfos = diagnostics
+            }, m_mockServer.Object.MessageContext).Length;
+        }
+
+        private int ReadResponseSize(
+            ArrayOf<DataValue> results,
+            ArrayOf<DiagnosticInfo> diagnostics = default,
+            ArrayOf<string> strings = default)
+        {
+            return BinaryEncoder.EncodeMessage(new ReadResponse
+            {
+                ResponseHeader = new ResponseHeader { StringTable = strings },
+                Results = results,
+                DiagnosticInfos = diagnostics
+            }, m_mockServer.Object.MessageContext).Length;
+        }
+
+        private static void AssertBudgetedValue(DataValue actual, DataValue original, bool omitted)
+        {
+            Assert.That(actual.SourceTimestamp.IsNull, Is.False);
+            Assert.That(actual.ServerTimestamp.IsNull, Is.False);
+            if (omitted)
+            {
+                Assert.That(actual.WrappedValue.IsNull, Is.True);
+                Assert.That(actual.StatusCodeValue, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded.Code));
+            }
+            else
+            {
+                Assert.That(actual.StatusCodeValue, Is.EqualTo(original.StatusCodeValue));
+                Assert.That(actual.WrappedValue, Is.EqualTo(original.WrappedValue));
+            }
+        }
+
+        private static void AssertErrorDiagnostics(
+            OperationContext context, ArrayOf<DiagnosticInfo> diagnostics, string symbol)
+        {
+            if (context.DiagnosticsMask == DiagnosticsMasks.None)
+            {
+                Assert.That(diagnostics.IsEmpty, Is.True);
+                Assert.That(context.StringTable.Count, Is.Zero);
+                return;
+            }
+            Assert.That(diagnostics.Count, Is.EqualTo(2));
+            Assert.That(diagnostics[0], Is.Null);
+            Assert.That(diagnostics[1], Is.Not.Null);
+            int index = diagnostics[1].SymbolicId;
+            Assert.That(index, Is.GreaterThanOrEqualTo(0));
+            Assert.That(context.StringTable.Count, Is.EqualTo(1));
+            Assert.That(context.StringTable.GetString((uint)index), Is.EqualTo(symbol));
+        }
+
+        /// <summary>
+        /// Wire-size boundaries for a successful operation followed by an error.
+        /// </summary>
+        public enum ErrorBudget
+        {
+            Full,
+            BelowFull,
+            WithoutDiagnostics,
+            Reduced,
+            BelowReduced
+        }
+
+        private static int GetErrorBudget(
+            DiagnosticsMasks mask,
+            ErrorBudget limit,
+            string symbol,
+            System.Func<bool, ArrayOf<DiagnosticInfo>, ArrayOf<string>, int> measure)
+        {
+            bool reduced = limit is ErrorBudget.Reduced or ErrorBudget.BelowReduced;
+            bool symbolic = mask == DiagnosticsMasks.OperationSymbolicId && limit != ErrorBudget.WithoutDiagnostics;
+            ArrayOf<DiagnosticInfo> diagnostics = symbolic ? [null!, new DiagnosticInfo { SymbolicId = 0 }] : default;
+            int size = measure(reduced, diagnostics, symbolic ? [symbol] : default);
+            if (symbolic && limit == ErrorBudget.BelowFull)
+            {
+                // The diagnostic slots cost bytes, but they still fit if only the header string is removed.
+                int withoutTable = measure(false, diagnostics, default);
+                Assert.That(withoutTable, Is.GreaterThan(measure(false, default, default)).And.LessThan(size));
+            }
+            return limit is ErrorBudget.BelowFull or ErrorBudget.BelowReduced ? size - 1 : size;
+        }
+
+        private static readonly TestCaseData[] s_errorBudgets =
+        [
+            new(DiagnosticsMasks.None, ErrorBudget.Full),
+            new(DiagnosticsMasks.None, ErrorBudget.BelowFull),
+            new(DiagnosticsMasks.OperationSymbolicId, ErrorBudget.Full),
+            new(DiagnosticsMasks.OperationSymbolicId, ErrorBudget.WithoutDiagnostics),
+            new(DiagnosticsMasks.OperationSymbolicId, ErrorBudget.BelowFull),
+            new(DiagnosticsMasks.OperationSymbolicId, ErrorBudget.Reduced),
+            new(DiagnosticsMasks.OperationSymbolicId, ErrorBudget.BelowReduced)
+        ];
+
+        private static readonly StatusCode[] s_nonBadReadStatuses =
+        [
+            StatusCodes.GoodClamped,
+            StatusCodes.UncertainLastUsableValue
+        ];
     }
 }

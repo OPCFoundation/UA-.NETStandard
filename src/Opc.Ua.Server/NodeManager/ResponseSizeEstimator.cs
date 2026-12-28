@@ -4,9 +4,8 @@
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Computes cheap lower bounds of the binary encoded size of service results, which
-    /// the response byte budget of a service call is charged with
-    /// (<see cref="RequestExecutionState.TryChargeResponse(long, bool)"/>).
+    /// Estimates service results for early budget checks and measures binary responses
+    /// when optional payloads or diagnostics require exact sizing.
     /// </summary>
     /// <remarks>
     /// Every estimate is at most the encoded size, so a budget equal to the message size
@@ -43,7 +42,47 @@ namespace Opc.Ua.Server
         /// </summary>
         public static DataValue OmitInlineValue(in DataValue value)
         {
-            return value.WithWrappedValue(Variant.Null).WithStatus(StatusCodes.BadEncodingLimitsExceeded);
+            return value.WithWrappedValue(Variant.Null)
+                .WithStatus(value.StatusCode.WithCodeBits(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        /// <summary>
+        /// Counts a response or one of its parts, including any entries added to the response
+        /// string table. The table length is already included in the response header.
+        /// </summary>
+        public static long Measure(
+            IEncodeable value,
+            IServiceMessageContext messageContext,
+            long limit,
+            StringTable? strings = null)
+        {
+            using var stream = new ResponseByteCountingStream { Limit = limit };
+            using var encoder = new BinaryEncoder(stream, messageContext, leaveOpen: true);
+            try
+            {
+                if (strings != null)
+                {
+                    int count = strings.Count;
+                    for (uint i = 0; i < count; i++)
+                    {
+                        encoder.WriteString(null, strings.GetString(i));
+                    }
+                }
+                if (value is IServiceResponse response)
+                {
+                    encoder.EncodeMessage(response, response.BinaryEncodingId);
+                }
+                else
+                {
+                    value.Encode(encoder);
+                }
+                return stream.Length;
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                // A bounded sentinel lets callers add result sizes without overflowing Int64.
+                return limit + 1;
+            }
         }
 
         /// <summary>

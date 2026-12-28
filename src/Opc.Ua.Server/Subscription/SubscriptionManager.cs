@@ -1565,6 +1565,8 @@ namespace Opc.Ua.Server
             }
             // SubscriptionId, the length of AvailableSequenceNumbers, and MoreNotifications
             // are additional to the common framing and the two acknowledgement arrays.
+            // The string table can still grow while publishing notifications. Its entries
+            // are measured by NotificationBudget at first delivery.
             long bytes = ResponseSizeEstimator.ResponseFramingSize + 4 + 4 + 1 + (4L * results.Count);
             if (!diagnostics.IsEmpty && bytes <= remaining)
             {

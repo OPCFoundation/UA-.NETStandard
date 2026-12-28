@@ -6134,6 +6134,20 @@ namespace Opc.Ua.Server.Tests
             OperationContext context,
             CallMethodRequest request)
         {
+            List<CallMethodResult> results = await CallThroughMasterAsync(
+                manager, context, new CallMethodRequest[][] { [request] }).ConfigureAwait(false);
+            return results[0];
+        }
+
+        /// <summary>
+        /// Sends the Call requests one after another through one master node manager, which
+        /// disposes the manager at the end, and returns the results of all of them.
+        /// </summary>
+        private async Task<List<CallMethodResult>> CallThroughMasterAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            CallMethodRequest[][] requests)
+        {
             var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
@@ -6143,9 +6157,75 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Setup(value => value.MainNodeManagerFactory).Returns(factory.Object);
             using var master = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
             m_mockServer.Setup(value => value.NodeManager).Returns(master);
-            (ArrayOf<CallMethodResult> results, _) = await master.CallAsync(context, [request])
-                .ConfigureAwait(false);
-            return results[0];
+            var allResults = new List<CallMethodResult>();
+            foreach (CallMethodRequest[] methodsToCall in requests)
+            {
+                (ArrayOf<CallMethodResult> results, _) = await master.CallAsync(context, methodsToCall.ToArrayOf())
+                    .ConfigureAwait(false);
+                Assert.That(results.Count, Is.EqualTo(methodsToCall.Length));
+                foreach (CallMethodResult result in results)
+                {
+                    allResults.Add(result);
+                }
+            }
+            return allResults;
+        }
+
+        /// <summary>
+        /// A single call checks the permissions without the attribute cache several calls of one
+        /// request share: the verdicts are the same.
+        /// </summary>
+        [Test]
+        public async Task CallsOfOneRequestAndSingleCallsHaveTheSamePermissionsAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+            var parent = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("MixedObject", nsIdx),
+                BrowseName = new QualifiedName("MixedObject", nsIdx)
+            };
+            parent.CreateAsPredefinedNode(context);
+            var calls = new List<string>();
+            CallMethodRequest allowed = AddMethod("Allowed", PermissionType.Browse | PermissionType.Call);
+            CallMethodRequest denied = AddMethod("Denied", PermissionType.Browse);
+            await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
+
+            using OperationContext operationContext = CreateRoleContext(ObjectIds.WellKnownRole_AuthenticatedUser);
+            CallMethodRequest[][] requests = [[allowed, denied, allowed], [allowed], [denied], [allowed]];
+            List<CallMethodResult> results = await CallThroughMasterAsync(
+                manager, operationContext, requests).ConfigureAwait(false);
+
+            StatusCode[] expected = [StatusCodes.Good, StatusCodes.BadUserAccessDenied, StatusCodes.Good];
+            Assert.That(results.Take(3).Select(r => r.StatusCode), Is.EqualTo(expected), "one request");
+            Assert.That(results.Skip(3).Select(r => r.StatusCode), Is.EqualTo(expected), "single calls");
+            Assert.That(calls, Has.Count.EqualTo(4));
+            Assert.That(calls, Is.All.EqualTo("Allowed"));
+
+            CallMethodRequest AddMethod(string name, PermissionType permissions)
+            {
+                var method = new MethodState(parent)
+                {
+                    NodeId = new NodeId(name, nsIdx),
+                    BrowseName = new QualifiedName(name, nsIdx),
+                    RolePermissions =
+                    [
+                        new RolePermissionType
+                        {
+                            RoleId = ObjectIds.WellKnownRole_AuthenticatedUser,
+                            Permissions = (uint)permissions
+                        }
+                    ]
+                };
+                method.OnCall = MethodCall.FromSync((_, _) =>
+                {
+                    calls.Add(name);
+                    return ServiceResult.Good;
+                });
+                parent.AddChild(method);
+                return new CallMethodRequest { ObjectId = parent.NodeId, MethodId = method.NodeId, InputArguments = [] };
+            }
         }
 
         /// <summary>
