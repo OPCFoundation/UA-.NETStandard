@@ -209,8 +209,15 @@ namespace Opc.Ua.Server
                     m_components.CreateAuditEventSink(
                         m_host.ServerInternal,
                         m_host.ServerInternal.AuditEventSink));
-                m_host.ServerInternal.SetUrisVersionStore(
-                    m_components.CreateUrisVersionStore(m_host.ServerInternal, configuration));
+                if (m_components.CreateUrisVersionStore(m_host.ServerInternal, configuration) is { } urisVersionStore)
+                {
+                    m_host.ServerInternal.SetUrisVersionStore(
+                        urisVersionStore,
+                        await ServerUrisVersion.LoadNextAsync(
+                            urisVersionStore,
+                            m_host.ServerInternal.Telemetry,
+                            cancellationToken).ConfigureAwait(false));
+                }
 
                 if (m_host.ServerInternal.Factory is not EncodeableFactory)
                 {
@@ -456,7 +463,8 @@ namespace Opc.Ua.Server
                 // later URI changes each raise UrisVersion, also while requests are halted.
                 if (m_host.ServerInternal is { } startedServer)
                 {
-                    ServerUrisVersion.MarkStarted(startedServer);
+                    await ServerUrisVersion.MarkStartedAsync(startedServer, cancellationToken)
+                        .ConfigureAwait(false);
                 }
                 // Application setup servers enter NoConfiguration (OPC 10000-12 G.2).
                 await m_host.SetServerStateAsync(m_host.StartupServerState, cancellationToken)
@@ -817,6 +825,11 @@ namespace Opc.Ua.Server
             {
                 if ((progress.CompletedStages & ShutdownStage.NodeManagers) == 0)
                 {
+                    // the next run starts with a greater value than the last one saved.
+                    await RunShutdownStageAsync(
+                        failures,
+                        () => new ValueTask(ServerUrisVersion.WhenSavedAsync(serverInternal, cancellationToken)))
+                        .ConfigureAwait(false);
                     int previousFailures = failures.Count;
                     await CompleteNodeManagerShutdownAsync(serverInternal, failures).ConfigureAwait(false);
                     if (failures.Count == previousFailures && !m_nodeManagerLifecycle.HasPendingShutdownCleanup)

@@ -422,18 +422,28 @@ namespace Opc.Ua
         /// Puts the response of a Service whose request was sent in a SessionlessInvoke
         /// envelope in one as well. A ServiceFault is sent without it.
         /// </summary>
+        /// <remarks>
+        /// A Client that sent a urisVersion has the URIs, so they are left out (§6.3.2). That
+        /// does not cover a table that changed while the Service ran: its response may use an
+        /// index the Client does not know. The Service cannot be refused any more, so the
+        /// response has the URIs then.
+        /// </remarks>
         /// <param name="response">The response of the Service.</param>
         /// <param name="requestContext">The context <see cref="OpenEnvelope"/> returned for
         /// the request.</param>
         /// <returns>The response to send.</returns>
-        private static IServiceResponse CloseEnvelope(
+        private IServiceResponse CloseEnvelope(
             IServiceResponse response,
             SecureChannelContext requestContext)
         {
-            return requestContext?.SessionlessInvokeUrisVersion is not uint urisVersion ||
-                response is null or ServiceFault
-                ? response!
-                : new SessionlessInvokeResponse(response, includeUris: urisVersion == 0);
+            if (requestContext?.SessionlessInvokeUrisVersion is not uint urisVersion ||
+                response is null or ServiceFault)
+            {
+                return response!;
+            }
+            bool includeUris = urisVersion == 0 ||
+                (ServerForContext is ISessionlessInvokeServer server && !server.IsCurrentUrisVersion(urisVersion));
+            return new SessionlessInvokeResponse(response, includeUris);
         }
 
         /// <summary>

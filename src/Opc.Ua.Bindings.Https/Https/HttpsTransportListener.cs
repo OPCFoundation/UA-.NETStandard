@@ -4178,7 +4178,7 @@ namespace Opc.Ua.Bindings
             // OPC 10000-6 §7.5.2 and G.3 name the Service in the envelope of the message;
             // a message with a UaTypeId, as in opcua+uajson, is accepted as well. The
             // response has the form of the request.
-            bool hasEnvelope = OpenApiMessageEnvelope.IsEnvelope(messageBytes);
+            bool hasEnvelope = OpenApiMessageEnvelope.IsEnvelope(messageBytes, m_quotas.MessageContext);
             IServiceResponse response;
             try
             {

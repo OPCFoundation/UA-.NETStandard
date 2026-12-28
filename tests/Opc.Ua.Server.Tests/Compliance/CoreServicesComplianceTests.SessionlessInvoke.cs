@@ -412,7 +412,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                     MaxConcurrentRequests = 1
                 };
                 ReadValueId read = Read(ObjectIds.Server, Attributes.BrowseName);
-                uint version = ServerUrisVersion.GetCurrent(server.CurrentInstance);
+                uint version = CurrentUrisVersion(server);
                 var header = new RequestHeader { Timestamp = DateTimeUtc.Now, TimeoutHint = 30000 };
                 AssertGood(await InvokeAsync(Envelope(header, version, read), server: server).ConfigureAwait(false));
 
@@ -423,12 +423,65 @@ namespace Opc.Ua.Server.Tests.Compliance
 
                 // the refused request is no longer in the budget
                 Assert.That(manager.NamespaceToPublish, Is.Null);
-                version = ServerUrisVersion.GetCurrent(server.CurrentInstance);
+                version = CurrentUrisVersion(server);
                 AssertGood(await InvokeAsync(Envelope(header, version, read), server: server).ConfigureAwait(false));
             }
             finally
             {
                 await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The NodeManagement Services wait until no other change of the address space runs,
+        /// and capture the tables they run with after that, so they check the version again.
+        /// Nothing is changed for a version of older tables.
+        /// </summary>
+        [Test]
+        public async Task SessionlessInvokeVersionIsCheckedAfterTheWaitOfNodeManagementAsync()
+        {
+            IServerInternal server = m_server.CurrentInstance;
+            IMasterNodeManager nodeManager = server.NodeManager;
+            uint version = CurrentUrisVersion(m_server);
+            Func<OperationContext, Task<int>>[] services =
+            [
+                async context => (await nodeManager.AddNodesAsync(
+                    context, [new AddNodesItem()]).ConfigureAwait(false)).results.Count,
+                async context => (await nodeManager.DeleteNodesAsync(
+                    context, [new DeleteNodesItem()]).ConfigureAwait(false)).results.Count,
+                async context => (await nodeManager.AddReferencesAsync(
+                    context, [new AddReferencesItem()]).ConfigureAwait(false)).results.Count,
+                async context => (await nodeManager.DeleteReferencesAsync(
+                    context, [new DeleteReferencesItem()]).ConfigureAwait(false)).results.Count
+            ];
+
+            foreach (Func<OperationContext, Task<int>> service in services)
+            {
+                foreach (uint? accepted in new uint?[] { null, 0u, version })
+                {
+                    Assert.That(await service(Context(accepted)).ConfigureAwait(false), Is.EqualTo(1));
+                }
+            }
+
+            server.NamespaceUris.Append("urn:sessionless:published-during-the-wait");
+            foreach (Func<OperationContext, Task<int>> service in services)
+            {
+                ServiceResultException? refused = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await service(Context(version)).ConfigureAwait(false));
+                Assert.That(refused!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(await service(Context(0u)).ConfigureAwait(false), Is.EqualTo(1));
+            }
+            Assert.That(
+                await services[0](Context(CurrentUrisVersion(m_server))).ConfigureAwait(false), Is.EqualTo(1));
+
+            OperationContext Context(uint? urisVersion)
+            {
+                return new OperationContext(
+                    new RequestHeader(),
+                    EncryptedChannel("SessionlessNodeManagement").ForRequest(default, urisVersion),
+                    RequestType.AddNodes,
+                    RequestLifetime.None,
+                    new UserIdentity());
             }
         }
 
@@ -956,6 +1009,15 @@ namespace Opc.Ua.Server.Tests.Compliance
                 await InvokeAsync(Envelope(request, 0), server: server).ConfigureAwait(false),
                 StatusCodes.BadServiceUnsupported,
                 name);
+        }
+
+        private static uint CurrentUrisVersion(StandardServer server)
+        {
+            ServerUrisVersion.Update(server.CurrentInstance);
+            return server.CurrentInstance.ServerNodeManager
+                .FindPredefinedNode<ServerObjectState>(ObjectIds.Server)!
+                .UrisVersion!
+                .Value;
         }
 
         /// <summary>

@@ -708,10 +708,88 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// The audit events ActivateSession reports for a Session: the user, also a refused
+        /// one, but never the password.
+        /// </summary>
+        [Test]
+        public async Task BasicSignInsAreAuditedAsync()
+        {
+            UsePasswordAuthenticator();
+            m_config.ServerConfiguration!.MaxFailedAuthenticationAttempts = 1;
+            var events = new System.Collections.Generic.List<AuditSecurityEventState>();
+            m_serverMock.Setup(s => s.Auditing).Returns(true);
+            m_serverMock.Setup(s => s.DefaultAuditContext).Returns(
+                new SystemContext(m_telemetry) { NamespaceUris = new NamespaceTable() });
+            m_serverMock
+                .Setup(s => s.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
+                .Callback<ISystemContext, AuditEventState>((_, e) => events.Add((AuditSecurityEventState)e));
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions
+                {
+                    AcceptBasicAuthentication = true,
+                    AllowAnonymous = true
+                }
+            };
+
+            await SignInAsync(CreateBasicChannel(), StatusCodes.Good).ConfigureAwait(false);
+            await SignInAsync(CreateBasicChannel(password: "secret"), StatusCodes.BadUserAccessDenied)
+                .ConfigureAwait(false);
+            // locked out, and refused before the password is checked
+            await SignInAsync(CreateBasicChannel(), StatusCodes.BadUserAccessDenied).ConfigureAwait(false);
+            await SignInAsync(CreateBasicChannel(userName: string.Empty), StatusCodes.BadIdentityTokenInvalid)
+                .ConfigureAwait(false);
+            manager.SessionlessInvocation.AcceptBasicAuthentication = false;
+            await SignInAsync(CreateBasicChannel(), StatusCodes.BadIdentityTokenRejected).ConfigureAwait(false);
+
+            // an anonymous request signs nobody in
+            events.Clear();
+            await ValidateAsync(manager, CreateHttpsChannel(), NodeId.Null).ConfigureAwait(false);
+            Assert.That(events, Is.Empty);
+
+            async Task SignInAsync(SecureChannelContext channel, StatusCode expected)
+            {
+                events.Clear();
+                StatusCode result = StatusCodes.Good;
+                try
+                {
+                    await manager.ValidateRequestAsync(
+                        new RequestHeader { AuditEntryId = "entry" },
+                        channel,
+                        RequestType.Read,
+                        RequestLifetime.None).ConfigureAwait(false);
+                }
+                catch (ServiceResultException e)
+                {
+                    result = e.StatusCode;
+                }
+
+                Assert.That(result, Is.EqualTo(expected));
+                AuditSecurityEventState audit = events.Single();
+                Assert.That(audit.Status!.Value, Is.EqualTo(StatusCode.IsGood(expected)));
+                Assert.That(audit.StatusCodeId!.Value, Is.EqualTo(expected));
+                Assert.That(audit.ClientUserId!.Value, Is.EqualTo(channel.BasicCredentials!.UserName));
+                Assert.That(audit.ClientAuditEntryId!.Value, Is.EqualTo("entry"));
+                Assert.That(audit.Message!.Value.Text, Does.Contain("192.0.2.1").And.Not.Contain("secret"));
+            }
+        }
+
         [Test]
         public async Task BasicCredentialsOverHttpsWithMutualTlsNeedTheTlsClientCertificateAsync()
         {
-            UsePasswordAuthenticator();
+            string? thumbprint = null;
+            var authenticator = new Mock<IUserTokenAuthenticator>();
+            authenticator.Setup(a => a.TokenType).Returns(UserTokenType.UserName);
+            authenticator
+                .Setup(a => a.AuthenticateAsync(It.IsAny<AuthenticationContext>(), It.IsAny<CancellationToken>()))
+                .Returns<AuthenticationContext, CancellationToken>((ctx, _) =>
+                {
+                    thumbprint = ctx.ChannelCertificate?.Thumbprint;
+                    return new ValueTask<AuthenticationResult>(
+                        AuthenticationResult.Accept(CreateUserNameIdentity("user")));
+                });
+            m_serverMock.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry(authenticator.Object));
             m_config.ServerConfiguration!.HttpsMutualTls = true;
             using var manager = new SessionManager(m_serverMock.Object, m_config)
             {
@@ -728,6 +806,7 @@ namespace Opc.Ua.Server.Tests
                 CreateBasicChannel(clientCertificate: certificate.RawData),
                 NodeId.Null).ConfigureAwait(false);
             Assert.That(context.UserIdentity.DisplayName, Is.EqualTo("user"));
+            Assert.That(thumbprint, Is.EqualTo(certificate.Thumbprint), "An authenticator can check the certificate.");
         }
 
         /// <summary>

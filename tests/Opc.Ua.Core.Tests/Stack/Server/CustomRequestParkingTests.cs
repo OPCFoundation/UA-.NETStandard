@@ -721,6 +721,11 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 return envelope.Request!;
             }
 
+            bool ISessionlessInvokeServer.IsCurrentUrisVersion(uint urisVersion)
+            {
+                return true;
+            }
+
             public QueueServer(
                 TrackingProvider provider,
                 bool decouple = true,

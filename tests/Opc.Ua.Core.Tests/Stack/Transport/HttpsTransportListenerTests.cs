@@ -1116,8 +1116,31 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(System.Text.Encoding.UTF8.GetString(handler.DecryptedPassword!), Is.EqualTo(password));
         }
 
+        /// <summary>
+        /// The scheme decides: what .NET does not parse as a header must not run as an
+        /// anonymous request.
+        /// </summary>
+        [TestCase("Basic")]
+        [TestCase(" basic ")]
+        [TestCase("Basic \"abc")]
+        [TestCase("Basic\tabc,")]
+        [TestCase("Basic=")]
+        [TestCase("Basic \u00fc")]
+        public void MalformedBasicAuthorizationHasAnEmptyUserName(string header)
+        {
+            var context = new DefaultHttpContext();
+            context.Request.Headers.Authorization = header;
+
+            UserNameIdentityTokenHandler? handler = HttpsRequestHeaders.GetBasicCredentials(context.Request);
+
+            Assert.That(handler, Is.Not.Null);
+            Assert.That(handler!.UserName, Is.Empty);
+        }
+
         [TestCase("Bearer abc")]
         [TestCase("Digest Basic")]
+        [TestCase("Basic2 dXNlcjpwYXNzd29yZA==")]
+        [TestCase("Basic-X dXNlcjpwYXNzd29yZA==")]
         [TestCase("")]
         [TestCase(null)]
         public void OtherAuthorizationHasNoBasicCredentials(string? header)

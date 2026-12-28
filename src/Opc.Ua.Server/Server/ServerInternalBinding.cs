@@ -71,6 +71,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The least UrisVersion the server may start with, or 0.
+        /// </summary>
+        public static uint GetFirstUrisVersion(this IServerInternal server)
+        {
+            return (Serving(server) as ServerInternalData)?.FirstUrisVersion ?? 0;
+        }
+
+        /// <summary>
         /// The master node manager, or <see langword="null"/> when it is not bound.
         /// </summary>
         public static IMasterNodeManager? TryGetNodeManager(this IServerInternal server)

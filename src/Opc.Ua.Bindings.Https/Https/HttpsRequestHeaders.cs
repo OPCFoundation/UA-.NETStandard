@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
@@ -57,25 +56,40 @@ namespace Opc.Ua.Bindings
             }
             foreach (string? value in values)
             {
-                if (AuthenticationHeaderValue.TryParse(value, out AuthenticationHeaderValue? header) &&
-                    string.Equals(header.Scheme, "Basic", StringComparison.OrdinalIgnoreCase))
+                // The scheme decides, however malformed the rest is: a request that names a
+                // user must not run as an anonymous one.
+                string header = value?.Trim() ?? string.Empty;
+                if (header.StartsWith(kBasicScheme, StringComparison.OrdinalIgnoreCase) &&
+                    (header.Length == kBasicScheme.Length || !IsTokenCharacter(header[kBasicScheme.Length])))
                 {
-                    return DecodeBasicCredentials(header.Parameter);
+                    return DecodeBasicCredentials(header[kBasicScheme.Length..]);
                 }
             }
             return null;
         }
 
         /// <summary>
+        /// Whether a character can be part of the name of a scheme (RFC 9110 §5.6.2).
+        /// </summary>
+        private static bool IsTokenCharacter(char character)
+        {
+            return character is
+                (>= 'a' and <= 'z') or
+                (>= 'A' and <= 'Z') or
+                (>= '0' and <= '9') or
+                '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~';
+        }
+
+        /// <summary>
         /// Decodes the Base64 encoded "user:password" of RFC 7617. Only the user name cannot
         /// contain a colon.
         /// </summary>
-        private static UserNameIdentityTokenHandler DecodeBasicCredentials(string? parameter)
+        private static UserNameIdentityTokenHandler DecodeBasicCredentials(string parameter)
         {
             byte[] credentials;
             try
             {
-                credentials = Convert.FromBase64String(parameter ?? string.Empty);
+                credentials = Convert.FromBase64String(parameter);
             }
             catch (FormatException)
             {
@@ -96,5 +110,7 @@ namespace Opc.Ua.Bindings
                 CryptoUtils.ZeroMemory(credentials);
             }
         }
+
+        private const string kBasicScheme = "Basic";
     }
 }

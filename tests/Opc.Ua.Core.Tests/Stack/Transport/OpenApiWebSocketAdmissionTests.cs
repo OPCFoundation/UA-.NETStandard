@@ -724,7 +724,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 byte[] frame = bytes.AsSpan().ToArray();
                 m_sentFrames.Enqueue(frame);
                 m_framesSent.Release();
-                if (!OpenApiMessageEnvelope.IsEnvelope(frame))
+                if (!OpenApiMessageEnvelope.IsEnvelope(frame, Quotas.MessageContext))
                 {
                     m_responses.Enqueue(JsonDecoder.DecodeMessage<IServiceResponse>(
                         frame, Quotas.MessageContext));

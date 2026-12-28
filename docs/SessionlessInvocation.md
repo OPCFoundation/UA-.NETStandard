@@ -142,7 +142,12 @@ services.AddOpcUa()
 - While the option is off, a request with Basic credentials is answered with
   `Bad_IdentityTokenRejected`. It does not run as an anonymous user.
 - Failed attempts count towards the lockout of ActivateSession
-  (`MaxFailedAuthenticationAttempts`), for the same client and user.
+  (`MaxFailedAuthenticationAttempts`), for the same client and user. With mutual
+  TLS the client is its TLS certificate in both cases, otherwise its address.
+- Each sign-in is reported as an `AuditSecurityEventType` event with the user name
+  and the `auditEntryId` of the request, also if it is refused, because there is no
+  ActivateSession to report it. The `SourceName` is
+  `Security/SessionlessAuthentication`.
 - A user who has to change the password first runs without the roles of the user,
   as in a Session.
 - The header has no effect on a request with an `authenticationToken` and on
@@ -409,7 +414,9 @@ the [REST binding](WebApi.md) do not have an envelope.
 The response has the same form. For a `urisVersion` of 0 it lists all namespace
 and server URIs of the server except those of index 0, and its indexes refer to
 these lists, not to those of the request. For another `urisVersion` the lists are
-empty. A ServiceFault is sent without an envelope.
+empty, unless a table changed while the Service ran: the version was accepted
+before that, so the response lists the URIs its indexes refer to. A ServiceFault is
+sent without an envelope.
 
 - An index that the envelope does not define, or whose URI the server does not
   know, never addresses another namespace: the operations that use it fail, for
@@ -452,6 +459,11 @@ services.AddOpcUa()
 
 - The server starts with a value greater than the last one it saved, and saves
   each value before a Client can read it.
+- Values are saved in the background, so a slow store does not block requests.
+  Until a new value is saved, Clients read the previous one, but the server no
+  longer accepts it in an envelope: such a request is answered once the new value
+  can be read. The start and the stop of the server and the registration of a
+  NodeManager with a new namespace wait for the store.
 - `FileUrisVersionStore` replaces the file as a whole. Each server needs a file of
   its own.
 - Register an `IUrisVersionStore` to keep the value elsewhere, for example in a

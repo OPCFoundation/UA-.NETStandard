@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Threading;
+using System.Threading.Tasks;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
@@ -17,7 +20,9 @@ namespace Opc.Ua.Server
     /// <para>
     /// A server uses the store that is registered in <see cref="StandardServer.Services"/>.
     /// The calls are not concurrent. A store that throws does not stop the server: the
-    /// error is logged and the server continues with its clock.
+    /// error is logged and the server continues with its clock. The server waits for the
+    /// store when it starts and stops, and before it completes a change of its NodeManagers
+    /// that adds a namespace, so a store should give up after a while.
     /// </para>
     /// </remarks>
     public interface IUrisVersionStore
@@ -25,14 +30,17 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads the value that was saved last. Called once while the server starts.
         /// </summary>
+        /// <param name="cancellationToken">Cancels the start of the server.</param>
         /// <returns>The value, or 0 if none was saved.</returns>
-        uint Load();
+        ValueTask<uint> LoadAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Saves a value. Called before a Client can read it: when the server has started
-        /// and after every change of the NamespaceArray or the ServerArray.
+        /// and after a change of the NamespaceArray or the ServerArray. Changes made while a
+        /// value is saved are saved together.
         /// </summary>
         /// <param name="urisVersion">The value.</param>
-        void Save(uint urisVersion);
+        /// <param name="cancellationToken">Cancels the save.</param>
+        ValueTask SaveAsync(uint urisVersion, CancellationToken cancellationToken = default);
     }
 }

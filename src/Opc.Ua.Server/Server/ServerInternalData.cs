@@ -867,13 +867,21 @@ namespace Opc.Ua.Server
         internal IUrisVersionStore? UrisVersionStore { get; private set; }
 
         /// <summary>
+        /// The least UrisVersion the server may start with: greater than any it had in a
+        /// previous run, or 0 if none is known.
+        /// </summary>
+        internal uint FirstUrisVersion { get; private set; }
+
+        /// <summary>
         /// Sets the store for the UrisVersion, before the Server object is created.
         /// </summary>
-        /// <param name="urisVersionStore">The store, or <see langword="null"/>.</param>
-        internal void SetUrisVersionStore(IUrisVersionStore? urisVersionStore)
+        /// <param name="urisVersionStore">The store.</param>
+        /// <param name="firstUrisVersion">The least value to start with, or 0.</param>
+        internal void SetUrisVersionStore(IUrisVersionStore urisVersionStore, uint firstUrisVersion)
         {
             ThrowIfBindPhaseComplete();
             UrisVersionStore = urisVersionStore;
+            FirstUrisVersion = firstUrisVersion;
         }
 
         /// <summary>
