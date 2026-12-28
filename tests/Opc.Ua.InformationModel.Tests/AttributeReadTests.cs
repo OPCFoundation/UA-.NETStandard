@@ -1194,15 +1194,11 @@ namespace Opc.Ua.InformationModel.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(response.Results.Count, Is.EqualTo(1));
-            // Simple types don't require encoding, so Good or BadDataEncodingUnsupported
-            Assert.That(
-                StatusCode.IsGood(response.Results[0].StatusCode) ||
-                response.Results[0].StatusCode.Code == StatusCodes.BadDataEncodingUnsupported ||
-                response.Results[0].StatusCode.Code == StatusCodes.BadDataEncodingInvalid,
-                Is.True);
+            // the data encoding is ignored (Part 4 7.28).
+            Assert.That(StatusCode.IsGood(response.Results[0].StatusCode), Is.True);
         }
 
-        [Description("Read with DataEncoding=Default XML should succeed or return unsupported.")]
+        [Description("Read with DataEncoding=Default XML should succeed: the server ignores the parameter.")]
         [Test]
         public async Task ReadWithDefaultXmlEncodingAsync()
         {
@@ -1221,14 +1217,11 @@ namespace Opc.Ua.InformationModel.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(response.Results.Count, Is.EqualTo(1));
-            Assert.That(
-                StatusCode.IsGood(response.Results[0].StatusCode) ||
-                response.Results[0].StatusCode.Code == StatusCodes.BadDataEncodingUnsupported ||
-                response.Results[0].StatusCode.Code == StatusCodes.BadDataEncodingInvalid,
-                Is.True);
+            // the data encoding is ignored (Part 4 7.28).
+            Assert.That(StatusCode.IsGood(response.Results[0].StatusCode), Is.True);
         }
 
-        [Description("Read with DataEncoding=Default JSON should succeed or return unsupported.")]
+        [Description("Read with DataEncoding=Default JSON should succeed: the server ignores the parameter.")]
         [Test]
         public async Task ReadWithDefaultJsonEncodingAsync()
         {
@@ -1247,11 +1240,8 @@ namespace Opc.Ua.InformationModel.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(response.Results.Count, Is.EqualTo(1));
-            Assert.That(
-                StatusCode.IsGood(response.Results[0].StatusCode) ||
-                response.Results[0].StatusCode.Code == StatusCodes.BadDataEncodingUnsupported ||
-                response.Results[0].StatusCode.Code == StatusCodes.BadDataEncodingInvalid,
-                Is.True);
+            // the data encoding is ignored (Part 4 7.28).
+            Assert.That(StatusCode.IsGood(response.Results[0].StatusCode), Is.True);
         }
 
         [Description("Read Value of a DataType node should return Null.")]

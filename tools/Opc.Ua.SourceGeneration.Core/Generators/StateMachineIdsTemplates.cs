@@ -40,7 +40,9 @@ namespace Opc.Ua.SourceGeneration
             /// <c>{{Tokens.TypeName}}</c> ObjectType.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public static partial class {{Tokens.ClassName}}
             {
                 /// <summary>

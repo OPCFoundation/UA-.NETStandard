@@ -1177,6 +1177,12 @@ namespace Opc.Ua.Server
                                 context, cp.Manager, cp.NodeToBrowse, PermissionType.Browse,
                                 null, true, cancellationToken).ConfigureAwait(false);
                         }
+                        // the ReferenceType can be deleted between the Browse and the BrowseNext.
+                        if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null &&
+                            !IsValidReferenceType(cp.ReferenceTypeId))
+                        {
+                            error = StatusCodes.BadReferenceTypeIdInvalid;
+                        }
 
                         if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null)
                         {
@@ -1271,6 +1277,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether a Browse can use the ReferenceType: it exists in the address space, or it is
+        /// null or the base type to browse all References.
+        /// </summary>
+        private bool IsValidReferenceType(NodeId referenceTypeId)
+        {
+            return referenceTypeId.IsNull ||
+                referenceTypeId == ReferenceTypeIds.References ||
+                (Server.TypeTree.IsKnown(referenceTypeId) &&
+                    Server.TypeTree.IsTypeOf(referenceTypeId, ReferenceTypeIds.References));
+        }
+
+        /// <summary>
         /// Validates a single browse request and fetches its first page through the owning node manager.
         /// </summary>
         internal async ValueTask<ServiceResult> BrowseAsync(
@@ -1296,9 +1314,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadNodeIdUnknown;
             }
 
-            if (!nodeToBrowse.ReferenceTypeId.IsNull &&
-                (!Server.TypeTree.IsKnown(nodeToBrowse.ReferenceTypeId) ||
-                    !Server.TypeTree.IsTypeOf(nodeToBrowse.ReferenceTypeId, ReferenceTypeIds.References)))
+            if (!IsValidReferenceType(nodeToBrowse.ReferenceTypeId))
             {
                 return StatusCodes.BadReferenceTypeIdInvalid;
             }
@@ -1755,6 +1771,63 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Clears the data encoding of the nodes to read, so that no node manager evaluates it:
+        /// the parameter is no longer used and a Server shall ignore it (Part 4 7.28). The
+        /// values are copied only if a node has a data encoding.
+        /// </summary>
+        /// <param name="nodesToRead">The nodes to read, which are not changed.</param>
+        /// <returns>The nodes to read without a data encoding.</returns>
+        private static ArrayOf<ReadValueId> IgnoreDataEncoding(ArrayOf<ReadValueId> nodesToRead)
+        {
+            foreach (ref readonly ReadValueId nodeToRead in nodesToRead.Span)
+            {
+                if (!nodeToRead.DataEncoding.IsNull)
+                {
+                    return nodesToRead.ConvertAll(node =>
+                    {
+                        node.DataEncoding = QualifiedName.Null;
+                        return node;
+                    });
+                }
+            }
+            return nodesToRead;
+        }
+
+        /// <summary>
+        /// Clears the data encoding of the history nodes to read (Part 4 5.11.3.2).
+        /// </summary>
+        /// <param name="nodesToRead">The history nodes to read, which are changed.</param>
+        private static void IgnoreDataEncoding(ArrayOf<HistoryReadValueId> nodesToRead)
+        {
+            foreach (HistoryReadValueId nodeToRead in nodesToRead)
+            {
+                // a missing element is rejected by the validation.
+                if (nodeToRead != null)
+                {
+                    nodeToRead.DataEncoding = QualifiedName.Null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Clears the data encoding of the monitored items to create (Part 4 7.28).
+        /// </summary>
+        /// <param name="itemsToCreate">The items to create, which are changed.</param>
+        private static void IgnoreDataEncoding(ArrayOf<MonitoredItemCreateRequest> itemsToCreate)
+        {
+            foreach (MonitoredItemCreateRequest itemToCreate in itemsToCreate)
+            {
+                // a missing element is rejected by the validation.
+                if (itemToCreate != null && !itemToCreate.ItemToMonitor.DataEncoding.IsNull)
+                {
+                    ReadValueId itemToMonitor = itemToCreate.ItemToMonitor;
+                    itemToMonitor.DataEncoding = QualifiedName.Null;
+                    itemToCreate.ItemToMonitor = itemToMonitor;
+                }
+            }
+        }
+
+        /// <summary>
         /// Validates and dispatches attribute reads, applying timestamp selection and
         /// collecting diagnostics, into exact arrays or into <paramref name="buffer"/>.
         /// </summary>
@@ -1793,6 +1866,7 @@ namespace Opc.Ua.Server
                 // storage and become the response arrays without a copy, or the response carries
                 // the pooled buffer. The diagnostics array is only allocated for the first
                 // operation diagnostic.
+                nodesToRead = IgnoreDataEncoding(nodesToRead);
                 int count = nodesToRead.Count;
                 bool diagnosticsExist = false;
                 DataValue[] values;
@@ -2110,6 +2184,7 @@ namespace Opc.Ua.Server
             }
 
             // create result lists.
+            IgnoreDataEncoding(nodesToRead);
             int count = nodesToRead.Count;
             bool diagnosticsExist = false;
             var diagnosticInfos = new List<DiagnosticInfo>(count);
@@ -3129,6 +3204,7 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadTimestampsToReturnInvalid);
             }
 
+            IgnoreDataEncoding(itemsToCreate);
             int count = itemsToCreate.Count;
             bool validItems = false;
             bool[] done = new bool[count];
@@ -3457,13 +3533,6 @@ namespace Opc.Ua.Server
                     if (!string.IsNullOrEmpty(itemToCreate.ItemToMonitor.IndexRange))
                     {
                         errors[ii] = StatusCodes.BadIndexRangeInvalid;
-                        continue;
-                    }
-
-                    // the data encoding has no meaning for event subscriptions.
-                    if (!itemToCreate.ItemToMonitor.DataEncoding.IsNull)
-                    {
-                        errors[ii] = StatusCodes.BadDataEncodingInvalid;
                         continue;
                     }
 
@@ -3845,6 +3914,9 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < itemsToRestore.Count; ii++)
             {
                 IStoredMonitoredItem storedItem = itemsToRestore[ii];
+
+                // an item stored before the data encoding was ignored can still have one.
+                storedItem.Encoding = QualifiedName.Null;
                 if (storedItem is not IStoredMonitoredItemInvalidation { IsTerminal: true })
                 {
                     continue;

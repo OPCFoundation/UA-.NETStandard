@@ -400,15 +400,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     await server.ConnectAsync(IPAddress.Loopback, m_serverPort).ConfigureAwait(false);
                     NetworkStream fromClient = client.GetStream();
                     NetworkStream toServer = server.GetStream();
-                    Task request = fromClient.CopyToAsync(toServer, 81920, m_cts.Token);
-                    Task response = toServer.CopyToAsync(fromClient, 81920, m_cts.Token);
-                    await Task.WhenAny(request, response).ConfigureAwait(false);
-
-                    // Ends the other direction, whose failure is observed here. Otherwise it
-                    // surfaces as an unobserved exception in whichever test runs next.
-                    client.Dispose();
-                    server.Dispose();
-                    await Task.WhenAll(request, response).ConfigureAwait(false);
+                    await Task.WhenAny(
+                        CopyAsync(fromClient, toServer),
+                        CopyAsync(toServer, fromClient)).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -418,6 +412,24 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 {
                     client.Dispose();
                     server.Dispose();
+                }
+            }
+
+            /// <summary>
+            /// Copies one direction of the relay. It handles its own failure:
+            /// the direction that is still running when the relay closes the
+            /// connections fails after nobody awaits it any more, and would
+            /// surface as an unobserved exception in an unrelated test.
+            /// </summary>
+            private async Task CopyAsync(NetworkStream source, NetworkStream destination)
+            {
+                try
+                {
+                    await source.CopyToAsync(destination, 81920, m_cts.Token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // a dropped connection ends the copy.
                 }
             }
 
