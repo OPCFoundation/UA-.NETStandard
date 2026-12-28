@@ -5165,7 +5165,9 @@ namespace Opc.Ua.Server
                 permissionDefaults);
             if (unconfirmed != null)
             {
-                await ConfirmPermissionReadAsync(unconfirmed, target, cancellationToken).ConfigureAwait(false);
+                (permissionDefaults, nodeMetadataValues) = await ReadPermissionsAgainAsync(
+                    unconfirmed, target, nodeMetadataValues, s_nodeMetaDataAttributes, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             // construct the meta-data object.
@@ -5275,7 +5277,7 @@ namespace Opc.Ua.Server
         /// <param name="key">The key representing the NodeId for which the cache is kept</param>
         /// <param name="defaults">The resolved namespace permission defaults, if available.</param>
         /// <param name="unconfirmed">Set when the caller must await
-        /// <see cref="ConfirmPermissionReadAsync"/> before it uses the values.</param>
+        /// <see cref="ReadPermissionsAgainAsync"/> before it uses the values.</param>
         /// <returns>The attribute values used for permission validation.</returns>
         private static Variant[] ReadAndCacheValidationAttributes(
             Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributes,
@@ -5337,7 +5339,7 @@ namespace Opc.Ua.Server
         /// <param name="values">The array to store the values of the attributes</param>
         /// <param name="defaults">The namespace permissions captured for this operation.</param>
         /// <returns>Not <c>null</c> when the caller must await
-        /// <see cref="ConfirmPermissionReadAsync"/> before it uses the values.</returns>
+        /// <see cref="ReadPermissionsAgainAsync"/> before it uses the values.</returns>
         private static PermissionReadSnapshot? ReadValidationAttributes(
             ServerSystemContext systemContext,
             NodeState target,
@@ -12512,12 +12514,13 @@ namespace Opc.Ua.Server
                 IsPartOfTypeHierarchy = target.IsPartOfTypeHierarchy
             };
             PermissionReadSnapshot? unconfirmed = null;
+            Variant[]? values = null;
 
             // Treat the case of calls originating from the optimized services that use the cache (Read, Browse and Call services)
             if (uniqueNodesServiceAttributesCache != null)
             {
                 NodeId key = handle.NodeId;
-                if (!uniqueNodesServiceAttributesCache.TryGetValue(key, out Variant[]? values) ||
+                if (!uniqueNodesServiceAttributesCache.TryGetValue(key, out values) ||
                     values.Length != 3 || RequiresDynamicPermissionReads(target))
                 {
                     values = ReadAndCacheValidationAttributes(
@@ -12528,19 +12531,23 @@ namespace Opc.Ua.Server
                         permissionDefaults,
                         out unconfirmed);
                 }
-
-                SetAccessAndRolePermissions(values, metadata);
             } // All other calls that do not use the cache
             else if (permissionsOnly || RequiresDynamicPermissionReads(target))
             {
-                var values = new Variant[3];
+                values = new Variant[3];
                 unconfirmed = ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
-                SetAccessAndRolePermissions(values, metadata);
             }
 
             if (unconfirmed != null)
             {
-                await ConfirmPermissionReadAsync(unconfirmed, target, cancellationToken).ConfigureAwait(false);
+                (permissionDefaults, values) = await ReadPermissionsAgainAsync(
+                    unconfirmed, target, values!, RentValidationAttributeIds(), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (values != null)
+            {
+                SetAccessAndRolePermissions(values, metadata);
             }
 
             await SetDefaultPermissionsAsync(
@@ -12744,7 +12751,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <returns>
         /// <c>null</c> when the values can be used, otherwise the snapshot of defaults that were retired
-        /// during the read: the caller must await <see cref="ConfirmPermissionReadAsync"/> before it uses
+        /// during the read: the caller must await <see cref="ReadPermissionsAgainAsync"/> before it uses
         /// the values. The current defaults may need an asynchronous lookup, which this method cannot do.
         /// </returns>
         private static PermissionReadSnapshot? ReadPermissionAwareAttributes(
@@ -12769,7 +12776,9 @@ namespace Opc.Ua.Server
             try
             {
                 ReadRegisteredPermissionAttributes(target, context, ref values, attributeIds);
-                if (activeGrant && !grant!.IsCurrent(target))
+                // a callback of the read can end the grant, or install one the read did not start with.
+                s_securityAdminCallPermissions.TryGetValue(target, out SecurityAdminCallPermissionGrant? installed);
+                if (!ReferenceEquals(installed, grant) || (activeGrant && !grant!.IsCurrent(target)))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
@@ -12789,30 +12798,62 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Awaits the current namespace defaults after a permission read whose defaults were retired
-        /// meanwhile, for example by another namespace or another server of the process. The values of the
-        /// read may only be used when this returns: it throws when the defaults of the namespace changed or
-        /// cannot be read, or when the grant the read used ended.
+        /// Repeats a permission read whose namespace defaults were retired meanwhile, for example by
+        /// another namespace or another server of the process, with defaults that are awaited again.
         /// </summary>
+        /// <remarks>
+        /// The values of the first read are discarded: the node, its grant and the roles of the caller can
+        /// change while the defaults are awaited. Nothing is awaited between the last read of the node and
+        /// the return, and the returned defaults are the detached copy that read used, so the caller must
+        /// decide with both without awaiting. The read fails when the defaults of the namespace changed or
+        /// cannot be read, when the grant of the previous read ended, or when the defaults are retired
+        /// during every attempt.
+        /// </remarks>
         /// <exception cref="ServiceResultException"></exception>
-        private static async ValueTask ConfirmPermissionReadAsync(
+        private static async ValueTask<(NamespaceDefaultPermissions Defaults, Variant[] Values)>
+            ReadPermissionsAgainAsync(
             PermissionReadSnapshot snapshot,
             NodeState target,
+            Variant[] values,
+            uint[] attributeIds,
             CancellationToken cancellationToken)
         {
             ServerSystemContext context = snapshot.Context;
-            NamespaceDefaultPermissions current = await NamespaceDefaultPermissionReader.ReadAsync(
-                context.Server, context, snapshot.Defaults.NamespaceIndex, cancellationToken).ConfigureAwait(false);
-            StatusCode status = GetPermissionSnapshotStatus(snapshot.Defaults, current);
-            if (!StatusCode.IsGood(status))
+            for (int attempt = 0; attempt < kMaxPermissionReadAttempts; attempt++)
             {
-                throw new ServiceResultException(status);
+                NamespaceDefaultPermissions current = await NamespaceDefaultPermissionReader.ReadAsync(
+                    context.Server, context, snapshot.Defaults.NamespaceIndex, cancellationToken)
+                    .ConfigureAwait(false);
+                StatusCode status = GetPermissionSnapshotStatus(snapshot.Defaults, current);
+                if (!StatusCode.IsGood(status))
+                {
+                    throw new ServiceResultException(status);
+                }
+                if (snapshot.Grant?.IsCurrent(target) == false)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+
+                // equal to the current defaults, and detached from entries that can change in place.
+                NamespaceDefaultPermissions defaults = snapshot.Defaults.WithGeneration(current.Generation);
+                PermissionReadSnapshot? retired = ReadPermissionAwareAttributes(
+                    target, context, ref values, attributeIds, defaults);
+                if (retired != null)
+                {
+                    snapshot = retired;
+                }
+                else if (defaults.Generation == NamespaceDefaultPermissionReader.Generation)
+                {
+                    return (defaults, values);
+                }
             }
-            if (snapshot.Grant?.IsCurrent(target) == false)
-            {
-                throw new ServiceResultException(StatusCodes.BadInvalidState);
-            }
+            throw new ServiceResultException(StatusCodes.BadInvalidState);
         }
+
+        /// <summary>
+        /// How often a permission read is repeated while the namespace defaults are retired.
+        /// </summary>
+        private const int kMaxPermissionReadAttempts = 64;
 
         /// <summary>
         /// Revalidates only this namespace's policy after request-cache invalidation.
@@ -13355,6 +13396,16 @@ namespace Opc.Ua.Server
                 }
             }
 
+            if (unconfirmed != null)
+            {
+                // the array of the thread is not used beyond an await.
+                scratch = null;
+                (NamespaceDefaultPermissions currentDefaults, values) = await ReadPermissionsAgainAsync(
+                    unconfirmed, target, values!, RentValidationAttributeIds(), cancellationToken)
+                    .ConfigureAwait(false);
+                resolvedDefaults = currentDefaults;
+            }
+
             // the same conversions as SetAccessAndRolePermissions; the arrays are only read
             // for the verdict, so they are not copied.
             if (values != null)
@@ -13377,11 +13428,6 @@ namespace Opc.Ua.Server
             {
                 Array.Clear(scratch, 0, scratch.Length);
                 t_validationValues = scratch;
-            }
-
-            if (unconfirmed != null)
-            {
-                await ConfirmPermissionReadAsync(unconfirmed, target, cancellationToken).ConfigureAwait(false);
             }
 
             NamespaceDefaultPermissions defaults = resolvedDefaults ??

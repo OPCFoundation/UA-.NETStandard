@@ -634,9 +634,12 @@ namespace Opc.Ua.Server.Tests
             setup.GrantedRoles = [hasRole ? s_browserRoleId : s_otherRoleId];
             setup.Parent.RolePermissions = Roles(setup.GrantedRoles[0], PermissionType.Browse);
             NamespaceMetadataState defaults = CreateBrowseDefaults(setup, s_browserRoleId);
-            SetupNamespaceLookup(_ =>
+            SetupNamespaceLookup(lookup =>
             {
-                NamespaceDefaultPermissionReader.Invalidate();
+                if (lookup <= 4)
+                {
+                    NamespaceDefaultPermissionReader.Invalidate();
+                }
                 return defaults;
             });
 
@@ -668,6 +671,17 @@ namespace Opc.Ua.Server.Tests
                 {
                     case SecondLookup.Changed:
                         return changed;
+                    case SecondLookup.RetiredThenSame:
+                    case SecondLookup.RetiredThenChanged:
+                        if (lookup == 2)
+                        {
+                            NamespaceDefaultPermissionReader.Invalidate();
+                            return defaults;
+                        }
+                        return secondLookup == SecondLookup.RetiredThenSame ? defaults : changed;
+                    case SecondLookup.AlwaysRetired:
+                        NamespaceDefaultPermissionReader.Invalidate();
+                        return defaults;
                     case SecondLookup.Fails:
                         throw new InvalidOperationException("The metadata cannot be read.");
                     case SecondLookup.EndsGrant:
@@ -692,7 +706,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(status, Is.EqualTo(secondLookup switch
             {
-                SecondLookup.Same => StatusCodes.Good,
+                SecondLookup.Same or SecondLookup.RetiredThenSame => StatusCodes.Good,
                 SecondLookup.Fails => StatusCodes.BadInternalError,
                 _ => StatusCodes.BadInvalidState
             }));
@@ -725,6 +739,116 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The node, its defaults and the roles of the user can change together while retired defaults are
+        /// awaited: the check must not combine a policy from before the await with one from after it.
+        /// </summary>
+        [Test]
+        public async Task PermissionReadDoesNotCombinePoliciesAcrossTheAwaitedDefaultsAsync(
+            [Values(PermissionRead.Check, PermissionRead.CachedCheck)] PermissionRead read,
+            [Values] ConcurrentChange change)
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            AsyncCustomNodeManager.RegisterSecurityAdminCallPermissions(setup.Manager, target);
+            const AccessRestrictionType restrictions =
+                AccessRestrictionType.EncryptionRequired | AccessRestrictionType.ApplyRestrictionsToBrowse;
+            NamespaceMetadataState defaults = CreateBrowseDefaults(setup, s_otherRoleId);
+            ArrayOf<RolePermissionType> livePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+            defaults.DefaultRolePermissions!.CopyPolicy = VariableCopyPolicy.Never;
+            defaults.DefaultRolePermissions.Value = livePermissions;
+            NamespaceMetadataState current = defaults;
+            switch (change)
+            {
+                case ConcurrentChange.EditsRetiredDefaults:
+                    current = CreateBrowseDefaults(setup, s_otherRoleId);
+                    break;
+                case ConcurrentChange.MovesRestrictionToNode:
+                    setup.GrantedRoles = [s_otherRoleId];
+                    defaults.AddDefaultAccessRestrictions(setup.Manager.SystemContext);
+                    defaults.DefaultAccessRestrictions!.Value = (ushort)restrictions;
+                    break;
+                default:
+                    setup.ApplicationIdentity = true;
+                    setup.GrantedRoles = [s_otherRoleId];
+                    target.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
+                    break;
+            }
+            SetupNamespaceLookup(lookup =>
+            {
+                if (lookup == 1)
+                {
+                    NamespaceDefaultPermissionReader.Invalidate();
+                    return defaults;
+                }
+                switch (change)
+                {
+                    case ConcurrentChange.EditsRetiredDefaults:
+                        livePermissions[0].RoleId = s_browserRoleId;
+                        break;
+                    case ConcurrentChange.MovesRestrictionToNode:
+                        target.AccessRestrictions = restrictions;
+                        break;
+                    default:
+                        target.RolePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+                        setup.GrantedRoles = [s_browserRoleId];
+                        break;
+                }
+                return current;
+            });
+            using OperationContext context = setup.CreateContext();
+
+            (bool handled, ServiceResult? result) = await setup.Manager.TryValidatePermissionsAsync(
+                context, new NodeHandle(target.NodeId, target), PermissionType.Browse,
+                read == PermissionRead.CachedCheck ? [] : null, true, null, true).ConfigureAwait(false);
+
+            Assert.That(handled, Is.True);
+            Assert.That(result!.StatusCode, Is.EqualTo(change == ConcurrentChange.MovesRestrictionToNode
+                ? StatusCodes.BadSecurityModeInsufficient
+                : StatusCodes.BadUserAccessDenied));
+        }
+
+        /// <summary>
+        /// A read that started without a grant must not use the permissions of one a callback installs.
+        /// </summary>
+        [Test]
+        public async Task PermissionReadRejectsAGrantInstalledDuringItAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.OnReadRolePermissions =
+                (ISystemContext _, NodeState _, ref ArrayOf<RolePermissionType> _) => ServiceResult.Good;
+            AsyncCustomNodeManager.RegisterSecurityAdminCallPermissions(setup.Manager, target);
+            setup.Manager.RevokeSecurityAdminCallPermissions();
+            target.OnReadAccessRestrictions =
+                (ISystemContext _, NodeState _, ref AccessRestrictionType? value) =>
+                {
+                    value = AccessRestrictionType.None;
+                    AsyncCustomNodeManager.RegisterSecurityAdminCallPermissions(setup.Manager, target);
+                    return ServiceResult.Good;
+                };
+            NamespaceMetadataState defaults = CreateBrowseDefaults(setup, s_browserRoleId);
+            SetupNamespaceLookup(_ => defaults);
+            using OperationContext context = setup.CreateContext();
+
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await setup.Manager.TryValidatePermissionsAsync(
+                    context, new NodeHandle(target.NodeId, target), PermissionType.Browse,
+                    null, true, null, false).ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(error?.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+        }
+
+        /// <summary>
+        /// A policy change that happens while retired defaults are awaited.
+        /// </summary>
+        public enum ConcurrentChange
+        {
+            EditsRetiredDefaults,
+            MovesRestrictionToNode,
+            SwapsRoles
+        }
+
+        /// <summary>
         /// The paths that read the permissions of a node.
         /// </summary>
         public enum PermissionRead
@@ -744,7 +868,10 @@ namespace Opc.Ua.Server.Tests
             Same,
             Changed,
             Fails,
-            EndsGrant
+            EndsGrant,
+            RetiredThenSame,
+            RetiredThenChanged,
+            AlwaysRetired
         }
 
         private static NamespaceMetadataState CreateBrowseDefaults(BrowseSetup setup, NodeId roleId)
