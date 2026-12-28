@@ -116,10 +116,20 @@ namespace Opc.Ua.Server
             NodeMetadata? metadata = await m_provider
                 .GetMetadataAsync(context, targetHandle, cancellationToken)
                 .ConfigureAwait(false);
-            if (metadata == null)
-            {
-                return null;
-            }
+            return metadata == null
+                ? null
+                : await AddNamespaceDefaultsAsync(context, metadata, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Adds the default permissions of its namespace to the metadata of a node.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The defaults of the namespace cannot be read.</exception>
+        protected async ValueTask<NodeMetadata> AddNamespaceDefaultsAsync(
+            OperationContext context,
+            NodeMetadata metadata,
+            CancellationToken cancellationToken)
+        {
             NamespaceDefaultPermissions defaults = await NamespaceDefaultPermissionReader.ReadAsync(
                 Server,
                 GetSystemContext(context),
@@ -1125,7 +1135,9 @@ namespace Opc.Ua.Server
         /// managers added to the nodes of the provider are handed over here; those on nodes the
         /// replacement does not have are reported, so the other side is removed too.
         /// </remarks>
-        /// <exception cref="NotSupportedException">The replacement is no raw provider.</exception>
+        /// <exception cref="NotSupportedException">
+        /// The replacement is no raw provider, or cannot take over the references.
+        /// </exception>
         public async ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
             IAsyncNodeManager replacement,
             CancellationToken ct = default)
@@ -1144,11 +1156,22 @@ namespace Opc.Ua.Server
             var dropped = new List<LocalReference>();
             foreach (IGrouping<NodeId, ExternalReference> source in added.GroupBy(reference => reference.SourceId))
             {
-                bool exists = await next.GetManagerHandleAsync(source.Key, ct).ConfigureAwait(false) != null;
-                if (!exists && await GetManagerHandleAsync(source.Key, ct).ConfigureAwait(false) == null)
+                (ServiceResult error, NodeMetadata? metadata) = await next
+                    .FindNodeAsync(source.Key, ct).ConfigureAwait(false);
+                bool exists = metadata != null;
+                if (!exists && error.StatusCode != StatusCodes.BadNodeIdUnknown)
                 {
-                    // another node manager with the same namespace owns the node.
-                    continue;
+                    // the replacement cannot tell which references it takes over.
+                    throw new ServiceResultException(error);
+                }
+                if (!exists)
+                {
+                    (error, metadata) = await FindNodeAsync(source.Key, ct).ConfigureAwait(false);
+                    if (metadata == null && error.StatusCode == StatusCodes.BadNodeIdUnknown)
+                    {
+                        // another node manager with the same namespace owns the node.
+                        continue;
+                    }
                 }
                 foreach (ExternalReference reference in source)
                 {
@@ -1163,8 +1186,26 @@ namespace Opc.Ua.Server
                     }
                 }
             }
+            if (next.m_provider is not IExternalReferenceTarget && kept.Declared.Any())
+            {
+                throw new NotSupportedException(
+                    "The raw provider has references of other node managers, so its replacement has to implement " +
+                    "IExternalReferenceTarget.");
+            }
             await next.AddReferencesAsync(kept, ct).ConfigureAwait(false);
             return dropped.ToArrayOf();
+        }
+
+        /// <summary>
+        /// The metadata of a node of the provider. The form of an id can be enough for a handle, so
+        /// only the metadata tells that the node exists.
+        /// </summary>
+        private async ValueTask<(ServiceResult Error, NodeMetadata? Metadata)> FindNodeAsync(
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
+            NodeHandle? handle = await GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+            return await GetProviderMetadataAsync(null, handle, cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>

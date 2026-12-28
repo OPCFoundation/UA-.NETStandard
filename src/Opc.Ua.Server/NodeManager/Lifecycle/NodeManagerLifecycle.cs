@@ -683,15 +683,20 @@ namespace Opc.Ua.Server
                         GetLifecycleWaitContext();
                     AsyncCustomNodeManager? defined =
                         manager is AsyncCustomNodeManager { HasServerReadySteps: true } withSteps ? withSteps : null;
-                    ValueTask callback = initializer is not null
-                        ? initializer.OnServerReadyAsync(readinessContext, ct)
-                        : manager is INodeManagerReadinessNotification notification
-                            ? notification.OnServerReadyAsync(ct)
-                            : defined is not null
-                                ? default
-                                : throw new InvalidOperationException(
-                                    "A registration pending readiness does not expose a readiness callback.");
-                    await WaitForReadinessAsync(callback).ConfigureAwait(false);
+                    if (!state.ReadinessCallbackCompleted)
+                    {
+                        Task callback = StartCallbackAsync().AsTask();
+                        try
+                        {
+                            await WaitForReadinessAsync(callback).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            // also when the operation is cancelled right after the callback.
+                            state.ReadinessCallbackCompleted =
+                                defined is not null && callback.Status == TaskStatus.RanToCompletion;
+                        }
+                    }
                     if (manager is FluentNodeManagerBase fluentNodeManager)
                     {
                         await fluentNodeManager.CompleteDeferredConfigurationForLifecycleAsync(readinessContext, ct)
@@ -700,13 +705,30 @@ namespace Opc.Ua.Server
                     ct.ThrowIfCancellationRequested();
                     if (defined is not null)
                     {
-                        await WaitForReadinessAsync(defined.RunServerReadyStepsAsync(ct)).ConfigureAwait(false);
+                        await WaitForReadinessAsync(defined.RunServerReadyStepsAsync(readinessContext, ct).AsTask())
+                            .ConfigureAwait(false);
                     }
 
-                    async ValueTask WaitForReadinessAsync(ValueTask work)
+                    ValueTask StartCallbackAsync()
+                    {
+                        if (initializer is not null)
+                        {
+                            return initializer.OnServerReadyAsync(readinessContext, ct);
+                        }
+                        if (manager is INodeManagerReadinessNotification notification)
+                        {
+                            return notification.OnServerReadyAsync(ct);
+                        }
+                        return defined is not null
+                            ? default
+                            : throw new InvalidOperationException(
+                                "A registration pending readiness does not expose a readiness callback.");
+                    }
+
+                    async ValueTask WaitForReadinessAsync(Task work)
                     {
                         await LifecycleWaitDiagnostics.WaitAsync(
-                            work.AsTask(),
+                            work,
                             m_timeProvider,
                             LifecycleWaitDiagnostics.WarningThreshold,
                             elapsed => server.Telemetry.CreateLogger<NodeManagerLifecycle>()
@@ -1882,6 +1904,12 @@ namespace Opc.Ua.Server
             /// Gets or sets whether the lifecycle operation currently owns readiness completion.
             /// </summary>
             public bool ReadinessInProgress { get; set; }
+
+            /// <summary>
+            /// Gets or sets whether the callback of a manager that also has steps for the ready
+            /// server completed, so that a retry continues after it.
+            /// </summary>
+            public bool ReadinessCallbackCompleted { get; set; }
 
             /// <summary>
             /// Gets or sets whether this generation published staged historian registrations.

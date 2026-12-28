@@ -256,6 +256,15 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Disposes the sampler and waits for the samples in flight.
+        /// </summary>
+        internal ValueTask StopAsync()
+        {
+            Dispose();
+            return m_samplingGroupManager.StopAsync();
+        }
+
+        /// <summary>
         /// An overrideable version of the Dispose.
         /// </summary>
         protected virtual void Dispose(bool disposing)
@@ -783,6 +792,12 @@ namespace Opc.Ua.Server
                     return (StatusCodes.BadInvalidState, false);
                 }
                 sourceBound = true;
+                if (adoption?.Range is { } range &&
+                    monitoredItem.DataChangeItem is { } dataItem &&
+                    MonitoredItemFastPath.TryGetNative(dataItem, out DataChangeMonitoredItem? native))
+                {
+                    native.SetRange(range);
+                }
                 if (isEvent)
                 {
                     if (!MonitoredNodes.TryGetValue(handle.NodeId, out monitoredNode))

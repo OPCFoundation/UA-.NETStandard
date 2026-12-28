@@ -63,6 +63,7 @@ namespace Opc.Ua.Server
                 ?? TimeProvider.System;
             m_samplingGroups = [];
             m_sampledItems = [];
+            m_samplingWork = new BackgroundTaskScope(nameof(SamplingGroupManager), server.Telemetry);
             m_maxQueueSize = maxQueueSize;
             m_maxDurableQueueSize = maxDurableQueueSize;
 
@@ -130,7 +131,26 @@ namespace Opc.Ua.Server
                 {
                     monitoredItem?.Dispose();
                 }
+
+                // the groups handed over what still runs.
+                m_samplingWork.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Disposes the manager and waits for the samples in flight, also of groups that stopped
+        /// before, so that the node manager can release what they read.
+        /// </summary>
+        internal async ValueTask StopAsync()
+        {
+            Dispose();
+            await m_semanticResampleWork.DisposeAsync().ConfigureAwait(false);
+            await m_samplingWork.DisposeAsync().ConfigureAwait(false);
+        }
+
+        private void TrackSamplingWork(Task work)
+        {
+            m_samplingWork.Run(nameof(SamplingGroup), _ => new ValueTask(work));
         }
 
         /// <summary>
@@ -246,10 +266,11 @@ namespace Opc.Ua.Server
                 ReadValueId readValueId = item.GetReadValueId();
                 DataValue sampledValue = default;
                 ServiceResult? readError = null;
+                PermissionType requested = MonitoredReadAuthorization.PermissionFor(item.AttributeId);
                 ServiceResult permission = await m_nodeManager.ValidateRolePermissionsAsync(
                     context,
                     item.NodeId,
-                    PermissionType.Read,
+                    requested,
                     cancellationToken).ConfigureAwait(false);
                 // A session that no SessionManager created is an unknown session: no grants.
                 if (session is not null && Session.Resolve(session) is null)
@@ -277,7 +298,7 @@ namespace Opc.Ua.Server
                         cancellationToken).ConfigureAwait(false);
 
                     permission = await m_nodeManager.ValidateRolePermissionsAsync(
-                        context, item.NodeId, PermissionType.Read, cancellationToken).ConfigureAwait(false);
+                        context, item.NodeId, requested, cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsGood(permission))
                     {
                         permission = await MonitoredReadAuthorization.ValidateAsync(
@@ -560,7 +581,10 @@ namespace Opc.Ua.Server
                         context,
                         monitoredItem.SamplingInterval,
                         savedOwnerIdentity,
-                        m_timeProvider);
+                        m_timeProvider)
+                    {
+                        TrackWork = TrackSamplingWork
+                    };
 
                     tempSamplingGroup.StartMonitoring(
                         context, monitoredItem, savedOwnerIdentity, initialValueQueued);
@@ -693,6 +717,7 @@ namespace Opc.Ua.Server
         private readonly List<SamplingRateGroup> m_samplingRates;
         private readonly BackgroundTaskScope m_semanticResampleWork =
             new(nameof(SamplingGroupManager));
+        private readonly BackgroundTaskScope m_samplingWork;
         private readonly Dictionary<long, TaskCompletionSource<bool>> m_semanticResamples = [];
         private long m_nextSemanticResampleId;
         private readonly uint m_maxQueueSize;

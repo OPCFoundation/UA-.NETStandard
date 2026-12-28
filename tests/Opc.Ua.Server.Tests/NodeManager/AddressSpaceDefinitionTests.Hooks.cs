@@ -222,6 +222,55 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(nodes, Has.Count.EqualTo(1));
         }
 
+        /// <summary>
+        /// An activated step is part of the activation: when it fails, the host gets no reference
+        /// to the nodes, which are removed.
+        /// </summary>
+        [Test]
+        public async Task FailedActivatedStepRollsTheActivationBackAsync([Values] bool fails)
+        {
+            int nodes = 0;
+            int stopped = 0;
+            var references = new Dictionary<NodeId, IList<IReference>>();
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .AddNodes(context =>
+                {
+                    BaseObjectState root = CreateTree(context, 0);
+                    root.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
+                    return [root];
+                })
+                .OnActivated((_, _) =>
+                {
+                    nodes = h.Manager.PredefinedNodes.Count;
+                    Assert.That(references, Is.Empty);
+                    return fails ? throw new InvalidOperationException("The device is gone.") : default;
+                })
+                .OnDeactivating(() =>
+                {
+                    stopped++;
+                    return default;
+                });
+
+            Task activation = h.Manager.CreateAddressSpaceAsync(references).AsTask();
+
+            if (fails)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await activation.ConfigureAwait(false)).ConfigureAwait(false);
+            }
+            else
+            {
+                await activation.ConfigureAwait(false);
+            }
+            Assert.That(nodes, Is.Not.Zero);
+            Assert.That(references, fails ? Is.Empty : Does.ContainKey(ObjectIds.ObjectsFolder));
+            Assert.That(h.Manager.PredefinedNodes, Has.Count.EqualTo(fails ? 0 : nodes));
+            Assert.That(stopped, Is.EqualTo(fails ? 1 : 0));
+            await h.Manager.DisposeAsync().ConfigureAwait(false);
+            Assert.That(stopped, Is.EqualTo(1));
+        }
+
         [Test]
         public async Task FailingDeactivatingStepKeepsNeitherStepsNorNodesAsync()
         {

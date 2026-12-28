@@ -29,6 +29,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private static readonly string[] s_retriedSteps = ["first", "second", "second", "third"];
         private static readonly string[] s_deferredSteps = ["deferred", "ready"];
+        private static readonly string[] s_notifiedSteps = ["callback", "ready", "ready"];
+        private static readonly string[] s_failedSteps = ["attach", "activated", "deactivating", "detach"];
 
         /// <summary>
         /// The startup of the server runs the ready steps of its managers, once.
@@ -185,6 +187,108 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The readiness callback of a manager that succeeded does not run again for the retry of
+        /// a step.
+        /// </summary>
+        [Test]
+        public async Task CompletedReadinessCallbackIsNotRepeatedAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var steps = new ConcurrentQueue<string>();
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Add(new NotifiedManagerFactory(steps))], timeout.Token)
+                .ConfigureAwait(false);
+            Assert.That(added.Issues.ToList(), Has.Count.EqualTo(1));
+
+            await added.RetryReconciliationAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(added.Issues.ToList(), Is.Empty);
+            Assert.That(steps, Is.EqualTo(s_notifiedSteps));
+            await RemoveStepsAsync(added.Registrations[0].Slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A ready step can add a node manager while the lifecycle still waits for the step.
+        /// </summary>
+        [Test]
+        public async Task ServerReadyStepAddsADependentManagerAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            NodeManagerReadinessContext? atActivated = null;
+            LifecycleResult? dependent = null;
+            bool served = false;
+            NodeManagerSlot slot = await AddStepsAsync(
+                definition => definition
+                    .OnActivated((activation, _) =>
+                    {
+                        atActivated = activation.Readiness;
+                        return default;
+                    })
+                    .OnServerReady(async (activation, ct) =>
+                    {
+                        dependent = await activation.Readiness!.PublishAsync(
+                            m_server,
+                            [LifecycleChange.Add(new FluentNodeManagerFactory(_ => { }, ReloadNamespaceUri))],
+                            ct).ConfigureAwait(false);
+                        served = HostOf(ReloadNamespaceUri) != null;
+                    }),
+                timeout.Token).ConfigureAwait(false);
+
+            Assert.That(atActivated, Is.Null);
+            Assert.That(served, Is.True);
+            await RemoveStepsAsync(dependent!.Registrations[0].Slot, timeout.Token).ConfigureAwait(false);
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A failed activated step stops what the seal started before the nodes are removed.
+        /// </summary>
+        [Test]
+        public async Task FailedActivatedStepStopsTheBehaviorsAsync()
+        {
+            var steps = new ConcurrentQueue<string>();
+            AsyncCustomNodeManager manager = null!;
+            var folderId = NodeId.Null;
+            NodeState? atDeactivating = null;
+            var factory = new FluentNodeManagerFactory(
+                definition => definition
+                    .ConfigureFluent(nodes =>
+                    {
+                        folderId = nodes.AddFolder("Steps").Node.NodeId;
+                        nodes.Attach((_, _) =>
+                        {
+                            steps.Enqueue("attach");
+                            return new ValueTask<IAsyncDisposable?>(new Detach(steps));
+                        });
+                    })
+                    .OnActivated((activation, _) =>
+                    {
+                        steps.Enqueue("activated");
+                        manager = activation.NodeManager;
+                        throw new InvalidOperationException("The device is gone.");
+                    })
+                    .OnDeactivating(() =>
+                    {
+                        steps.Enqueue("deactivating");
+                        atDeactivating = manager.Find(folderId);
+                        return default;
+                    }),
+                StepsNamespaceUri);
+            IAsyncNodeManager created = await factory.CreateAsync(
+                m_server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config).ConfigureAwait(false);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await created.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(steps, Is.EqualTo(s_failedSteps));
+            Assert.That(atDeactivating, Is.Not.Null);
+            Assert.That(manager.Find(folderId), Is.Null);
+            await manager.DisposeAsync().ConfigureAwait(false);
+            Assert.That(steps, Is.EqualTo(s_failedSteps));
+        }
+
+        /// <summary>
         /// A ready step is all a manager needs to defer its configuration to the ready server, and
         /// it runs once that configuration is complete.
         /// </summary>
@@ -259,6 +363,47 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(new DeferringManager(context, configuration, steps));
+            }
+        }
+
+        private sealed class NotifiedManagerFactory(ConcurrentQueue<string> steps) : IAsyncNodeManagerFactory
+        {
+            public ArrayOf<string> NamespacesUris => [StepsNamespaceUri];
+
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext context,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<IAsyncNodeManager>(new NotifiedManager(context, configuration, steps));
+            }
+        }
+
+        /// <summary>
+        /// A manager with a readiness callback and a ready step that fails once.
+        /// </summary>
+        private sealed class NotifiedManager(
+            INodeProviderContext context,
+            ApplicationConfiguration configuration,
+            ConcurrentQueue<string> steps)
+            : AsyncCustomNodeManager(context, configuration, StepsNamespaceUri), INodeManagerReadinessNotification
+        {
+            public ValueTask OnServerReadyAsync(CancellationToken cancellationToken = default)
+            {
+                steps.Enqueue("callback");
+                return default;
+            }
+
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.OnServerReady((_, _) =>
+                {
+                    steps.Enqueue("ready");
+                    return steps.Count == 2
+                        ? throw new InvalidOperationException("The device does not answer yet.")
+                        : default;
+                });
             }
         }
 

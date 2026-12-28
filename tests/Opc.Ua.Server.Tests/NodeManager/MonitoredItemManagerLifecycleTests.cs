@@ -4938,6 +4938,51 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The sample after a semantic change checks the permission the attribute needs.
+        /// </summary>
+        [TestCase(Attributes.Value, PermissionType.Read)]
+        [TestCase(Attributes.DisplayName, PermissionType.Browse)]
+        public async Task SemanticResampleChecksThePermissionOfTheAttributeAsync(
+            uint attributeId,
+            PermissionType expected)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(
+                out MonitoredItemQueueFactory queueFactory);
+            using (queueFactory)
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+            {
+                var requested = new ConcurrentQueue<PermissionType>();
+                var owner = new Mock<IAsyncNodeManager>();
+                owner.Setup(value => value.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                    .Returns((OperationContext _, NodeId _, PermissionType permission, CancellationToken _) =>
+                    {
+                        requested.Enqueue(permission);
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    });
+                var node = new BaseDataVariableState(null)
+                {
+                    NodeId = new NodeId("SemanticResamplePermission", 1),
+                    DisplayName = LocalizedText.From("Level"),
+                    DataType = DataTypeIds.Int32,
+                    Value = 1
+                };
+                using DataChangeMonitoredItem item = CreateMonitoredItem(
+                    server.Object, owner.Object, new NodeHandle(node.NodeId, node), node.NodeId, attributeId: attributeId);
+                using var sampling = new SamplingGroupManager(server.Object, owner.Object, 100, 200, []);
+                using var context = new OperationContext(item);
+                sampling.StartMonitoring(context, item);
+
+                Assert.That(sampling.TryQueueSemanticResample(node, item), Is.True);
+                await sampling.WaitForPendingSemanticResamplesAsync(timeout.Token).ConfigureAwait(false);
+
+                Assert.That(requested, Is.Not.Empty);
+                Assert.That(requested, Is.All.EqualTo(expected));
+            }
+        }
+
+        /// <summary>
         /// A duplicate registered during restoration leaves the existing item in place.
         /// </summary>
         [Test]
@@ -5712,7 +5757,8 @@ namespace Opc.Ua.Server.Tests
             NodeId nodeId,
             uint id = 2,
             bool durable = false,
-            NodeManagerGeneration? sourceGeneration = null)
+            NodeManagerGeneration? sourceGeneration = null,
+            uint attributeId = Attributes.Value)
         {
             var identity = new UserIdentity();
             ISession session = TestSessions.Create(server, identity);
@@ -5729,7 +5775,7 @@ namespace Opc.Ua.Server.Tests
                 itemToMonitor: new ReadValueId
                 {
                     NodeId = nodeId,
-                    AttributeId = Attributes.Value
+                    AttributeId = attributeId
                 },
                 diagnosticsMasks: DiagnosticsMasks.None,
                 timestampsToReturn: TimestampsToReturn.Both,

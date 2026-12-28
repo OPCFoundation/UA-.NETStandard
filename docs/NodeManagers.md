@@ -621,6 +621,14 @@ the methods of the condition find the branch by the EventId.
   percent needs an `EURange` property that the provider returns with `HasProperty`). It restores the items of durable
   subscriptions, and the items continue when the provider is reloaded at runtime.
   Aggregate filters answer `Bad_MonitoredItemFilterUnsupported`.
+- Nothing tells the host that a provider changed a permission, so the host asks for the
+  metadata of a sampled node and checks the permissions before it reports a sample.
+- An item continues with the replacement of its provider under the terms of the replacement: the
+  host checks the access of the subscriber before it reads the first value, and the item
+  reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
+  When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
+- The host calls `StopAsync` and disposes the provider after the last sample returned. Observe the
+  cancellation in `ReadAsync`: the host stops waiting after 30 seconds.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
   provider then creates the items with the `IProviderMonitoredItemFactory` of the
@@ -647,7 +655,10 @@ the methods of the condition find the branch by the EventId.
   it exists and cannot be removed.
 - A provider can be reloaded at runtime with another raw provider. The host adds the
   references other node managers declared on the nodes to the replacement, and removes
-  the other side of a reference whose node the replacement does not have.
+  the other side of a reference whose node the replacement does not have. The metadata decides:
+  a handle alone does not prove that the node exists, and the reload fails when the metadata cannot
+  be read. When there are such references, the replacement has to implement
+  `IExternalReferenceTarget`; without it the reload fails with a `NotSupportedException`.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
   `ICallableNodeProvider` calls fail before they reach the provider. Event
   monitored items answer `Bad_NotSupported`; history answers
@@ -1501,7 +1512,8 @@ its definition. The steps run in this order:
 
 A failure in any step propagates out of `CreateAddressSpaceAsync`; the
 lifecycle's abort path disposes the candidate manager. A failure or
-cancellation before the seal removes every node the activation indexed, undoes
+cancellation of any step, also of an activated one, releases the behaviors
+attached to the nodes, removes every node the activation indexed, undoes
 the type registrations made ahead of the nodes, and hands none of its staged
 references to the host, so no other manager is left with a reference to a
 rolled-back node.
@@ -1819,8 +1831,17 @@ Shutdown sends an offline update only if the server registered online.
 Readiness retries for dynamic registrations do not change the whole server's
 LDS status.
 
-A retry after a failed `OnServerReady` step continues with that step; the steps before it
-do not run again.
+A retry after a failed `OnServerReady` step continues with that step; the steps before it and
+the readiness callback of the manager do not run again.
+
+Ordinary requests do not reach the manager before its steps have completed. A step reads the nodes
+of the manager through the services, or publishes a dependent node manager, with
+`activation.Readiness`. It is null in the other steps and in a host that runs the steps itself:
+
+```csharp
+definition.OnServerReady(async (activation, ct) =>
+    await activation.Readiness!.PublishAsync(server, [LifecycleChange.Add(dependentFactory)], ct));
+```
 
 `DeferConfigurationUntilReady` and `DeferPublishedAuthoringUntilReady` require
 a manager that has an `OnServerReady` step or implements

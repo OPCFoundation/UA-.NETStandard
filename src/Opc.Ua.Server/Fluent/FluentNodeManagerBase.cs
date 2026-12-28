@@ -450,6 +450,12 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <inheritdoc/>
+        private protected override async ValueTask ReleaseSealedAddressSpaceAsync()
+        {
+            ThrowReleaseFailures(await ReleaseNodeBehaviorsAsync().ConfigureAwait(false));
+        }
+
+        /// <inheritdoc/>
         protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
         {
             base.OnPredefinedNodeAdded(context, node);

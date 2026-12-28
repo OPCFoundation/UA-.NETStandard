@@ -115,8 +115,8 @@ namespace Opc.Ua.Server
         /// activated steps.
         /// </para>
         /// <para>
-        /// When a step before the seal fails or is cancelled, every node the activation
-        /// indexed is removed again before the exception propagates.
+        /// When a step fails or is cancelled, the deactivating steps run and every node the
+        /// activation indexed is removed again before the exception propagates.
         /// </para>
         /// <para>
         /// The host calls this once per manager. It is not virtual: a manager
@@ -145,8 +145,8 @@ namespace Opc.Ua.Server
             m_compiledInstanceHooks = null;
 
             // references to other managers are staged privately and handed to the host
-            // only once the activation is sealed, so a failed or cancelled activation
-            // leaves no reference to a node it rolled back.
+            // only once every step succeeded, so a failed or cancelled activation leaves no
+            // reference to a node it rolled back.
             var staged = new Dictionary<NodeId, IList<IReference>>();
             if (Interlocked.CompareExchange(ref m_activationExternalReferences, staged, null) != null)
             {
@@ -203,6 +203,13 @@ namespace Opc.Ua.Server
                 // 6. seal.
                 await OnSealAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
 
+                // 7. activated steps: they edit the address space as at runtime.
+                Volatile.Write(ref m_activationExternalReferences, null);
+                for (int ii = 0; ii < definition.ActivatedSteps.Count; ii++)
+                {
+                    await definition.ActivatedSteps[ii](activation, cancellationToken).ConfigureAwait(false);
+                }
+
                 CommitStagedReferences(staged, externalReferences.Map);
             }
             catch (Exception activationError)
@@ -215,11 +222,18 @@ namespace Opc.Ua.Server
                     await DeactivateAsync().ConfigureAwait(false);
                     try
                     {
-                        await DeletePredefinedNodesAsync(CancellationToken.None).ConfigureAwait(false);
+                        await ReleaseSealedAddressSpaceAsync().ConfigureAwait(false);
                     }
                     finally
                     {
-                        UndoProvisionalTypes(provisionalTypes);
+                        try
+                        {
+                            await DeletePredefinedNodesAsync(CancellationToken.None).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            UndoProvisionalTypes(provisionalTypes);
+                        }
                     }
                 }
                 catch (Exception rollbackError)
@@ -231,12 +245,6 @@ namespace Opc.Ua.Server
             finally
             {
                 Volatile.Write(ref m_activationExternalReferences, null);
-            }
-
-            // 7. activated steps.
-            for (int ii = 0; ii < definition.ActivatedSteps.Count; ii++)
-            {
-                await definition.ActivatedSteps[ii](activation, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -256,7 +264,17 @@ namespace Opc.Ua.Server
         /// continues with the step that failed. Do not call it concurrently.
         /// </remarks>
         /// <param name="cancellationToken">Cancels the steps that have not completed.</param>
-        public async ValueTask RunServerReadyStepsAsync(CancellationToken cancellationToken = default)
+        public ValueTask RunServerReadyStepsAsync(CancellationToken cancellationToken = default)
+        {
+            return RunServerReadyStepsAsync(null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs the steps for the ready server with the admission of the lifecycle.
+        /// </summary>
+        internal async ValueTask RunServerReadyStepsAsync(
+            NodeManagerReadinessContext? readiness,
+            CancellationToken cancellationToken)
         {
             AddressSpaceDefinition definition = Definition;
             if (m_completedServerReadySteps == definition.ServerReadySteps.Count)
@@ -264,7 +282,7 @@ namespace Opc.Ua.Server
                 return;
             }
             await CompleteDeferredConfigurationAsync(cancellationToken).ConfigureAwait(false);
-            var activation = new AddressSpaceActivationContext(this, definition);
+            var activation = new AddressSpaceActivationContext(this, definition, readiness);
             while (m_completedServerReadySteps < definition.ServerReadySteps.Count)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -354,6 +372,15 @@ namespace Opc.Ua.Server
         /// <c>NotifyNodeAdded</c> and starts behaviors and simulations here.
         /// </summary>
         private protected virtual ValueTask OnSealAddressSpaceAsync(CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Releases what the seal of a failed activation started, before the nodes are removed.
+        /// The fluent base releases its behaviors here.
+        /// </summary>
+        private protected virtual ValueTask ReleaseSealedAddressSpaceAsync()
         {
             return default;
         }
