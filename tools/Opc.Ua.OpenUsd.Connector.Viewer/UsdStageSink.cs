@@ -217,7 +217,7 @@ namespace Opc.Ua.OpenUsd.Connector.Viewer
             {
                 while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    await ApplyPendingAsync(cancellationToken).ConfigureAwait(false);
+                    await ApplyPendingAsync().ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
@@ -226,10 +226,16 @@ namespace Opc.Ua.OpenUsd.Connector.Viewer
             }
             // Let values that arrived during shutdown land, so a short run still leaves
             // the stage in its final state.
-            await ApplyPendingAsync(CancellationToken.None, settle: true).ConfigureAwait(false);
+            await ApplyPendingAsync(settle: true).ConfigureAwait(false);
         }
 
-        private async Task ApplyPendingAsync(CancellationToken cancellationToken, bool settle = false)
+        /// <summary>
+        /// Authors everything pending in one stage edit. The edit is deliberately not
+        /// cancellable: taking the snapshot already removed its values from the pending
+        /// state, so a cancelled edit would lose them. Waiting for it cannot outlast the
+        /// scheduler, which completes or fails every queued edit when it stops.
+        /// </summary>
+        private async Task ApplyPendingAsync(bool settle = false)
         {
             Snapshot snapshot;
             lock (m_gate)
@@ -256,11 +262,7 @@ namespace Opc.Ua.OpenUsd.Connector.Viewer
                 await m_scheduler.EditAsync(
                     stage => Apply(stage, snapshot, m_requireActiveTargets),
                     snapshot.Invalidation,
-                    cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // The viewport closed while an edit was in flight.
+                    CancellationToken.None).ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {
