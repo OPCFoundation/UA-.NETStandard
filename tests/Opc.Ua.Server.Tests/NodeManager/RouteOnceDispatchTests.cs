@@ -741,12 +741,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 return nodeId.TryGetValue(out string name) ? name : string.Empty;
             }
 
-            private static NodeMetadata? Metadata(NodeId nodeId)
+            private NodeMetadata? Metadata(NodeId nodeId)
             {
                 PermissionType permissions = Name(nodeId) switch
                 {
                     Harness.Denied or Harness.DeniedObject => PermissionType.Browse,
                     Harness.NoBrowse => PermissionType.Read,
+                    _ when Revoked.ContainsKey(Name(nodeId)) => PermissionType.Browse,
                     _ => PermissionType.Browse | PermissionType.Read | PermissionType.Write |
                         PermissionType.ReadHistory | PermissionType.Call | PermissionType.AddNode | PermissionType.DeleteNode |
                         PermissionType.AddReference | PermissionType.RemoveReference |

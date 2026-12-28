@@ -357,6 +357,41 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The callback of an earlier item can revoke the permission a dependent item was
+        /// validated with, so the item is validated again after the batch it depends on.
+        /// </summary>
+        /// <param name="delete">Whether references are deleted.</param>
+        [Test]
+        public async Task DependentReferenceIsAuthorizedAfterTheItemsBeforeItAsync([Values] bool delete)
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            NodeId first = harness.A.Node("object-1");
+            NodeId shared = harness.B.Node("object-1");
+            NodeId last = harness.C.Node("object-1");
+            harness.A.AfterChange = () => harness.B.Revoked["object-1"] = true;
+
+            // the target of the first item is the source of the second one.
+            ArrayOf<StatusCode> results = delete
+                ? await harness.DeleteReferencesAsync(
+                    Harness.DeleteReference(first, shared), Harness.DeleteReference(shared, last)).ConfigureAwait(false)
+                : await harness.AddReferencesAsync(
+                    Harness.AddReference(first, shared), Harness.AddReference(shared, last)).ConfigureAwait(false);
+
+            string service = delete ? "DeleteReferences" : "AddReferences";
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results), Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.BadUserAccessDenied
+                }));
+                Assert.That(harness.A.Calls(service), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.B.Calls(service), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.C.Calls(service), Is.Empty);
+            });
+        }
+
+        /// <summary>
         /// The data model allows one type definition, so the second one is checked after the
         /// owner added the first one, and the reference after them is added in its own call.
         /// </summary>
@@ -747,6 +782,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Runs after the owner reported the results of a node management call.
             /// </summary>
             public Action? AfterChange { get; set; }
+
+            /// <summary>
+            /// The names of the nodes that lost every permission except Browse.
+            /// </summary>
+            public ConcurrentDictionary<string, bool> Revoked { get; } = new();
 
             /// <summary>
             /// Makes a node unknown until it is added.
