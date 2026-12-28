@@ -625,9 +625,9 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Gets the pattern text of a literal Like operand. Like evaluates String
-        /// and LocalizedText operands; other literals resolve to FALSE and are
-        /// not checked here.
+        /// Gets the pattern text of a literal Like operand. Like evaluates Strings and
+        /// the types that are implicitly converted to String (OPC 10000-4 Table 121);
+        /// other literals resolve to FALSE and are not checked here.
         /// </summary>
         private static bool TryGetLikePattern(Variant value, [NotNullWhen(true)] out string? pattern)
         {
@@ -638,6 +638,16 @@ namespace Opc.Ua
             else if (value.TryGetValue(out string text))
             {
                 pattern = text;
+            }
+            else if (value.TryGetValue(out QualifiedName qualifiedName))
+            {
+                // the NamespaceIndex is dropped (OPC 10000-4 7.7.3).
+                pattern = qualifiedName.Name;
+            }
+            else if (value.TypeInfo.IsScalar &&
+                value.TypeInfo.BuiltInType is BuiltInType.NodeId or BuiltInType.ExpandedNodeId)
+            {
+                pattern = value.ConvertTo(BuiltInType.String).GetString();
             }
             else
             {

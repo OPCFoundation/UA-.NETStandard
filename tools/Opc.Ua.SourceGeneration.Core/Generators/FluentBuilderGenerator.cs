@@ -1175,8 +1175,10 @@ namespace Opc.Ua.SourceGeneration
             writer.WriteLine(
                 "[global::System.CodeDom.Compiler.GeneratedCodeAttribute(\"{0}\", \"{1}\")]",
                 ToolName, ToolVersion);
+            writer.WriteLine("#if !OPCUA_COVER_PARTIAL_TYPES");
             writer.WriteLine(
                 "[global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]");
+            writer.WriteLine("#endif");
             writer.WriteLine("public static partial class {0}", className);
             writer.WriteLine("{");
             const string memberIndent = Indent;

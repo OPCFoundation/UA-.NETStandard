@@ -713,6 +713,10 @@ See [Provider tiers](../../NodeManagers.md#provider-tiers).
   with `Bad_MethodInvalid` (Table 59) instead of running the declaration's
   handler.
 - Managers that own operations of the same request run concurrently.
+- AddNodes nests nodes at most 256 levels deep within a node manager and answers
+  deeper ones with `Bad_ReferenceNotAllowed`. Set `MaxAddNodesDepth` to change
+  the limit, or to 0 to remove it (see
+  [NodeManagement](../../NodeManagement.md#nesting-depth-of-added-nodes)).
 - A variable has exactly one value source. Code that set a read slot and
   relied on a second, async slot taking precedence must pick one source.
 - A variable with a fluent `OnRead` handler that returns a plain value reads as

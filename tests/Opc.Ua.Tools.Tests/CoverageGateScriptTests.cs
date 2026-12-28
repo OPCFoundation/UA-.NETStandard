@@ -294,6 +294,7 @@ namespace Opc.Ua.Tools.Tests
                 Assert.That(step, Does.Contain("./.github/scripts/prepare-coverage-class-identities.ps1"));
                 Assert.That(step, Does.Contain("-RestoreReport CodeCoverage/Cobertura.xml"));
                 Assert.That(step, Does.Not.Contain("-reports:coverage-artifacts/"));
+                Assert.That(step, Does.Contain("-filefilters:-*.g.cs"));
                 Assert.That(step, Does.Contain("dotnet-reportgenerator-globaltool --version "));
                 Assert.That(step, Does.Contain("installation failed with exit code"));
             }

@@ -805,13 +805,11 @@ namespace Opc.Ua.Server
             }
             if (m_subscription == null)
             {
-                if (m_notificationSession != null &&
-                    !NotificationAuthorization.IsCurrent(m_notificationSession, m_notificationAuthorization))
+                if (m_notificationEpoch.IsStale)
                 {
                     ClearQueuedNotifications();
                 }
-                m_notificationSession = session;
-                m_notificationAuthorization = context.NotificationAuthorization;
+                m_notificationEpoch = new NotificationEpoch(session, context.NotificationAuthorization);
             }
             return true;
         }
