@@ -541,6 +541,9 @@ namespace Opc.Ua.Server
                             cancellationToken.ThrowIfCancellationRequested();
                             await InvokeOwnerAsync(owner, new ReadOnlyMemory<TOperation>(
                                 operations, owners.GetStart(group), owners.GetLength(group))).ConfigureAwait(false);
+
+                            // the owner can return normally although the request was cancelled meanwhile.
+                            cancellationToken.ThrowIfCancellationRequested();
                         }
                         catch (Exception exception) when (exception is not OutOfMemoryException)
                         {

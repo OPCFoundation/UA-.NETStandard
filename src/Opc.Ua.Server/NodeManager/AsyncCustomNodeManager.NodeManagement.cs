@@ -33,7 +33,7 @@ namespace Opc.Ua.Server
                     }
                     else
                     {
-                        operation.SetResult(addedNodeId);
+                        operation.SetResult(addedNodeId, result);
                     }
                 }
                 catch (Exception exception) when (IsOperationFailure(exception, cancellationToken))

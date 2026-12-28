@@ -46,6 +46,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Reports the added node with a Good subcode or an Uncertain status.
+        /// </summary>
+        /// <param name="addedNodeId">The NodeId of the node.</param>
+        /// <param name="result">The operation result, which is not Bad.</param>
+        public void SetResult(NodeId addedNodeId, ServiceResult result)
+        {
+            m_change.SetResult(result, addedNodeId);
+        }
+
+        /// <summary>
         /// Fails the operation: the node was not added.
         /// </summary>
         /// <param name="error">The operation result, which is not Good.</param>

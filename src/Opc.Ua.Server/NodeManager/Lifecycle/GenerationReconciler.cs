@@ -714,10 +714,6 @@ namespace Opc.Ua.Server
                 {
                     failure = new ServiceResultException(result);
                 }
-                else
-                {
-                    record.HasSources = result.StatusCode != StatusCodes.BadNotSupported;
-                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -741,6 +737,10 @@ namespace Opc.Ua.Server
                 if (!removeAfterBind)
                 {
                     record.Completion = null;
+                    if (failure is null)
+                    {
+                        record.HasSources = result.StatusCode != StatusCodes.BadNotSupported;
+                    }
                 }
             }
 

@@ -159,6 +159,60 @@ namespace Opc.Ua.Server.Tests.NodeManager
             });
         }
 
+        /// <summary>
+        /// A node manager gets a refresh of an item on the Server object once it subscribed the
+        /// item, and also while the item is subscribed again.
+        /// </summary>
+        [Test]
+        public async Task ConditionRefreshWaitsForTheFirstSubscriptionToAllEventsAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.UseServerObject();
+            harness.C.BeforeService = RefreshAsync;
+
+            (ServiceResult[] errors, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(ObjectIds.Server)
+                .ConfigureAwait(false);
+            int whileSubscribing = harness.C.Refreshed.Length;
+            harness.C.BeforeService = null;
+            await RefreshAsync().ConfigureAwait(false);
+            int afterwards = harness.C.Refreshed.Length;
+
+            harness.C.BeforeService = RefreshAsync;
+            var modified = new ServiceResult[1];
+            await harness.Master.ModifyMonitoredItemsAsync(
+                harness.Client(RequestType.ModifyMonitoredItems),
+                TimestampsToReturn.Both,
+                items,
+                new[]
+                {
+                    new MonitoredItemModifyRequest
+                    {
+                        MonitoredItemId = items[0].Id,
+                        RequestedParameters = Harness.EventParameters()
+                    }
+                }.ToArrayOf(),
+                modified,
+                new MonitoringFilterResult[1]).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(modified[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(harness.C.Calls("SubscribeAll"), Has.Length.EqualTo(2));
+                Assert.That(whileSubscribing, Is.Zero, "refreshed before the item was subscribed");
+                Assert.That(afterwards, Is.EqualTo(1));
+                Assert.That(harness.C.Refreshed, Has.Length.EqualTo(2), "not refreshed while subscribed again");
+            });
+
+            async Task RefreshAsync()
+            {
+                await harness.Master.ConditionRefreshAsync(
+                    harness.Client(RequestType.Call),
+                    [.. harness.Events!.GetMonitoredItems()]).ConfigureAwait(false);
+            }
+        }
+
         private sealed partial class Harness
         {
             public const string DeniedObject = "object-denied";
@@ -276,7 +330,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         CancellationToken _) =>
                     {
                         m_refreshed.Enqueue(string.Join(
-                            ",", operations.ToArray().Select(o => Name(o.Handle!.NodeId))));
+                            ",", operations.ToArray().Select(o => o.Handle is { } handle ? Name(handle.NodeId) : "*")));
                         return default;
                     });
             }

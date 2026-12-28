@@ -622,6 +622,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private sealed partial class FakeOwner
         {
+            public const string TypePrefix = "type-";
+
             public static readonly NodeId Role = ObjectIds.WellKnownRole_Operator;
 
             public FakeOwner(string tag, string namespaceUri, StatusCode writeResult)
@@ -636,7 +638,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         (nodeId.NamespaceIndex == NamespaceIndex &&
                             !Name(nodeId).Equals(Harness.Unknown, StringComparison.Ordinal) &&
                             !m_missing.ContainsKey(Name(nodeId)))
-                            ? new NodeHandle { NodeId = nodeId }
+                            ? new NodeHandle
+                            {
+                                NodeId = nodeId,
+                                Node = m_nodes.TryGetValue(Name(nodeId), out NodeState? node) ? node : null!
+                            }
                             : null));
                 m_mock.Setup(m => m.GetPermissionMetadataAsync(
                         It.IsAny<OperationContext>(),
@@ -750,7 +756,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     NodeClass = nodeId == ObjectIds.Server || Name(nodeId).StartsWith(ObjectPrefix, StringComparison.Ordinal)
                         ? NodeClass.Object
-                        : NodeClass.Variable,
+                        : Name(nodeId).StartsWith(TypePrefix, StringComparison.Ordinal)
+                            ? NodeClass.ObjectType
+                            : NodeClass.Variable,
                     BrowseName = new QualifiedName(Name(nodeId), nodeId.NamespaceIndex),
                     EventNotifier = EventNotifiers.SubscribeToEvents,
                     AccessLevel = (byte)(AccessLevels.CurrentReadOrWrite | AccessLevels.HistoryRead),

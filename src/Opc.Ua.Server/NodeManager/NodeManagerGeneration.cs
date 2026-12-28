@@ -2063,8 +2063,9 @@ namespace Opc.Ua.Server
         internal bool RemovalRequested { get; set; }
 
         /// <summary>
-        /// Gets or sets whether the manager has event sources for the item. It is <c>false</c> once the
-        /// manager answered that it does not source all events.
+        /// Gets or sets whether the manager has event sources bound to the item. It is <c>false</c> until the
+        /// first subscription completes, and when the manager answered that it does not source all events. It
+        /// keeps its value while a bound item is subscribed again.
         /// </summary>
         internal bool HasSources
         {
@@ -2077,7 +2078,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal TaskCompletionSource<bool>? Completion { get; set; }
 
-        private volatile bool m_hasSources = true;
+        private volatile bool m_hasSources;
     }
 
     /// <summary>

@@ -9320,6 +9320,7 @@ namespace Opc.Ua.Server
         {
             for (int ii = 0; ii < operations.Length; ii++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 EventSubscriptionOperation operation = operations.Span[ii];
                 try
                 {

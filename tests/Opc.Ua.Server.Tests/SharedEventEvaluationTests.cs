@@ -1025,8 +1025,10 @@ namespace Opc.Ua.Server.Tests
         {
             foreach (IAsyncNodeManager manager in managers)
             {
-                master.Generations.GetOrCreate(manager).GetEventBinding(item, unsubscribe: false)!.State =
-                    GenerationEventBindingState.Bound;
+                GenerationEventBindingRecord record =
+                    master.Generations.GetOrCreate(manager).GetEventBinding(item, unsubscribe: false)!;
+                record.State = GenerationEventBindingState.Bound;
+                record.HasSources = true;
             }
         }
 

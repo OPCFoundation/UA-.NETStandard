@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -288,17 +289,215 @@ namespace Opc.Ua.Server.Tests.NodeManager
             });
         }
 
+        /// <summary>
+        /// A cancellation during the last owner call ends the request as well. A reference that
+        /// has both ends by then is kept.
+        /// </summary>
+        /// <param name="service">The service.</param>
+        [Test]
+        public void CancellationDuringTheLastOwnerCallEndsTheRequest(
+            [Values("AddNodes", "DeleteNodes", "AddReferences", "DeleteReferences")] string service)
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            using var cancellation = new CancellationTokenSource();
+            harness.B.AfterChange = cancellation.Cancel;
+
+            Assert.That(
+                () => harness.ChangeAsync(service, cancellation.Token),
+                Throws.InstanceOf<OperationCanceledException>());
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(harness.A.Calls(service), Has.Length.EqualTo(1));
+                Assert.That(harness.B.Calls(service), Has.Length.EqualTo(1));
+                if (service.EndsWith("References", StringComparison.Ordinal))
+                {
+                    string undo = service == "AddReferences" ? "DeleteReferences" : "AddReferences";
+                    Assert.That(harness.A.Calls(undo), Is.Empty);
+                }
+            });
+        }
+
+        [Test]
+        public void CancellationDuringTheOnlyOwnerCallEndsTheRequest([Values] bool delete)
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            using var cancellation = new CancellationTokenSource();
+            harness.A.AfterChange = cancellation.Cancel;
+
+            Assert.That(
+                async () =>
+                {
+                    if (delete)
+                    {
+                        await harness.Master.DeleteNodesAsync(
+                            harness.Client(RequestType.DeleteNodes),
+                            [new DeleteNodesItem { NodeId = harness.A.Node("object-1") }],
+                            cancellation.Token).ConfigureAwait(false);
+                        return;
+                    }
+                    await harness.Master.AddNodesAsync(
+                        harness.Client(RequestType.AddNodes),
+                        [Harness.AddNode(harness.A, "object-p", harness.A, "a1")],
+                        cancellation.Token).ConfigureAwait(false);
+                },
+                Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(harness.A.Calls(delete ? "DeleteNodes" : "AddNodes"), Has.Length.EqualTo(1));
+        }
+
+        /// <summary>
+        /// The data model allows one type definition, so the second one is checked after the
+        /// owner added the first one, and the reference after them is added in its own call.
+        /// </summary>
+        [Test]
+        public async Task ConstrainedReferencesOfOneSourceAreAddedInRequestOrderAsync()
+        {
+            using var harness = new Harness();
+            using var sequential = new Harness();
+            ArrayOf<StatusCode> results = await harness.AddReferencesAsync(Prepare(harness)).ConfigureAwait(false);
+            var expected = new List<StatusCode>();
+            foreach (AddReferencesItem item in Prepare(sequential))
+            {
+                expected.AddRange(Items(await sequential.AddReferencesAsync(item).ConfigureAwait(false)));
+            }
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(expected, Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.BadReferenceNotAllowed, StatusCodes.Good
+                }));
+                Assert.That(Items(results), Is.EqualTo(expected));
+                Assert.That(harness.A.Calls("AddReferences"), Is.EqualTo(new[] { new[] { 0 }, new[] { 2 } }));
+                Assert.That(harness.B.Calls("AddReferences"), Is.EqualTo(new[] { new[] { 0 }, new[] { 2 } }));
+            });
+
+            static AddReferencesItem[] Prepare(Harness harness)
+            {
+                harness.AllowNodeManagement();
+                harness.A.KeepReferences("object-1");
+                NodeId source = harness.A.Node("object-1");
+                return
+                [
+                    TypeDefinition(source, harness.B.Node(FakeOwner.TypePrefix + "1")),
+                    TypeDefinition(source, harness.B.Node(FakeOwner.TypePrefix + "2")),
+                    Harness.AddReference(source, harness.B.Node("object-2"))
+                ];
+            }
+
+            static AddReferencesItem TypeDefinition(NodeId source, NodeId target)
+            {
+                AddReferencesItem item = Harness.AddReference(source, target);
+                item.ReferenceTypeId = ReferenceTypeIds.HasTypeDefinition;
+                item.TargetNodeClass = NodeClass.ObjectType;
+                return item;
+            }
+        }
+
+        [Test]
+        public async Task ReferencesOfOneSourceInBothDirectionsAreChangedInRequestOrderAsync([Values] bool delete)
+        {
+            using var harness = new Harness();
+            using var sequential = new Harness();
+            harness.AllowNodeManagement();
+            sequential.AllowNodeManagement();
+            harness.B.FailAt = sequential.B.FailAt = "object-bad";
+
+            ArrayOf<StatusCode> results = await ChangeAsync(harness, 0, 1, 2).ConfigureAwait(false);
+            var expected = new List<StatusCode>();
+            for (int ii = 0; ii < 3; ii++)
+            {
+                expected.AddRange(Items(await ChangeAsync(sequential, ii).ConfigureAwait(false)));
+            }
+
+            string service = delete ? "DeleteReferences" : "AddReferences";
+            Assert.Multiple(() =>
+            {
+                Assert.That(expected, Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.BadUnexpectedError, StatusCodes.Good
+                }));
+                Assert.That(Items(results), Is.EqualTo(expected));
+                Assert.That(harness.A.Calls(service), Is.EqualTo(new[] { new[] { 0 }, new[] { 1 }, new[] { 2 } }));
+                Assert.That(harness.B.Calls(service), Is.EqualTo(new[] { new[] { 0 }, new[] { 1 }, new[] { 2 } }));
+            });
+
+            Task<ArrayOf<StatusCode>> ChangeAsync(Harness target, params int[] indexes)
+            {
+                NodeId source = target.A.Node("object-1");
+                NodeId[] targets = [target.B.Node("object-1"), target.B.Node("object-bad"), target.B.Node("object-3")];
+                if (delete)
+                {
+                    return target.DeleteReferencesAsync([.. indexes.Select(index =>
+                    {
+                        DeleteReferencesItem item = Harness.DeleteReference(source, targets[index]);
+                        item.IsForward = index != 1;
+                        return item;
+                    })]);
+                }
+                return target.AddReferencesAsync([.. indexes.Select(index =>
+                {
+                    AddReferencesItem item = Harness.AddReference(source, targets[index]);
+                    item.IsForward = index != 1;
+                    return item;
+                })]);
+            }
+        }
+
+        [Test]
+        public async Task DefaultAddNodesKeepsTheResultOfAnAddedNodeAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using MonitoredItemQueueFactory disposableQueues = queues;
+            using CancellingNodeManager manager = CreateCancellingNodeManager(server);
+            manager.Result = StatusCodes.UncertainInitialValue;
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.AddNodes, RequestLifetime.None);
+            var change = new NodeManagementChange<AddNodesItem>(
+                0, new AddNodesItem(), manager, handle: null, StatusCodes.BadNotSupported);
+
+            await manager.AddNodesAsync(context, new AddNodeOperation[] { new(change) }).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(change.Succeeded, Is.True);
+                Assert.That(change.Result.StatusCode, Is.EqualTo(StatusCodes.UncertainInitialValue));
+                Assert.That(change.AddedNodeId, Is.EqualTo(new NodeId(1)));
+            });
+        }
+
+        [Test]
+        public void DefaultEventSubscriptionStopsAtTheItemThatIsCancelled([Values] bool allEvents)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using MonitoredItemQueueFactory disposableQueues = queues;
+            using CancellingNodeManager manager = CreateCancellingNodeManager(server);
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
+            EventSubscriptionOperation[] operations = [.. Enumerable.Range(0, 3).Select(index =>
+                new EventSubscriptionOperation(new EventSubscriptionChange(
+                    index,
+                    manager,
+                    allEvents ? null : new NodeHandle(),
+                    1,
+                    new Mock<IEventMonitoredItem>().Object,
+                    unsubscribe: false)))];
+
+            Task task = manager.SubscribeToEventsAsync(context, operations, manager.Cancellation.Token).AsTask();
+
+            Assert.That(() => task, Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(manager.Changes, Is.EqualTo(1));
+        }
+
         [Test]
         public void DefaultNodeManagementStopsAtTheItemThatIsCancelled(
             [Values("AddNodes", "DeleteNodes", "AddReferences", "DeleteReferences")] string service)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using MonitoredItemQueueFactory disposableQueues = queues;
-            using var manager = new CancellingNodeManager(
-                server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                NullLogger.Instance,
-                "urn:route-once:cancelling");
+            using CancellingNodeManager manager = CreateCancellingNodeManager(server);
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.AddNodes, RequestLifetime.None);
             CancellationToken token = manager.Cancellation.Token;
@@ -327,6 +526,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        private static CancellingNodeManager CreateCancellingNodeManager(Mock<IServerInternal> server)
+        {
+            return new CancellingNodeManager(
+                server.Object,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                NullLogger.Instance,
+                "urn:route-once:cancelling");
+        }
+
         /// <summary>
         /// A node manager whose first change cancels the request and succeeds.
         /// </summary>
@@ -341,11 +549,34 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public int Changes { get; private set; }
 
+            public ServiceResult Result { get; set; } = ServiceResult.Good;
+
             public override ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
                 OperationContext context, AddNodesItem item, CancellationToken cancellationToken = default)
             {
-                Record();
-                return new ValueTask<(ServiceResult, NodeId)>((ServiceResult.Good, new NodeId(1)));
+                return new ValueTask<(ServiceResult, NodeId)>((Record(), new NodeId(1)));
+            }
+
+            public override ValueTask<ServiceResult> SubscribeToEventsAsync(
+                OperationContext context,
+                NodeHandle sourceId,
+                uint subscriptionId,
+                IEventMonitoredItem monitoredItem,
+                bool unsubscribe,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<ServiceResult>(Record());
+            }
+
+            public override ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+                OperationContext context,
+                uint subscriptionId,
+                IEventMonitoredItem monitoredItem,
+                bool unsubscribe,
+                AllEventsBinding? binding,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<ServiceResult>(Record());
             }
 
             public override ValueTask<ServiceResult> DeleteNodeAsync(
@@ -379,7 +610,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Changes++;
                 Cancellation.Cancel();
-                return ServiceResult.Good;
+                return Result;
             }
         }
 
@@ -463,6 +694,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 types.AddSubtype(ReferenceTypeIds.References, NodeId.Null);
                 types.AddSubtype(ReferenceTypeIds.HierarchicalReferences, ReferenceTypeIds.References);
                 types.AddSubtype(ReferenceTypeIds.Organizes, ReferenceTypeIds.HierarchicalReferences);
+                types.AddSubtype(ReferenceTypeIds.NonHierarchicalReferences, ReferenceTypeIds.References);
+                types.AddSubtype(ReferenceTypeIds.HasTypeDefinition, ReferenceTypeIds.NonHierarchicalReferences);
                 A.SetupNodeManagement();
                 B.SetupNodeManagement();
                 C.SetupNodeManagement();
@@ -512,6 +745,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public void SetMissing(string name)
             {
                 m_missing[name] = true;
+            }
+
+            /// <summary>
+            /// Routes a node as an in-memory node that keeps the references added to it.
+            /// </summary>
+            public void KeepReferences(string name)
+            {
+                m_nodes[name] = new BaseObjectState(null) { NodeId = Node(name) };
             }
 
             public void SetupNodeManagement()
@@ -566,6 +807,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             items.Select(o => o.Item.SourceNodeId)).ConfigureAwait(false);
                         foreach (AddReferenceOperation operation in items)
                         {
+                            if (m_nodes.TryGetValue(Name(operation.Item.SourceNodeId), out NodeState? node))
+                            {
+                                node.AddReference(
+                                    operation.Item.ReferenceTypeId,
+                                    !operation.Item.IsForward,
+                                    operation.Item.TargetNodeId);
+                            }
                             operation.SetError(GetReferenceResult(operation.Item.SourceNodeId));
                         }
                         AfterChange?.Invoke();
@@ -597,6 +845,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             private readonly ConcurrentDictionary<string, bool> m_missing = new(StringComparer.Ordinal);
+            private readonly ConcurrentDictionary<string, NodeState> m_nodes = new(StringComparer.Ordinal);
         }
     }
 }

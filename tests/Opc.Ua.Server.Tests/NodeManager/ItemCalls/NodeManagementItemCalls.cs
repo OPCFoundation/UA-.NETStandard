@@ -57,7 +57,7 @@ namespace Opc.Ua.Server.Tests
                             }
                             else
                             {
-                                operation.SetResult(addedNodeId);
+                                operation.SetResult(addedNodeId, result);
                             }
                         },
                         (operation, exception) => operation.SetException(exception),
