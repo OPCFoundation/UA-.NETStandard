@@ -520,6 +520,53 @@ namespace Opc.Ua.Server.Tests.Compliance
         }
 
         /// <summary>
+        /// The server cannot translate the indexes in a structure of a type it does not know: it
+        /// refuses to store them, unless they are its own.
+        /// </summary>
+        [Test]
+        public async Task SessionlessInvokeRefusesStructuresItCannotTranslateAsync()
+        {
+            await WithSessionlessAsync(async header =>
+            {
+                string?[] uris = m_server.CurrentInstance.NamespaceUris.ToArray().Skip(1).ToArray();
+                string?[] serverUris = m_server.CurrentInstance.ServerUris.ToArray().Skip(1).ToArray();
+                SessionlessInvokeRequest request = Envelope(
+                    new WriteRequest
+                    {
+                        RequestHeader = CoreUtils.Clone(header)!,
+                        NodesToWrite =
+                        [
+                            new WriteValue
+                            {
+                                NodeId = new NodeId(85),
+                                AttributeId = Attributes.Value,
+                                Value = new DataValue(new Variant(new ExtensionObject(
+                                    new ExpandedNodeId(987654u),
+                                    new byte[] { 1, 2, 3 }.ToByteString())))
+                            }
+                        ]
+                    },
+                    0);
+
+                request.ServerUris = serverUris;
+                request.NamespaceUris = uris.Reverse().ToArray();
+                AssertFault(
+                    await InvokeAsync(request).ConfigureAwait(false),
+                    StatusCodes.BadDataTypeIdUnknown);
+
+                // one URI less: its index could be in the structure
+                request.NamespaceUris = uris.Take(uris.Length - 1).ToArray();
+                AssertFault(
+                    await InvokeAsync(request).ConfigureAwait(false),
+                    StatusCodes.BadDataTypeIdUnknown);
+
+                request.NamespaceUris = uris;
+                SessionlessInvokeResponse response = await InvokeEnvelopeAsync(request).ConfigureAwait(false);
+                Assert.That(((WriteResponse)response.Response).Results.Count, Is.EqualTo(1));
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// A body that is not the request of the serviceId is an invalid argument.
         /// </summary>
         [Test]

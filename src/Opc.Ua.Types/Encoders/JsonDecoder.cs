@@ -2030,6 +2030,12 @@ namespace Opc.Ua
                                 case 1: // binary
                                     if (TryGetByteStringFromElement(uaBody, out ByteString bytes))
                                     {
+                                        if (!bytes.IsEmpty && MapsEncodedBody(typeId))
+                                        {
+                                            value = new ExtensionObject(
+                                                typeId, ReadBinaryBody<IEncodeable>(bytes, typeId));
+                                            return true;
+                                        }
                                         value = new ExtensionObject(
                                             GetOpaqueBodyEncodingId(typeId, ExtensionObjectEncoding.Binary),
                                             bytes);
@@ -2039,6 +2045,12 @@ namespace Opc.Ua
                                 case 2: // xml
                                     if (TryGetXmlElementFromElement(uaBody, out XmlElement xml))
                                     {
+                                        if (!xml.IsEmpty && MapsEncodedBody(typeId))
+                                        {
+                                            value = new ExtensionObject(
+                                                typeId, ReadXmlBody<IEncodeable>(xml, typeId));
+                                            return true;
+                                        }
                                         value = new ExtensionObject(
                                             GetOpaqueBodyEncodingId(typeId, ExtensionObjectEncoding.Xml),
                                             xml);
@@ -2106,7 +2118,13 @@ namespace Opc.Ua
                                     {
                                         element = uaBody;
                                     }
-                                    value = new ExtensionObject(typeId, element.GetRawText());
+                                    string json = element.GetRawText();
+                                    if (m_undefinedIndexesAreUnknown && IndexMapping.MayHaveIndexes(json))
+                                    {
+                                        IndexMapping.CheckEncodedBody(
+                                            typeId, Context, m_namespaceMappings, m_serverMappings);
+                                    }
+                                    value = new ExtensionObject(typeId, json);
                                     return true;
                                 default:
                                     throw ServiceResultException.Create(
@@ -2123,6 +2141,87 @@ namespace Opc.Ua
                 default:
                     value = ExtensionObject.Null;
                     return false;
+            }
+        }
+
+        /// <summary>
+        /// Whether a binary or XML body has to be decoded, because the indexes in it are mapped.
+        /// Other messages keep it as it was received.
+        /// </summary>
+        /// <exception cref="ServiceResultException"> with
+        /// <see cref="StatusCodes.BadDataTypeIdUnknown"/> if the type is not known and an index
+        /// changes.</exception>
+        private bool MapsEncodedBody(ExpandedNodeId typeId)
+        {
+            if (!m_undefinedIndexesAreUnknown)
+            {
+                return false;
+            }
+            if (!typeId.IsNull && Context.Factory.TryGetEncodeableType(typeId, out _))
+            {
+                return true;
+            }
+            IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+            return false;
+        }
+
+        /// <summary>
+        /// Decodes the binary body of the ExtensionObject on top of the stack.
+        /// </summary>
+        /// <typeparam name="T">The type to decode the body as.</typeparam>
+        private T ReadBinaryBody<T>(ByteString bytes, ExpandedNodeId typeId) where T : IEncodeable
+        {
+            // The embedded body continues this message's nesting budget (approximated by the
+            // JSON element depth). The bodies of one message share the limit of the encodeables
+            // they decode, which is that of the whole message: its length, or, when unknown,
+            // the bytes of all bodies.
+            m_binaryBodyRecoveries ??= new DecoderRecoveries();
+            m_binaryBodyBytes += bytes.Length;
+            m_binaryBodyRecoveries.RaiseEncodeableLimit(
+                BinaryDecoder.GetEncodeableLimit(Context, Math.Max(m_inputLength, m_binaryBodyBytes)));
+            return BinaryDecoder.DecodeBody<T>(
+                bytes,
+                typeId,
+                Context,
+                m_namespaceMappings,
+                m_serverMappings,
+                (uint)m_stack.Count,
+                m_binaryBodyRecoveries,
+                m_undefinedIndexesAreUnknown);
+        }
+
+        /// <summary>
+        /// Decodes the XML body of the ExtensionObject on top of the stack.
+        /// </summary>
+        /// <typeparam name="T">The type to decode the body as.</typeparam>
+        /// <exception cref="ServiceResultException"></exception>
+        private T ReadXmlBody<T>(XmlElement xml, ExpandedNodeId typeId) where T : IEncodeable
+        {
+            try
+            {
+                System.Xml.XmlElement element = xml.AsXmlElement() ??
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadDecodingError,
+                        "The XML body of ExtensionObject {0} is not an XML element.",
+                        typeId);
+                using var decoder = new XmlDecoder(element, Context);
+                decoder.InheritDecodingState(
+                    m_namespaceMappings,
+                    m_serverMappings,
+                    (uint)m_stack.Count,
+                    m_undefinedIndexesAreUnknown);
+                decoder.PushNamespace(element.NamespaceURI);
+                T value = decoder.ReadEncodeable<T>(element.LocalName, typeId);
+                decoder.PopNamespace();
+                return value;
+            }
+            catch (Exception e) when (e is not ServiceResultException)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    e,
+                    "The XML body of ExtensionObject {0} cannot be decoded.",
+                    typeId);
             }
         }
 
@@ -3052,39 +3151,7 @@ namespace Opc.Ua
                                 case 1: // binary
                                     if (TryGetByteStringFromElement(uaBody, out ByteString bytes))
                                     {
-                                        byte[] body = bytes.ToArray();
-                                        using var decoder = new BinaryDecoder(body, Context);
-
-                                        // The embedded body continues this message's
-                                        // nesting budget (approximated by the JSON
-                                        // element depth) and spans the whole buffer.
-                                        // The bodies of one message share the
-                                        // limit of the encodeables they decode,
-                                        // which is that of the whole message: its
-                                        // length, or, when unknown, the bytes of
-                                        // all bodies.
-                                        m_binaryBodyRecoveries ??= new DecoderRecoveries();
-                                        m_binaryBodyBytes += body.Length;
-                                        m_binaryBodyRecoveries.RaiseEncodeableLimit(
-                                            BinaryDecoder.GetEncodeableLimit(
-                                                Context,
-                                                Math.Max(m_inputLength, m_binaryBodyBytes)));
-                                        decoder.InheritDecodingState(
-                                            m_namespaceMappings,
-                                            m_serverMappings,
-                                            (uint)m_stack.Count,
-                                            body.Length,
-                                            m_binaryBodyRecoveries,
-                                            m_undefinedIndexesAreUnknown);
-                                        value = decoder.ReadEncodeable<T>(null, typeId);
-                                        if (decoder.Position != body.Length)
-                                        {
-                                            throw ServiceResultException.Create(
-                                                StatusCodes.BadDecodingError,
-                                                "Binary UaBody of type {0} has {1} unused byte(s).",
-                                                typeId,
-                                                body.Length - decoder.Position);
-                                        }
+                                        value = ReadBinaryBody<T>(bytes, typeId);
                                         return true;
                                     }
                                     break;

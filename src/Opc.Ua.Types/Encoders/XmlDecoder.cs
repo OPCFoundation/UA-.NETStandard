@@ -2690,6 +2690,24 @@ namespace Opc.Ua
                 ByteString bytes = ReadByteString("ByteString");
                 PopNamespace();
 
+                if (m_undefinedIndexesAreUnknown && !bytes.IsEmpty)
+                {
+                    if (Context.Factory.TryGetEncodeableType(typeId, out _))
+                    {
+                        return new ExtensionObject(
+                            typeId,
+                            BinaryDecoder.DecodeBody<IEncodeable>(
+                                bytes,
+                                typeId,
+                                Context,
+                                m_namespaceMappings,
+                                m_serverMappings,
+                                m_nestingLevel,
+                                null,
+                                m_undefinedIndexesAreUnknown));
+                    }
+                    IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+                }
                 return new ExtensionObject(typeId, bytes);
             }
 
@@ -2745,6 +2763,10 @@ namespace Opc.Ua
                     StatusCodes.BadDecodingError,
                     "Invalid xml in extension object body: {0}",
                     xmlElement);
+            }
+            if (m_undefinedIndexesAreUnknown)
+            {
+                IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
             }
             return new ExtensionObject(typeId, xmlElement);
         }

@@ -286,6 +286,52 @@ namespace Opc.Ua
         internal long RemainingLength => GetRemainingLength();
 
         /// <summary>
+        /// Decodes the binary body of an ExtensionObject in a message of another encoding.
+        /// </summary>
+        /// <typeparam name="T">The type to decode the body as.</typeparam>
+        /// <param name="bytes">The body, which has to be used up.</param>
+        /// <param name="typeId">The type id of the ExtensionObject.</param>
+        /// <param name="context">The context of the message.</param>
+        /// <param name="namespaceMappings">The namespace mappings of the message.</param>
+        /// <param name="serverMappings">The server mappings of the message.</param>
+        /// <param name="nestingLevel">The nesting level of the ExtensionObject.</param>
+        /// <param name="recoveries">What the bodies of the message share, if anything.</param>
+        /// <param name="undefinedIndexesAreUnknown">Whether the indexes beyond the mappings
+        /// become <see cref="IndexMapping.Unknown"/>.</param>
+        /// <exception cref="ServiceResultException"></exception>
+        internal static T DecodeBody<T>(
+            ByteString bytes,
+            ExpandedNodeId typeId,
+            IServiceMessageContext context,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings,
+            uint nestingLevel,
+            DecoderRecoveries? recoveries,
+            bool undefinedIndexesAreUnknown)
+            where T : IEncodeable
+        {
+            byte[] body = bytes.ToArray();
+            using var decoder = new BinaryDecoder(body, context);
+            decoder.InheritDecodingState(
+                namespaceMappings,
+                serverMappings,
+                nestingLevel,
+                body.Length,
+                recoveries,
+                undefinedIndexesAreUnknown);
+            T value = decoder.ReadEncodeable<T>(null, typeId);
+            if (decoder.Position != body.Length)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    "Binary UaBody of type {0} has {1} unused byte(s).",
+                    typeId,
+                    body.Length - decoder.Position);
+            }
+            return value;
+        }
+
+        /// <summary>
         /// Adopts already resolved mapping tables and the current nesting depth
         /// from an outer decoder. Used when an ExtensionObject body is decoded
         /// from inside another decoder - the nested body is part of the same
@@ -1655,6 +1701,11 @@ namespace Opc.Ua
                     }
                 }
 
+                if (m_undefinedIndexesAreUnknown && extension.Encoding == ExtensionObjectEncoding.Xml)
+                {
+                    IndexMapping.CheckEncodedBody(
+                        extension.TypeId, Context, m_namespaceMappings, m_serverMappings);
+                }
                 return extension;
             }
 
@@ -1899,6 +1950,12 @@ namespace Opc.Ua
                         "MaxByteStringLength exceeded in ExtensionObject: {0} < {1}",
                         Context.MaxByteStringLength,
                         length);
+                }
+
+                if (m_undefinedIndexesAreUnknown && length > 0)
+                {
+                    IndexMapping.CheckEncodedBody(
+                        extension.TypeId, Context, m_namespaceMappings, m_serverMappings);
                 }
 
                 // read the bytes of the body.
