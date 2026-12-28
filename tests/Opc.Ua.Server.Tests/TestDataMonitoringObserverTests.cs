@@ -101,7 +101,8 @@ namespace Opc.Ua.Server.Tests
             await stopped.ConfigureAwait(false);
             await sampling.ConfigureAwait(false);
 
-            system.StartMonitoringValue(6, 100, variable);
+            // a shorter interval than before is what would create a new timer.
+            system.StartMonitoringValue(6, 50, variable);
             time.Advance(TimeSpan.FromSeconds(1));
             Assert.That(callback.Invocations, Has.Count.EqualTo(1));
         }

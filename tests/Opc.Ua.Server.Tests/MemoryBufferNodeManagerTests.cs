@@ -55,6 +55,12 @@ namespace Opc.Ua.Server.Tests
                             Name = "UInt32",
                             TagCount = kTagCount,
                             DataType = "UInt32"
+                        },
+                        new MemoryBufferInstance
+                        {
+                            Name = "Double",
+                            TagCount = kTagCount,
+                            DataType = "Double"
                         }
                     ]
                 });
@@ -332,9 +338,10 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(item.Invocations, Has.Count.EqualTo(queuedAtDispose));
 
-            // an item whose creation was already admitted does not start the scan again.
+            // an item whose creation was already admitted does not start a scan. The other buffer
+            // never had an item, so this one would create the timer.
             var late = new Mock<ISampledDataChangeMonitoredItem>();
-            manager.Buffers["UInt32"].AddMonitoredItem(late.Object, 0);
+            manager.Buffers["Double"].AddMonitoredItem(late.Object, 0);
             await Task.Delay(500).ConfigureAwait(false);
             Assert.That(late.Invocations, Is.Empty);
         }
