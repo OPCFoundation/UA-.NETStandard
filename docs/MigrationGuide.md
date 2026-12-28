@@ -498,6 +498,12 @@ uses the replacements:
   alone must omit the companion. Use
   `WebApiClientOptions.OfferWssBearerAsCompanion` only with servers that
   validate the token when selecting plain `opcua+openapi`.
+- **Data encoding.** The server ignores the `dataEncoding` of Read, HistoryRead
+  and CreateMonitoredItems, as Part 4 5.11.3.2 and 7.28 (1.05.07) require. It
+  returns structures in the encoding of the message and no longer returns
+  `Bad_DataEncodingInvalid` or `Bad_DataEncodingUnsupported` for this parameter.
+  Node managers and value sources always receive a null data encoding from these
+  services. `ReadValueId.Validate` no longer checks it.
 - **Classic subscriptions.** `PublishStatusChanged` is also raised for
   publish responses that carry only a keep-alive. Code that copied
   `DefaultSubscription` now sets its own values; the samples use a 1000 ms
