@@ -12,12 +12,114 @@ using Opc.Ua.Server.TestFramework;
 namespace Opc.Ua.Server.Tests
 {
     /// <summary>
-    /// Verifies the response byte budget of the Call and Browse services: results are
+    /// Verifies the response byte budget of the Read, Call and Browse services: results are
     /// charged against the message size limit while they are built. The services start
     /// the budget with the message size limit of the server.
     /// </summary>
     public partial class AsyncCustomNodeManagerTests
     {
+        /// <summary>
+        /// The original method executes once and the output fallback runs only on overflow.
+        /// </summary>
+        [TestCase(8192, false)]
+        [TestCase(256, true)]
+        public async Task CallUsesOptionalOutputOnlyWhenItFitsAsync(int budget, bool reduced)
+        {
+            (MasterNodeManager dispatcher, BaseObjectState owner, MethodState method, Counter calls) =
+                await CreateCallDispatcherAsync().ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                int projections = 0;
+                method.OnResponseBudgetFallback = outputs =>
+                {
+                    projections++;
+                    Assert.That(outputs.Count, Is.EqualTo(1));
+                    return [Variant.From(ArrayOf.Wrapped(new uint[] { 42 }))];
+                };
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(budget);
+                (ArrayOf<CallMethodResult> results, _) = await dispatcher.CallAsync(
+                    context,
+                    [new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId }])
+                    .ConfigureAwait(false);
+                Assert.That(calls.Value, Is.EqualTo(1));
+                Assert.That(projections, Is.EqualTo(reduced ? 1 : 0));
+                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(results[0].OutputArguments[0].TryGetValue(out ArrayOf<uint> output), Is.True);
+                Assert.That(output.Count, Is.EqualTo(reduced ? 1 : 1024));
+                Assert.That(output[0], Is.EqualTo(reduced ? 42u : 0u));
+            }
+        }
+
+        /// <summary>
+        /// A fallback that changes output arity or still exceeds the limit cannot turn a failed Call into success.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CallRejectsAnUnusableResponseBudgetFallbackAsync(bool wrongArity)
+        {
+            (MasterNodeManager dispatcher, BaseObjectState owner, MethodState method, Counter calls) =
+                await CreateCallDispatcherAsync().ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                method.OnResponseBudgetFallback = outputs => wrongArity ? [] : outputs;
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(256);
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await dispatcher.CallAsync(context,
+                        [new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId }])
+                        .ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                Assert.That(calls.Value, Is.EqualTo(1));
+            }
+        }
+
+        /// <summary>
+        /// A required value following an optional one must still be read if their combined size is too big.
+        /// </summary>
+        [TestCase(16384, false)]
+        [TestCase(6000, true)]
+        public async Task ReadOmitsOnlyOptionalValuesOnOverflowAsync(int budget, bool reduced)
+        {
+            (MasterNodeManager dispatcher, ArrayOf<ReadValueId> requests, Counter reads) =
+                await CreateReadDispatcherAsync(2, 512, optionalFirst: true).ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(budget);
+                (ArrayOf<DataValue> values, _) = await dispatcher.ReadAsync(
+                    context, 0, TimestampsToReturn.Both, requests).ConfigureAwait(false);
+                Assert.That(reads.Value, Is.EqualTo(2));
+                Assert.That(values[0].StatusCode,
+                    Is.EqualTo(reduced ? StatusCodes.BadEncodingLimitsExceeded : StatusCodes.Good));
+                Assert.That(values[0].WrappedValue.IsNull, Is.EqualTo(reduced));
+                Assert.That(values[0].ServerTimestamp.IsNull, Is.False);
+                Assert.That(values[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(values[1].WrappedValue.TryGetValue(out ArrayOf<double> array), Is.True);
+                Assert.That(array.Count, Is.EqualTo(512));
+            }
+        }
+
+        /// <summary>
+        /// Dropping an optional value cannot hide overflow of the remaining required values.
+        /// </summary>
+        [Test]
+        public async Task RequiredValuesStillEnforceReadBudgetAfterOmissionAsync()
+        {
+            (MasterNodeManager dispatcher, ArrayOf<ReadValueId> requests, Counter reads) =
+                await CreateReadDispatcherAsync(2, 512, optionalFirst: true).ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(512);
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await dispatcher.ReadAsync(context, 0, TimestampsToReturn.Both, requests)
+                        .ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                Assert.That(reads.Value, Is.EqualTo(2));
+            }
+        }
+
         /// <summary>
         /// A Call whose outputs exceed the message size limit fails with
         /// BadResponseTooLarge once the limit is passed, without running the
@@ -400,6 +502,8 @@ namespace Opc.Ua.Server.Tests
         private MasterNodeManager CreateDispatcher(ITestNodeManager manager, params IAsyncNodeManager[] others)
         {
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
+            m_mockServer.SetupGet(server => server.MessageContext)
+                .Returns(new ServiceMessageContext(m_mockServer.Object.Telemetry, m_mockServer.Object.Factory));
             var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
@@ -492,7 +596,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         private async Task<(MasterNodeManager, ArrayOf<ReadValueId>, Counter)> CreateReadDispatcherAsync(
-            int nodeCount, int arrayLength)
+            int nodeCount, int arrayLength, bool optionalFirst = false)
         {
             m_mockSession.Setup(s => s.PreferredLocales).Returns([]);
             ITestNodeManager manager = CreateManager();
@@ -512,6 +616,7 @@ namespace Opc.Ua.Server.Tests
                 variable.ValueRank = ValueRanks.OneDimension;
                 variable.AccessLevel = AccessLevels.CurrentRead;
                 variable.UserAccessLevel = AccessLevels.CurrentRead;
+                variable.OmitValueOnResponseOverflow = optionalFirst && ii == 0;
                 variable.Value = array;
                 variable.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {

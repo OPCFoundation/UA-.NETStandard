@@ -2648,6 +2648,8 @@ namespace Opc.Ua.Server
                 LinkedListNode<IMonitoredItem>? current = m_itemsToPublish.First;
 
                 uint messageBudget = Math.Max(1u, m_messageQueue.MaxMessageCount);
+                long responseBytes = context.Execution.ResponseBytesRemaining;
+                Queue<bool>? inlineValues = null;
                 uint maxNotificationsPerMonitoredItem =
                     m_maxNotificationsPerPublish == 0
                         ? uint.MaxValue
@@ -2692,6 +2694,7 @@ namespace Opc.Ua.Server
                     }
 
                     // the item fills the queues for its kind.
+                    int previousDataChangeCount = datachanges.Count;
                     hasMoreValuesToPublish = monitoredItem.Publish(
                         context,
                         datachanges,
@@ -2699,6 +2702,29 @@ namespace Opc.Ua.Server
                         events,
                         notificationLimit,
                         m_logger);
+                    if (responseBytes >= 0 && datachanges.Count > previousDataChangeCount)
+                    {
+                        bool optional = monitoredItem is MonitoredItem
+                        {
+                            AttributeId: Attributes.Value,
+                            ManagerHandle.Node: BaseVariableState { OmitValueOnResponseOverflow: true }
+                        };
+                        if (optional && inlineValues is null)
+                        {
+                            inlineValues = new Queue<bool>(datachanges.Count);
+                            for (int i = 0; i < previousDataChangeCount; i++)
+                            {
+                                inlineValues.Enqueue(false);
+                            }
+                        }
+                        if (inlineValues is not null)
+                        {
+                            for (int i = previousDataChangeCount; i < datachanges.Count; i++)
+                            {
+                                inlineValues.Enqueue(optional);
+                            }
+                        }
+                    }
 
                     // if item has more values to publish leave it at the front of the list
                     // to execute publish in next cycle, no checking needed
@@ -2726,6 +2752,8 @@ namespace Opc.Ua.Server
                             events,
                             datachanges,
                             datachangeDiagnostics,
+                            inlineValues,
+                            NotificationBudget(),
                             out int notificationCount,
                             out RentedNotificationArrays rentedItems);
 
@@ -2758,6 +2786,8 @@ namespace Opc.Ua.Server
                         events,
                         datachanges,
                         datachangeDiagnostics,
+                        inlineValues,
+                        NotificationBudget(),
                         out int notificationCount,
                         out RentedNotificationArrays rentedItems);
 
@@ -2797,6 +2827,17 @@ namespace Opc.Ua.Server
                         LogLevel.Trace,
                         TraceStateId.Publish,
                         Utils.Format("PUBLISHING DELAY ({0}ms)", delta1));
+                }
+
+                long NotificationBudget()
+                {
+                    if (responseBytes < 0)
+                    {
+                        return -1;
+                    }
+                    // This message and any earlier messages can be advertised, up to queue capacity.
+                    long availableNumbers = Math.Min(messageBudget, (long)m_messageQueue.SentCount + messages.Count + 1);
+                    return Math.Max(0, responseBytes - (4 * availableNumbers));
                 }
             }
 
@@ -2876,12 +2917,15 @@ namespace Opc.Ua.Server
             Queue<QueuedEvent> events,
             Queue<MonitoredItemNotification> datachanges,
             Queue<DiagnosticInfo> datachangeDiagnostics,
+            Queue<bool>? inlineValues,
+            long notificationBudget,
             out int notificationCount,
             out RentedNotificationArrays rented)
         {
             notificationCount = 0;
             EventNotificationBuffer? rentedEvents = null;
             DataChangeNotificationBuffer? rentedItems = null;
+            List<int>? inlineIndices = null;
 
             var message = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
             message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
@@ -2945,6 +2989,12 @@ namespace Opc.Ua.Server
                 for (int ii = 0; ii < dataChangeCount; ii++)
                 {
                     dataChangeList[ii] = datachanges.Dequeue();
+                    if (inlineValues?.Dequeue() == true &&
+                        StatusCode.IsGood(dataChangeList[ii].Value.StatusCode) &&
+                        !dataChangeList[ii].Value.WrappedValue.IsNull)
+                    {
+                        (inlineIndices ??= []).Add(ii);
+                    }
 
                     DiagnosticInfo diagnosticInfo = datachangeDiagnostics.Dequeue();
                     if (diagnosticInfo != null)
@@ -2964,8 +3014,46 @@ namespace Opc.Ua.Server
             }
 
             message.NotificationData = notificationData;
+            if (inlineIndices is not null && rentedItems is not null && !FitsNotification(message, notificationBudget))
+            {
+                OmitInlineNotifications(message, rentedItems.Items, inlineIndices, notificationBudget);
+            }
             rented = new RentedNotificationArrays(rentedItems, rentedEvents);
             return message;
+        }
+
+        private void OmitInlineNotifications(
+            NotificationMessage message, MonitoredItemNotification[] items, List<int> indices, long limit)
+        {
+            var original = new DataValue[indices.Count];
+            for (int i = 0; i < indices.Count; i++)
+            {
+                int index = indices[i];
+                original[i] = items[index].Value;
+                items[index].Value = ResponseSizeEstimator.OmitInlineValue(original[i]);
+            }
+            if (!FitsNotification(message, limit))
+            {
+                for (int i = 0; i < indices.Count; i++)
+                {
+                    items[indices[i]].Value = original[i];
+                }
+            }
+        }
+
+        private bool FitsNotification(NotificationMessage message, long limit)
+        {
+            using var stream = new ResponseByteCountingStream { Limit = limit };
+            using var encoder = new BinaryEncoder(stream, m_server.MessageContext, leaveOpen: true);
+            try
+            {
+                message.Encode(encoder);
+                return true;
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                return false;
+            }
         }
 
         /// <summary>

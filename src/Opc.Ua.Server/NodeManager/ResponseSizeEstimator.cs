@@ -6,7 +6,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Computes cheap lower bounds of the binary encoded size of service results, which
     /// the response byte budget of a service call is charged with
-    /// (<see cref="RequestExecutionState.TryChargeResponse(long)"/>).
+    /// (<see cref="RequestExecutionState.TryChargeResponse(long, bool)"/>).
     /// </summary>
     /// <remarks>
     /// Every estimate is at most the encoded size, so a budget equal to the message size
@@ -32,6 +32,19 @@ namespace Opc.Ua.Server
         /// The smallest encoded CallMethodResult: StatusCode and three array lengths.
         /// </summary>
         public const int MinCallMethodResultSize = 4 + 4 + 4 + 4;
+
+        /// <summary>
+        /// The response type id, empty response header and the lengths of two result arrays.
+        /// </summary>
+        public const int ResponseFramingSize = 4 + (8 + 4 + 4 + 1 + 4 + 3) + 4 + 4;
+
+        /// <summary>
+        /// Omits only the value of an optional inline result and retains its timestamps.
+        /// </summary>
+        public static DataValue OmitInlineValue(in DataValue value)
+        {
+            return value.WithWrappedValue(Variant.Null).WithStatus(StatusCodes.BadEncodingLimitsExceeded);
+        }
 
         /// <summary>
         /// The encoded size of a HistoryRead response without its results: the four-byte

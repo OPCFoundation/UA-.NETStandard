@@ -5963,6 +5963,7 @@ namespace Opc.Ua.Server
                 ServiceResult? error;
 
                 NodeState? node = operation.Node;
+                BaseVariableState? variable;
                 if (node == null)
                 {
                     if (operation.Handle is not { } handle)
@@ -5983,6 +5984,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    variable = nodeToRead.AttributeId == Attributes.Value ? source as BaseVariableState : null;
                     // the value of a validated node is read without stamping its timestamps.
                     (error, value) = await ReadNodeAttributeAsync(
                         systemContext, middleware, source, nodeToRead, indexRange, value, cancellationToken)
@@ -5997,8 +5999,8 @@ namespace Opc.Ua.Server
                     DateTimeUtc readTime = DateTimeUtc.Now;
                     DateTimeUtc servedFromCacheAt = DateTimeUtc.MinValue;
 
-                    if (nodeToRead.AttributeId == Attributes.Value &&
-                        node is BaseVariableState { ValueSource: ExternalValueSource external } variable &&
+                    variable = nodeToRead.AttributeId == Attributes.Value ? node as BaseVariableState : null;
+                    if (variable?.ValueSource is ExternalValueSource external &&
                         variable.Middleware.Count == 0)
                     {
                         // checked now, read with the other values of the provider below.
@@ -6069,7 +6071,10 @@ namespace Opc.Ua.Server
 
                 if (responseBytesLeft >= 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    responseBytes += ResponseSizeEstimator.EstimateValue(
+                        variable?.OmitValueOnResponseOverflow == true
+                            ? ResponseSizeEstimator.OmitInlineValue(value)
+                            : value);
                     if (responseBytes > responseBytesLeft)
                     {
                         return;
@@ -6297,7 +6302,8 @@ namespace Opc.Ua.Server
 
                 if (responseBytesLeft >= 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    responseBytes += ResponseSizeEstimator.EstimateValue(
+                        variable.OmitValueOnResponseOverflow ? ResponseSizeEstimator.OmitInlineValue(value) : value);
                     if (responseBytes > responseBytesLeft)
                     {
                         return;
@@ -9255,7 +9261,8 @@ namespace Opc.Ua.Server
             ).ConfigureAwait(false);
 
             return MethodCallResultBuilder.Apply(
-                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger);
+                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger,
+                method.OnResponseBudgetFallback, Server.MessageContext);
         }
 
         /// <summary>

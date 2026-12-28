@@ -1555,6 +1555,37 @@ namespace Opc.Ua.Server
                 ReferenceEquals(currentSubscription, subscription);
         }
 
+        private void ReservePublishFraming(
+            OperationContext context, ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnostics)
+        {
+            long remaining = context.Execution.ResponseBytesRemaining;
+            if (remaining < 0)
+            {
+                return;
+            }
+            // SubscriptionId, the length of AvailableSequenceNumbers, and MoreNotifications
+            // are additional to the common framing and the two acknowledgement arrays.
+            long bytes = ResponseSizeEstimator.ResponseFramingSize + 4 + 4 + 1 + (4L * results.Count);
+            if (!diagnostics.IsEmpty && bytes <= remaining)
+            {
+                using var counter = new ResponseByteCountingStream { Limit = remaining - bytes };
+                using var encoder = new BinaryEncoder(counter, m_server.MessageContext, leaveOpen: true);
+                try
+                {
+                    foreach (DiagnosticInfo diagnostic in diagnostics)
+                    {
+                        encoder.WriteDiagnosticInfo(null, diagnostic);
+                    }
+                    bytes += counter.Length;
+                }
+                catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+                {
+                    bytes = long.MaxValue;
+                }
+            }
+            context.Execution.TryChargeResponse(bytes);
+        }
+
         /// <summary>
         /// Publishes a subscription. When the request parks (waits for the next
         /// notification), the supplied park sink is notified so the request-processing
@@ -1581,6 +1612,7 @@ namespace Opc.Ua.Server
                 subscriptionAcknowledgements,
                 out ArrayOf<StatusCode> acknowledgeResults,
                 out ArrayOf<DiagnosticInfo> acknowledgeDiagnosticInfos);
+            ReservePublishFraming(context, acknowledgeResults, acknowledgeDiagnosticInfos);
 
             // not kept by the state machine while the request waits below
             subscriptionAcknowledgements = default;
