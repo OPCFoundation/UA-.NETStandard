@@ -131,6 +131,7 @@ namespace Opc.Ua.Server
             m_parsedIndexRange = ParseIndexRange(itemToMonitor.IndexRange);
             DataEncoding = itemToMonitor.DataEncoding;
             AlwaysReportUpdates = false;
+            CaptureResponsePolicy();
 
             if (filterToUse is ServerAggregateFilter aggregateFilter)
             {
@@ -219,6 +220,7 @@ namespace Opc.Ua.Server
             AlwaysReportUpdates = storedMonitoredItem.AlwaysReportUpdates;
             m_lastError = storedMonitoredItem.LastError;
             m_lastValue = storedMonitoredItem.LastValue;
+            CaptureResponsePolicy();
 
             if (storedMonitoredItem.FilterToUse is ServerAggregateFilter aggregateFilter)
             {
@@ -267,6 +269,11 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         public override ISampledDataChangeMonitoredItem DataChangeItem => this;
+
+        /// <summary>
+        /// Whether the bound Value may be omitted from a Publish response on overflow.
+        /// </summary>
+        internal bool OmitValueOnResponseOverflow { get; private set; }
 
         /// <inheritdoc/>
         public override bool Publish(
@@ -560,13 +567,21 @@ namespace Opc.Ua.Server
 
         private protected override void OnSourceLost(StatusCode statusCode)
         {
+            OmitValueOnResponseOverflow = false;
             m_valuePublication?.Fail(statusCode);
         }
 
         private protected override void OnSourceBound()
         {
+            CaptureResponsePolicy();
             m_finalValuePublished = false;
             StartAnnotationRead();
+        }
+
+        private void CaptureResponsePolicy()
+        {
+            OmitValueOnResponseOverflow = AttributeId == Attributes.Value &&
+                ManagerHandle?.Node is BaseVariableState { OmitValueOnResponseOverflow: true };
         }
 
         private protected override void OnSubscriptionAssigned()
