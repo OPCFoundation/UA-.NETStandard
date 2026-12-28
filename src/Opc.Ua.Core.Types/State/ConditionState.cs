@@ -335,6 +335,7 @@ namespace Opc.Ua
                 // filtered retain would be silently off for every branch.
                 CopySupportsFilteredRetain(context, branchedAlarm);
                 branchedAlarm.ReportStateChange(context, false, time);
+                EnsureOwnEventId(branchedAlarm);
 
                 string postEventId = branchedAlarm.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
 
@@ -1190,26 +1191,13 @@ namespace Opc.Ua
             var (currentEventId, current) = CaptureReportedEvent();
             RecordEventId(currentEventId, current);
             var (_, branched) = branch.CaptureReportedEvent();
-            var liveBranches = new HashSet<ConditionState>(GetBranches().Values);
 
             lock (m_reportedEventIdsLock)
             {
-                m_branchedOccurrences ??= [];
-                m_branchedOccurrences.Add(new BranchedOccurrence(current, branched));
-                for (int ii = 0; ii < m_branchedOccurrences.Count &&
-                    m_branchedOccurrences.Count > kMaxReportedEventIds;)
-                {
-                    // a current branch keeps its occurrence; the oldest ones of removed branches expire.
-                    BranchedOccurrence occurrence = m_branchedOccurrences[ii];
-                    if (liveBranches.Contains(occurrence.Branched.Owner))
-                    {
-                        ii++;
-                        continue;
-                    }
-                    m_expiredOccurrences = Math.Max(m_expiredOccurrences, occurrence.Ended.Occurrence + 1);
-                    m_branchedOccurrences.RemoveAt(ii);
-                }
-                m_occurrence++;
+                ConditionOccurrence ended = m_occurrence;
+                ended.Ended = current;
+                ended.Branched = branched;
+                m_occurrence = new ConditionOccurrence();
 
                 if (m_reportedEventIds == null)
                 {
@@ -1219,20 +1207,39 @@ namespace Opc.Ua
                 List<KeyValuePair<ByteString, ReportedConditionEvent>> entries = [.. m_reportedEventIds];
                 foreach (KeyValuePair<ByteString, ReportedConditionEvent> entry in entries)
                 {
-                    if (!ReferenceEquals(entry.Value.Owner, this))
+                    // the current EventId is the one of an earlier occurrence if the new one was not reported.
+                    if (ReferenceEquals(entry.Value.Owner, this) && ReferenceEquals(entry.Value.Occurrence, ended))
                     {
-                        continue;
-                    }
-                    if (entry.Key == currentEventId)
-                    {
-                        m_reportedEventIds[entry.Key] = branched;
-                    }
-                    else if (entry.Value.Occurrence == current.Occurrence)
-                    {
-                        m_reportedEventIds[entry.Key] = entry.Value.MoveToBranch(current, branched);
+                        m_reportedEventIds[entry.Key] = entry.Key == currentEventId
+                            ? branched
+                            : entry.Value.MoveToBranch(current, branched);
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Gives a new branch its own EventId if it copied the one of an earlier occurrence, because the
+        /// state that ends was not reported.
+        /// </summary>
+        private void EnsureOwnEventId(ConditionState branch)
+        {
+            ByteString eventId = EventId!.Value; // ConditionState.Initialize creates EventId
+            if (branch.EventId!.Value != eventId)
+            {
+                return;
+            }
+
+            lock (m_reportedEventIdsLock)
+            {
+                if (m_reportedEventIds == null ||
+                    !m_reportedEventIds.TryGetValue(eventId, out ReportedConditionEvent? reported) ||
+                    ReferenceEquals(reported.Occurrence, m_occurrence))
+                {
+                    return;
+                }
+            }
+            branch.EventId.Value = Uuid.NewUuid().ToByteString();
         }
 
         /// <summary>
@@ -1259,7 +1266,12 @@ namespace Opc.Ua
                     root.m_reportedEventIds.TryGetValue(eventId, out ReportedConditionEvent? existing) &&
                     !ReferenceEquals(existing.Owner, this))
                 {
-                    root.m_reportedEventIds[eventId] = changed;
+                    // what the event reported as acknowledged or confirmed stays so.
+                    root.m_reportedEventIds[eventId] = changed with
+                    {
+                        WasAcknowledged = changed.WasAcknowledged || existing.WasAcknowledged,
+                        WasConfirmed = changed.WasConfirmed || existing.WasConfirmed
+                    };
                 }
             }
         }
@@ -1278,28 +1290,11 @@ namespace Opc.Ua
 
             lock (m_reportedEventIdsLock)
             {
-                if (m_branchedOccurrences != null && ReferenceEquals(reported.Owner, this))
+                if (ReferenceEquals(reported.Owner, this) &&
+                    reported.Occurrence is { Ended: { } ended, Branched: { } branched })
                 {
-                    BranchedOccurrence? branched = null;
-                    foreach (BranchedOccurrence occurrence in m_branchedOccurrences)
-                    {
-                        if (occurrence.Ended.Occurrence == reported.Occurrence)
-                        {
-                            branched = occurrence;
-                            break;
-                        }
-                    }
-
-                    if (branched != null)
-                    {
-                        // the event was captured before its state became a branch.
-                        reported = reported.MoveToBranch(branched.Ended, branched.Branched);
-                    }
-                    else if (reported.Occurrence < m_expiredOccurrences)
-                    {
-                        // a removed branch may have kept the state, so the EventId stays unknown.
-                        return;
-                    }
+                    // the event was captured before its state became a branch.
+                    reported = reported.MoveToBranch(ended, branched);
                 }
 
                 m_reportedEventIds ??= [];
@@ -1413,7 +1408,7 @@ namespace Opc.Ua
             uint ConfirmCount,
             bool WasAcknowledged = false,
             bool WasConfirmed = false,
-            uint Occurrence = 0)
+            ConditionOccurrence? Occurrence = null)
         {
             /// <summary>
             /// True if the captured state was acknowledged or the owner was acknowledged after capture.
@@ -1444,11 +1439,21 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// An occurrence of the condition that a branch keeps.
+        /// An occurrence of a condition. The events captured for it refer to it, so an event that is published
+        /// later finds the branch that keeps the occurrence.
         /// </summary>
-        /// <param name="Ended">The state of the condition when the branch was created.</param>
-        /// <param name="Branched">The state of the branch when it was created.</param>
-        private sealed record class BranchedOccurrence(ReportedConditionEvent Ended, ReportedConditionEvent Branched);
+        internal sealed class ConditionOccurrence
+        {
+            /// <summary>
+            /// The state of the condition when the branch was created, or null without a branch.
+            /// </summary>
+            public ReportedConditionEvent? Ended { get; set; }
+
+            /// <summary>
+            /// The state of the branch when it was created, or null without a branch.
+            /// </summary>
+            public ReportedConditionEvent? Branched { get; set; }
+        }
 
         /// <summary>
         /// Branches
@@ -1469,7 +1474,7 @@ namespace Opc.Ua
         /// The current occurrence of this condition. A new one starts when an acknowledged condition becomes
         /// unacknowledged, and when a branch keeps the current one.
         /// </summary>
-        private protected uint m_occurrence;
+        private protected ConditionOccurrence m_occurrence = new();
 
         /// <summary>
         /// The number of times this condition was confirmed.
@@ -1480,13 +1485,6 @@ namespace Opc.Ua
         private readonly Lock m_reportedEventIdsLock = new();
         private Dictionary<ByteString, ReportedConditionEvent>? m_reportedEventIds;
         private Queue<ByteString>? m_reportedEventIdOrder;
-        private List<BranchedOccurrence>? m_branchedOccurrences;
-
-        /// <summary>
-        /// An event of an occurrence below this one that is published later has no known owner, unless
-        /// <see cref="m_branchedOccurrences"/> still holds the occurrence.
-        /// </summary>
-        private uint m_expiredOccurrences;
         private PropertyState<bool>? m_supportsFilteredRetain;
     }
 

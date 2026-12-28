@@ -694,7 +694,7 @@ namespace Opc.Ua
         {
             if (AckedState!.Id!.Value) // ConditionState.Initialize creates AckedState/Id
             {
-                m_occurrence++;
+                m_occurrence = new ConditionOccurrence();
             }
         }
 

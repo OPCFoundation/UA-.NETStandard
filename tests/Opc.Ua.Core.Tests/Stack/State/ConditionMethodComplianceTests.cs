@@ -478,6 +478,88 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// An event of a state that ended without a branch belongs to the condition, however late it is
+        /// published.
+        /// </summary>
+        [Test]
+        public void EventOfAStateWithoutABranchStaysWithTheConditionAfterManyBranches()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, true);
+            InstanceStateSnapshot late = Capture(alarm, out ByteString lateEventId);
+            alarm.SetAcknowledgedState(m_context, false);
+
+            CreateBranches(alarm, 100, remove: true);
+            Report(alarm);
+            alarm.ReportEvent(m_context, late);
+
+            Assert.That(alarm.GetReportedCondition(lateEventId), Is.SameAs(alarm));
+            Assert.That(
+                ServiceResult.IsGood(alarm.CallAddComment(m_context, lateEventId, LocalizedText.From("late"))),
+                Is.True);
+            Assert.That(
+                alarm.CallAcknowledge(m_context, lateEventId).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+        }
+
+        /// <summary>
+        /// The event of an acknowledged state does not acknowledge the branch of a later state that was not
+        /// reported before the branch was created.
+        /// </summary>
+        [Test]
+        public void EventOfAnEarlierStateDoesNotAcknowledgeTheBranchOfAnUnreportedState(
+            [Values] bool autoReport)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = autoReport;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, true);
+            ByteString acknowledged = Report(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
+            Report(alarm);
+
+            Assert.That(branch.EventId!.Value, Is.Not.EqualTo(acknowledged));
+            Assert.That(
+                alarm.CallAcknowledge(m_context, acknowledged).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(branch.AckedState!.Id!.Value, Is.False);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
+            AssertAcknowledgesBranch(alarm, branch, branch.EventId.Value);
+        }
+
+        /// <summary>
+        /// An EventId that was reported as confirmed stays confirmed when it acknowledges the condition after
+        /// a branch was created.
+        /// </summary>
+        [Test]
+        public void AcknowledgeAfterCreateBranchKeepsTheEventIdConfirmed()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            alarm.ConfirmedState = new TwoStateVariableState(alarm);
+            alarm.ConfirmedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
+            alarm.SetConfirmedState(m_context, true);
+            alarm.SetAcknowledgedState(m_context, false);
+            MonitorEvents(alarm);
+            ByteString reported = Report(alarm);
+            alarm.CreateBranch(m_context, new NodeId(42));
+
+            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, reported)), Is.True);
+            ByteString acknowledged = alarm.EventId!.Value;
+            Assert.That(acknowledged, Is.Not.EqualTo(reported));
+
+            Assert.That(
+                alarm.CallConfirm(m_context, reported).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
+            Assert.That(alarm.ConfirmedState.Id!.Value, Is.False);
+            Assert.That(ServiceResult.IsGood(alarm.CallConfirm(m_context, acknowledged)), Is.True);
+        }
+
+        /// <summary>
         /// A branch of a condition that cannot be acknowledged keeps all EventIds of its state as well, also
         /// one that is published after the branch was created.
         /// </summary>
