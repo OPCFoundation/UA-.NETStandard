@@ -19,6 +19,10 @@ namespace Opc.Ua.Server
     /// The operation result starts as <see cref="StatusCodes.BadNodeIdUnknown"/>: an
     /// operation the node manager leaves alone is answered with it.
     /// </para>
+    /// <para>
+    /// An operation is valid until the node manager call it was passed to completes:
+    /// afterwards its storage serves another request.
+    /// </para>
     /// </remarks>
     public readonly struct CallOperation
     {

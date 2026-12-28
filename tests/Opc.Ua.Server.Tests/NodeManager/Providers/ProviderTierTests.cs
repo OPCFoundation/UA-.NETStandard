@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server.AliasNames;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.TestFramework;
 
@@ -280,6 +281,47 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ArrayOf<ReferenceDescription> removed = await BrowseAsync(rawStation, BrowseDirection.Forward)
                 .ConfigureAwait(false);
             Assert.That(removed.ToList().Any(r => r.NodeId == inMemorySpeed), Is.False);
+        }
+
+        /// <summary>
+        /// A provider that is no <see cref="IExternalReferenceTarget"/> cannot keep a reference, so
+        /// adding one fails, and the other end does not keep its half. An alias goes without it.
+        /// </summary>
+        [Test]
+        public async Task ReferencesToAProviderThatKeepsNoneAreRefusedAsync()
+        {
+            NodeId sensor = m_server.PushingProvider.Sensor;
+            NodeId speed = InMemoryId("Plant.Line.Station.Speed");
+            NodeState node = (await m_server.InMemory.Context.AddressSpace.FindNodeAsync(speed).ConfigureAwait(false))!;
+            node.AddReference(ReferenceTypeIds.HasEffect, true, sensor);
+            try
+            {
+                foreach (bool isInverse in new[] { false, true })
+                {
+                    Assert.That(
+                        async () => await m_server.InMemory.AddressSpace.AddReferenceAsync(
+                            sensor, ReferenceTypeIds.HasEffect, isInverse, speed).ConfigureAwait(false),
+                        Throws.TypeOf<ServiceResultException>()
+                            .With.Property(nameof(ServiceResultException.StatusCode))
+                            .EqualTo((StatusCode)StatusCodes.BadNotSupported));
+                }
+                // only the reference that was there before remains.
+                Assert.That(node.ReferenceExists(ReferenceTypeIds.HasEffect, true, sensor), Is.True);
+                Assert.That(node.ReferenceExists(ReferenceTypeIds.HasEffect, false, sensor), Is.False);
+            }
+            finally
+            {
+                node.RemoveReference(ReferenceTypeIds.HasEffect, true, sensor);
+            }
+
+            await AliasNameNodeMaterializer.UpdateInverseAliasReferenceAsync(
+                m_server.CurrentInstance,
+                m_server.CurrentInstance.DefaultSystemContext,
+                target: null,
+                sensor,
+                speed,
+                remove: false,
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         [Test]

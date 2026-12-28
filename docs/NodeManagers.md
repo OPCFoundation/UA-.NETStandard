@@ -646,9 +646,9 @@ the methods of the condition find the branch by the EventId.
   apply as if there were no wait, so no more values wait than its queue holds. The
   filter compares a value with the last one the subscriber was allowed to see. Pass the
   cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
-  when the item is disabled or deleted. The host refuses an item that was created in
-  another way with `Bad_NotSupported` and disposes it, because it cannot check its
-  values.
+  when the item is disabled or deleted. The result of an operation has to be the item
+  the factory created for it: the host refuses any other one with `Bad_NotSupported`
+  and has the provider delete the items of the request that are not a result.
 - An `IMonitoringNodeProvider` reports values the way the client asked for them. Apply
   the `IndexRange` and the `DataEncoding` of the item to a copy of the value, for
   example with `BaseVariableState.ApplyIndexRangeAndDataEncoding`, before you call
@@ -656,8 +656,9 @@ the methods of the condition find the branch by the EventId.
   be transformed.
 - The host validates the attribute and the filter of a monitored item before an
   `IMonitoringNodeProvider` gets the request, and the item applies the filter. To modify
-  an item, pass the requested filter to `ModifyAttributes` and set the result as the
-  error of the operation. The item takes a new `EURange` over with that call only.
+  an item, call `Modify` of the `IProviderMonitoredItemModifier` of the request with the
+  revised sampling interval and queue size. It applies them with the validated filter of
+  the operation and sets the result. The items refuse a direct `ModifyAttributes`.
 - The queue of an item is never larger than `MaxNotificationQueueSize` of the server
   configuration, whatever size the provider passes on.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
@@ -673,6 +674,10 @@ the methods of the condition find the branch by the EventId.
   a handle alone does not prove that the node exists, and the reload fails when the metadata cannot
   be read. When there are such references, the replacement has to implement
   `IExternalReferenceTarget`; without it the reload fails with a `NotSupportedException`.
+- A provider that is no `IExternalReferenceTarget` cannot keep references other node
+  managers add to its nodes. The server logs a warning for those declared at startup.
+  Adding one at runtime fails with `Bad_NotSupported`, and the other end does not keep
+  its half either.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
   `ICallableNodeProvider` calls fail before they reach the provider. Event
   monitored items answer `Bad_NotSupported`; history answers

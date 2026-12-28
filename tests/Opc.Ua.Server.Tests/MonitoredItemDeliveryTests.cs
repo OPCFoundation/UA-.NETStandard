@@ -32,12 +32,16 @@ namespace Opc.Ua.Server.Tests
         private static readonly bool[] s_oldestReportsTheLoss = [true, false, false, false];
         private static readonly StatusCode[] s_denied = [StatusCodes.BadUserAccessDenied];
         private static readonly StatusCode[] s_deniedThenGood = [StatusCodes.BadUserAccessDenied, StatusCodes.Good];
+        private static readonly StatusCode[] s_deniedTwice = [StatusCodes.BadUserAccessDenied, StatusCodes.BadNotReadable];
         private static readonly uint[] s_visibleMask = [1u];
         private static readonly uint[] s_visibleMasks = [1u, 0u];
         private static readonly double[] s_recovered = [29.0, 11.0];
         private static readonly double[] s_enabled = [3.0];
         private static readonly double[] s_repeated = [5.0];
-        private static readonly double[] s_withinOldRange = [15.0];
+        private static readonly double[] s_samples = [2.0, 3.0];
+        private static readonly double[] s_lastSample = [3.0];
+        private static readonly double[] s_continuedSamples = [2.5, 3.0];
+        private static readonly uint[] s_revealedMasks = [1u, 3u, 2u];
 
         /// <summary>
         /// A value the filter skips does not replace a change of the same sampling interval.
@@ -249,32 +253,50 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The EURange changes together with the filter: not before the source modifies the item, and
-        /// not at all when it does not.
+        /// Values that wait for the check are sampled with the interval that applied when the source
+        /// reported them, also when the client changes it meanwhile.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void PreparedRangeAppliesWithTheFilterOnly(bool modified)
+        [TestCase(0, false)]
+        [TestCase(1000, true)]
+        [TestCase(5000, true)]
+        public void ChangedSamplingIntervalAppliesFromThenOn(double samplingInterval, bool replaces)
         {
-            using var source = new Source(
-                filter: Deadband(DeadbandType.Percent), range: new Range { Low = 0, High = 100 });
-            source.Report(0.0);
+            using var source = new Source(samplingInterval: 1000);
+            source.Report(1.0);
             source.Publish();
-            var range = new Range { Low = 0, High = 1000 };
-
-            source.Item.PrepareRange(range);
-            if (modified)
+            source.DuringNextCheck(() =>
             {
-                DataChangeFilter filter = Deadband(DeadbandType.Percent);
-                Assert.That(
-                    source.Item.ModifyAttributes(
-                        DiagnosticsMasks.None, TimestampsToReturn.Both, 3, filter, filter, null, 0, 10, true),
-                    Is.Null);
-            }
-            source.Item.ReleaseRange(range);
+                source.Modify(samplingInterval);
+                source.Advance(200);
+                source.Report(3.0);
+            });
 
-            source.Report(15.0);
-            Assert.That(source.Publish().Select(Number), Is.EqualTo(modified ? [] : s_withinOldRange));
+            source.Report(2.0);
+
+            Assert.That(source.Item.SamplingInterval, Is.EqualTo(samplingInterval));
+            source.Advance((int)samplingInterval);
+            Assert.That(source.Publish().Select(Number), Is.EqualTo(replaces ? s_lastSample : s_samples));
+        }
+
+        /// <summary>
+        /// The sampling goes on after the values that waited as if they had been queued at once.
+        /// </summary>
+        [Test]
+        public void SamplingContinuesAfterTheValuesThatWaited()
+        {
+            using var source = new Source(samplingInterval: 1000);
+            source.Report(1.0);
+            source.Publish();
+            source.DuringNextCheck(() => source.Advance(900));
+            source.Report(2.0);
+
+            // 950 ms after the last sample, then 50 ms more.
+            source.Advance(50);
+            source.Report(2.5);
+            source.Advance(50);
+            source.Report(3.0);
+
+            Assert.That(source.Publish().Select(Number), Is.EqualTo(s_continuedSamples));
         }
 
         /// <summary>
@@ -306,6 +328,111 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// However often the source changes what the subscriber cannot see, the changes it can see
+        /// remain. Once a check told which ones these are, it does not matter how many there are.
+        /// </summary>
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        public void AnyNumberOfInvisibleChangesDisplacesNoVisibleOne(bool distinct, bool discardOldest)
+        {
+            using var source = new Source(queueSize: 2, discardOldest, attributeId: Attributes.UserWriteMask)
+            {
+                WritableAttributes = 1
+            };
+            source.Report(Variant.From(0u));
+            source.Publish();
+            source.DuringNextCheck(ChangeHiddenBits);
+            source.DuringNextCheck(ChangeHiddenBits);
+
+            source.Report(Variant.From(1u));
+
+            List<DataValue> values = source.Publish();
+            Assert.That(values.Select(Mask), Is.EqualTo(s_visibleMasks));
+            Assert.That(values.Exists(value => value.StatusCode.Overflow), Is.False);
+
+            void ChangeHiddenBits()
+            {
+                for (uint ii = 1; ii <= 2 * kMaxQueueSize; ii++)
+                {
+                    source.Report(Variant.From(distinct ? ii << 1 : 2u));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The first check tells which bits the subscriber sees, so equal values that wait for it
+        /// take no room either.
+        /// </summary>
+        [Test]
+        public void EqualValuesThatWaitForTheFirstCheckDisplaceNoVisibleOne()
+        {
+            using var source = new Source(queueSize: 2, attributeId: Attributes.UserWriteMask)
+            {
+                WritableAttributes = 1
+            };
+            source.DuringNextCheck(() =>
+            {
+                for (uint ii = 1; ii <= 2 * kMaxQueueSize; ii++)
+                {
+                    source.Report(Variant.From(2u));
+                }
+            });
+
+            source.Report(Variant.From(1u));
+
+            Assert.That(source.Publish().Select(Mask), Is.EqualTo(s_visibleMasks));
+        }
+
+        /// <summary>
+        /// A subscriber that gets more permissions sees the changes of the bits that were hidden
+        /// when the source reported them.
+        /// </summary>
+        [Test]
+        public void PermissionsThatChangeDuringTheCheckApplyToTheValuesThatWait()
+        {
+            using var source = new Source(attributeId: Attributes.UserWriteMask) { WritableAttributes = 1 };
+            source.Report(Variant.From(0u));
+            source.Publish();
+            source.DuringNextCheck(() =>
+            {
+                source.WritableAttributes = 3;
+                source.Report(Variant.From(3u));
+                source.Report(Variant.From(2u));
+            });
+
+            source.Report(Variant.From(1u));
+
+            Assert.That(source.Publish().Select(Mask), Is.EqualTo(s_revealedMasks));
+        }
+
+        /// <summary>
+        /// The values a subscriber may not see are reported with the status of the check only, which
+        /// tells nothing about how many there were.
+        /// </summary>
+        [Test]
+        public void DeniedValuesReportNoLoss()
+        {
+            using var source = new Source(queueSize: 4);
+            source.DuringNextCheck(
+                () =>
+                {
+                    for (int ii = 1; ii <= 100; ii++)
+                    {
+                        source.Report(ii);
+                    }
+                },
+                StatusCodes.BadUserAccessDenied);
+            source.DuringNextCheck(() => { }, StatusCodes.BadNotReadable);
+
+            source.Report(0.0);
+
+            List<DataValue> values = source.Publish();
+            Assert.That(values.Select(value => value.StatusCode), Is.EqualTo(s_deniedTwice));
+            Assert.That(values.Exists(value => value.StatusCode.Overflow), Is.False);
+        }
+
+        /// <summary>
         /// The filter compares what the subscriber sees.
         /// </summary>
         [Test]
@@ -322,28 +449,24 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The source cannot modify the item beyond the limits of the host.
+        /// The source cannot modify the item itself, because the host did not validate the
+        /// parameters. The queue never exceeds the limit of the host.
         /// </summary>
         [Test]
         public void ModificationKeepsTheLimitsOfTheHost()
         {
-            using var source = new Source();
-            var filter = new DataChangeFilter { Trigger = DataChangeTrigger.StatusValue };
+            DataChangeFilter filter = Deadband(DeadbandType.Absolute);
+            using var source = new Source(filter: filter);
 
-            Assert.That(Modify(filter, filter), Is.EqualTo(StatusCodes.Good));
-            Assert.That(source.Item.QueueSize, Is.EqualTo(kMaxQueueSize));
+            ServiceResult? refused = source.Item.ModifyAttributes(
+                DiagnosticsMasks.None, TimestampsToReturn.Both, 3, null, null, null, 500, 5, true);
+            Assert.That(refused?.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
             Assert.That(source.Item.DataChangeFilter, Is.SameAs(filter));
-            Assert.That(Modify(filter, null), Is.EqualTo(StatusCodes.BadMonitoredItemFilterUnsupported));
-            Assert.That(
-                Modify(new AggregateFilter(), new ServerAggregateFilter()),
-                Is.EqualTo(StatusCodes.BadMonitoredItemFilterUnsupported));
+            Assert.That(source.Item.QueueSize, Is.EqualTo(10));
+            Assert.That(source.Item.SamplingInterval, Is.Zero);
 
-            StatusCode Modify(MonitoringFilter? requested, MonitoringFilter? used)
-            {
-                return source.Item.ModifyAttributes(
-                    DiagnosticsMasks.None, TimestampsToReturn.Both, 3, requested, used, null, 0, uint.MaxValue, true)?
-                    .StatusCode ?? StatusCodes.Good;
-            }
+            source.Modify(0, uint.MaxValue);
+            Assert.That(source.Item.QueueSize, Is.EqualTo(kMaxQueueSize));
         }
 
         private static DataChangeFilter Deadband(DeadbandType type)
@@ -367,6 +490,12 @@ namespace Opc.Ua.Server.Tests
         {
             Assert.That(value.WrappedValue.TryGetValue(out double number), Is.True, value.StatusCode.ToString());
             return number;
+        }
+
+        private static uint Mask(DataValue value)
+        {
+            Assert.That(value.WrappedValue.TryGetValue(out uint mask), Is.True, value.StatusCode.ToString());
+            return mask;
         }
 
         /// <summary>
@@ -460,10 +589,32 @@ namespace Opc.Ua.Server.Tests
                 Item.QueueValue(new DataValue(value), null);
             }
 
+            /// <summary>Applies a modification of the client without a filter.</summary>
+            public void Modify(double samplingInterval, uint queueSize = 10)
+            {
+                Assert.That(
+                    Item.ModifyValidatedAttributes(
+                        DiagnosticsMasks.None,
+                        TimestampsToReturn.Both,
+                        3,
+                        null,
+                        null,
+                        null,
+                        samplingInterval,
+                        queueSize,
+                        true),
+                    Is.Null);
+            }
+
+            public void Advance(int milliseconds)
+            {
+                m_time.Advance(TimeSpan.FromMilliseconds(milliseconds));
+            }
+
             /// <summary>Publishes once the next sample is due.</summary>
             public List<DataValue> Publish()
             {
-                m_time.Advance(TimeSpan.FromSeconds(1));
+                Advance(1000);
                 var notifications = new Queue<MonitoredItemNotification>();
                 using var context = new OperationContext(Item);
                 Item.Publish(

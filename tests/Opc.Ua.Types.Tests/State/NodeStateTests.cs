@@ -3070,6 +3070,114 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
+        public void FindMethodReturnsTheFirstChildThatMatchesByNodeIdOrDeclarationId()
+        {
+            BaseObjectState parent = CreateObjectNode();
+            parent.AddChild(CreatePropertyChild(parent, "Property"));
+            MethodState declared = AddMethod(parent, 3001, "Declared");
+            declared.MethodDeclarationId = new NodeId(4001, 0);
+            MethodState direct = AddMethod(parent, 4001, "Direct");
+
+            Assert.That(parent.FindMethod(m_context, new NodeId(3001, 0)), Is.SameAs(declared));
+
+            // both match: one by its declaration, the later one by its own id.
+            Assert.That(parent.FindMethod(m_context, new NodeId(4001, 0)), Is.SameAs(declared));
+
+            parent.RemoveChild(declared);
+            Assert.That(parent.FindMethod(m_context, new NodeId(4001, 0)), Is.SameAs(direct));
+            Assert.That(parent.FindMethod(m_context, new NodeId(3001, 0)), Is.Null);
+        }
+
+        [Test]
+        public void FindMethodUsesTheChildrenOfAnOverriddenGetChildren()
+        {
+            // the override looks up a method itself, while the outer lookup collects its children.
+            BaseObjectState other = CreateObjectNode();
+            MethodState otherMethod = AddMethod(other, 5001, "Other");
+            MethodState? nested = null;
+            var parent = new ExtraChildObjectState
+            {
+                NodeId = new NodeId(5100, 0),
+                BrowseName = QualifiedName.From("Parent"),
+                OnGetChildren = () => nested = other.FindMethod(m_context, otherMethod.NodeId)
+            };
+            var slot = new MethodState(parent)
+            {
+                NodeId = new NodeId(5101, 0),
+                BrowseName = QualifiedName.From("Slot"),
+                MethodDeclarationId = new NodeId(5201, 0)
+            };
+            parent.Extra = slot;
+            MethodState stored = AddMethod(parent, 5102, "Stored");
+
+            Assert.That(parent.FindMethod(m_context, slot.NodeId), Is.SameAs(slot));
+            Assert.That(parent.FindMethod(m_context, slot.MethodDeclarationId), Is.SameAs(slot));
+            Assert.That(parent.FindMethod(m_context, stored.NodeId), Is.SameAs(stored));
+            Assert.That(nested, Is.SameAs(otherMethod));
+
+            // the children of the nested lookup are not children of the node.
+            Assert.That(parent.FindMethod(m_context, otherMethod.NodeId), Is.Null);
+        }
+
+        [Test]
+        public void FindMethodAfterAFailedLookupOnlySeesItsOwnChildren()
+        {
+            var failing = new ExtraChildObjectState
+            {
+                NodeId = new NodeId(6100, 0),
+                BrowseName = QualifiedName.From("Failing"),
+                OnGetChildren = () => throw new InvalidOperationException("no children")
+            };
+            var slot = new MethodState(failing)
+            {
+                NodeId = new NodeId(6101, 0),
+                BrowseName = QualifiedName.From("Slot")
+            };
+            failing.Extra = slot;
+
+            Assert.That(
+                () => failing.FindMethod(m_context, slot.NodeId),
+                Throws.TypeOf<InvalidOperationException>());
+            Assert.That(CreateObjectNode().FindMethod(m_context, slot.NodeId), Is.Null);
+        }
+
+        private static MethodState AddMethod(NodeState parent, uint id, string name)
+        {
+            var method = new MethodState(parent)
+            {
+                NodeId = new NodeId(id, 0),
+                BrowseName = QualifiedName.From(name)
+            };
+            parent.AddChild(method);
+            return method;
+        }
+
+        /// <summary>
+        /// Keeps one child in a field, as the generated types do.
+        /// </summary>
+        private sealed class ExtraChildObjectState : BaseObjectState
+        {
+            public ExtraChildObjectState()
+                : base(null)
+            {
+            }
+
+            public BaseInstanceState? Extra { get; set; }
+
+            public Action? OnGetChildren { get; set; }
+
+            public override void GetChildren(ISystemContext context, IList<BaseInstanceState> children)
+            {
+                if (Extra != null)
+                {
+                    children.Add(Extra);
+                }
+                OnGetChildren?.Invoke();
+                base.GetChildren(context, children);
+            }
+        }
+
+        [Test]
         public void ReadChildAttributeReadsCurrentNodeWhenAtEnd()
         {
             BaseObjectState node = CreateObjectNode();

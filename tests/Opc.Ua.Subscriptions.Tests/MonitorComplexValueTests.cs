@@ -140,19 +140,13 @@ namespace Opc.Ua.Subscriptions.Tests
                     await CreateSingleItemAsync(item).ConfigureAwait(false);
 
                 StatusCode sc = resp.Results[0].StatusCode;
-                Assert.That(
-                    StatusCode.IsGood(sc) ||
-                    sc == StatusCodes.BadDataEncodingUnsupported ||
-                    sc == StatusCodes.BadDataEncodingInvalid,
-                    Is.True, $"Encoding '{encodings[i].Name}': unexpected {sc}");
+                // the data encoding is ignored (Part 4 7.28).
+                Assert.That(StatusCode.IsGood(sc), Is.True, $"Encoding '{encodings[i].Name}': unexpected {sc}");
 
-                if (StatusCode.IsGood(sc))
-                {
-                    await Session.DeleteMonitoredItemsAsync(
-                        null, m_subscriptionId,
-                        new uint[] { resp.Results[0].MonitoredItemId }.ToArrayOf(),
-                        CancellationToken.None).ConfigureAwait(false);
-                }
+                await Session.DeleteMonitoredItemsAsync(
+                    null, m_subscriptionId,
+                    new uint[] { resp.Results[0].MonitoredItemId }.ToArrayOf(),
+                    CancellationToken.None).ConfigureAwait(false);
             }
         }
 

@@ -229,8 +229,10 @@ namespace Opc.Ua.Server
     /// moment an item exists. The host checks the permissions and the AccessLevel for the current
     /// user of the subscription before it queues a value. A denied item reports the status only:
     /// an item on a Variable that is not readable is created and reports <c>Bad_NotReadable</c>
-    /// (OPC 10000-4 5.13.2.1). The host cannot check an item that was created in another way, so
-    /// it refuses it with <c>Bad_NotSupported</c>, has the provider delete it and disposes it.
+    /// (OPC 10000-4 5.13.2.1). The result of an operation has to be the item the factory created
+    /// for it. The host refuses any other one with <c>Bad_NotSupported</c> and has the provider
+    /// delete the items of the request that are not a result, except items that belong to another
+    /// request.
     /// </para>
     /// <para>
     /// The values reach the client as the provider reports them. The provider applies the
@@ -243,12 +245,12 @@ namespace Opc.Ua.Server
     /// <para>
     /// The host checks that the node has the monitored attribute and validates the filters of the
     /// requests, so the provider only gets valid ones. The user must be allowed to read the EURange
-    /// property for a deadband in percent. A new item applies its filter; to modify an item, pass
-    /// the requested filter to
-    /// <see cref="ISampledDataChangeMonitoredItem.ModifyAttributes"/> and set the result as the
-    /// error of the operation. The host answers an aggregate with
-    /// <c>Bad_MonitoredItemFilterUnsupported</c>, because nothing calculates it from the values a
-    /// provider reports.
+    /// property for a deadband in percent. A new item applies its filter; the
+    /// <see cref="IProviderMonitoredItemModifier"/> of a request applies a changed one. The items
+    /// refuse <see cref="ISampledDataChangeMonitoredItem.ModifyAttributes"/> with
+    /// <c>Bad_NotSupported</c>, because the host did not validate its parameters. The host answers
+    /// an aggregate with <c>Bad_MonitoredItemFilterUnsupported</c>, because nothing calculates it
+    /// from the values a provider reports.
     /// </para>
     /// <para>
     /// The items cannot leave the provider that created them. The host refuses items of a
@@ -259,7 +261,6 @@ namespace Opc.Ua.Server
     /// </remarks>
     public interface IMonitoringNodeProvider :
         INodeProvider,
-        IModifyMonitoredItemsAsyncNodeManager,
         IDeleteMonitoredItemsAsyncNodeManager,
         ISetMonitoringModeAsyncNodeManager,
         ITransferMonitoredItemsAsyncNodeManager
@@ -277,6 +278,21 @@ namespace Opc.Ua.Server
             OperationContext context,
             IProviderMonitoredItemFactory items,
             ReadOnlyMemory<MonitoredItemCreateOperation> operations,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Modifies monitored items of the provider.
+        /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="items">Modifies the items of the request.</param>
+        /// <param name="operations">
+        /// The items to modify; set an error on those the provider does not modify.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the request.</param>
+        ValueTask ModifyMonitoredItemsAsync(
+            OperationContext context,
+            IProviderMonitoredItemModifier items,
+            ReadOnlyMemory<MonitoredItemModifyOperation> operations,
             CancellationToken cancellationToken);
     }
 
@@ -316,6 +332,8 @@ namespace Opc.Ua.Server
         /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
         /// </param>
         /// <returns>The item the provider reports its values to.</returns>
+        /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
+        /// <exception cref="InvalidOperationException">The request has completed.</exception>
         ISampledDataChangeMonitoredItem Create(
             MonitoredItemCreateOperation operation,
             double samplingInterval,
@@ -323,11 +341,41 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
+    /// Modifies the monitored items of one request for an <see cref="IMonitoringNodeProvider"/>.
+    /// </summary>
+    public interface IProviderMonitoredItemModifier
+    {
+        /// <summary>
+        /// The timestamps the client wants; the items apply it.
+        /// </summary>
+        TimestampsToReturn TimestampsToReturn { get; }
+
+        /// <summary>
+        /// Modifies the monitored item of an operation and sets the result of the operation.
+        /// </summary>
+        /// <remarks>
+        /// The item applies the parameters the client requests, with the filter the host validated
+        /// for this operation, in one step. The host answers an operation the provider reports as
+        /// Good without this call with <c>Bad_NotSupported</c>.
+        /// </remarks>
+        /// <param name="operation">The operation, which holds the item and the requested parameters.</param>
+        /// <param name="samplingInterval">The revised sampling interval in milliseconds.</param>
+        /// <param name="queueSize">
+        /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
+        /// </param>
+        /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
+        /// <exception cref="InvalidOperationException">The request has completed.</exception>
+        void Modify(MonitoredItemModifyOperation operation, double samplingInterval, uint queueSize);
+    }
+
+    /// <summary>
     /// A raw provider that keeps references other providers declare on its nodes.
     /// </summary>
     /// <remarks>
     /// When the provider is reloaded at runtime, the host adds the references that are still
-    /// declared to the replacement.
+    /// declared to the replacement. Without this capability the host logs a warning for the
+    /// references other providers declare on the provider's nodes at startup, and refuses those
+    /// added later with <c>Bad_NotSupported</c>.
     /// </remarks>
     public interface IExternalReferenceTarget
     {

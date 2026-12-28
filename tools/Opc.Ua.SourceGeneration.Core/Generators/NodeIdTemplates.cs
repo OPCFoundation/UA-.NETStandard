@@ -33,7 +33,9 @@ namespace Opc.Ua.SourceGeneration
             /// symbolic names in the {{Tokens.Namespace}} namespace.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public static partial class {{Tokens.NodeClass}}s
             {
                 {{Tokens.ListOfIdentifiers}}
@@ -53,7 +55,9 @@ namespace Opc.Ua.SourceGeneration
             /// NodeIds in the {{Tokens.Namespace}} namespace.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public static partial class {{Tokens.NodeClass}}Ids
             {
                 {{Tokens.ListOfIdentifiers}}

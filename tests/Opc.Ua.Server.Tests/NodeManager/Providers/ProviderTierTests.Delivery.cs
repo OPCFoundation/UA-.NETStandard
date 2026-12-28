@@ -509,6 +509,100 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// Two modifications of one item that overlap keep the EURange each was validated with: the
+        /// one that is applied last decides.
+        /// </summary>
+        [Test]
+        public async Task OverlappingModificationsKeepTheirOwnEURangeAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 0.0;
+            var firstArrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondApplied = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+                await client.PublishAsync(1).ConfigureAwait(false);
+
+                provider.EURange = new Range { Low = 0, High = 200 };
+                provider.BeforeModify = () =>
+                {
+                    provider.BeforeModify = null;
+                    firstArrived.SetResult(true);
+                    return secondApplied.Task;
+                };
+                Task<StatusCode> first = client.ModifyAsync(10, PercentDeadband());
+                await firstArrived.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                provider.EURange = new Range { Low = 0, High = 2000 };
+                StatusCode second = await client.ModifyAsync(10, PercentDeadband())
+                    .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                secondApplied.SetResult(true);
+
+                Assert.That(second, Is.EqualTo(StatusCodes.Good));
+                Assert.That(await first.ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+                provider.Push(15.0);
+                provider.Push(25.0);
+                List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                Assert.That(values.Select(Value), Is.EqualTo(s_overDeadband));
+            }
+            finally
+            {
+                secondApplied.TrySetResult(true);
+                provider.BeforeModify = null;
+                provider.EURange = null;
+            }
+        }
+
+        /// <summary>
+        /// A provider cannot drop or replace the filter the client asked for: a modification without
+        /// the modifier of the request fails and changes nothing.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ModificationWithoutTheModifierIsRefusedAsync(bool modifiesTheItem)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 0.0;
+            var filter = new ExtensionObject(new DataChangeFilter
+            {
+                Trigger = DataChangeTrigger.StatusValue,
+                DeadbandType = (uint)DeadbandType.Absolute,
+                DeadbandValue = 20
+            });
+            ServiceResult? modified = null;
+            provider.ModifyOverride = (item, operation) =>
+            {
+                if (modifiesTheItem)
+                {
+                    modified = item.ModifyAttributes(
+                        DiagnosticsMasks.None, TimestampsToReturn.Both, 1, null!, null!, null!, 0, 5, true);
+                }
+                operation.SetError(ServiceResult.Good);
+            };
+            try
+            {
+                await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                await client.MonitorAsync(provider.Sensor, filter: filter).ConfigureAwait(false);
+                await client.PublishAsync(1).ConfigureAwait(false);
+
+                Assert.That(
+                    await client.ModifyAsync(5).ConfigureAwait(false), Is.EqualTo(StatusCodes.BadNotSupported));
+                Assert.That(
+                    modified?.StatusCode, Is.EqualTo(modifiesTheItem ? (StatusCode)StatusCodes.BadNotSupported : null));
+
+                provider.Push(15.0);
+                provider.Push(25.0);
+                List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                Assert.That(values.Select(Value), Is.EqualTo(s_overDeadband));
+            }
+            finally
+            {
+                provider.ModifyOverride = null;
+            }
+        }
+
+        /// <summary>
         /// A Variable has no Executable attribute, so no item is created for it.
         /// </summary>
         [Test]

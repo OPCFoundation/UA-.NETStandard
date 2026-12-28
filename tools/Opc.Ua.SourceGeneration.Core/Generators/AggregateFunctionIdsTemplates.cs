@@ -22,7 +22,9 @@ namespace Opc.Ua.SourceGeneration
                 /// OPC 10000-13) that the {{Tokens.Namespace}} model declares.
                 /// </summary>
                 [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                #if !OPCUA_COVER_PARTIAL_TYPES
                 [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+                #endif
                 public static partial class AggregateFunctionIds
                 {
                     /// <summary>

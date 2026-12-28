@@ -29,7 +29,7 @@ namespace Opc.Ua.SourceGeneration
                 /// Data type definitions for all classes in the {{Tokens.NamespaceUri}} namespace.
                 /// </summary>
                 [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
-                #if !OPCUA_FUZZING_COVERAGE
+                #if !OPCUA_COVER_PARTIAL_TYPES && !OPCUA_FUZZING_COVERAGE
                 [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
                 #endif
                 public static partial class DataTypeDefinitions
@@ -540,7 +540,7 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.BrowseName}} DataType.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
-            #if !OPCUA_FUZZING_COVERAGE
+            #if !OPCUA_COVER_PARTIAL_TYPES && !OPCUA_FUZZING_COVERAGE
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
             #endif
             [global::System.Runtime.Serialization.DataContractAttribute(Namespace = {{Tokens.XmlNamespaceUri}})]
@@ -756,7 +756,7 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.BrowseName}} DataType.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
-            #if !OPCUA_FUZZING_COVERAGE
+            #if !OPCUA_COVER_PARTIAL_TYPES && !OPCUA_FUZZING_COVERAGE
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
             #endif
             [global::System.Runtime.Serialization.DataContractAttribute(Namespace = {{Tokens.XmlNamespaceUri}})]
@@ -946,7 +946,7 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.BrowseName}} DataType.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
-            #if !OPCUA_FUZZING_COVERAGE
+            #if !OPCUA_COVER_PARTIAL_TYPES && !OPCUA_FUZZING_COVERAGE
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
             #endif
             [global::System.Runtime.Serialization.DataContractAttribute(Namespace = {{Tokens.XmlNamespaceUri}})]
@@ -1121,7 +1121,7 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.BrowseName}} DataType.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
-            #if !OPCUA_FUZZING_COVERAGE
+            #if !OPCUA_COVER_PARTIAL_TYPES && !OPCUA_FUZZING_COVERAGE
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
             #endif
             [global::System.Runtime.Serialization.DataContractAttribute(Namespace = {{Tokens.XmlNamespaceUri}})]
@@ -1281,7 +1281,7 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.BrowseName}} DataType.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
-            #if !OPCUA_FUZZING_COVERAGE
+            #if !OPCUA_COVER_PARTIAL_TYPES && !OPCUA_FUZZING_COVERAGE
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
             #endif
             [global::System.Runtime.Serialization.DataContractAttribute(Namespace = {{Tokens.XmlNamespaceUri}})]
@@ -1396,7 +1396,7 @@ namespace Opc.Ua.SourceGeneration
             /// The {{Tokens.BrowseName}} DataType.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
-            #if !OPCUA_FUZZING_COVERAGE
+            #if !OPCUA_COVER_PARTIAL_TYPES && !OPCUA_FUZZING_COVERAGE
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
             #endif
             [global::System.Runtime.Serialization.DataContractAttribute(Namespace = {{Tokens.XmlNamespaceUri}})]

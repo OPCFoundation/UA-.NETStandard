@@ -2825,68 +2825,65 @@ namespace Opc.Ua
             bool areEventsMonitored,
             bool includeChildren)
         {
-            if (areEventsMonitored)
+            if (!includeChildren)
             {
-                Interlocked.Increment(ref m_areEventsMonitored);
-            }
-            else
-            {
-                // Clamp-at-zero: decrement only when the counter is positive, using a
-                // compare-exchange loop so concurrent decrements cannot push the value
-                // below zero and concurrent increments are not lost.
-                int current;
-                do
-                {
-                    current = Volatile.Read(ref m_areEventsMonitored);
-                    if (current <= 0)
-                    {
-                        break;
-                    }
-                } while (Interlocked.CompareExchange(ref m_areEventsMonitored, current - 1, current) != current);
+                ChangeEventMonitorCount(areEventsMonitored);
+                return;
             }
 
-            // propagate monitoring flag to children.
-            if (includeChildren)
+            // propagate monitoring flag to children and target notifiers.
+            SubtreeWalk walk = SubtreeWalk.Rent();
+            try
             {
-                var children = new List<BaseInstanceState>();
-                GetChildren(context, children);
-
-                for (int ii = 0; ii < children.Count; ii++)
+                walk.Push(this);
+                while (walk.TryPop(out NodeState node, out bool childrenVisited))
                 {
-                    children[ii].SetAreEventsMonitored(context, areEventsMonitored, true);
-                }
-
-                // Fast path: if m_notifiersLock has never been published, no AddNotifier
-                // has ever run on this node, so m_notifiers must be null.  The Volatile
-                // read pairs with the full-barrier CAS in GetOrCreateNotifiersLock(), which
-                // is always called before any write to m_notifiers, so the observation is
-                // race-free.
-                List<Notifier>? notifiers = null;
-                Lock? nl = Volatile.Read(ref m_notifiersLock);
-                if (nl != null)
-                {
-                    lock (nl)
+                    if (!childrenVisited)
                     {
-                        notifiers = m_notifiers != null ? [.. m_notifiers] : null;
-                    }
-                }
-
-                // propagate monitoring flag to target notifiers.
-                if (notifiers != null)
-                {
-                    for (int ii = 0; ii < notifiers.Count; ii++)
-                    {
-                        NodeState? node = notifiers[ii].Node;
-                        if (!notifiers[ii].IsInverse && node != null)
+                        if (!walk.MarkVisited(node))
                         {
-                            node.SetAreEventsMonitored(
-                                context,
-                                areEventsMonitored,
-                                includeChildren);
+                            continue;
+                        }
+                        node.ChangeEventMonitorCount(areEventsMonitored);
+                        if (walk.PushChildren(context, node, revisit: true))
+                        {
+                            continue;
                         }
                     }
+                    // the notifiers are read after the children were visited: an override of
+                    // GetChildren may change them.
+                    walk.PushNotifierTargets(node);
                 }
             }
+            finally
+            {
+                SubtreeWalk.Return(walk);
+            }
+        }
+
+        /// <summary>
+        /// Counts one more or one less monitor of the events of this node.
+        /// </summary>
+        private void ChangeEventMonitorCount(bool increment)
+        {
+            if (increment)
+            {
+                Interlocked.Increment(ref m_areEventsMonitored);
+                return;
+            }
+
+            // Clamp-at-zero: decrement only when the counter is positive, using a
+            // compare-exchange loop so concurrent decrements cannot push the value
+            // below zero and concurrent increments are not lost.
+            int current;
+            do
+            {
+                current = Volatile.Read(ref m_areEventsMonitored);
+                if (current <= 0)
+                {
+                    break;
+                }
+            } while (Interlocked.CompareExchange(ref m_areEventsMonitored, current - 1, current) != current);
         }
 
         /// <summary>
@@ -3223,37 +3220,8 @@ namespace Opc.Ua
 
             if (includeChildren)
             {
-                // request events from children.
-                var children = new List<BaseInstanceState>();
-                GetChildren(context, children);
-
-                for (int ii = 0; ii < children.Count; ii++)
-                {
-                    children[ii].ConditionRefresh(context, events, true);
-                }
-
-                List<Notifier>? notifiers = null;
-                Lock? nl = Volatile.Read(ref m_notifiersLock);
-                if (nl != null)
-                {
-                    lock (nl)
-                    {
-                        notifiers = m_notifiers != null ? [.. m_notifiers] : null;
-                    }
-                }
-
-                // request events from notifier targets.
-                if (notifiers != null)
-                {
-                    for (int ii = 0; ii < notifiers.Count; ii++)
-                    {
-                        NodeState? node = notifiers[ii].Node;
-                        if (!notifiers[ii].IsInverse && node != null)
-                        {
-                            node.ConditionRefresh(context, events, true);
-                        }
-                    }
-                }
+                // request events from children and notifier targets.
+                ConditionRefreshWalk.RefreshDescendants(context, this, events);
             }
         }
 
@@ -3265,21 +3233,23 @@ namespace Opc.Ua
         /// <returns>Returns the method. Null if no method found.</returns>
         public virtual MethodState? FindMethod(ISystemContext context, NodeId methodId)
         {
-            var children = new List<BaseInstanceState>();
+            // every Call looks its method up here.
+            List<BaseInstanceState> children = RentChildrenList();
             GetChildren(context, children);
 
+            MethodState? found = null;
             for (int ii = 0; ii < children.Count; ii++)
             {
-                if (children[ii] is MethodState method)
+                if (children[ii] is MethodState method &&
+                    (method.NodeId == methodId || method.MethodDeclarationId == methodId))
                 {
-                    if (method.NodeId == methodId || method.MethodDeclarationId == methodId)
-                    {
-                        return method;
-                    }
+                    found = method;
+                    break;
                 }
             }
 
-            return null;
+            ReturnChildrenList(children);
+            return found;
         }
 
         /// <summary>
@@ -3308,22 +3278,32 @@ namespace Opc.Ua
         {
             if (includeChildren)
             {
-                List<BaseInstanceState> children = RentClearChildren();
+                SubtreeWalk walk = SubtreeWalk.Rent();
                 try
                 {
-                    GetChildren(context, children);
-
-                    for (int ii = 0; ii < children.Count; ii++)
+                    walk.PushChildren(context, this, revisit: false);
+                    while (walk.TryPop(out NodeState node, out bool childrenVisited))
                     {
-                        children[ii].ClearChangeMasks(context, true);
+                        if (childrenVisited || !walk.PushChildren(context, node, revisit: true))
+                        {
+                            node.ReportChangeMasks(context);
+                        }
                     }
                 }
                 finally
                 {
-                    ReturnClearChildren(children);
+                    SubtreeWalk.Return(walk);
                 }
             }
 
+            ReportChangeMasks(context);
+        }
+
+        /// <summary>
+        /// Reports and clears the pending change masks of this node only.
+        /// </summary>
+        private void ReportChangeMasks(ISystemContext context)
+        {
             // take the reported bits before dispatching, so a change made while the
             // handlers run (by another writer or by a handler) keeps its bit and is
             // reported by the next call instead of being wiped afterwards.
@@ -3437,13 +3417,23 @@ namespace Opc.Ua
             bool includeChildren,
             CancellationToken cancellationToken = default)
         {
-            if (m_writeOperationExecutor is { } executor &&
-                Volatile.Read(ref m_asynchronousChangeMaskNotifications) != 0)
+            if (TryGetNotificationExecutor(out NodeWriteOperationExecutor? executor))
             {
                 return ClearChangeMasksThroughExecutorAsync(executor, context, includeChildren, cancellationToken);
             }
 
             return ClearChangeMasksCoreAsync(context, includeChildren, cancellationToken);
+        }
+
+        /// <summary>
+        /// Gets the executor the change-mask notifications of this node are dispatched through.
+        /// </summary>
+        private bool TryGetNotificationExecutor([NotNullWhen(true)] out NodeWriteOperationExecutor? executor)
+        {
+            executor = Volatile.Read(ref m_asynchronousChangeMaskNotifications) != 0
+                ? m_writeOperationExecutor
+                : null;
+            return executor != null;
         }
 
         /// <summary>
@@ -3462,81 +3452,110 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Largest child list kept for reuse; a node with more children allocates its own,
-        /// so a thread does not hold on to a large array.
-        /// </summary>
-        private const int kMaxCachedClearChildren = 64;
-
-        /// <summary>
-        /// One child list per thread for <see cref="ClearChangeMasks"/> and
-        /// <see cref="ClearChangeMasksAsync"/>, which run for every written node.
-        /// </summary>
-        [ThreadStatic]
-        private static List<BaseInstanceState>? t_clearChildren;
-
-        /// <summary>
-        /// Takes the thread's child list, or a new one when it is in use by an outer
-        /// (nested) clear on this thread. The caller owns the list until it returns it.
-        /// </summary>
-        private static List<BaseInstanceState> RentClearChildren()
-        {
-            List<BaseInstanceState>? children = t_clearChildren;
-            if (children == null)
-            {
-                return new List<BaseInstanceState>();
-            }
-            t_clearChildren = null;
-            return children;
-        }
-
-        /// <summary>
-        /// Clears a list taken by <see cref="RentClearChildren"/> and keeps it for the
-        /// current thread, unless it grew too large.
-        /// </summary>
-        private static void ReturnClearChildren(List<BaseInstanceState> children)
-        {
-            if (children.Capacity > kMaxCachedClearChildren)
-            {
-                return;
-            }
-            children.Clear();
-            t_clearChildren = children;
-        }
-
-        /// <summary>
         /// Clears change masks and awaits state-change sinks without acquiring notification admission.
         /// </summary>
         /// <param name="context">The context that describes how to access the system containing the data.</param>
         /// <param name="includeChildren">Whether to clear masks recursively for all children.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask ClearChangeMasksCoreAsync(
+        private ValueTask ClearChangeMasksCoreAsync(
             ISystemContext context,
             bool includeChildren,
             CancellationToken cancellationToken)
         {
             if (includeChildren)
             {
-                List<BaseInstanceState> children = RentClearChildren();
-                try
+                SubtreeWalk walk = SubtreeWalk.Rent();
+                if (walk.PushChildren(context, this, revisit: false))
                 {
-                    GetChildren(context, children);
-
-                    for (int ii = 0; ii < children.Count; ii++)
-                    {
-                        await children[ii]
-                            .ClearChangeMasksAsync(context, true, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
+                    return ClearSubtreeChangeMasksAsync(walk, context, cancellationToken);
                 }
-                finally
-                {
-                    // may run on another thread than the rent after an await; the list is
-                    // owned by this call until here, so it can go to whichever thread it is on.
-                    ReturnClearChildren(children);
-                }
+                SubtreeWalk.Return(walk);
             }
 
-            // take the reported bits before dispatching (see ClearChangeMasks).
+            return ReportChangeMasksAsync(context, cancellationToken);
+        }
+
+        /// <summary>
+        /// Clears the change masks of the descendants in the walk and then those of this node.
+        /// A separate method, so that a node without children needs no walk.
+        /// </summary>
+        /// <param name="walk">The walk, with the children of this node. The method returns it.</param>
+        /// <param name="context">The context that describes how to access the system containing the data.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        private async ValueTask ClearSubtreeChangeMasksAsync(
+            SubtreeWalk walk,
+            ISystemContext context,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                while (walk.TryPop(out NodeState node, out bool childrenVisited))
+                {
+                    if (!childrenVisited)
+                    {
+                        if (node.TryGetNotificationExecutor(out _))
+                        {
+                            // the node keeps its notification admission while its own
+                            // descendants are visited, so this call is nested. Continue a
+                            // deep nesting on the stack of another thread.
+                            if (HasSufficientStack())
+                            {
+                                await node.ClearChangeMasksAsync(context, true, cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                await node.ClearSubtreeOnAnotherStackAsync(context, cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            if (!HasSufficientStack())
+                            {
+                                // the nested calls complete each other on one stack.
+                                await Task.Yield();
+                            }
+                            continue;
+                        }
+                        if (walk.PushChildren(context, node, revisit: true))
+                        {
+                            continue;
+                        }
+                    }
+                    if (node.ChangeMasks != NodeStateChangeMasks.None)
+                    {
+                        await node.ReportChangeMasksAsync(context, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
+            finally
+            {
+                // may run on another thread than the rent after an await; the walk is
+                // owned by this call until here, so it can go to whichever thread it is on.
+                SubtreeWalk.Return(walk);
+            }
+
+            await ReportChangeMasksAsync(context, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Clears the change masks of this node and its descendants on a thread pool thread. A
+        /// separate method, so the closure over the arguments is only allocated when it is needed.
+        /// </summary>
+        private Task ClearSubtreeOnAnotherStackAsync(ISystemContext context, CancellationToken cancellationToken)
+        {
+            return Task.Run(
+                () => ClearChangeMasksAsync(context, true, cancellationToken).AsTask(),
+                CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Reports and clears the pending change masks of this node only, awaiting the
+        /// asynchronous state-changed sinks.
+        /// </summary>
+        private async ValueTask ReportChangeMasksAsync(
+            ISystemContext context,
+            CancellationToken cancellationToken)
+        {
+            // take the reported bits before dispatching (see ReportChangeMasks).
             NodeStateChangeMasks changeMasks = TakeChangeMasks();
 
             if (changeMasks != NodeStateChangeMasks.None)
@@ -3736,15 +3755,22 @@ namespace Opc.Ua
                 return true;
             }
 
-            var children = new List<BaseInstanceState>();
-            GetChildren(context, children);
-
-            for (int ii = 0; ii < children.Count; ii++)
+            SubtreeWalk walk = SubtreeWalk.Rent();
+            try
             {
-                if (children[ii].HasUncreatedNodes(context))
+                walk.PushChildren(context, this, revisit: false);
+                while (walk.TryPop(out NodeState node, out _))
                 {
-                    return true;
+                    if (!node.IsCreated)
+                    {
+                        return true;
+                    }
+                    walk.PushChildren(context, node, revisit: false);
                 }
+            }
+            finally
+            {
+                SubtreeWalk.Return(walk);
             }
 
             return false;
@@ -3758,19 +3784,25 @@ namespace Opc.Ua
             bool force,
             CancellationToken ct)
         {
-            ct.ThrowIfCancellationRequested();
-
-            if (force || !IsCreated)
+            SubtreeWalk walk = SubtreeWalk.Rent();
+            try
             {
-                OnBeforeCreate(context, this);
+                walk.Push(this);
+                while (walk.TryPop(out NodeState node, out _))
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    if (force || !node.IsCreated)
+                    {
+                        node.OnBeforeCreate(context, node);
+                    }
+
+                    walk.PushChildren(context, node, revisit: false);
+                }
             }
-
-            var children = new List<BaseInstanceState>();
-            GetChildren(context, children);
-
-            for (int ii = 0; ii < children.Count; ii++)
+            finally
             {
-                children[ii].CallOnBeforeCreate(context, force, ct);
+                SubtreeWalk.Return(walk);
             }
         }
 
@@ -3779,19 +3811,23 @@ namespace Opc.Ua
         /// </summary>
         private void CallOnBeforeAssignNodeIds(
             ISystemContext context,
-            List<BaseInstanceState>? children)
+            List<BaseInstanceState> children)
         {
             OnBeforeAssignNodeIds(context);
 
-            if (children == null)
+            SubtreeWalk walk = SubtreeWalk.Rent();
+            try
             {
-                children = [];
-                GetChildren(context, children);
+                walk.PushChildren(this, children, revisit: false);
+                while (walk.TryPop(out NodeState node, out _))
+                {
+                    node.OnBeforeAssignNodeIds(context);
+                    walk.PushChildren(context, node, revisit: false);
+                }
             }
-
-            for (int ii = 0; ii < children.Count; ii++)
+            finally
             {
-                children[ii].CallOnBeforeAssignNodeIds(context, null);
+                SubtreeWalk.Return(walk);
             }
         }
 
@@ -3806,17 +3842,43 @@ namespace Opc.Ua
         {
             ct.ThrowIfCancellationRequested();
 
-            if (children == null)
+            SubtreeWalk walk = SubtreeWalk.Rent();
+            try
             {
-                children = [];
-                GetChildren(context, children);
+                if (children == null)
+                {
+                    walk.PushChildren(context, this, revisit: false);
+                }
+                else
+                {
+                    walk.PushChildren(this, children, revisit: false);
+                }
+                while (walk.TryPop(out NodeState node, out bool childrenVisited))
+                {
+                    if (!childrenVisited)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (walk.PushChildren(context, node, revisit: true))
+                        {
+                            continue;
+                        }
+                    }
+                    node.CompleteCreate(context, force, ct);
+                }
+            }
+            finally
+            {
+                SubtreeWalk.Return(walk);
             }
 
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                children[ii].CallOnAfterCreate(context, null, force, ct);
-            }
+            CompleteCreate(context, force, ct);
+        }
 
+        /// <summary>
+        /// Calls OnAfterCreate for this node only and marks it as created.
+        /// </summary>
+        private void CompleteCreate(ISystemContext context, bool force, CancellationToken ct)
+        {
             if (force || !IsCreated)
             {
                 OnAfterCreate(context, this, ct);
@@ -3858,14 +3920,42 @@ namespace Opc.Ua
         {
             OnBeforeDelete(context);
 
-            var children = new List<BaseInstanceState>();
-            GetChildren(context, children);
-
-            for (int ii = 0; ii < children.Count; ii++)
+            SubtreeWalk walk = SubtreeWalk.Rent();
+            try
             {
-                children[ii].Delete(context);
+                walk.PushChildren(context, this, revisit: false);
+                while (walk.TryPop(out NodeState node, out bool childrenVisited))
+                {
+                    if (!childrenVisited)
+                    {
+                        if (IsOverridden((Action<ISystemContext>)node.Delete))
+                        {
+                            // the override decides what happens to the node and its children.
+                            node.Delete(context);
+                            continue;
+                        }
+                        node.OnBeforeDelete(context);
+                        if (walk.PushChildren(context, node, revisit: true))
+                        {
+                            continue;
+                        }
+                    }
+                    node.CompleteDelete(context);
+                }
+            }
+            finally
+            {
+                SubtreeWalk.Return(walk);
             }
 
+            CompleteDelete(context);
+        }
+
+        /// <summary>
+        /// Reports the deletion of this node only, after its children were deleted.
+        /// </summary>
+        private void CompleteDelete(ISystemContext context)
+        {
             OnAfterDelete(context);
 
             IsCreated = false;
@@ -4306,10 +4396,7 @@ namespace Opc.Ua
                 referenceTypeId = default;
             }
 
-            // the list is used by this call only: a thread keeps one for its next browse. It is
-            // taken for the call, so a nested browse gets its own.
-            List<BaseInstanceState> children = t_browseChildren ?? [];
-            t_browseChildren = null;
+            List<BaseInstanceState> children = RentChildrenList();
 
             bool childrenRequired = referenceTypeId.IsNull;
 
@@ -4352,11 +4439,7 @@ namespace Opc.Ua
                 }
             }
 
-            if (children.Capacity <= kMaxRetainedChildren)
-            {
-                children.Clear();
-                t_browseChildren = children;
-            }
+            ReturnChildrenList(children);
 
             List<Notifier>? notifiers = null;
             Lock? nl = Volatile.Read(ref m_notifiersLock);
@@ -4492,15 +4575,40 @@ namespace Opc.Ua
         private const int kMaxReservedReferences = 64;
 
         /// <summary>
-        /// The largest list of children a thread keeps for its next browse.
+        /// Takes the thread's empty list for <see cref="GetChildren"/>, or a new one when an
+        /// outer operation on this thread uses it. The caller owns it until it gives it back with
+        /// <see cref="ReturnChildrenList"/>, or drops it when it throws.
+        /// </summary>
+        private static List<BaseInstanceState> RentChildrenList()
+        {
+            List<BaseInstanceState> children = t_children ?? [];
+            t_children = null;
+            return children;
+        }
+
+        /// <summary>
+        /// Clears a list of <see cref="RentChildrenList"/> and keeps it for the thread, unless it
+        /// grew too large.
+        /// </summary>
+        private static void ReturnChildrenList(List<BaseInstanceState> children)
+        {
+            if (children.Capacity <= kMaxRetainedChildren)
+            {
+                children.Clear();
+                t_children = children;
+            }
+        }
+
+        /// <summary>
+        /// The largest list of children a thread keeps for its next operation.
         /// </summary>
         private const int kMaxRetainedChildren = 256;
 
         /// <summary>
-        /// The empty children list of the last <see cref="PopulateBrowser"/> call of the thread.
+        /// The empty children list of the thread, or <c>null</c> while an operation uses it.
         /// </summary>
         [ThreadStatic]
-        private static List<BaseInstanceState>? t_browseChildren;
+        private static List<BaseInstanceState>? t_children;
 
         /// <summary>
         /// Reads the values for a set of attributes.

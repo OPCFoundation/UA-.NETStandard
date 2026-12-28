@@ -393,7 +393,8 @@ jobs:
             '-targetdir:CodeCoverage' `
             '-reporttypes:Cobertura;HtmlSummary' `
             '-title:UA .Net Standard Test Coverage' `
-            '-assemblyfilters:-*.Tests'
+            '-assemblyfilters:-*.Tests' `
+            '-filefilters:-*.g.cs'
         if ($LASTEXITCODE -ne 0) {
             Write-Host "::error title=Code coverage::ReportGenerator failed with exit code $LASTEXITCODE."
             exit $LASTEXITCODE

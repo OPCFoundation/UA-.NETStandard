@@ -918,11 +918,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 int[] attempts) = await CreateSupersededResultAfterRetirementAsync(timeout.Token)
                     .ConfigureAwait(false);
             Task retirement = removed.Retired;
-            await Task.Yield();
-            for (int attempt = 0; attempt < 3; attempt++)
-            {
-                CollectLifecycleOwnershipTargets();
-            }
+            await CollectUntilReleasedAsync(
+                () => !registration.TryGetTarget(out _) &&
+                    !manager.TryGetTarget(out _) &&
+                    !generation.TryGetTarget(out _))
+                .ConfigureAwait(false);
 
             NodeManagerRegistrationSnapshot snapshot = published.Registrations[0];
             using (Assert.EnterMultipleScope())
@@ -1266,17 +1266,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await Task.Yield();
             try
             {
-                for (int attempt = 0;
-                    attempt < 3 &&
-                    (candidate.IsAlive ||
-                        server.IsAlive ||
-                        (!retainPrepared && preparedReference.IsAlive));
-                    attempt++)
-                {
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
-                    GC.Collect();
-                }
+                await NodeManagerLifecycleTests.CollectUntilReleasedAsync(
+                    () => !candidate.IsAlive &&
+                        !server.IsAlive &&
+                        (retainPrepared || !preparedReference.IsAlive))
+                    .ConfigureAwait(false);
 
                 using (Assert.EnterMultipleScope())
                 {
@@ -1321,12 +1315,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 if (failCleanup)
                 {
-                    for (int attempt = 0; attempt < 3 && metadata.IsAlive; attempt++)
-                    {
-                        GC.Collect();
-                        GC.WaitForPendingFinalizers();
-                        GC.Collect();
-                    }
+                    await NodeManagerLifecycleTests.CollectUntilReleasedAsync(() => !metadata.IsAlive)
+                        .ConfigureAwait(false);
                     AssertFailedPreparedCleanupRetainsCandidate(prepared, candidate, metadata, disposal, cleanupCalls);
                     Exception failure = disposal.Exception?.InnerException ??
                         throw new AssertionException("The disposal task did not retain its failure.");
@@ -1339,12 +1329,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     await prepared.DisposeAsync().ConfigureAwait(false);
                     await Task.Yield();
-                    for (int attempt = 0; attempt < 3 && candidate.IsAlive; attempt++)
-                    {
-                        GC.Collect();
-                        GC.WaitForPendingFinalizers();
-                        GC.Collect();
-                    }
+                    await NodeManagerLifecycleTests.CollectUntilReleasedAsync(
+                        () => !candidate.IsAlive && !metadata.IsAlive)
+                        .ConfigureAwait(false);
                     NodeManagerRegistrationSnapshot snapshot = prepared.Registrations[0];
                     using (Assert.EnterMultipleScope())
                     {
@@ -1890,12 +1877,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 harness.ReleaseHostRecorderReferences();
                 await Task.Yield();
-                for (int attempt = 0; attempt < 3 && candidate.IsAlive; attempt++)
-                {
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
-                    GC.Collect();
-                }
+                await NodeManagerLifecycleTests.CollectUntilReleasedAsync(() => !candidate.IsAlive)
+                    .ConfigureAwait(false);
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(candidate.IsAlive, Is.False);

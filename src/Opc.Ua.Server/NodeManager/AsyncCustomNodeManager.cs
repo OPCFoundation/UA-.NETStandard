@@ -877,12 +877,29 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
-            localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId);
-            await Server.NodeManager.AddReferencesAsync(
-                sourceId,
-                [new NodeStateReference(referenceTypeId, isInverse, target.NodeId)],
-                cancellationToken).ConfigureAwait(false);
+            target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId, out bool addedToTarget);
+            bool addedToSource = false;
+            localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId, out addedToSource);
+            try
+            {
+                await Server.NodeManager.AddReferencesAsync(
+                    sourceId,
+                    [new NodeStateReference(referenceTypeId, isInverse, target.NodeId)],
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // the owner of the source did not take the reference, so neither direction remains.
+                if (addedToTarget)
+                {
+                    target.RemoveReference(referenceTypeId, !isInverse, sourceId);
+                }
+                if (addedToSource)
+                {
+                    localSource!.RemoveReference(referenceTypeId, isInverse, target.NodeId);
+                }
+                throw;
+            }
         }
 
         /// <summary>
@@ -1014,6 +1031,20 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <value>The maximum size of a durable monitored item queue.</value>
         public uint MaxDurableQueueSize { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many levels deep the AddNodes service may nest nodes, or 0 for no limit.
+        /// </summary>
+        /// <value>The maximum number of levels. The default is 256.</value>
+        /// <remarks>
+        /// The level of a node is the number of nodes from the root of its subtree in this node
+        /// manager down to the node itself: a node below a node of another node manager is on
+        /// level 1. AddNodes answers an item beyond the limit with
+        /// <see cref="StatusCodes.BadReferenceNotAllowed"/>. Nodes the server adds itself, from a
+        /// NodeSet or with the <see cref="IAddressSpaceEditor"/>, are not limited, but a client
+        /// cannot add nodes below one that is on the last level or deeper.
+        /// </remarks>
+        public uint MaxAddNodesDepth { get; set; } = 256;
 
         /// <summary>
         /// Gets or sets the minimum sampling interval supported by the server (in milliseconds).
@@ -2316,7 +2347,7 @@ namespace Opc.Ua.Server
             var deletedNodes = new List<NodeState>();
             if (reservationOwner is not null)
             {
-                CaptureDeletionSubtree(node, deletedNodes);
+                CollectSubtree(contextToUse, node, deletedNodes);
             }
             List<NodeState> removedNotifiers = GetSubtreeNotifiers(contextToUse, node);
             IReadOnlyList<MonitoredItemSourceRelease> detachedItems =
@@ -2358,16 +2389,21 @@ namespace Opc.Ua.Server
             reservationOwner?.ReleaseDeletedManagedNodes(
                 this, contextToUse.NamespaceUris, PredefinedNodes, deletedNodes);
             return true;
+        }
 
-            void CaptureDeletionSubtree(NodeState current, List<NodeState> captured)
+        /// <summary>
+        /// Adds a node and all its descendants to a list, level by level.
+        /// </summary>
+        private static void CollectSubtree(ISystemContext context, NodeState root, List<NodeState> nodes)
+        {
+            var children = new List<BaseInstanceState>();
+            int next = nodes.Count;
+            nodes.Add(root);
+            while (next < nodes.Count)
             {
-                captured.Add(current);
-                var children = new List<BaseInstanceState>();
-                current.GetChildren(contextToUse, children);
-                foreach (BaseInstanceState child in children)
-                {
-                    CaptureDeletionSubtree(child, captured);
-                }
+                children.Clear();
+                nodes[next++].GetChildren(context, children);
+                nodes.AddRange(children);
             }
         }
 
@@ -2387,6 +2423,34 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             return AddNodeCoreAsync(context, item, cancellationToken);
+        }
+
+        /// <summary>
+        /// Whether a child of the parent would be nested deeper than <see cref="MaxAddNodesDepth"/>.
+        /// </summary>
+        private bool ExceedsMaxAddNodesDepth(NodeId parentNodeId)
+        {
+            uint limit = MaxAddNodesDepth;
+            if (limit == 0)
+            {
+                return false;
+            }
+
+            NodeState? ancestor = PredefinedNodes.TryGetValue(parentNodeId, out NodeState? parent) ? parent : null;
+            for (uint level = 1; ancestor != null; level++)
+            {
+                if (level >= limit)
+                {
+                    return true;
+                }
+                // a parent of another node manager is not one of the levels.
+                ancestor = (ancestor as BaseInstanceState)?.Parent is { } next &&
+                    PredefinedNodes.TryGetValue(next.NodeId, out NodeState? indexed) &&
+                    ReferenceEquals(indexed, next)
+                    ? next
+                    : null;
+            }
+            return false;
         }
 
         /// <summary>
@@ -2462,6 +2526,15 @@ namespace Opc.Ua.Server
             // registration refuses an identifier another node took, and a rollback,
             // like a removal, is not gated.
             using var editLease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+
+            // checked under the gate: an edit may have moved or replaced the parent.
+            if (ExceedsMaxAddNodesDepth(parentNodeId))
+            {
+                return (ServiceResult.Create(
+                    StatusCodes.BadReferenceNotAllowed,
+                    "The node would be nested more than {0} levels deep.",
+                    MaxAddNodesDepth), NodeId.Null);
+            }
 
             // Resolve target NodeId: honour caller-supplied NodeId when present and
             // valid, otherwise allocate a fresh one from this manager's namespace.
@@ -3826,7 +3899,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Registers a node and its children: assigns missing or colliding instance
         /// NodeIds, completes the create lifecycle, runs the instance hooks, indexes
-        /// the node, recurses into the children and raises
+        /// the node, registers the children and raises
         /// <see cref="OnPredefinedNodeAdded"/>. The one registration pipeline behind
         /// activation, the editor and the AddNodes service.
         /// </summary>
@@ -3842,6 +3915,78 @@ namespace Opc.Ua.Server
             PredefinedNodeRegistration registration,
             CancellationToken cancellationToken,
             SubtreeAddition? addition = null)
+        {
+            NodeState activeRoot = await IndexForRegistrationAsync(
+                context, node, registration, addition, cancellationToken).ConfigureAwait(false);
+
+            // a node is completed after its descendants: it stays in the list of pending
+            // nodes, marked as indexed, below its children.
+            var children = new List<BaseInstanceState>();
+            activeRoot.GetChildren(context, children);
+            if (children.Count > 0)
+            {
+                PredefinedNodeRegistration childRegistration = registration.ForChild();
+                var pending = new Stack<(NodeState Node, bool IsIndexed)>();
+                PushChildrenForRegistration(activeRoot, children, pending);
+                while (pending.Count > 0)
+                {
+                    (NodeState Node, bool IsIndexed) next = pending.Pop();
+                    NodeState activeNode = next.Node;
+                    if (!next.IsIndexed)
+                    {
+                        activeNode = await IndexForRegistrationAsync(
+                            context, next.Node, childRegistration, addition, cancellationToken)
+                            .ConfigureAwait(false);
+                        children.Clear();
+                        activeNode.GetChildren(context, children);
+                        if (children.Count > 0)
+                        {
+                            pending.Push((activeNode, true));
+                            PushChildrenForRegistration(activeNode, children, pending);
+                            continue;
+                        }
+                    }
+                    await CompleteRegistrationAsync(context, activeNode, childRegistration, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            await CompleteRegistrationAsync(context, activeRoot, registration, cancellationToken)
+                .ConfigureAwait(false);
+            return activeRoot;
+        }
+
+        /// <summary>
+        /// Adds the children of a registered node to the pending nodes of a registration, so
+        /// that the first child is registered next.
+        /// </summary>
+        private static void PushChildrenForRegistration(
+            NodeState parent,
+            List<BaseInstanceState> children,
+            Stack<(NodeState Node, bool IsIndexed)> pending)
+        {
+            for (int ii = children.Count - 1; ii >= 0; ii--)
+            {
+                // Propagate type hierarchy flag from parent to children
+                if (parent.IsPartOfTypeHierarchy)
+                {
+                    children[ii].IsPartOfTypeHierarchy = true;
+                }
+                pending.Push((children[ii], false));
+            }
+        }
+
+        /// <summary>
+        /// The part of <see cref="RegisterSubtreeAsync"/> that runs for a node before its
+        /// children are registered.
+        /// </summary>
+        /// <returns>The indexed node: <paramref name="node"/> or its replacement by an instance hook.</returns>
+        private async ValueTask<NodeState> IndexForRegistrationAsync(
+            ISystemContext context,
+            NodeState node,
+            PredefinedNodeRegistration registration,
+            SubtreeAddition? addition,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -3859,23 +4004,19 @@ namespace Opc.Ua.Server
             cancellationToken.ThrowIfCancellationRequested();
             addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
             IndexPredefinedNode(activeNode, registration.ReservedNodeId);
+            return activeNode;
+        }
 
-            var children = new List<BaseInstanceState>();
-            activeNode.GetChildren(context, children);
-            PredefinedNodeRegistration childRegistration = registration.ForChild();
-
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                // Propagate type hierarchy flag from parent to children
-                if (activeNode.IsPartOfTypeHierarchy)
-                {
-                    children[ii].IsPartOfTypeHierarchy = true;
-                }
-
-                await RegisterSubtreeAsync(context, children[ii], childRegistration, cancellationToken, addition)
-                    .ConfigureAwait(false);
-            }
-
+        /// <summary>
+        /// The part of <see cref="RegisterSubtreeAsync"/> that runs for a node after its
+        /// children are registered.
+        /// </summary>
+        private async ValueTask CompleteRegistrationAsync(
+            ISystemContext context,
+            NodeState activeNode,
+            PredefinedNodeRegistration registration,
+            CancellationToken cancellationToken)
+        {
             if (NodeManagerGenerationRegistry.Of(Server).GetHost(this, out _) is { } recovery)
             {
                 await recovery.ResolveUnresolvedSourcesAsync(
@@ -3888,11 +4029,13 @@ namespace Opc.Ua.Server
             {
                 m_localAddressSpace?.NotifyAdded(activeNode);
             }
-            using (new EditCallbackScope(s_editCallback.Value))
-            {
-                OnPredefinedNodeAdded(context, activeNode);
-            }
-            return activeNode;
+            RaisePredefinedNodeAdded(context, activeNode);
+        }
+
+        private void RaisePredefinedNodeAdded(ISystemContext context, NodeState activeNode)
+        {
+            using var callbackScope = new EditCallbackScope(s_editCallback.Value);
+            OnPredefinedNodeAdded(context, activeNode);
         }
 
         /// <summary>
@@ -4078,6 +4221,43 @@ namespace Opc.Ua.Server
         /// <returns>The registered node: <paramref name="node"/> or its replacement by an instance hook.</returns>
         private NodeState RegisterSubtree(ISystemContext context, NodeState node, SubtreeAddition addition)
         {
+            NodeState activeRoot = IndexForRegistration(context, node, addition);
+
+            var children = new List<BaseInstanceState>();
+            activeRoot.GetChildren(context, children);
+            if (children.Count > 0)
+            {
+                var pending = new Stack<(NodeState Node, bool IsIndexed)>();
+                PushChildrenForRegistration(activeRoot, children, pending);
+                while (pending.Count > 0)
+                {
+                    (NodeState Node, bool IsIndexed) next = pending.Pop();
+                    NodeState activeNode = next.Node;
+                    if (!next.IsIndexed)
+                    {
+                        activeNode = IndexForRegistration(context, next.Node, addition);
+                        children.Clear();
+                        activeNode.GetChildren(context, children);
+                        if (children.Count > 0)
+                        {
+                            pending.Push((activeNode, true));
+                            PushChildrenForRegistration(activeNode, children, pending);
+                            continue;
+                        }
+                    }
+                    RaisePredefinedNodeAdded(context, activeNode);
+                }
+            }
+
+            RaisePredefinedNodeAdded(context, activeRoot);
+            return activeRoot;
+        }
+
+        /// <summary>
+        /// Synchronous form of <see cref="IndexForRegistrationAsync"/>.
+        /// </summary>
+        private NodeState IndexForRegistration(ISystemContext context, NodeState node, SubtreeAddition addition)
+        {
             PrepareInstanceNodeIdsForRegistration(context, node);
             CompleteLifecycleForRegistration(context, node, CancellationToken.None);
             NodeState? parent = (node as BaseInstanceState)?.Parent;
@@ -4090,25 +4270,6 @@ namespace Opc.Ua.Server
             }
             addition.RecordIndexing(activeNode, Find(activeNode.NodeId));
             IndexPredefinedNode(activeNode, NodeId.Null);
-
-            var children = new List<BaseInstanceState>();
-            activeNode.GetChildren(context, children);
-
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                // Propagate type hierarchy flag from parent to children
-                if (activeNode.IsPartOfTypeHierarchy)
-                {
-                    children[ii].IsPartOfTypeHierarchy = true;
-                }
-
-                RegisterSubtree(context, children[ii], addition);
-            }
-
-            using (new EditCallbackScope(s_editCallback.Value))
-            {
-                OnPredefinedNodeAdded(context, activeNode);
-            }
             return activeNode;
         }
 
@@ -4224,13 +4385,79 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Recursively indexes the node and its children.
+        /// Removes a node and its descendants from the index and collects the references that
+        /// other nodes hold to them. A node is completed after its descendants.
         /// </summary>
         internal async ValueTask RemovePredefinedNodeAsync(
             ISystemContext context,
             NodeState node,
             List<LocalReference> referencesToRemove,
             CancellationToken cancellationToken = default)
+        {
+            var children = new List<BaseInstanceState>();
+            var pending = new Stack<PredefinedNodeRemoval>();
+            pending.Push(new PredefinedNodeRemoval(node));
+            while (pending.Count > 0)
+            {
+                PredefinedNodeRemoval removal = pending.Pop();
+                if (removal.TypeTree == null)
+                {
+                    removal = await UnindexPredefinedNodeAsync(context, removal.Node, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (removal.TypeTree == null)
+                    {
+                        // not (or no longer) indexed: its children are left alone.
+                        continue;
+                    }
+
+                    children.Clear();
+                    removal.Node.GetChildren(context, children);
+                    if (children.Count > 0)
+                    {
+                        pending.Push(removal);
+                        for (int ii = 0; ii < children.Count; ii++)
+                        {
+                            removal.Node.RemoveChild(children[ii]);
+                        }
+                        for (int ii = children.Count - 1; ii >= 0; ii--)
+                        {
+                            pending.Push(new PredefinedNodeRemoval(children[ii]));
+                        }
+                        continue;
+                    }
+                }
+
+                await CompletePredefinedNodeRemovalAsync(context, removal, referencesToRemove, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A node whose removal is pending, with the state captured when it left the index.
+        /// </summary>
+        /// <param name="Node">The node to remove.</param>
+        /// <param name="TypeTree">The type tree of the removal, or null while the node is indexed.</param>
+        /// <param name="RegistrationVersion">The version of the type registration, 0 for an instance.</param>
+        /// <param name="StagingServer">The staging server of the node manager, if any.</param>
+        /// <param name="WasServing">Whether the node manager served requests.</param>
+        /// <param name="RetainedParent">The parent the node was removed from.</param>
+        private readonly record struct PredefinedNodeRemoval(
+            NodeState Node,
+            TypeTable? TypeTree = null,
+            long RegistrationVersion = 0,
+            ChangePreparer.StagingServer? StagingServer = null,
+            bool WasServing = false,
+            NodeState? RetainedParent = null);
+
+        /// <summary>
+        /// The part of <see cref="RemovePredefinedNodeAsync"/> that runs for a node before its
+        /// children are removed.
+        /// </summary>
+        /// <returns>The removal to complete; without a type tree when the node is not indexed.</returns>
+        private async ValueTask<PredefinedNodeRemoval> UnindexPredefinedNodeAsync(
+            ISystemContext context,
+            NodeState node,
+            CancellationToken cancellationToken)
         {
             TypeTable typeTree = Server.TypeTree;
             long registrationVersion = node is BaseTypeState ? typeTree.GetRegistrationVersion(node.NodeId) : 0;
@@ -4239,7 +4466,7 @@ namespace Opc.Ua.Server
                 (!stagingServer.IsStaging && !stagingServer.IsDetached);
             if (!PredefinedNodes.TryRemove(node.NodeId, node))
             {
-                return;
+                return new PredefinedNodeRemoval(node);
             }
 
             if (stagingServer?.IsStaging == true)
@@ -4263,27 +4490,33 @@ namespace Opc.Ua.Server
                 instance.Parent.RemoveChild(instance);
             }
 
-            // remove children.
-            var children = new List<BaseInstanceState>();
-            node.GetChildren(context, children);
+            return new PredefinedNodeRemoval(
+                node, typeTree, registrationVersion, stagingServer, wasServing, retainedParent);
+        }
 
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                node.RemoveChild(children[ii]);
-            }
-
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                await RemovePredefinedNodeAsync(context, children[ii], referencesToRemove, cancellationToken).ConfigureAwait(false);
-            }
+        /// <summary>
+        /// The part of <see cref="RemovePredefinedNodeAsync"/> that runs for a node after its
+        /// children were removed.
+        /// </summary>
+        private async ValueTask CompletePredefinedNodeRemovalAsync(
+            ISystemContext context,
+            PredefinedNodeRemoval removal,
+            List<LocalReference> referencesToRemove,
+            CancellationToken cancellationToken)
+        {
+            NodeState node = removal.Node;
 
             // remove from type table.
-
-            if (node is BaseTypeState type && registrationVersion != 0 &&
+            if (node is BaseTypeState type && removal.RegistrationVersion != 0 &&
                 !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
             {
                 MasterNodeManager.RemoveTypeRegistration(
-                    Server, typeTree, type.NodeId, registrationVersion, stagingServer, wasServing);
+                    Server,
+                    removal.TypeTree!,
+                    type.NodeId,
+                    removal.RegistrationVersion,
+                    removal.StagingServer,
+                    removal.WasServing);
             }
 
             // remove inverse references.
@@ -4314,9 +4547,10 @@ namespace Opc.Ua.Server
             if (referencesToRemove is not UnannouncedRemovalReferences)
             {
                 m_localAddressSpace?.NotifyRemoved(node.NodeId);
-                if (retainedParent != null && PredefinedNodes.ContainsKey(retainedParent.NodeId))
+                if (removal.RetainedParent != null &&
+                    PredefinedNodes.ContainsKey(removal.RetainedParent.NodeId))
                 {
-                    m_localAddressSpace?.NotifyAdded(retainedParent);
+                    m_localAddressSpace?.NotifyAdded(removal.RetainedParent);
                 }
             }
         }
@@ -4529,15 +4763,51 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Recursively adds the types to the type tree.
+        /// Adds a type to the type tree, after the supertypes of this node manager that the type
+        /// tree does not know yet.
         /// </summary>
+        /// <exception cref="ServiceResultException">The type is one of its own supertypes.</exception>
         protected void AddTypesToTypeTree(BaseTypeState type)
         {
-            if (!type.SuperTypeId.IsNull && !Server.TypeTree.IsKnown(type.SuperTypeId))
+            BaseTypeState? superType = FindUnknownSuperType(type);
+            if (superType == null)
             {
-                AddTypesToTypeTree(type.SuperTypeId);
+                AddTypeToTypeTree(type);
+                return;
             }
 
+            var visited = new HashSet<NodeId> { type.NodeId };
+            var types = new Stack<BaseTypeState>();
+            types.Push(type);
+            for (; superType != null; superType = FindUnknownSuperType(superType))
+            {
+                if (!visited.Add(superType.NodeId))
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadTypeDefinitionInvalid,
+                        "The type hierarchy contains a cycle at '{0}'.",
+                        superType.NodeId);
+                }
+                types.Push(superType);
+            }
+            while (types.Count > 0)
+            {
+                BaseTypeState next = types.Pop();
+                AddTypeToTypeTree(next);
+            }
+        }
+
+        private BaseTypeState? FindUnknownSuperType(BaseTypeState type)
+        {
+            return !type.SuperTypeId.IsNull &&
+                !Server.TypeTree.IsKnown(type.SuperTypeId) &&
+                PredefinedNodes.TryGetValue(type.SuperTypeId, out NodeState? node)
+                ? node as BaseTypeState
+                : null;
+        }
+
+        private void AddTypeToTypeTree(BaseTypeState type)
+        {
             if (type.NodeClass != NodeClass.ReferenceType)
             {
                 Server.TypeTree.AddSubtype(type.NodeId, type.SuperTypeId);
@@ -4549,7 +4819,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Recursively adds the types to the type tree.
+        /// Adds a type of this node manager to the type tree, after its supertypes.
         /// </summary>
         protected void AddTypesToTypeTree(NodeId typeId)
         {
@@ -4984,12 +5254,18 @@ namespace Opc.Ua.Server
                 : null;
 
             // read the attributes. Each attribute read guards itself on the node.
-            ReadPermissionAwareAttributes(
+            PermissionReadSnapshot? unconfirmed = ReadPermissionAwareAttributes(
                 target,
                 systemContext,
                 ref nodeMetadataValues,
                 s_nodeMetaDataAttributes,
                 permissionDefaults);
+            if (unconfirmed != null)
+            {
+                (permissionDefaults, nodeMetadataValues) = await ReadPermissionsAgainAsync(
+                    unconfirmed, target, nodeMetadataValues, s_nodeMetaDataAttributes, cancellationToken)
+                    .ConfigureAwait(false);
+            }
 
             // construct the meta-data object.
             var metadata = new NodeMetadata(handle, target.NodeId)
@@ -5097,19 +5373,22 @@ namespace Opc.Ua.Server
         /// <param name="target">The target for which the attributes are read and cached</param>
         /// <param name="key">The key representing the NodeId for which the cache is kept</param>
         /// <param name="defaults">The resolved namespace permission defaults, if available.</param>
+        /// <param name="unconfirmed">Set when the caller must await
+        /// <see cref="ReadPermissionsAgainAsync"/> before it uses the values.</param>
         /// <returns>The attribute values used for permission validation.</returns>
         private static Variant[] ReadAndCacheValidationAttributes(
             Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributes,
             ServerSystemContext systemContext,
             NodeState target,
             NodeId key,
-            NamespaceDefaultPermissions? defaults = null)
+            NamespaceDefaultPermissions? defaults,
+            out PermissionReadSnapshot? unconfirmed)
         {
             long grantVersion = SecurityAdminGrantVersion;
             if (RequiresDynamicPermissionReads(target))
             {
                 var values = new Variant[3];
-                ReadValidationAttributes(systemContext, target, ref values, defaults);
+                unconfirmed = ReadValidationAttributes(systemContext, target, ref values, defaults);
                 uniqueNodesServiceAttributes.Remove(key);
                 return values;
             }
@@ -5117,8 +5396,9 @@ namespace Opc.Ua.Server
             Variant[] scratch = t_validationValues ?? new Variant[3];
             t_validationValues = null;
             Variant[] cachedValues = scratch;
-            ReadValidationAttributes(systemContext, target, ref cachedValues, defaults);
-            bool cacheable = CanCachePermissionReads(target, dynamicBefore: false, grantVersion);
+            unconfirmed = ReadValidationAttributes(systemContext, target, ref cachedValues, defaults);
+            bool cacheable = unconfirmed == null &&
+                CanCachePermissionReads(target, dynamicBefore: false, grantVersion);
             if (cacheable &&
                 cachedValues.Length == 3 &&
                 cachedValues[0].IsNull &&
@@ -5155,7 +5435,9 @@ namespace Opc.Ua.Server
         /// <param name="target">The target for which the attributes are read and cached</param>
         /// <param name="values">The array to store the values of the attributes</param>
         /// <param name="defaults">The namespace permissions captured for this operation.</param>
-        private static void ReadValidationAttributes(
+        /// <returns>Not <c>null</c> when the caller must await
+        /// <see cref="ReadPermissionsAgainAsync"/> before it uses the values.</returns>
+        private static PermissionReadSnapshot? ReadValidationAttributes(
             ServerSystemContext systemContext,
             NodeState target,
             ref Variant[] values,
@@ -5165,13 +5447,14 @@ namespace Opc.Ua.Server
             // The are originating from services in the context of AccessRestrictions and RolePermission validation.
             // For such calls the other attributes are ignored since reading them might trigger unnecessary callbacks
             uint[] attributeIds = RentValidationAttributeIds();
-            ReadPermissionAwareAttributes(
+            PermissionReadSnapshot? unconfirmed = ReadPermissionAwareAttributes(
                 target,
                 systemContext,
                 ref values,
                 attributeIds,
                 defaults);
             t_validationAttributeIds = attributeIds;
+            return unconfirmed;
         }
 
         /// <summary>
@@ -12526,12 +12809,14 @@ namespace Opc.Ua.Server
             {
                 IsPartOfTypeHierarchy = target.IsPartOfTypeHierarchy
             };
+            PermissionReadSnapshot? unconfirmed = null;
+            Variant[]? values = null;
 
             // Treat the case of calls originating from the optimized services that use the cache (Read, Browse and Call services)
             if (uniqueNodesServiceAttributesCache != null)
             {
                 NodeId key = handle.NodeId;
-                if (!uniqueNodesServiceAttributesCache.TryGetValue(key, out Variant[]? values) ||
+                if (!uniqueNodesServiceAttributesCache.TryGetValue(key, out values) ||
                     values.Length != 3 || RequiresDynamicPermissionReads(target))
                 {
                     values = ReadAndCacheValidationAttributes(
@@ -12539,15 +12824,25 @@ namespace Opc.Ua.Server
                         systemContext,
                         target,
                         key,
-                        permissionDefaults);
+                        permissionDefaults,
+                        out unconfirmed);
                 }
-
-                SetAccessAndRolePermissions(values, metadata);
             } // All other calls that do not use the cache
             else if (permissionsOnly || RequiresDynamicPermissionReads(target))
             {
-                var values = new Variant[3];
-                ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
+                values = new Variant[3];
+                unconfirmed = ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
+            }
+
+            if (unconfirmed != null)
+            {
+                (permissionDefaults, values) = await ReadPermissionsAgainAsync(
+                    unconfirmed, target, values!, RentValidationAttributeIds(), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (values != null)
+            {
                 SetAccessAndRolePermissions(values, metadata);
             }
 
@@ -12672,25 +12967,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Uses the same resolved namespace defaults for advertised attributes and legacy authorization metadata.
-        /// </summary>
-        internal static ArrayOf<Variant> ReadPermissionAwareAttributes(
-            NodeState target,
-            ServerSystemContext context,
-            NamespaceDefaultPermissions? defaults,
-            params uint[] attributeIds)
-        {
-            if (!RequiresDynamicPermissionReads(target))
-            {
-                return target.ReadAttributes(context, attributeIds);
-            }
-
-            var values = new Variant[attributeIds.Length];
-            ReadPermissionAwareAttributes(target, context, ref values, attributeIds, defaults);
-            return ArrayOf.Wrapped(values);
-        }
-
-        /// <summary>
         /// Resolves inherited permissions before an asynchronous attribute read without blocking its callback.
         /// </summary>
         internal static ValueTask<(ServiceResult Result, DataValue Value)>
@@ -12769,7 +13045,12 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads registered nodes' permission attributes without discarding callback failures.
         /// </summary>
-        private static void ReadPermissionAwareAttributes(
+        /// <returns>
+        /// <c>null</c> when the values can be used, otherwise the snapshot of defaults that were retired
+        /// during the read: the caller must await <see cref="ReadPermissionsAgainAsync"/> before it uses
+        /// the values. The current defaults may need an asynchronous lookup, which this method cannot do.
+        /// </returns>
+        private static PermissionReadSnapshot? ReadPermissionAwareAttributes(
             NodeState target,
             ServerSystemContext context,
             ref Variant[] values,
@@ -12779,7 +13060,7 @@ namespace Opc.Ua.Server
             if (!RequiresDynamicPermissionReads(target))
             {
                 target.ReadAttributes(context, ref values, attributeIds);
-                return;
+                return null;
             }
 
             PermissionReadSnapshot? previous = s_permissionReadSnapshot.Value;
@@ -12791,21 +13072,19 @@ namespace Opc.Ua.Server
             try
             {
                 ReadRegisteredPermissionAttributes(target, context, ref values, attributeIds);
-                if (defaults.HasValue &&
-                    defaults.Value.Generation != NamespaceDefaultPermissionReader.Generation)
-                {
-                    NamespaceDefaultPermissions current = NamespaceDefaultPermissionReader.Read(
-                        context.Server, context, defaults.Value.NamespaceIndex);
-                    StatusCode status = GetPermissionSnapshotStatus(snapshot!.Defaults, current);
-                    if (!StatusCode.IsGood(status))
-                    {
-                        throw new ServiceResultException(status);
-                    }
-                }
-                if (activeGrant && !grant!.IsCurrent(target))
+                // a callback of the read can end the grant, or install one the read did not start with.
+                s_securityAdminCallPermissions.TryGetValue(target, out SecurityAdminCallPermissionGrant? installed);
+                if (!ReferenceEquals(installed, grant) || (activeGrant && !grant!.IsCurrent(target)))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
+                if (snapshot != null &&
+                    snapshot.Defaults.Generation != NamespaceDefaultPermissionReader.Generation)
+                {
+                    snapshot.Grant = activeGrant ? grant : null;
+                    return snapshot;
+                }
+                return null;
             }
             finally
             {
@@ -12813,6 +13092,64 @@ namespace Opc.Ua.Server
                 s_permissionReadSnapshot.Value = previous;
             }
         }
+
+        /// <summary>
+        /// Repeats a permission read whose namespace defaults were retired meanwhile, for example by
+        /// another namespace or another server of the process, with defaults that are awaited again.
+        /// </summary>
+        /// <remarks>
+        /// The values of the first read are discarded: the node, its grant and the roles of the caller can
+        /// change while the defaults are awaited. Nothing is awaited between the last read of the node and
+        /// the return, and the returned defaults are the detached copy that read used, so the caller must
+        /// decide with both without awaiting. The read fails when the defaults of the namespace changed or
+        /// cannot be read, when the grant of the previous read ended, or when the defaults are retired
+        /// during every attempt.
+        /// </remarks>
+        /// <exception cref="ServiceResultException"></exception>
+        private static async ValueTask<(NamespaceDefaultPermissions Defaults, Variant[] Values)>
+            ReadPermissionsAgainAsync(
+            PermissionReadSnapshot snapshot,
+            NodeState target,
+            Variant[] values,
+            uint[] attributeIds,
+            CancellationToken cancellationToken)
+        {
+            ServerSystemContext context = snapshot.Context;
+            for (int attempt = 0; attempt < kMaxPermissionReadAttempts; attempt++)
+            {
+                NamespaceDefaultPermissions current = await NamespaceDefaultPermissionReader.ReadAsync(
+                    context.Server, context, snapshot.Defaults.NamespaceIndex, cancellationToken)
+                    .ConfigureAwait(false);
+                StatusCode status = GetPermissionSnapshotStatus(snapshot.Defaults, current);
+                if (!StatusCode.IsGood(status))
+                {
+                    throw new ServiceResultException(status);
+                }
+                if (snapshot.Grant?.IsCurrent(target) == false)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+
+                // equal to the current defaults, and detached from entries that can change in place.
+                NamespaceDefaultPermissions defaults = snapshot.Defaults.WithGeneration(current.Generation);
+                PermissionReadSnapshot? retired = ReadPermissionAwareAttributes(
+                    target, context, ref values, attributeIds, defaults);
+                if (retired != null)
+                {
+                    snapshot = retired;
+                }
+                else if (defaults.Generation == NamespaceDefaultPermissionReader.Generation)
+                {
+                    return (defaults, values);
+                }
+            }
+            throw new ServiceResultException(StatusCodes.BadInvalidState);
+        }
+
+        /// <summary>
+        /// How often a permission read is repeated while the namespace defaults are retired.
+        /// </summary>
+        private const int kMaxPermissionReadAttempts = 64;
 
         /// <summary>
         /// Revalidates only this namespace's policy after request-cache invalidation.
@@ -13133,6 +13470,11 @@ namespace Opc.Ua.Server
             public bool UsedDefaults { get; set; }
 
             /// <summary>
+            /// Gets or sets the grant that must still be installed when the defaults are confirmed.
+            /// </summary>
+            public SecurityAdminCallPermissionGrant? Grant { get; set; }
+
+            /// <summary>
             /// Gets whether the owning read has not completed.
             /// </summary>
             public bool IsActive => Volatile.Read(ref m_active) != 0;
@@ -13294,6 +13636,7 @@ namespace Opc.Ua.Server
                 return new ServiceResult(permissionDefaults.Value.Status);
             }
 
+            PermissionReadSnapshot? unconfirmed = null;
             Variant[]? values = null;
             if (uniqueNodesServiceAttributesCache != null)
             {
@@ -13305,7 +13648,8 @@ namespace Opc.Ua.Server
                         systemContext,
                         target,
                         key,
-                        permissionDefaults);
+                        permissionDefaults,
+                        out unconfirmed);
                 }
             }
             AccessRestrictionType accessRestrictions = AccessRestrictionType.None;
@@ -13344,8 +13688,18 @@ namespace Opc.Ua.Server
                     // are read after it.
                     values = scratch = t_validationValues ?? new Variant[3];
                     t_validationValues = null;
-                    ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
+                    unconfirmed = ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
                 }
+            }
+
+            if (unconfirmed != null)
+            {
+                // the array of the thread is not used beyond an await.
+                scratch = null;
+                (NamespaceDefaultPermissions currentDefaults, values) = await ReadPermissionsAgainAsync(
+                    unconfirmed, target, values!, RentValidationAttributeIds(), cancellationToken)
+                    .ConfigureAwait(false);
+                resolvedDefaults = currentDefaults;
             }
 
             // the same conversions as SetAccessAndRolePermissions; the arrays are only read

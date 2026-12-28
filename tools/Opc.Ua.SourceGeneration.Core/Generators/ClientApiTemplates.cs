@@ -41,7 +41,9 @@ namespace Opc.Ua.SourceGeneration
             /// The client side interface for a UA server.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public partial class {{Tokens.ServiceSet}}Client :
                 global::Opc.Ua.ClientBase,
                 global::Opc.Ua.I{{Tokens.ServiceSet}}ClientMethods

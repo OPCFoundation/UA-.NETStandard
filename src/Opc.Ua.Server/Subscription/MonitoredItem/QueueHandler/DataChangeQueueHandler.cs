@@ -86,8 +86,6 @@ namespace Opc.Ua.Server
             m_discardedValueHandler = discardedValueHandler!;
             m_monitoredItemId = monitoredItemId;
             m_discardOldest = false;
-            m_nextSampleTime = 0;
-            m_samplingInterval = 0;
         }
 
         /// <summary>
@@ -117,7 +115,6 @@ namespace Opc.Ua.Server
             m_monitoredItemId = dataValueQueue.MonitoredItemId;
             m_discardOldest = discardOldest;
             m_discardedValueHandler = discardedValueHandler!;
-            m_nextSampleTime = 0;
             m_timeProvider = timeProvider ?? TimeProvider.System;
             SetSamplingInterval(samplingInterval);
         }
@@ -207,28 +204,7 @@ namespace Opc.Ua.Server
         /// <param name="samplingInterval">the sampling interval</param>
         public void SetSamplingInterval(double samplingInterval)
         {
-            long previousInterval = m_samplingInterval;
-            m_samplingInterval = (long)samplingInterval;
-
-            if (m_samplingInterval <= 0)
-            {
-                m_nextSampleTime = 0;
-                return;
-            }
-
-            // Zero means no sample has been queued yet: the first QueueValue anchors the
-            // next sample time to the current clock. Only an absolute next sample time is
-            // rebased onto the new interval; a relative interval must never be used as an
-            // absolute timestamp, or samples coalesce while the host clock is below it.
-            if (m_nextSampleTime > 0)
-            {
-                if (previousInterval <= m_nextSampleTime)
-                {
-                    m_nextSampleTime -= previousInterval;
-                }
-
-                m_nextSampleTime += m_samplingInterval;
-            }
+            Schedule = Schedule.WithInterval((long)samplingInterval);
         }
 
         /// <summary>
@@ -246,7 +222,7 @@ namespace Opc.Ua.Server
             m_required = default;
             m_requiredError = null;
             m_requiredIndex = -1;
-            m_nextSampleTime = 0;
+            Schedule = Schedule with { NextSampleTime = 0 };
         }
 
         /// <summary>
@@ -257,7 +233,13 @@ namespace Opc.Ua.Server
         /// <returns>true of overflow occured</returns>
         public bool QueueValue(in DataValue value, ServiceResult error)
         {
-            return QueueValue(value, error, Now);
+            long now = Now;
+            bool tooSoon = Schedule.IsTooSoon(now);
+            if (!tooSoon)
+            {
+                Schedule = Schedule.After(now);
+            }
+            return QueueSample(value, error, tooSoon);
         }
 
         /// <summary>
@@ -266,82 +248,58 @@ namespace Opc.Ua.Server
         internal long Now => m_timeProvider.GetTimestampMilliseconds();
 
         /// <summary>
-        /// When the next sample is due; zero before the first one.
+        /// When the next sample is due. Set it after queuing samples with <see cref="QueueSample"/>.
         /// </summary>
-        internal long NextSampleTime => m_nextSampleTime;
+        internal SampleSchedule Schedule { get; set; }
 
         /// <summary>
-        /// When the sample after the one received at <paramref name="now"/> is due.
-        /// </summary>
-        /// <param name="nextSampleTime">When the sample received now was due, or zero for the first one.</param>
-        /// <param name="now">When the sample was received.</param>
-        internal long GetNextSampleTime(long nextSampleTime, long now)
-        {
-            if (nextSampleTime <= 0)
-            {
-                return now + m_samplingInterval;
-            }
-            long delta = now - nextSampleTime;
-            return m_samplingInterval > 0 && delta >= 0
-                ? nextSampleTime + (((delta / m_samplingInterval) + 1) * m_samplingInterval)
-                : nextSampleTime;
-        }
-
-        /// <summary>
-        /// Queues a value the source reported at the given time, which is earlier than the current
-        /// one when the access of the subscriber had to be checked first.
+        /// Queues a value to which the caller applied the sampling interval.
         /// </summary>
         /// <param name="value">The value.</param>
         /// <param name="error">The error.</param>
-        /// <param name="now">The time, taken from <see cref="Now"/>.</param>
+        /// <param name="tooSoon">
+        /// Whether the value came before the next sample was due, so it replaces the last one when
+        /// that is still in the queue.
+        /// </param>
         /// <returns>True if the queue overflowed.</returns>
-        internal bool QueueValue(in DataValue value, ServiceResult error, long now)
+        internal bool QueueSample(in DataValue value, ServiceResult error, bool tooSoon)
         {
-            if (m_dataValueQueue.ItemsInQueue > 0)
+            if (!tooSoon || m_dataValueQueue.ItemsInQueue == 0)
             {
-                // check if too soon for another sample.
-                if (now < m_nextSampleTime)
-                {
-                    if (!m_dataValueQueue.TryPeekLastValue(out DataValue overwrittenValue) ||
-                        m_requiredIndex == m_dataValueQueue.ItemsInQueue - 1)
-                    {
-                        // The missing-node marker has to reach the Client, so it is never
-                        // replaced. The sample arrived too soon to be queued in its own right,
-                        // so it is dropped instead.
-                        return false;
-                    }
-
-                    m_logger.OVERWRITTENVALUETOOSOONFORANOTHERSAMPLE(
-                        overwrittenValue.WrappedValue,
-                        overwrittenValue.StatusCodeValue,
-                        m_samplingInterval,
-                        now,
-                        m_nextSampleTime);
-
-                    DataValue replacement = value;
-                    bool overwritesOverflow = m_overflowIndex == m_dataValueQueue.ItemsInQueue - 1;
-                    if (overwritesOverflow || overwrittenValue.StatusCode.Overflow)
-                    {
-                        SetOverflowBit(ref replacement, ref error);
-                    }
-                    if (overwritesOverflow)
-                    {
-                        m_overflowIndex = -1;
-                    }
-                    // a value replaced because the next sampling interval has not elapsed
-                    // is sampling, not a queue overflow: it is not counted as a discard
-                    // (Part 5 12.15 MonitoringQueueOverflowCount).
-                    m_dataValueQueue.OverwriteLastValue(replacement, error);
-
-                    return false;
-                }
+                return Enqueue(value, error);
+            }
+            if (!m_dataValueQueue.TryPeekLastValue(out DataValue overwrittenValue) ||
+                m_requiredIndex == m_dataValueQueue.ItemsInQueue - 1)
+            {
+                // The missing-node marker has to reach the Client, so it is never
+                // replaced. The sample arrived too soon to be queued in its own right,
+                // so it is dropped instead.
+                return false;
             }
 
-            // update next sample time.
-            m_nextSampleTime = GetNextSampleTime(m_nextSampleTime, now);
+            m_logger.OVERWRITTENVALUETOOSOONFORANOTHERSAMPLE(
+                overwrittenValue.WrappedValue,
+                overwrittenValue.StatusCodeValue,
+                Schedule.Interval,
+                Now,
+                Schedule.NextSampleTime);
 
-            // queue next value.
-            return Enqueue(value, error);
+            DataValue replacement = value;
+            bool overwritesOverflow = m_overflowIndex == m_dataValueQueue.ItemsInQueue - 1;
+            if (overwritesOverflow || overwrittenValue.StatusCode.Overflow)
+            {
+                SetOverflowBit(ref replacement, ref error);
+            }
+            if (overwritesOverflow)
+            {
+                m_overflowIndex = -1;
+            }
+            // a value replaced because the next sampling interval has not elapsed
+            // is sampling, not a queue overflow: it is not counted as a discard
+            // (Part 5 12.15 MonitoringQueueOverflowCount).
+            m_dataValueQueue.OverwriteLastValue(replacement, error);
+
+            return false;
         }
 
         /// <summary>
@@ -355,7 +313,7 @@ namespace Opc.Ua.Server
         internal bool QueueUnsampledValue(in DataValue value, ServiceResult error)
         {
             // the next sample must not replace this value.
-            m_nextSampleTime = 0;
+            Schedule = Schedule with { NextSampleTime = 0 };
             return Enqueue(value, error);
         }
 
@@ -768,8 +726,6 @@ namespace Opc.Ua.Server
         private readonly TimeProvider m_timeProvider;
         private readonly uint m_monitoredItemId;
         private bool m_discardOldest;
-        private long m_nextSampleTime;
-        private long m_samplingInterval;
         private bool m_queueErrors;
         private readonly Action m_discardedValueHandler;
 

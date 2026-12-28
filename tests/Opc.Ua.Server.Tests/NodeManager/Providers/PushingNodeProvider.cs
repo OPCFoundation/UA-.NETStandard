@@ -33,6 +33,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The error of every modification while it is set.</summary>
         public ServiceResult? ModifyError { get; set; }
 
+        /// <summary>Runs instead of the modification of an item while it is set.</summary>
+        public Action<ISampledDataChangeMonitoredItem, MonitoredItemModifyOperation>? ModifyOverride { get; set; }
+
+        /// <summary>Runs before the provider modifies the items of a request.</summary>
+        public Func<Task>? BeforeModify { get; set; }
+
         /// <summary>Whether values of an item wait for the access check.</summary>
         public bool IsCheckingDelivery =>
             m_items.Values.Any(item => ((DataChangeMonitoredItem)item).IsCheckingDelivery);
@@ -166,12 +172,16 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
-        public ValueTask ModifyMonitoredItemsAsync(
+        public async ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
-            TimestampsToReturn timestampsToReturn,
+            IProviderMonitoredItemModifier items,
             ReadOnlyMemory<MonitoredItemModifyOperation> operations,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
+            if (BeforeModify is { } before)
+            {
+                await before().ConfigureAwait(false);
+            }
             foreach (MonitoredItemModifyOperation operation in operations.Span)
             {
                 if (ModifyError != null)
@@ -179,20 +189,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     operation.SetError(ModifyError);
                     continue;
                 }
-                MonitoringParameters parameters = operation.Request.RequestedParameters;
-                _ = parameters.Filter.TryGetValue(out MonitoringFilter? filter);
-                operation.SetError(m_items[operation.MonitoredItem.Id].ModifyAttributes(
-                    context.DiagnosticsMask,
-                    timestampsToReturn,
-                    parameters.ClientHandle,
-                    filter!,
-                    filter!,
-                    null!,
-                    SamplingInterval,
-                    parameters.QueueSize,
-                    parameters.DiscardOldest));
+                if (ModifyOverride is { } modify)
+                {
+                    modify(m_items[operation.MonitoredItem.Id], operation);
+                    continue;
+                }
+                items.Modify(operation, SamplingInterval, operation.Request.RequestedParameters.QueueSize);
             }
-            return default;
         }
 
         public ValueTask DeleteMonitoredItemsAsync(
