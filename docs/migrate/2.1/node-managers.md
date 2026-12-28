@@ -719,6 +719,17 @@ See [Provider tiers](../../NodeManagers.md#provider-tiers).
   `Good`. It used to report `Bad_WaitingForInitialData` without a value until
   something was stored in the variable. A handler that has no data yet returns a
   bad `ServiceResult` or a status of its own.
+- In a manager that overrides `GetHistorianProvider`, `Historize()` registers and
+  captures a variable with the provider the override returns. It used to capture into
+  the provider of the server's historian registry, or into a new in-memory one, while
+  HistoryRead asked the override, so the captured values were never read. A provider
+  that already records the values itself gets them twice; pass `autoCapture: false`
+  in that case.
+- In such a manager, `Historize(provider: ...)` and `WithHistorian(...)` throw an
+  `InvalidOperationException` for another provider than the one the override returns,
+  because the history would never be read from it. To use one provider per variable,
+  return it from the override, or return `null` there to leave the variable to the
+  registry.
 - The InstrumentRange check also applies to writes of nodes that a manager
   resolves through `ValidateNodeAsync` (it used to apply to in-memory nodes
   only).

@@ -595,20 +595,17 @@ namespace Opc.Ua.Server
                 (NodeMetadata? node, StatusCode status) = await GetMonitoredNodeAsync(
                     context, operation.Handle, operation.Request.ItemToMonitor.AttributeId, cancellationToken)
                     .ConfigureAwait(false);
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter = null;
                 if (node != null)
                 {
-                    AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter = await ValidateFilterAsync(
+                    filter = await ValidateFilterAsync(
                         context,
                         operation.Handle!,
                         node,
                         operation.Request.ItemToMonitor.AttributeId,
                         operation.Request.RequestedParameters.Filter,
                         cancellationToken).ConfigureAwait(false);
-                    if (filter != null)
-                    {
-                        items.Filters[operation.Index] = filter;
-                        status = filter.StatusCode;
-                    }
+                    status = filter?.StatusCode ?? status;
                 }
                 if (StatusCode.IsBad(status))
                 {
@@ -616,6 +613,7 @@ namespace Opc.Ua.Server
                     allowed ??= Take(operations, ii);
                     continue;
                 }
+                items.Validated.Add(operation.Index, operation.Request, filter);
                 allowed?.Add(operation);
             }
             if (allowed != null)
@@ -635,20 +633,23 @@ namespace Opc.Ua.Server
             finally
             {
                 // also when the provider failed: the items it created before stay valid.
-                await CompleteCreationAsync(context, monitoring, operations).ConfigureAwait(false);
+                await CompleteCreationAsync(context, monitoring, items, operations).ConfigureAwait(false);
             }
         }
 
         /// <summary>
-        /// Reports the status of the items the subscriber has no access to. An item that was not
-        /// created with the factory could deliver values without the check, so it is refused.
+        /// Reports the status of the items the subscriber has no access to. Only the item the factory
+        /// created for an operation is bound to its node, filter and subscription, so any other one is
+        /// refused. The items of the request that are no result are deleted.
         /// </summary>
         private async ValueTask CompleteCreationAsync(
             OperationContext context,
             IMonitoringNodeProvider monitoring,
+            MonitoredItemFactory factory,
             ReadOnlyMemory<MonitoredItemCreateOperation> operations)
         {
-            List<IMonitoredItem>? refused = null;
+            Dictionary<DataChangeMonitoredItem, int> created = factory.Complete();
+            var refused = new List<IMonitoredItem>();
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemCreateOperation operation = operations.Span[ii];
@@ -656,18 +657,33 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                if (MonitoredItemFastPath.TryGetNative(item.DataChangeItem, out DataChangeMonitoredItem? native) &&
-                    native.ChecksDeliveries)
+                var native = item as DataChangeMonitoredItem;
+                if (native != null && created.TryGetValue(native, out int index) && index == operation.Index)
                 {
+                    if (ServiceResult.IsBad(operation.Error))
+                    {
+                        // the subscription does not take the item over.
+                        operation.SetResult(null!, operation.Error);
+                        continue;
+                    }
+                    created.Remove(native);
                     native.ReportDeniedAccess();
                     continue;
                 }
-                (refused ??= []).Add(item);
                 operation.SetResult(null!, ServiceResult.Create(
                     StatusCodes.BadNotSupported,
                     "A provider has to create its monitored items with the factory of the request."));
+
+                // an item of another request or subscription stays as it is.
+                if (native is not { ChecksDeliveries: true } &&
+                    item.SubscriptionCallback == null &&
+                    !refused.Contains(item))
+                {
+                    refused.Add(item);
+                }
             }
-            if (refused == null)
+            refused.AddRange(created.Keys);
+            if (refused.Count == 0)
             {
                 return;
             }
@@ -868,8 +884,8 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// A modification whose filter is not valid for the node does not reach the provider. The
-        /// item takes the EURange over together with the filter, so a modification the provider
-        /// refuses leaves both as they were.
+        /// provider applies the others with a modifier of the host, which keeps the validated filter
+        /// and its EURange with their operation.
         /// </remarks>
         public async ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
@@ -881,57 +897,66 @@ namespace Opc.Ua.Server
             {
                 return;
             }
+            var items = new MonitoredItemModifier(context, timestampsToReturn);
             List<MonitoredItemModifyOperation>? allowed = null;
-            List<(DataChangeMonitoredItem Item, Range Range)>? prepared = null;
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemModifyOperation operation = operations.Span[ii];
-                if (MonitoredItemFastPath.TryGetNative(
-                    operation.MonitoredItem?.DataChangeItem, out DataChangeMonitoredItem? item))
+                (AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter, StatusCode status) =
+                    operation.MonitoredItem is DataChangeMonitoredItem { ChecksDeliveries: true } item
+                        ? await ValidateModificationAsync(
+                            context, item, operation.Request.RequestedParameters.Filter, cancellationToken)
+                            .ConfigureAwait(false)
+                        : (null, StatusCodes.BadMonitoredItemIdInvalid);
+                if (StatusCode.IsBad(status))
                 {
-                    (Range? range, StatusCode status) = await ValidateModificationAsync(
-                        context, item, operation.Request.RequestedParameters.Filter, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (StatusCode.IsBad(status))
-                    {
-                        operation.SetError(status);
-                        allowed ??= Take(operations, ii);
-                        continue;
-                    }
-                    if (range != null && item.ChecksDeliveries)
-                    {
-                        (prepared ??= []).Add((item, range));
-                    }
+                    operation.SetError(status);
+                    allowed ??= Take(operations, ii);
+                    continue;
                 }
+                items.Validated.Add(operation.Index, operation.Request, filter);
                 allowed?.Add(operation);
             }
-            if (allowed is { Count: 0 })
+            if (allowed != null)
+            {
+                operations = allowed.ToArray();
+            }
+            if (operations.IsEmpty)
             {
                 return;
             }
-            prepared?.ForEach(entry => entry.Item.PrepareRange(entry.Range));
             try
             {
                 await monitoring
-                    .ModifyMonitoredItemsAsync(
-                        context, timestampsToReturn, allowed?.ToArray() ?? operations, cancellationToken)
+                    .ModifyMonitoredItemsAsync(context, items, operations, cancellationToken)
                     .ConfigureAwait(false);
             }
             finally
             {
-                prepared?.ForEach(entry => entry.Item.ReleaseRange(entry.Range));
+                HashSet<int> modified = items.Complete();
+                foreach (MonitoredItemModifyOperation operation in operations.Span)
+                {
+                    // the client would take the parameters it requested for applied.
+                    if (!ServiceResult.IsBad(operation.Error) && !modified.Contains(operation.Index))
+                    {
+                        operation.SetError(ServiceResult.Create(
+                            StatusCodes.BadNotSupported,
+                            "A provider has to modify its monitored items with the modifier of the request."));
+                    }
+                }
             }
         }
 
         /// <summary>
         /// Validates the filter of a modification.
         /// </summary>
-        /// <returns>The EURange a deadband in percent refers to, and the status.</returns>
-        private async ValueTask<(Range? Range, StatusCode Status)> ValidateModificationAsync(
-            OperationContext context,
-            DataChangeMonitoredItem item,
-            ExtensionObject filter,
-            CancellationToken cancellationToken)
+        /// <returns>The filter, or null when the client requests none, and the status.</returns>
+        private async ValueTask<(AsyncCustomNodeManager.ValidateMonitoringFilterResult?, StatusCode)>
+            ValidateModificationAsync(
+                OperationContext context,
+                DataChangeMonitoredItem item,
+                ExtensionObject filter,
+                CancellationToken cancellationToken)
         {
             if (filter.IsNull)
             {
@@ -946,7 +971,7 @@ namespace Opc.Ua.Server
             AsyncCustomNodeManager.ValidateMonitoringFilterResult? result = await ValidateFilterAsync(
                 context, item.ManagerHandle!, node, item.AttributeId, filter, cancellationToken)
                 .ConfigureAwait(false);
-            return (result?.Range, result?.StatusCode ?? StatusCodes.Good);
+            return (result, result?.StatusCode ?? StatusCodes.Good);
         }
 
         /// <inheritdoc/>
@@ -1070,7 +1095,17 @@ namespace Opc.Ua.Server
             return new ValueTask<bool>(viewId.IsNull);
         }
 
+        /// <summary>
+        /// Whether the provider keeps the references other providers add to its nodes.
+        /// </summary>
+        internal bool KeepsExternalReferences => m_provider is IExternalReferenceTarget;
+
         /// <inheritdoc/>
+        /// <remarks>
+        /// The server passes the references of all node managers at startup and after a reload. One
+        /// that the provider cannot keep must not fail those, so it is logged only. The dispatcher
+        /// refuses a reference that is added to a single node.
+        /// </remarks>
         public async ValueTask AddReferencesAsync(
             ExternalReferences references,
             CancellationToken cancellationToken = default)
@@ -1078,6 +1113,14 @@ namespace Opc.Ua.Server
             if (m_provider is IExternalReferenceTarget target)
             {
                 await target.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            foreach (NodeId sourceId in references.Sources)
+            {
+                if (await m_provider.ResolveAsync(sourceId, cancellationToken).ConfigureAwait(false) != null)
+                {
+                    m_logger.ExternalReferencesNotKept(sourceId);
+                }
             }
         }
 
@@ -1552,6 +1595,108 @@ namespace Opc.Ua.Server
         private sealed record BrowsedReferences(ArrayOf<ProviderReference> References);
 
         /// <summary>
+        /// The operations of a request that passed the validation, with the filter of each. Until the
+        /// request completes, the provider can apply them from any thread.
+        /// </summary>
+        private sealed class ValidatedOperations
+        {
+            /// <summary>
+            /// Adds an operation.
+            /// </summary>
+            /// <param name="index">The index of the operation.</param>
+            /// <param name="request">The parameters the client requests.</param>
+            /// <param name="filter">The validated filter, or null when the client requests none.</param>
+            public void Add(int index, object request, AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter)
+            {
+                m_operations[index] = (request, filter);
+            }
+
+            /// <summary>
+            /// Runs an action with the filter of an operation.
+            /// </summary>
+            /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
+            /// <exception cref="InvalidOperationException">The request has completed.</exception>
+            public T Apply<T>(
+                int index, object request, Func<AsyncCustomNodeManager.ValidateMonitoringFilterResult?, T> action)
+            {
+                lock (m_lock)
+                {
+                    if (m_isComplete)
+                    {
+                        throw new InvalidOperationException("The request has completed.");
+                    }
+                    if (!m_operations.TryGetValue(
+                            index,
+                            out (object Request, AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter) operation) ||
+                        !ReferenceEquals(operation.Request, request))
+                    {
+                        throw new ArgumentException("The operation is not part of the request.");
+                    }
+                    return action(operation.Filter);
+                }
+            }
+
+            /// <summary>
+            /// Accepts no more operations.
+            /// </summary>
+            public void Complete()
+            {
+                lock (m_lock)
+                {
+                    m_isComplete = true;
+                }
+            }
+
+            private readonly Lock m_lock = new();
+            private readonly Dictionary<
+                int, (object Request, AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)> m_operations = [];
+            private bool m_isComplete;
+        }
+
+        /// <summary>
+        /// Modifies the monitored items of one request.
+        /// </summary>
+        private sealed class MonitoredItemModifier(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn) : IProviderMonitoredItemModifier
+        {
+            public TimestampsToReturn TimestampsToReturn => timestampsToReturn;
+
+            public ValidatedOperations Validated { get; } = new();
+
+            public void Modify(MonitoredItemModifyOperation operation, double samplingInterval, uint queueSize)
+            {
+                _ = Validated.Apply(operation.Index, operation.Request, filter =>
+                {
+                    MonitoringParameters parameters = operation.Request.RequestedParameters;
+                    _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
+                    operation.SetError(((DataChangeMonitoredItem)operation.MonitoredItem).ModifyValidatedAttributes(
+                        context.DiagnosticsMask,
+                        timestampsToReturn,
+                        parameters.ClientHandle,
+                        originalFilter,
+                        filter?.FilterToUse,
+                        filter?.Range,
+                        samplingInterval,
+                        queueSize,
+                        parameters.DiscardOldest));
+                    return m_modified.Add(operation.Index);
+                });
+            }
+
+            /// <summary>
+            /// Ends the request and returns the indexes of the operations it applied.
+            /// </summary>
+            public HashSet<int> Complete()
+            {
+                Validated.Complete();
+                return m_modified;
+            }
+
+            private readonly HashSet<int> m_modified = [];
+        }
+
+        /// <summary>
         /// Creates the monitored items of one request.
         /// </summary>
         private sealed class MonitoredItemFactory(
@@ -1568,23 +1713,42 @@ namespace Opc.Ua.Server
 
             public TimestampsToReturn TimestampsToReturn => timestampsToReturn;
 
+            public ValidatedOperations Validated { get; } = new();
+
             /// <summary>
-            /// The validated filters of the request, by the index of their operation.
+            /// Ends the request and returns the items it created with the index of their operation.
             /// </summary>
-            public Dictionary<int, AsyncCustomNodeManager.ValidateMonitoringFilterResult> Filters { get; } = [];
+            public Dictionary<DataChangeMonitoredItem, int> Complete()
+            {
+                Validated.Complete();
+                return m_created;
+            }
 
             public ISampledDataChangeMonitoredItem Create(
                 MonitoredItemCreateOperation operation,
                 double samplingInterval,
                 uint queueSize)
             {
-                NodeHandle handle = operation.Handle ??
-                    throw new ArgumentException("The operation has no node of the provider.", nameof(operation));
+                return Validated.Apply(operation.Index, operation.Request, filter =>
+                {
+                    DataChangeMonitoredItem item = Create(operation, filter, samplingInterval, queueSize);
+                    m_created.Add(item, operation.Index);
+                    operation.SetResult(item);
+                    return item;
+                });
+            }
+
+            private DataChangeMonitoredItem Create(
+                MonitoredItemCreateOperation operation,
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter,
+                double samplingInterval,
+                uint queueSize)
+            {
+                // the validation resolved the node with the handle.
+                NodeHandle handle = operation.Handle!;
                 ReadValueId itemToMonitor = operation.Request.ItemToMonitor;
                 MonitoringParameters parameters = operation.Request.RequestedParameters;
                 _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
-                _ = Filters.TryGetValue(
-                    operation.Index, out AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter);
                 var item = new DataChangeMonitoredItem(
                     host.m_context.GetServer(),
                     host,
@@ -1607,9 +1771,10 @@ namespace Opc.Ua.Server
                     context.Session,
                     host.m_maxQueueSize,
                     (subscriber, ct) => host.CheckDeliveryAsync(subscriber, handle, itemToMonitor.AttributeId, ct));
-                operation.SetResult(item);
                 return item;
             }
+
+            private readonly Dictionary<DataChangeMonitoredItem, int> m_created = [];
         }
 
         private const int kDefaultMaxQueueSize = 1000;
@@ -1626,7 +1791,11 @@ namespace Opc.Ua.Server
     internal static partial class NodeProviderNodeManagerLog
     {
         [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 5, Level = LogLevel.Warning,
-            Message = "A monitored item that a provider created without the factory of the request was not cleaned up.")]
+            Message = "A monitored item that a provider created, but that is not the result of the request, was not cleaned up.")]
         public static partial void RefusedMonitoredItemCleanupFailed(this ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 6, Level = LogLevel.Warning,
+            Message = "The provider of node {NodeId} does not keep the references other node managers declare on it.")]
+        public static partial void ExternalReferencesNotKept(this ILogger logger, NodeId nodeId);
     }
 }

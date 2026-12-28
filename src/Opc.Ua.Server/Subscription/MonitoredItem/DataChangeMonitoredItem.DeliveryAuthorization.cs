@@ -36,7 +36,11 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                m_staged = new StagedDeliveries(session, maxQueueSize, check);
+                bool restrictsValues = AttributeId == Attributes.UserWriteMask;
+                m_staged = new StagedDeliveries(session, maxQueueSize, restrictsValues, check)
+                {
+                    Access = restrictsValues ? null : new DeliveryAccess(ServiceResult.Good)
+                };
             }
         }
 
@@ -55,31 +59,6 @@ namespace Opc.Ua.Server
                 lock (m_lock)
                 {
                     return m_staged is { IsDelivering: true };
-                }
-            }
-        }
-
-        /// <summary>
-        /// Sets the EURange the item applies together with its next filter with a percent deadband.
-        /// </summary>
-        internal void PrepareRange(Range range)
-        {
-            lock (m_lock)
-            {
-                m_staged!.PreparedRange = range;
-            }
-        }
-
-        /// <summary>
-        /// Drops the prepared EURange unless a later modification prepared another one.
-        /// </summary>
-        internal void ReleaseRange(Range range)
-        {
-            lock (m_lock)
-            {
-                if (ReferenceEquals(m_staged!.PreparedRange, range))
-                {
-                    m_staged.PreparedRange = null;
                 }
             }
         }
@@ -134,12 +113,7 @@ namespace Opc.Ua.Server
                     return;
                 }
                 staged.HasReported = true;
-                AddReportLocked(
-                    staged,
-                    new Report(reported, error, ignoreFilters, initialValue)
-                    {
-                        ReceivedAt = m_dataChangeQueueHandler?.Now
-                    });
+                AddReportLocked(staged, CreateReportLocked(reported, error, ignoreFilters, initialValue));
                 if (staged.IsDelivering)
                 {
                     return;
@@ -152,14 +126,36 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// A report with the sampling state that applies to it: the client can change the sampling
+        /// interval before the report is delivered.
+        /// </summary>
+        private Report CreateReportLocked(
+            in DataValue value, ServiceResult? error, bool ignoreFilters, bool initialValue)
+        {
+            return new Report(value, error, ignoreFilters, initialValue)
+            {
+                ReceivedAt = m_dataChangeQueueHandler?.Now,
+                SamplingInterval = m_dataChangeQueueHandler?.Schedule.Interval ?? 0
+            };
+        }
+
+        /// <summary>
         /// Starts the reports the next check covers.
         /// </summary>
         private ReportBatch CreateBatchLocked(StagedDeliveries staged)
         {
-            long nextSampleTime = m_dataChangeQueueHandler?.NextSampleTime ?? 0;
-            return staged.Covered?.Selected is { } previous
-                ? new ReportBatch(previous, previous.LastValue, previous.LastError, previous.NextSampleTime)
-                : new ReportBatch(null, m_lastValue, m_lastError, nextSampleTime);
+            ReportSelection? previous = staged.Covered?.Expected;
+            SampleSchedule schedule = previous?.Schedule ?? m_dataChangeQueueHandler?.Schedule ?? default;
+            ReportSelection? continued = null;
+            if (previous != null)
+            {
+                continued = new ReportSelection(previous.LastValue, previous.LastError, schedule);
+            }
+            else if (staged is { Covered: null, Access: not null })
+            {
+                continued = new ReportSelection(m_lastValue, m_lastError, schedule);
+            }
+            return new ReportBatch(staged, continued, schedule);
         }
 
         /// <summary>
@@ -170,20 +166,41 @@ namespace Opc.Ua.Server
         private void AddReportLocked(StagedDeliveries staged, in Report report)
         {
             ReportBatch batch = staged.Waiting ??= CreateBatchLocked(staged);
-            if (AttributeId == Attributes.UserWriteMask)
+            bool selected = batch.Continued is not { } continued ||
+                TrySelect(continued, report with { Value = batch.Access.Restrict(report.Value) });
+            if (!staged.RestrictsValues)
             {
-                // the check decides which bits the subscriber sees, and the filter compares those.
-                // They are unknown here, so every report waits.
-                batch.Restart();
-                Append(batch.Restarted, report, staged.MaxQueueSize);
-                return;
+                _ = TrySelect(batch.Reported, report);
             }
-            bool changed = TrySelect(batch.Continued, report);
-            _ = TrySelect(batch.Restarted, report);
-            if (!changed)
+            else if (IsNews(batch.Reported, report))
+            {
+                // the check can reveal other bits than the one before, so the changes of the source
+                // are kept too. The sampling interval applies to those the subscriber sees.
+                batch.Reported.LastValue = report.Value;
+                batch.Reported.LastError = report.Error;
+                Append(batch.Reported, report, staged.MaxQueueSize);
+            }
+            if (!selected)
             {
                 ServerUtils.ReportFilteredValue(NodeId, Id, report.Value);
             }
+        }
+
+        /// <summary>
+        /// Whether the filter selects a report.
+        /// </summary>
+        private bool IsNews(ReportSelection selection, in Report report)
+        {
+            return report.IgnoreFilters ||
+                AlwaysReportUpdates ||
+                (report.InitialValue && ServiceResult.IsBad(report.Error)) ||
+                ValueChanged(
+                    report.Value,
+                    report.Error!,
+                    selection.LastValue,
+                    selection.LastError!,
+                    (FilterToUse as DataChangeFilter)!,
+                    m_range);
         }
 
         /// <summary>
@@ -193,32 +210,66 @@ namespace Opc.Ua.Server
         /// <returns><c>false</c> when the filter skips the value.</returns>
         private bool TrySelect(ReportSelection selection, in Report report)
         {
-            if (!report.IgnoreFilters &&
-                !AlwaysReportUpdates &&
-                !(report.InitialValue && ServiceResult.IsBad(report.Error)) &&
-                !ValueChanged(
-                    report.Value,
-                    report.Error!,
-                    selection.LastValue,
-                    selection.LastError!,
-                    (FilterToUse as DataChangeFilter)!,
-                    m_range))
+            if (!IsNews(selection, report))
             {
                 return false;
             }
             selection.LastValue = report.Value;
             selection.LastError = report.Error;
-            if (m_dataChangeQueueHandler is { } queue && report.ReceivedAt is { } now)
+            bool tooSoon = false;
+            if (report.ReceivedAt is { } now)
             {
-                if (now < selection.NextSampleTime && selection.Reports.Last is { } last)
+                SampleSchedule schedule = selection.Schedule.WithInterval(report.SamplingInterval);
+                tooSoon = schedule.IsTooSoon(now);
+                selection.Schedule = tooSoon ? schedule : schedule.After(now);
+                if (tooSoon && selection.Reports.Last is { } last)
                 {
-                    last.Value = report with { ReceivedAt = last.Value.ReceivedAt, Overflow = last.Value.Overflow };
+                    last.Value = report with
+                    {
+                        ReceivedAt = last.Value.ReceivedAt,
+                        SamplingInterval = last.Value.SamplingInterval,
+                        TooSoon = last.Value.TooSoon,
+                        Overflow = last.Value.Overflow || report.Overflow
+                    };
                     return true;
                 }
-                selection.NextSampleTime = queue.GetNextSampleTime(selection.NextSampleTime, now);
             }
-            Append(selection, report, QueueSize);
+            Append(selection, report with { TooSoon = tooSoon }, QueueSize);
             return true;
+        }
+
+        /// <summary>
+        /// Selects what a subscriber with the given access sees of the reports of a batch, which
+        /// follow the value the item queued last. A denied access is reported with its status.
+        /// </summary>
+        private ReportSelection SelectVisible(ReportBatch batch, in DeliveryAccess access)
+        {
+            var selection = new ReportSelection(m_lastValue, m_lastError, batch.Schedule);
+            if (ServiceResult.IsBad(access.Status))
+            {
+                DataValue status = ToReportedValue(default, access.Status);
+                if (batch.Reported.Reports.Count == 0)
+                {
+                    _ = TrySelect(selection, CreateReportLocked(status, access.Status, false, initialValue: true));
+                }
+                foreach (Report report in batch.Reported.Reports)
+                {
+                    _ = TrySelect(selection, report with { Value = status, Error = access.Status, Overflow = false });
+                }
+                return selection;
+            }
+            bool overflow = false;
+            foreach (Report report in batch.Reported.Reports)
+            {
+                overflow |= report.Overflow;
+                if (TrySelect(selection, report with { Value = access.Restrict(report.Value), Overflow = overflow }))
+                {
+                    overflow = false;
+                }
+            }
+            selection.Lost += batch.Reported.Lost;
+            selection.OverflowPending = overflow;
+            return selection;
         }
 
         /// <summary>
@@ -312,7 +363,12 @@ namespace Opc.Ua.Server
                 {
                     staged.Covered = staged.Waiting;
                     staged.Waiting = null;
-                    staged.Covered?.Select(staged.Delivered);
+                    staged.Covered?.Follow(staged.Delivered);
+                }
+                if (staged is { Covered: { Expected: null } covered, Access: { } access })
+                {
+                    // the next batch continues what this one delivers if the access stays the same.
+                    covered.Expect(SelectVisible(covered, access), access);
                 }
                 staged.IsDelivering = staged.Covered != null;
                 return staged.IsDelivering;
@@ -341,8 +397,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Queues what the subscriber may see of the reports the check covers, until the identity of
-        /// the subscriber changes: the rest needs a new check. The reports of a subscriber without
+        /// Queues what the subscriber may see of the reports the check covers. They need a new check
+        /// when the identity of the subscriber changed meanwhile. The reports of a subscriber without
         /// grants are dropped.
         /// </summary>
         private void QueueCovered(
@@ -370,48 +426,45 @@ namespace Opc.Ua.Server
                 EnsureNotificationAuthorizationLocked();
 
                 bool denied = ServiceResult.IsBad(access.Status);
-                ReportSelection selection = denied ? batch.Restarted : batch.Selected;
-                if (denied &&
-                    selection.Reports.Count == 0 &&
-                    !TryQueueReport(new Report(default, null, false, InitialValue: true), context, access) &&
-                    known)
+                ReportSelection selection =
+                    !denied &&
+                    batch.Expected is { } expected &&
+                    batch.Access.WritableAttributes == access.WritableAttributes
+                        ? expected
+                        : SelectVisible(batch, access);
+                foreach (Report report in selection.Reports)
                 {
+                    m_overflowPending |= report.Overflow && QueueSize > 1;
+                    QueueValueCore(
+                        report.Value,
+                        report.Error,
+                        ignoreFilters: true,
+                        report.InitialValue,
+                        tooSoon: report.TooSoon);
+                }
+                if (!NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization))
+                {
+                    // also restarts the batch, which needs a new check.
+                    ClearQueuedNotifications();
                     return;
                 }
-                while (selection.Reports.First is { } first)
+                m_overflowPending |= selection.OverflowPending && QueueSize > 1;
+                if (m_dataChangeQueueHandler is { } queue)
                 {
-                    if (!TryQueueReport(first.Value, context, access) && known)
-                    {
-                        return;
-                    }
-                    selection.Reports.RemoveFirst();
+                    queue.Schedule = selection.Schedule.WithInterval(queue.Schedule.Interval);
                 }
-                for (; selection.Lost > 0; selection.Lost--)
+                for (int ii = 0; ii < selection.Lost; ii++)
                 {
                     QueueOverflowHandler();
                 }
-                staged.Complete(denied ? null : selection);
+                if (!denied)
+                {
+                    staged.Access = access;
+                }
+                staged.Complete(selection);
+                // the next batch needs the state after the last report only.
+                selection.Reports.Clear();
             }
-        }
-
-        /// <summary>
-        /// Queues what the subscriber may see of a report.
-        /// </summary>
-        /// <returns><c>false</c> when the identity changed since the check.</returns>
-        private bool TryQueueReport(in Report report, OperationContext context, in DeliveryAccess access)
-        {
-            bool denied = ServiceResult.IsBad(access.Status);
-            m_overflowPending |= report.Overflow && QueueSize > 1;
-            // the filter selected the value before, but not the status of a denied access or a mask
-            // of which the subscriber sees only a part.
-            bool selected = !denied && AttributeId != Attributes.UserWriteMask;
-            return QueueValueIfCurrent(
-                context,
-                denied ? default : access.Restrict(report.Value),
-                denied ? access.Status : report.Error,
-                ignoreFilters: report.IgnoreFilters || selected,
-                initialValue: report.InitialValue,
-                receivedAt: report.ReceivedAt);
         }
 
         /// <summary>
@@ -429,6 +482,17 @@ namespace Opc.Ua.Server
             public long? ReceivedAt { get; init; }
 
             /// <summary>
+            /// The sampling interval at that time.
+            /// </summary>
+            public long SamplingInterval { get; init; }
+
+            /// <summary>
+            /// Whether the value came before the next sample was due, so it replaces the last one
+            /// that is still in the queue.
+            /// </summary>
+            public bool TooSoon { get; init; }
+
+            /// <summary>
             /// Whether values before this one were lost.
             /// </summary>
             public bool Overflow { get; init; }
@@ -438,7 +502,7 @@ namespace Opc.Ua.Server
         /// The reports that remain after the filter, the sampling interval and the discard policy,
         /// oldest first; never more than the queue of the item holds.
         /// </summary>
-        private sealed class ReportSelection(DataValue lastValue, ServiceResult? lastError, long nextSampleTime)
+        private sealed class ReportSelection(DataValue lastValue, ServiceResult? lastError, SampleSchedule schedule)
         {
             public LinkedList<Report> Reports { get; } = new();
 
@@ -453,14 +517,19 @@ namespace Opc.Ua.Server
             public ServiceResult? LastError { get; set; } = lastError;
 
             /// <summary>
-            /// When the next sample is due, on the clock of the queue.
+            /// When the next sample is due.
             /// </summary>
-            public long NextSampleTime { get; set; } = nextSampleTime;
+            public SampleSchedule Schedule { get; set; } = schedule;
 
             /// <summary>
             /// The number of values the discard policy dropped.
             /// </summary>
             public int Lost { get; set; }
+
+            /// <summary>
+            /// Whether values after the last one were lost, which the next value has to report.
+            /// </summary>
+            public bool OverflowPending { get; set; }
         }
 
         /// <summary>
@@ -471,43 +540,79 @@ namespace Opc.Ua.Server
         /// last value of the batch before is not known until the check of that batch completes, so
         /// the batch is ready for both outcomes.
         /// </remarks>
-        /// <param name="previous">
-        /// The selection the batch continues, or null when it continues what the item queued last.
-        /// </param>
-        /// <param name="lastValue">The value the subscriber saw last if nothing changes until the check.</param>
-        /// <param name="lastError">The error of <paramref name="lastValue"/>.</param>
-        /// <param name="nextSampleTime">When the next sample is due, on the clock of the queue.</param>
-        private sealed class ReportBatch(
-            ReportSelection? previous,
-            DataValue lastValue,
-            ServiceResult? lastError,
-            long nextSampleTime)
+        private sealed class ReportBatch
         {
             /// <summary>
-            /// What remains when the subscriber saw the values before the batch.
+            /// Starts a batch.
             /// </summary>
-            public ReportSelection Continued { get; } = new(lastValue, lastError, nextSampleTime);
-
-            /// <summary>
-            /// What remains when the subscriber did not see them, so the first value is news. For the
-            /// UserWriteMask it is every report.
-            /// </summary>
-            public ReportSelection Restarted { get; } = new(default, null, nextSampleTime);
-
-            /// <summary>
-            /// The selection an allowed access queues.
-            /// </summary>
-            public ReportSelection Selected { get; private set; } = null!;
-
-            /// <summary>
-            /// Decides which selection applies once the check of the batch before has completed.
-            /// </summary>
-            /// <param name="delivered">The selection the subscriber saw last.</param>
-            public void Select(ReportSelection? delivered)
+            /// <param name="staged">The deliveries it is part of.</param>
+            /// <param name="continued">
+            /// Continues what the subscriber saw last if nothing changes until the check, or null when
+            /// that is not known.
+            /// </param>
+            /// <param name="schedule">When the next sample is due.</param>
+            public ReportBatch(StagedDeliveries staged, ReportSelection? continued, SampleSchedule schedule)
             {
-                Selected = !m_restarted && (previous == null || ReferenceEquals(previous, delivered))
-                    ? Continued
-                    : Restarted;
+                m_follows = staged.Covered != null;
+                m_previous = staged.Covered?.Expected;
+                m_restrictsValues = staged.RestrictsValues;
+                Access = staged.Access ?? default;
+                Continued = continued;
+                Reported = new ReportSelection(default, null, schedule);
+                Schedule = schedule;
+            }
+
+            /// <summary>
+            /// What remains when the subscriber saw the values before the batch; null when it did not.
+            /// </summary>
+            public ReportSelection? Continued { get; private set; }
+
+            /// <summary>
+            /// The access for which <see cref="Continued"/> was selected.
+            /// </summary>
+            public DeliveryAccess Access { get; private set; }
+
+            /// <summary>
+            /// What remains when the subscriber did not see the values before the batch, so the first
+            /// one is news. For the UserWriteMask it is every change of the source, from which
+            /// <see cref="SelectVisible"/> selects.
+            /// </summary>
+            public ReportSelection Reported { get; }
+
+            /// <summary>
+            /// When the first sample of the batch is due.
+            /// </summary>
+            public SampleSchedule Schedule { get; private set; }
+
+            /// <summary>
+            /// The selection the batch delivers if the access does not change; null when it is not
+            /// known yet.
+            /// </summary>
+            public ReportSelection? Expected => Continued ?? (m_restrictsValues ? null : Reported);
+
+            /// <summary>
+            /// Takes over what the check of the batch before delivered.
+            /// </summary>
+            public void Follow(ReportSelection? delivered)
+            {
+                if (!m_follows)
+                {
+                    return;
+                }
+                Schedule = delivered?.Schedule ?? Schedule;
+                if (m_previous == null || !ReferenceEquals(m_previous, delivered))
+                {
+                    Restart();
+                }
+            }
+
+            /// <summary>
+            /// Sets the selection the batch delivers if the access does not change.
+            /// </summary>
+            public void Expect(ReportSelection selection, in DeliveryAccess access)
+            {
+                Continued = selection;
+                Access = access;
             }
 
             /// <summary>
@@ -515,11 +620,12 @@ namespace Opc.Ua.Server
             /// </summary>
             public void Restart()
             {
-                m_restarted = true;
-                Selected = Restarted;
+                Continued = null;
             }
 
-            private bool m_restarted;
+            private readonly bool m_follows;
+            private readonly ReportSelection? m_previous;
+            private readonly bool m_restrictsValues;
         }
 
         /// <summary>
@@ -562,6 +668,7 @@ namespace Opc.Ua.Server
         private sealed class StagedDeliveries(
             ISession? session,
             uint maxQueueSize,
+            bool restrictsValues,
             Func<OperationContext, CancellationToken, ValueTask<DeliveryAccess>> check)
         {
             /// <summary>
@@ -573,6 +680,12 @@ namespace Opc.Ua.Server
             /// The largest queue the source can give the item.
             /// </summary>
             public uint MaxQueueSize { get; } = maxQueueSize;
+
+            /// <summary>
+            /// Whether the check decides what the subscriber sees of a value, as for the
+            /// UserWriteMask, and not only whether it sees the value.
+            /// </summary>
+            public bool RestrictsValues { get; } = restrictsValues;
 
             /// <summary>
             /// Checks the access for the context of the subscriber.
@@ -601,9 +714,10 @@ namespace Opc.Ua.Server
             public DeliveryScope Scope { get; private set; } = new();
 
             /// <summary>
-            /// The EURange that belongs to the filter of a modification under way.
+            /// The access the last check allowed; null when that is not known yet and
+            /// <see cref="RestrictsValues"/>.
             /// </summary>
-            public Range? PreparedRange { get; set; }
+            public DeliveryAccess? Access { get; set; }
 
             /// <summary>
             /// Whether the reports are being delivered.

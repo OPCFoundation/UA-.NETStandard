@@ -310,22 +310,42 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadFilterNotAllowed;
             }
 
+            // the host validates the modifications of an item whose access it checks.
+            if (ChecksDeliveries)
+            {
+                return ServiceResult.Create(
+                    StatusCodes.BadNotSupported,
+                    "A provider has to modify its monitored items with the modifier of the request.");
+            }
+            return ModifyValidatedAttributes(
+                diagnosticsMasks,
+                timestampsToReturn,
+                clientHandle,
+                originalFilter,
+                filterToUse,
+                range,
+                samplingInterval,
+                queueSize,
+                discardOldest);
+        }
+
+        /// <summary>
+        /// Applies a modification whose filter was validated for the node of the item.
+        /// </summary>
+        internal ServiceResult? ModifyValidatedAttributes(
+            DiagnosticsMasks diagnosticsMasks,
+            TimestampsToReturn timestampsToReturn,
+            uint clientHandle,
+            MonitoringFilter? originalFilter,
+            MonitoringFilter? filterToUse,
+            Range? range,
+            double samplingInterval,
+            uint queueSize,
+            bool discardOldest)
+        {
             lock (m_lock)
             {
-                if (m_staged is { } staged)
-                {
-                    // a source outside the server cannot drop a filter the client asked for, and
-                    // the item gets no samples to calculate an aggregate from.
-                    if (filterToUse is ServerAggregateFilter || (originalFilter != null && filterToUse == null))
-                    {
-                        return StatusCodes.BadMonitoredItemFilterUnsupported;
-                    }
-                    queueSize = Math.Min(queueSize, staged.MaxQueueSize);
-                    if (filterToUse is DataChangeFilter { DeadbandType: (uint)DeadbandType.Percent })
-                    {
-                        range = staged.PreparedRange ?? range;
-                    }
-                }
+                queueSize = Math.Min(queueSize, m_staged?.MaxQueueSize ?? queueSize);
                 MonitoringFilter? previousFilterToUse = FilterToUse;
                 AggregationFilterHandler? aggregateFilter = AggregateFilter;
                 if (aggregateFilter == null && filterToUse is ServerAggregateFilter)
@@ -427,7 +447,8 @@ namespace Opc.Ua.Server
                             IsDurable,
                             m_monitoredItemQueueFactory,
                             m_server.Telemetry,
-                            QueueOverflowHandler);
+                            QueueOverflowHandler,
+                            m_timeProvider);
                         queueLastValue = true;
                     }
 
@@ -516,7 +537,8 @@ namespace Opc.Ua.Server
                             m_discardOldest,
                             m_samplingInterval,
                             m_server.Telemetry,
-                            QueueOverflowHandler);
+                            QueueOverflowHandler,
+                            m_timeProvider);
                     }
                     else
                     {
@@ -526,7 +548,8 @@ namespace Opc.Ua.Server
                             IsDurable,
                             m_monitoredItemQueueFactory,
                             m_server.Telemetry,
-                            QueueOverflowHandler);
+                            QueueOverflowHandler,
+                            m_timeProvider);
                         if (m_queueRestoreStaged)
                         {
                             m_dataChangeQueueHandler.RestorableQueue?.BeginRestore();
@@ -736,9 +759,6 @@ namespace Opc.Ua.Server
         /// <param name="ignoreFilters">Whether the value is queued also when the filter would skip it.</param>
         /// <param name="initialValue">Whether the value initializes the item.</param>
         /// <param name="sourceEmission">The admission of the source, when the caller captured it.</param>
-        /// <param name="receivedAt">
-        /// When the source reported the value, on the clock of the queue; null for now.
-        /// </param>
         /// <returns>
         /// <c>false</c> when the identity changed: the value is not queued and needs a new
         /// authorization.
@@ -749,8 +769,7 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters = false,
             bool initialValue = false,
-            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
-            long? receivedAt = null)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null)
         {
             lock (m_lock)
             {
@@ -762,7 +781,7 @@ namespace Opc.Ua.Server
                 {
                     return false;
                 }
-                QueueValueCore(in value, error, ignoreFilters, initialValue, sourceEmission, receivedAt);
+                QueueValueCore(in value, error, ignoreFilters, initialValue, sourceEmission);
                 if (!NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization))
                 {
                     ClearQueuedNotifications();
@@ -815,13 +834,24 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Queues a value.
+        /// </summary>
+        /// <param name="value">The value.</param>
+        /// <param name="error">The error that belongs to the value.</param>
+        /// <param name="ignoreFilters">Whether the value is queued also when the filter would skip it.</param>
+        /// <param name="initialValue">Whether the value initializes the item.</param>
+        /// <param name="sourceEmission">The admission of the source, when the caller captured it.</param>
+        /// <param name="tooSoon">
+        /// Whether the value came before the next sample was due; null to apply the sampling interval now.
+        /// </param>
         private void QueueValueCore(
             in DataValue value,
             ServiceResult? error,
             bool ignoreFilters,
             bool initialValue,
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
-            long? receivedAt = null)
+            bool? tooSoon = null)
         {
             bool capturedSourceEmission = sourceEmission.HasValue;
             NodeManagerEventSources.SourceEmissionAdmission? emission = null;
@@ -881,7 +911,7 @@ namespace Opc.Ua.Server
                     error,
                     ignoreFilters,
                     initialValue: initialValue,
-                    receivedAt);
+                    tooSoon);
                 if (m_isDeleted &&
                     m_server.TryGetSourceGenerationRouting() is { } sourceRouting &&
                     !sourceRouting.EventSources.IsSourceEmissionAllowed(NodeManager))
@@ -911,7 +941,7 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters,
             bool initialValue,
-            long? receivedAt = null)
+            bool? tooSoon = null)
         {
             if (!value.IsNull)
             {
@@ -974,7 +1004,7 @@ namespace Opc.Ua.Server
             ServerUtils.ReportQueuedValue(NodeId, Id, current);
 
             // add the value to the queue.
-            AddValueToQueue(current, error!, receivedAt: receivedAt);
+            AddValueToQueue(current, error!, tooSoon: tooSoon);
         }
 
         /// <summary>
@@ -1022,7 +1052,7 @@ namespace Opc.Ua.Server
             in DataValue value,
             ServiceResult error,
             bool isSample = true,
-            long? receivedAt = null)
+            bool? tooSoon = null)
         {
             bool overflow = false;
             if (QueueSize > 1)
@@ -1034,10 +1064,18 @@ namespace Opc.Ua.Server
                     m_overflowPending = false;
                     DataChangeQueueHandler.SetOverflowBit(ref queued, ref queuedError);
                 }
-                overflow = isSample
-                    ? m_dataChangeQueueHandler!.QueueValue(
-                        queued, queuedError, receivedAt ?? m_dataChangeQueueHandler.Now)
-                    : m_dataChangeQueueHandler!.QueueUnsampledValue(queued, queuedError);
+                if (!isSample)
+                {
+                    overflow = m_dataChangeQueueHandler!.QueueUnsampledValue(queued, queuedError);
+                }
+                else if (tooSoon is { } replacesLast)
+                {
+                    overflow = m_dataChangeQueueHandler!.QueueSample(queued, queuedError, replacesLast);
+                }
+                else
+                {
+                    overflow = m_dataChangeQueueHandler!.QueueValue(queued, queuedError);
+                }
             }
 
             // every notification triggers the linked items, including the first one after

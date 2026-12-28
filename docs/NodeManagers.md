@@ -590,9 +590,9 @@ manager throws an `InvalidOperationException`.
   as if there were no wait, so no more values wait than its queue holds. The filter
   compares a value with the last one the subscriber was allowed to see. Pass the
   cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
-  when the item is disabled or deleted. The host refuses an item that was created in
-  another way with `Bad_NotSupported` and disposes it, because it cannot check its
-  values.
+  when the item is disabled or deleted. The result of an operation has to be the item
+  the factory created for it: the host refuses any other one with `Bad_NotSupported`
+  and has the provider delete the items of the request that are not a result.
 - An `IMonitoringNodeProvider` reports values the way the client asked for them. Apply
   the `IndexRange` and the `DataEncoding` of the item to a copy of the value, for
   example with `BaseVariableState.ApplyIndexRangeAndDataEncoding`, before you call
@@ -605,9 +605,10 @@ manager throws an `InvalidOperationException`.
   that the provider returns with `HasProperty`. The host reads it like a Read of the
   user: another node manager can own or replace the property, and a user who may not
   read it gets `Bad_DeadbandFilterInvalid`. An `AggregateFilter` answers
-  `Bad_MonitoredItemFilterUnsupported`. To modify an item, pass the requested filter
-  to `ModifyAttributes` and set the result as the error of the operation. The item
-  takes a new `EURange` over with that call only.
+  `Bad_MonitoredItemFilterUnsupported`. To modify an item, call `Modify` of the
+  `IProviderMonitoredItemModifier` of the request with the revised sampling interval
+  and queue size. It applies them with the validated filter of the operation and sets
+  the result. The items refuse a direct `ModifyAttributes`.
 - The queue of an item is never larger than `MaxNotificationQueueSize` of the server
   configuration, whatever size the provider passes on.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
@@ -617,6 +618,10 @@ manager throws an `InvalidOperationException`.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
   existed. The host treats a reference that is already gone as removed; throw when
   it exists and cannot be removed.
+- A provider that is no `IExternalReferenceTarget` cannot keep references other node
+  managers add to its nodes. The server logs a warning for those declared at startup.
+  Adding one at runtime fails with `Bad_NotSupported`, and the other end does not keep
+  its half either.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
   `ICallableNodeProvider` calls fail before they reach the provider; without
   `IMonitoringNodeProvider` data change monitored items answer

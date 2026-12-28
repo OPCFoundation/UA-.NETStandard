@@ -158,6 +158,10 @@ namespace Opc.Ua.Server
         /// provider that owns the source. References to a source no provider owns are
         /// ignored.
         /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// <c>Bad_NotSupported</c>: the source belongs to a raw provider that is no
+        /// <see cref="IExternalReferenceTarget"/>.
+        /// </exception>
         ValueTask AddReferencesAsync(
             NodeId sourceId,
             IList<IReference> references,

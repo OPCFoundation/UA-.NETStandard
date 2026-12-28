@@ -828,12 +828,29 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
-            localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId);
-            await Server.NodeManager.AddReferencesAsync(
-                sourceId,
-                [new NodeStateReference(referenceTypeId, isInverse, target.NodeId)],
-                cancellationToken).ConfigureAwait(false);
+            target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId, out bool addedToTarget);
+            bool addedToSource = false;
+            localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId, out addedToSource);
+            try
+            {
+                await Server.NodeManager.AddReferencesAsync(
+                    sourceId,
+                    [new NodeStateReference(referenceTypeId, isInverse, target.NodeId)],
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // the owner of the source did not take the reference, so neither direction remains.
+                if (addedToTarget)
+                {
+                    target.RemoveReference(referenceTypeId, !isInverse, sourceId);
+                }
+                if (addedToSource)
+                {
+                    localSource!.RemoveReference(referenceTypeId, isInverse, target.NodeId);
+                }
+                throw;
+            }
         }
 
         /// <summary>
