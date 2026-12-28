@@ -3233,21 +3233,23 @@ namespace Opc.Ua
         /// <returns>Returns the method. Null if no method found.</returns>
         public virtual MethodState? FindMethod(ISystemContext context, NodeId methodId)
         {
-            var children = new List<BaseInstanceState>();
+            // every Call looks its method up here.
+            List<BaseInstanceState> children = RentChildrenList();
             GetChildren(context, children);
 
+            MethodState? found = null;
             for (int ii = 0; ii < children.Count; ii++)
             {
-                if (children[ii] is MethodState method)
+                if (children[ii] is MethodState method &&
+                    (method.NodeId == methodId || method.MethodDeclarationId == methodId))
                 {
-                    if (method.NodeId == methodId || method.MethodDeclarationId == methodId)
-                    {
-                        return method;
-                    }
+                    found = method;
+                    break;
                 }
             }
 
-            return null;
+            ReturnChildrenList(children);
+            return found;
         }
 
         /// <summary>
@@ -4394,10 +4396,7 @@ namespace Opc.Ua
                 referenceTypeId = default;
             }
 
-            // the list is used by this call only: a thread keeps one for its next browse. It is
-            // taken for the call, so a nested browse gets its own.
-            List<BaseInstanceState> children = t_browseChildren ?? [];
-            t_browseChildren = null;
+            List<BaseInstanceState> children = RentChildrenList();
 
             bool childrenRequired = referenceTypeId.IsNull;
 
@@ -4440,11 +4439,7 @@ namespace Opc.Ua
                 }
             }
 
-            if (children.Capacity <= kMaxRetainedChildren)
-            {
-                children.Clear();
-                t_browseChildren = children;
-            }
+            ReturnChildrenList(children);
 
             List<Notifier>? notifiers = null;
             Lock? nl = Volatile.Read(ref m_notifiersLock);
@@ -4580,15 +4575,40 @@ namespace Opc.Ua
         private const int kMaxReservedReferences = 64;
 
         /// <summary>
-        /// The largest list of children a thread keeps for its next browse.
+        /// Takes the thread's empty list for <see cref="GetChildren"/>, or a new one when an
+        /// outer operation on this thread uses it. The caller owns it until it gives it back with
+        /// <see cref="ReturnChildrenList"/>, or drops it when it throws.
+        /// </summary>
+        private static List<BaseInstanceState> RentChildrenList()
+        {
+            List<BaseInstanceState> children = t_children ?? [];
+            t_children = null;
+            return children;
+        }
+
+        /// <summary>
+        /// Clears a list of <see cref="RentChildrenList"/> and keeps it for the thread, unless it
+        /// grew too large.
+        /// </summary>
+        private static void ReturnChildrenList(List<BaseInstanceState> children)
+        {
+            if (children.Capacity <= kMaxRetainedChildren)
+            {
+                children.Clear();
+                t_children = children;
+            }
+        }
+
+        /// <summary>
+        /// The largest list of children a thread keeps for its next operation.
         /// </summary>
         private const int kMaxRetainedChildren = 256;
 
         /// <summary>
-        /// The empty children list of the last <see cref="PopulateBrowser"/> call of the thread.
+        /// The empty children list of the thread, or <c>null</c> while an operation uses it.
         /// </summary>
         [ThreadStatic]
-        private static List<BaseInstanceState>? t_browseChildren;
+        private static List<BaseInstanceState>? t_children;
 
         /// <summary>
         /// Reads the values for a set of attributes.
