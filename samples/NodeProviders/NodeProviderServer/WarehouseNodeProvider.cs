@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Server;
 
@@ -53,6 +54,7 @@ namespace NodeProviderServer
             CancellationToken cancellationToken)
         {
             m_context = context;
+            m_logger = context.Telemetry.CreateLogger<WarehouseNodeProvider>();
             m_namespaceIndex = (ushort)context.NamespaceUris.GetIndexOrAppend(NamespaceUri);
             // the Objects folder belongs to another provider: declare the reference to our root.
             references.Add(
@@ -210,9 +212,23 @@ namespace NodeProviderServer
             ReadOnlyMemory<CallOperation> operations,
             CancellationToken cancellationToken)
         {
+            ServerSystemContext? auditContext = null;
             foreach (CallOperation operation in operations.Span)
             {
                 CallMethodResult result = Withdraw(operation);
+                // the host audits the calls it refuses, the provider the ones it runs: only the
+                // provider knows whether an argument is secret. The quantity is not.
+                if (m_context!.Auditing)
+                {
+                    m_context.ReportAuditUpdateMethodEvent(
+                        auditContext ??= m_context.DefaultSystemContext.Copy(context),
+                        operation.Request.ObjectId,
+                        operation.Request.MethodId,
+                        operation.Request.InputArguments,
+                        "Method/Call",
+                        result.StatusCode,
+                        m_logger!);
+                }
                 operation.SetResult(result, result.StatusCode);
                 if (operation.Error?.StatusCode == StatusCodes.BadResponseTooLarge)
                 {
@@ -464,6 +480,7 @@ namespace NodeProviderServer
 
         private readonly WarehouseStore m_store;
         private INodeProviderContext? m_context;
+        private ILogger? m_logger;
         private ushort m_namespaceIndex;
     }
 }

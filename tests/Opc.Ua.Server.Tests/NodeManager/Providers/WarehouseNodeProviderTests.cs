@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using NodeProviderServer;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
@@ -29,6 +31,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static readonly string[] s_articles = ["A-100", "A-200", "B-100"];
         private static readonly string[] s_articleParts = ["Price", "Stock", "Withdraw"];
 
+        private readonly RecordingAuditSink m_audit = new();
         private string m_pkiRoot = null!;
         private WarehouseStore m_store = null!;
         private ServerFixture<ReferenceServer> m_fixture = null!;
@@ -46,6 +49,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             m_fixture = new ServerFixture<ReferenceServer>(telemetry =>
             {
                 var server = new ReferenceServer(telemetry);
+                server.Services.AddSingleton<IAuditEventSink>(m_audit);
                 server.AddNodeManager(NodeProviders.CreateFactory(
                     (context, configuration) => new WarehouseNodeProvider(m_store),
                     WarehouseNodeProvider.NamespaceUri));
@@ -187,6 +191,27 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(Stock(), Is.EqualTo(kStock));
         }
 
+        /// <summary>
+        /// Every call leaves one audit event with its arguments, whether it changed the stock or not.
+        /// </summary>
+        [TestCase(1u, true)]
+        [TestCase(kStock + 1, false)]
+        public async Task CallsAreAuditedAsync(uint quantity, bool succeeds)
+        {
+            while (m_audit.Events.TryDequeue(out _))
+            {
+            }
+
+            await WithdrawAsync("Warehouse.A-100", Variant.From(quantity)).ConfigureAwait(false);
+
+            AuditUpdateMethodEventState[] calls = [.. m_audit.Events.OfType<AuditUpdateMethodEventState>()];
+            Assert.That(calls, Has.Length.EqualTo(1));
+            Assert.That(calls[0].Status!.Value, Is.EqualTo(succeeds));
+            Assert.That(calls[0].SourceNode!.Value, Is.EqualTo(Id("Warehouse.A-100")));
+            Assert.That(calls[0].MethodId!.Value, Is.EqualTo(Id("Warehouse.A-100.Withdraw")));
+            Assert.That(calls[0].InputArguments!.Value[0], Is.EqualTo(Variant.From(quantity)));
+        }
+
         [Test]
         public async Task SubscriptionReportsTheNewStockAsync()
         {
@@ -321,6 +346,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             var header = (RequestHeader)m_requestHeader.Clone();
             header.Timestamp = DateTimeUtc.Now;
             return header;
+        }
+
+        /// <summary>
+        /// Keeps the audit events of the server.
+        /// </summary>
+        private sealed class RecordingAuditSink : IAuditEventSink
+        {
+            public ConcurrentQueue<AuditEventState> Events { get; } = new();
+
+            public void ReportAuditEvent(ISystemContext context, AuditEventState e)
+            {
+                Events.Enqueue(e);
+            }
         }
     }
 }
