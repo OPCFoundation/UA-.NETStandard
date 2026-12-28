@@ -967,6 +967,20 @@ namespace Opc.Ua.Server
         public uint MaxDurableQueueSize { get; set; }
 
         /// <summary>
+        /// Gets or sets how many levels deep the AddNodes service may nest nodes, or 0 for no limit.
+        /// </summary>
+        /// <value>The maximum number of levels. The default is 256.</value>
+        /// <remarks>
+        /// The level of a node is the number of nodes from the root of its subtree in this node
+        /// manager down to the node itself: a node below a node of another node manager is on
+        /// level 1. AddNodes answers an item beyond the limit with
+        /// <see cref="StatusCodes.BadReferenceNotAllowed"/>. Nodes the server adds itself, from a
+        /// NodeSet or with the <see cref="IAddressSpaceEditor"/>, are not limited, but a client
+        /// cannot add nodes below one that is on the last level or deeper.
+        /// </remarks>
+        public uint MaxAddNodesDepth { get; set; } = 256;
+
+        /// <summary>
         /// Gets or sets the minimum sampling interval supported by the server (in milliseconds).
         /// </summary>
         /// <value>The minimum supported sampling interval.</value>
@@ -2344,6 +2358,34 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether a child of the parent would be nested deeper than <see cref="MaxAddNodesDepth"/>.
+        /// </summary>
+        private bool ExceedsMaxAddNodesDepth(NodeId parentNodeId)
+        {
+            uint limit = MaxAddNodesDepth;
+            if (limit == 0)
+            {
+                return false;
+            }
+
+            NodeState? ancestor = PredefinedNodes.TryGetValue(parentNodeId, out NodeState? parent) ? parent : null;
+            for (uint level = 1; ancestor != null; level++)
+            {
+                if (level >= limit)
+                {
+                    return true;
+                }
+                // a parent of another node manager is not one of the levels.
+                ancestor = (ancestor as BaseInstanceState)?.Parent is { } next &&
+                    PredefinedNodes.TryGetValue(next.NodeId, out NodeState? indexed) &&
+                    ReferenceEquals(indexed, next)
+                    ? next
+                    : null;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Validates an AddNodes request and creates its node using the reserved identifier.
         /// </summary>
         private async ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeCoreAsync(
@@ -2416,6 +2458,15 @@ namespace Opc.Ua.Server
             // registration refuses an identifier another node took, and a rollback,
             // like a removal, is not gated.
             using var editLease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+
+            // checked under the gate: an edit may have moved or replaced the parent.
+            if (ExceedsMaxAddNodesDepth(parentNodeId))
+            {
+                return (ServiceResult.Create(
+                    StatusCodes.BadReferenceNotAllowed,
+                    "The node would be nested more than {0} levels deep.",
+                    MaxAddNodesDepth), NodeId.Null);
+            }
 
             // Resolve target NodeId: honour caller-supplied NodeId when present and
             // valid, otherwise allocate a fresh one from this manager's namespace.
@@ -3780,7 +3831,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Registers a node and its children: assigns missing or colliding instance
         /// NodeIds, completes the create lifecycle, runs the instance hooks, indexes
-        /// the node, recurses into the children and raises
+        /// the node, registers the children and raises
         /// <see cref="OnPredefinedNodeAdded"/>. The one registration pipeline behind
         /// activation, the editor and the AddNodes service.
         /// </summary>
@@ -3796,6 +3847,78 @@ namespace Opc.Ua.Server
             PredefinedNodeRegistration registration,
             CancellationToken cancellationToken,
             SubtreeAddition? addition = null)
+        {
+            NodeState activeRoot = await IndexForRegistrationAsync(
+                context, node, registration, addition, cancellationToken).ConfigureAwait(false);
+
+            // a node is completed after its descendants: it stays in the list of pending
+            // nodes, marked as indexed, below its children.
+            var children = new List<BaseInstanceState>();
+            activeRoot.GetChildren(context, children);
+            if (children.Count > 0)
+            {
+                PredefinedNodeRegistration childRegistration = registration.ForChild();
+                var pending = new Stack<(NodeState Node, bool IsIndexed)>();
+                PushChildrenForRegistration(activeRoot, children, pending);
+                while (pending.Count > 0)
+                {
+                    (NodeState Node, bool IsIndexed) next = pending.Pop();
+                    NodeState activeNode = next.Node;
+                    if (!next.IsIndexed)
+                    {
+                        activeNode = await IndexForRegistrationAsync(
+                            context, next.Node, childRegistration, addition, cancellationToken)
+                            .ConfigureAwait(false);
+                        children.Clear();
+                        activeNode.GetChildren(context, children);
+                        if (children.Count > 0)
+                        {
+                            pending.Push((activeNode, true));
+                            PushChildrenForRegistration(activeNode, children, pending);
+                            continue;
+                        }
+                    }
+                    await CompleteRegistrationAsync(context, activeNode, childRegistration, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            await CompleteRegistrationAsync(context, activeRoot, registration, cancellationToken)
+                .ConfigureAwait(false);
+            return activeRoot;
+        }
+
+        /// <summary>
+        /// Adds the children of a registered node to the pending nodes of a registration, so
+        /// that the first child is registered next.
+        /// </summary>
+        private static void PushChildrenForRegistration(
+            NodeState parent,
+            List<BaseInstanceState> children,
+            Stack<(NodeState Node, bool IsIndexed)> pending)
+        {
+            for (int ii = children.Count - 1; ii >= 0; ii--)
+            {
+                // Propagate type hierarchy flag from parent to children
+                if (parent.IsPartOfTypeHierarchy)
+                {
+                    children[ii].IsPartOfTypeHierarchy = true;
+                }
+                pending.Push((children[ii], false));
+            }
+        }
+
+        /// <summary>
+        /// The part of <see cref="RegisterSubtreeAsync"/> that runs for a node before its
+        /// children are registered.
+        /// </summary>
+        /// <returns>The indexed node: <paramref name="node"/> or its replacement by an instance hook.</returns>
+        private async ValueTask<NodeState> IndexForRegistrationAsync(
+            ISystemContext context,
+            NodeState node,
+            PredefinedNodeRegistration registration,
+            SubtreeAddition? addition,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -3813,23 +3936,19 @@ namespace Opc.Ua.Server
             cancellationToken.ThrowIfCancellationRequested();
             addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
             IndexPredefinedNode(activeNode, registration.ReservedNodeId);
+            return activeNode;
+        }
 
-            var children = new List<BaseInstanceState>();
-            activeNode.GetChildren(context, children);
-            PredefinedNodeRegistration childRegistration = registration.ForChild();
-
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                // Propagate type hierarchy flag from parent to children
-                if (activeNode.IsPartOfTypeHierarchy)
-                {
-                    children[ii].IsPartOfTypeHierarchy = true;
-                }
-
-                await RegisterSubtreeAsync(context, children[ii], childRegistration, cancellationToken, addition)
-                    .ConfigureAwait(false);
-            }
-
+        /// <summary>
+        /// The part of <see cref="RegisterSubtreeAsync"/> that runs for a node after its
+        /// children are registered.
+        /// </summary>
+        private async ValueTask CompleteRegistrationAsync(
+            ISystemContext context,
+            NodeState activeNode,
+            PredefinedNodeRegistration registration,
+            CancellationToken cancellationToken)
+        {
             if (NodeManagerGenerationRegistry.Of(Server).GetHost(this, out _) is { } recovery)
             {
                 await recovery.ResolveUnresolvedSourcesAsync(
@@ -3842,11 +3961,13 @@ namespace Opc.Ua.Server
             {
                 m_localAddressSpace?.NotifyAdded(activeNode);
             }
-            using (new EditCallbackScope(s_editCallback.Value))
-            {
-                OnPredefinedNodeAdded(context, activeNode);
-            }
-            return activeNode;
+            RaisePredefinedNodeAdded(context, activeNode);
+        }
+
+        private void RaisePredefinedNodeAdded(ISystemContext context, NodeState activeNode)
+        {
+            using var callbackScope = new EditCallbackScope(s_editCallback.Value);
+            OnPredefinedNodeAdded(context, activeNode);
         }
 
         /// <summary>
@@ -4032,6 +4153,43 @@ namespace Opc.Ua.Server
         /// <returns>The registered node: <paramref name="node"/> or its replacement by an instance hook.</returns>
         private NodeState RegisterSubtree(ISystemContext context, NodeState node, SubtreeAddition addition)
         {
+            NodeState activeRoot = IndexForRegistration(context, node, addition);
+
+            var children = new List<BaseInstanceState>();
+            activeRoot.GetChildren(context, children);
+            if (children.Count > 0)
+            {
+                var pending = new Stack<(NodeState Node, bool IsIndexed)>();
+                PushChildrenForRegistration(activeRoot, children, pending);
+                while (pending.Count > 0)
+                {
+                    (NodeState Node, bool IsIndexed) next = pending.Pop();
+                    NodeState activeNode = next.Node;
+                    if (!next.IsIndexed)
+                    {
+                        activeNode = IndexForRegistration(context, next.Node, addition);
+                        children.Clear();
+                        activeNode.GetChildren(context, children);
+                        if (children.Count > 0)
+                        {
+                            pending.Push((activeNode, true));
+                            PushChildrenForRegistration(activeNode, children, pending);
+                            continue;
+                        }
+                    }
+                    RaisePredefinedNodeAdded(context, activeNode);
+                }
+            }
+
+            RaisePredefinedNodeAdded(context, activeRoot);
+            return activeRoot;
+        }
+
+        /// <summary>
+        /// Synchronous form of <see cref="IndexForRegistrationAsync"/>.
+        /// </summary>
+        private NodeState IndexForRegistration(ISystemContext context, NodeState node, SubtreeAddition addition)
+        {
             PrepareInstanceNodeIdsForRegistration(context, node);
             CompleteLifecycleForRegistration(context, node, CancellationToken.None);
             NodeState? parent = (node as BaseInstanceState)?.Parent;
@@ -4044,25 +4202,6 @@ namespace Opc.Ua.Server
             }
             addition.RecordIndexing(activeNode, Find(activeNode.NodeId));
             IndexPredefinedNode(activeNode, NodeId.Null);
-
-            var children = new List<BaseInstanceState>();
-            activeNode.GetChildren(context, children);
-
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                // Propagate type hierarchy flag from parent to children
-                if (activeNode.IsPartOfTypeHierarchy)
-                {
-                    children[ii].IsPartOfTypeHierarchy = true;
-                }
-
-                RegisterSubtree(context, children[ii], addition);
-            }
-
-            using (new EditCallbackScope(s_editCallback.Value))
-            {
-                OnPredefinedNodeAdded(context, activeNode);
-            }
             return activeNode;
         }
 
@@ -4192,10 +4331,79 @@ namespace Opc.Ua.Server
                 .ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Unindexes the reserved subtree iteratively, completing each node after its descendants.
+        /// </summary>
         private async ValueTask RemovePredefinedNodeCoreAsync(
             ISystemContext context,
             NodeState node,
             List<LocalReference> referencesToRemove,
+            IManagedNodeHost? host,
+            CancellationToken cancellationToken)
+        {
+            var children = new List<BaseInstanceState>();
+            var pending = new Stack<PredefinedNodeRemoval>();
+            pending.Push(new PredefinedNodeRemoval(node));
+            while (pending.Count > 0)
+            {
+                PredefinedNodeRemoval removal = pending.Pop();
+                if (removal.TypeTree == null)
+                {
+                    removal = await UnindexPredefinedNodeAsync(context, removal.Node, host, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (removal.TypeTree == null)
+                    {
+                        // not (or no longer) indexed: its children are left alone.
+                        continue;
+                    }
+
+                    children.Clear();
+                    removal.Node.GetChildren(context, children);
+                    if (children.Count > 0)
+                    {
+                        pending.Push(removal);
+                        for (int ii = 0; ii < children.Count; ii++)
+                        {
+                            removal.Node.RemoveChild(children[ii]);
+                        }
+                        for (int ii = children.Count - 1; ii >= 0; ii--)
+                        {
+                            pending.Push(new PredefinedNodeRemoval(children[ii]));
+                        }
+                        continue;
+                    }
+                }
+
+                await CompletePredefinedNodeRemovalAsync(context, removal, referencesToRemove, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A node whose removal is pending, with the state captured when it left the index.
+        /// </summary>
+        /// <param name="Node">The node to remove.</param>
+        /// <param name="TypeTree">The type tree of the removal, or null while the node is indexed.</param>
+        /// <param name="RegistrationVersion">The version of the type registration, 0 for an instance.</param>
+        /// <param name="StagingServer">The staging server of the node manager, if any.</param>
+        /// <param name="WasServing">Whether the node manager served requests.</param>
+        /// <param name="RetainedParent">The parent the node was removed from.</param>
+        private readonly record struct PredefinedNodeRemoval(
+            NodeState Node,
+            TypeTable? TypeTree = null,
+            long RegistrationVersion = 0,
+            ChangePreparer.StagingServer? StagingServer = null,
+            bool WasServing = false,
+            NodeState? RetainedParent = null);
+
+        /// <summary>
+        /// The part of <see cref="RemovePredefinedNodeAsync"/> that runs for a node before its
+        /// children are removed.
+        /// </summary>
+        /// <returns>The removal to complete; without a type tree when the node is not indexed.</returns>
+        private async ValueTask<PredefinedNodeRemoval> UnindexPredefinedNodeAsync(
+            ISystemContext context,
+            NodeState node,
             IManagedNodeHost? host,
             CancellationToken cancellationToken)
         {
@@ -4206,7 +4414,7 @@ namespace Opc.Ua.Server
                 (!stagingServer.IsStaging && !stagingServer.IsDetached);
             if (!TryRemoveIndexedNode(host, node))
             {
-                return;
+                return new PredefinedNodeRemoval(node);
             }
 
             if (stagingServer?.IsStaging == true)
@@ -4230,28 +4438,33 @@ namespace Opc.Ua.Server
                 instance.Parent.RemoveChild(instance);
             }
 
-            // remove children.
-            var children = new List<BaseInstanceState>();
-            node.GetChildren(context, children);
+            return new PredefinedNodeRemoval(
+                node, typeTree, registrationVersion, stagingServer, wasServing, retainedParent);
+        }
 
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                node.RemoveChild(children[ii]);
-            }
-
-            for (int ii = 0; ii < children.Count; ii++)
-            {
-                await RemovePredefinedNodeCoreAsync(context, children[ii], referencesToRemove, host, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+        /// <summary>
+        /// The part of <see cref="RemovePredefinedNodeAsync"/> that runs for a node after its
+        /// children were removed.
+        /// </summary>
+        private async ValueTask CompletePredefinedNodeRemovalAsync(
+            ISystemContext context,
+            PredefinedNodeRemoval removal,
+            List<LocalReference> referencesToRemove,
+            CancellationToken cancellationToken)
+        {
+            NodeState node = removal.Node;
 
             // remove from type table.
-
-            if (node is BaseTypeState type && registrationVersion != 0 &&
+            if (node is BaseTypeState type && removal.RegistrationVersion != 0 &&
                 !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
             {
                 MasterNodeManager.RemoveTypeRegistration(
-                    Server, typeTree, type.NodeId, registrationVersion, stagingServer, wasServing);
+                    Server,
+                    removal.TypeTree!,
+                    type.NodeId,
+                    removal.RegistrationVersion,
+                    removal.StagingServer,
+                    removal.WasServing);
             }
 
             // remove inverse references.
@@ -4282,9 +4495,10 @@ namespace Opc.Ua.Server
             if (referencesToRemove is not UnannouncedRemovalReferences)
             {
                 m_localAddressSpace?.NotifyRemoved(node.NodeId);
-                if (retainedParent != null && PredefinedNodes.ContainsKey(retainedParent.NodeId))
+                if (removal.RetainedParent != null &&
+                    PredefinedNodes.ContainsKey(removal.RetainedParent.NodeId))
                 {
-                    m_localAddressSpace?.NotifyAdded(retainedParent);
+                    m_localAddressSpace?.NotifyAdded(removal.RetainedParent);
                 }
             }
         }
@@ -4504,15 +4718,51 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Recursively adds the types to the type tree.
+        /// Adds a type to the type tree, after the supertypes of this node manager that the type
+        /// tree does not know yet.
         /// </summary>
+        /// <exception cref="ServiceResultException">The type is one of its own supertypes.</exception>
         protected void AddTypesToTypeTree(BaseTypeState type)
         {
-            if (!type.SuperTypeId.IsNull && !Server.TypeTree.IsKnown(type.SuperTypeId))
+            BaseTypeState? superType = FindUnknownSuperType(type);
+            if (superType == null)
             {
-                AddTypesToTypeTree(type.SuperTypeId);
+                AddTypeToTypeTree(type);
+                return;
             }
 
+            var visited = new HashSet<NodeId> { type.NodeId };
+            var types = new Stack<BaseTypeState>();
+            types.Push(type);
+            for (; superType != null; superType = FindUnknownSuperType(superType))
+            {
+                if (!visited.Add(superType.NodeId))
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadTypeDefinitionInvalid,
+                        "The type hierarchy contains a cycle at '{0}'.",
+                        superType.NodeId);
+                }
+                types.Push(superType);
+            }
+            while (types.Count > 0)
+            {
+                BaseTypeState next = types.Pop();
+                AddTypeToTypeTree(next);
+            }
+        }
+
+        private BaseTypeState? FindUnknownSuperType(BaseTypeState type)
+        {
+            return !type.SuperTypeId.IsNull &&
+                !Server.TypeTree.IsKnown(type.SuperTypeId) &&
+                PredefinedNodes.TryGetValue(type.SuperTypeId, out NodeState? node)
+                ? node as BaseTypeState
+                : null;
+        }
+
+        private void AddTypeToTypeTree(BaseTypeState type)
+        {
             if (type.NodeClass != NodeClass.ReferenceType)
             {
                 Server.TypeTree.AddSubtype(type.NodeId, type.SuperTypeId);
@@ -4524,7 +4774,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Recursively adds the types to the type tree.
+        /// Adds a type of this node manager to the type tree, after its supertypes.
         /// </summary>
         protected void AddTypesToTypeTree(NodeId typeId)
         {

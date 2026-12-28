@@ -1470,14 +1470,11 @@ namespace Opc.Ua.Subscriptions.Tests
             await WriteValueAsync(nodeC,
                 UnsecureRandom.Shared.Next(1, 10000)).ConfigureAwait(false);
 
-            // Wait one full publishing interval so the next Publish
-            // is guaranteed to span at least one sampling period
-            // for items B and C.
-            await Task.Delay(150).ConfigureAwait(false);
-
-            // A still triggers; C should still be linked
-            PublishResponse pubResp = await PublishAndWaitAsync().ConfigureAwait(false);
-            HashSet<uint> handles = CollectNotifiedHandles(pubResp);
+            // A still triggers; C should still be linked. A slow runner can
+            // return a notification that was queued before C was sampled, so
+            // publish until both items were reported.
+            HashSet<uint> handles = await PublishUntilHandlesObservedAsync([1u, 3u])
+                .ConfigureAwait(false);
 
             Assert.That(handles, Does.Contain(1u), "Trigger A should still report");
             Assert.That(handles, Does.Contain(3u),

@@ -971,7 +971,15 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         [TestCase("%[a^j-l]%")]
         public void ValidateRejectsInvalidLiteralLikePattern(string pattern)
         {
-            foreach (Variant literal in new[] { Variant.From(pattern), Variant.From(new LocalizedText(pattern)) })
+            Variant[] literals =
+            [
+                Variant.From(pattern),
+                Variant.From(new LocalizedText(pattern)),
+                Variant.From(new QualifiedName(pattern, 2)),
+                Variant.From(new NodeId(pattern, 2)),
+                Variant.From(new ExpandedNodeId(pattern, 2))
+            ];
+            foreach (Variant literal in literals)
             {
                 Ua.ContentFilter filter = BuildBinaryFilter(FilterOperator.Like, Variant.From("abc"), literal);
 
@@ -997,6 +1005,26 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
 
             Assert.That(ServiceResult.IsGood(result.Status), Is.True);
             Assert.That(result.ElementResults, Is.Empty);
+        }
+
+        /// <summary>
+        /// Literals that are converted to String, or not used as a pattern, stay valid.
+        /// </summary>
+        [Test]
+        public void ValidateAcceptsLiteralLikePatternOfOtherTypes()
+        {
+            Variant[] literals =
+            [
+                Variant.From(new QualifiedName("main%", 2)),
+                Variant.From(new NodeId(85)),
+                Variant.From(new ExpandedNodeId("main%", 2)),
+                Variant.From(85)
+            ];
+            foreach (Variant literal in literals)
+            {
+                Ua.ContentFilter filter = BuildBinaryFilter(FilterOperator.Like, Variant.From("abc"), literal);
+                Assert.That(ServiceResult.IsGood(filter.Validate(m_filterContext).Status), Is.True, $"{literal}");
+            }
         }
 
         [Test]
