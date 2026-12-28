@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -60,7 +62,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ReadOnlyMemory<MonitoredItemModifyOperation> modify = ModifyItem(out _);
             ReadOnlyMemory<MonitoredItemOperation> items = Items(out _);
             provider.Setup(p => p.CreateMonitoredItemsAsync(
-                m_operationContext, 7, 250, TimestampsToReturn.Server, create, false, ids, ct)).Returns(default(ValueTask));
+                m_operationContext,
+                It.Is<IProviderMonitoredItemFactory>(factory =>
+                    factory.SubscriptionId == 7 &&
+                    factory.PublishingInterval.Equals(250.0) &&
+                    factory.TimestampsToReturn == TimestampsToReturn.Server),
+                create,
+                ct)).Returns(default(ValueTask));
             provider.Setup(p => p.ModifyMonitoredItemsAsync(
                 m_operationContext, TimestampsToReturn.Source, modify, ct)).Returns(default(ValueTask));
             provider.Setup(p => p.SetMonitoringModeAsync(
@@ -103,21 +111,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The host can check the values of the items of the server only.
+        /// The host checks the values of the items its factory created only.
         /// </summary>
         [Test]
-        public async Task ItemsOfAnotherClassAreRefusedAndDeletedAsync()
+        public async Task ItemsTheFactoryDidNotCreateAreRefusedAndDeletedAsync()
         {
             IMonitoredItem item = Mock.Of<IMonitoredItem>();
             var deleted = new List<IMonitoredItem>();
             var provider = new Mock<IMonitoringNodeProvider>();
             provider.Setup(p => p.CreateMonitoredItemsAsync(
-                It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<double>(), It.IsAny<TimestampsToReturn>(),
-                It.IsAny<ReadOnlyMemory<MonitoredItemCreateOperation>>(), It.IsAny<bool>(),
-                It.IsAny<MonitoredItemIdFactory>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, uint _, double _, TimestampsToReturn _,
-                    ReadOnlyMemory<MonitoredItemCreateOperation> operations, bool _, MonitoredItemIdFactory _,
-                    CancellationToken _) =>
+                It.IsAny<OperationContext>(), It.IsAny<IProviderMonitoredItemFactory>(),
+                It.IsAny<ReadOnlyMemory<MonitoredItemCreateOperation>>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext _, IProviderMonitoredItemFactory _,
+                    ReadOnlyMemory<MonitoredItemCreateOperation> operations, CancellationToken _) =>
                 {
                     operations.Span[0].SetResult(item);
                     return default;
@@ -223,6 +229,69 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The host audits the calls it refuses, without the arguments. The provider audits those it runs.
+        /// </summary>
+        [Test]
+        public async Task HostAuditsTheCallsItRefusesAsync()
+        {
+            var events = new List<AuditUpdateMethodEventState>();
+            var systemContext = new ServerSystemContext(Mock.Of<IServerInternal>(
+                server => server.NamespaceUris == new NamespaceTable() && server.ServerUris == new StringTable()));
+            m_context.SetupGet(c => c.Auditing).Returns(true);
+            m_context.SetupGet(c => c.DefaultSystemContext).Returns(systemContext);
+            m_context.SetupGet(c => c.DefaultAuditContext).Returns(systemContext);
+            m_context.Setup(c => c.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
+                .Callback((ISystemContext _, AuditEventState e) => events.Add((AuditUpdateMethodEventState)e));
+            var session = new Mock<ISession>();
+            session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
+            using var context = new OperationContext(
+                new RequestHeader(), null!, RequestType.Call, RequestLifetime.None, session.Object);
+            var received = new List<NodeId>();
+            var provider = new Mock<ICallableNodeProvider>();
+            provider.Setup(p => p.CallAsync(
+                It.IsAny<OperationContext>(), It.IsAny<ReadOnlyMemory<CallOperation>>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext _, ReadOnlyMemory<CallOperation> operations, CancellationToken _) =>
+                {
+                    foreach (CallOperation operation in operations.Span)
+                    {
+                        received.Add(operation.Method!.NodeId);
+                        operation.SetResult(new CallMethodResult { StatusCode = StatusCodes.Good });
+                    }
+                    return default;
+                });
+            IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
+            MethodState?[] methods =
+            [
+                new MethodState(null) { NodeId = new NodeId("Run", 2), Executable = true, UserExecutable = true },
+                new MethodState(null) { NodeId = new NodeId("Denied", 2), Executable = true, UserExecutable = false },
+                null
+            ];
+            CallOperation[] calls = NodeManagerOperations.CreateCall(
+                Array.ConvertAll(methods, method => new CallMethodRequest
+                {
+                    ObjectId = s_nodeId,
+                    MethodId = method?.NodeId ?? s_foreignId,
+                    InputArguments = [Variant.From("secret")]
+                }),
+                Array.ConvertAll(methods, _ => new NodeHandle { NodeId = s_nodeId }),
+                methods,
+                out CallMethodResult[] results,
+                out ServiceResult[] errors);
+
+            await host.CallAsync(context, calls).ConfigureAwait(false);
+
+            Assert.That(received, Is.EqualTo(new[] { new NodeId("Run", 2) }));
+            Assert.That(errors[1].StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+            Assert.That(
+                events.ConvertAll(e => e.MethodId!.Value),
+                Is.EqualTo(new[] { new NodeId("Denied", 2), s_foreignId }));
+            Assert.That(
+                events.ConvertAll(e => (e.Status!.Value, e.InputArguments!.Value.Count)),
+                Has.All.EqualTo((false, 0)));
+        }
+
+        /// <summary>
         /// A cleanup may remove a reference that is already gone, but not hide a failure.
         /// </summary>
         [Test]
@@ -309,6 +378,72 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(await host.BrowseAsync(m_operationContext, point, objects).ConfigureAwait(false), Is.Null);
             }
             Assert.That(objects, Is.Empty);
+        }
+
+        /// <summary>
+        /// A page only touches its own references, and the next one goes on in the same list.
+        /// </summary>
+        [Test]
+        public async Task BrowseGoesThroughTheListOfTheProviderPageByPageAsync()
+        {
+            var references = new CountingList(1000);
+            Mock<INodeProvider> provider = CreateProvider();
+            provider.Setup(p => p.GetReferencesAsync(
+                It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IReadOnlyList<ProviderReference>>(references));
+            IAsyncNodeManager host = NodeProviders.Host(m_context.Object, provider.Object);
+            using ContinuationPoint point = CreateContinuationPoint(nodeClassMask: 0);
+            point.MaxResultsToReturn = 10;
+            var targets = new List<ExpandedNodeId>();
+
+            for (int page = 1; page <= 100; page++)
+            {
+                var found = new List<ReferenceDescription>();
+                ContinuationPoint? next = await host.BrowseAsync(m_operationContext, point, found)
+                    .ConfigureAwait(false);
+                targets.AddRange(found.ConvertAll(reference => reference.NodeId));
+                Assert.That(next, page < 100 ? Is.SameAs(point) : Is.Null);
+                // the first reference of the next page tells that there is one.
+                Assert.That(references.Reads, Is.LessThanOrEqualTo(page * 11));
+            }
+
+            Assert.That(targets, Is.EqualTo(Enumerable.Range(0, 1000).Select(CountingList.Target)));
+            provider.Verify(p => p.GetReferencesAsync(
+                It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// References to nodes of another server that are created when they are read.
+        /// </summary>
+        private sealed class CountingList(int count) : IReadOnlyList<ProviderReference>
+        {
+            public int Reads { get; private set; }
+
+            public int Count => count;
+
+            public ProviderReference this[int index]
+            {
+                get
+                {
+                    Reads++;
+                    return new ProviderReference(ReferenceTypeIds.Organizes, false, Target(index));
+                }
+            }
+
+            public static ExpandedNodeId Target(int index)
+            {
+                return new ExpandedNodeId((uint)index + 1, 0, "urn:opcfoundation.org:tests:remote", 1);
+            }
+
+            public IEnumerator<ProviderReference> GetEnumerator()
+            {
+                throw new NotSupportedException("The host must not go through the whole list.");
+            }
+
+            IEnumerator IEnumerable.GetEnumerator()
+            {
+                return GetEnumerator();
+            }
         }
 
         [Test]

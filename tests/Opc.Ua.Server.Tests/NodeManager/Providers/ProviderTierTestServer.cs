@@ -411,6 +411,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The operations the host passed on, as "service path".</summary>
         public ConcurrentQueue<string> Received { get; } = new();
 
+        /// <summary>The number of times the host asked for the metadata of a node.</summary>
+        public int MetadataReads => Volatile.Read(ref m_metadataReads);
+
+        /// <summary>Removes the references of a type that <see cref="Refer"/> added to a node.</summary>
+        public void ForgetReferences(string source, NodeId referenceTypeId)
+        {
+            List<ProviderReference> references = m_nodes[source].References;
+            lock (references)
+            {
+                references.RemoveAll(reference => reference.ReferenceTypeId == referenceTypeId);
+            }
+        }
+
         /// <summary>Empties <see cref="Received"/>.</summary>
         public void ForgetReceived()
         {
@@ -505,6 +518,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref m_metadataReads);
             if (!TryGet(handle, out Node? node))
             {
                 return new ValueTask<NodeMetadata?>((NodeMetadata?)null);
@@ -702,6 +716,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private readonly string m_namespaceUri;
         private readonly ConcurrentDictionary<string, Node> m_nodes = new();
+        private int m_metadataReads;
     }
 
     /// <summary>

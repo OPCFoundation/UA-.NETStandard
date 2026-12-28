@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager.Providers
@@ -396,6 +397,72 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(observer.SessionsClosing, Is.EqualTo(closing + 1));
         }
 
+        /// <summary>
+        /// Every observer can release what it holds for a session, also when one before it fails.
+        /// </summary>
+        [Test]
+        public async Task ObserverThatFailsDoesNotHideAClosingSessionFromTheOthersAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var failing = new FailingObserver();
+            var observer = new CountingObserver();
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(new FluentNodeManagerFactory(
+                        definition => definition
+                            .ConfigureFluent(nodes => nodes.AddFolder("Observed"))
+                            .Observe(failing)
+                            .Observe(observer),
+                        "urn:opcfoundation.org:tests:providers:observed"))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                (RequestHeader header, SecureChannelContext channel) = await m_server
+                    .CreateAndActivateSessionAsync(nameof(ObserverThatFailsDoesNotHideAClosingSessionFromTheOthersAsync))
+                    .ConfigureAwait(false);
+                NodeId sessionId = m_server.CurrentInstance.SessionManager.GetSession(header.AuthenticationToken)!.Id;
+                AsyncCustomNodeManager manager = m_server.CurrentInstance.NodeManager.AsyncNodeManagers
+                    .OfType<AsyncCustomNodeManager>()
+                    .Single(candidate => candidate.Definition.Observers.Contains(observer));
+                using OperationContext context = CreateContext(RequestType.CloseSession);
+
+                AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(
+                    async () => await manager.SessionClosingAsync(context, sessionId, true).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+                Assert.That(failure!.InnerExceptions, Has.Count.EqualTo(1));
+                Assert.That(failure.InnerException, Is.TypeOf<InvalidOperationException>());
+                Assert.That(observer.SessionsClosing, Is.EqualTo(1));
+
+                await m_server.CloseSessionAsync(channel, header, true, RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(observer.SessionsClosing, Is.EqualTo(2));
+            }
+            finally
+            {
+                // the open sessions close for the manager when it is removed.
+                failing.Fails = false;
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private sealed class FailingObserver : NodeManagerObserver
+        {
+            public bool Fails { get; set; } = true;
+
+            public override ValueTask OnSessionClosingAsync(
+                OperationContext context,
+                NodeId sessionId,
+                bool deleteSubscriptions,
+                CancellationToken cancellationToken)
+            {
+                return Fails
+                    ? throw new InvalidOperationException("The observer cannot release the session.")
+                    : default(ValueTask);
+            }
+        }
+
         [Test]
         public async Task RawTierCallsMethodsOfACallableProviderAsync()
         {
@@ -596,6 +663,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 // the restrictions of the node replace the default.
                 m_server.RawProvider.Overlays["Plant.Line.Station.Speed"] = metadata =>
                     metadata.AccessRestrictions = AccessRestrictionType.SessionRequired;
+                Assert.That(
+                    await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+
+                // that also holds for a node which says that it has none.
+                m_server.RawProvider.Overlays["Plant.Line.Station.Speed"] = metadata =>
+                    metadata.AccessRestrictions = AccessRestrictionType.None;
                 Assert.That(
                     await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.Good));

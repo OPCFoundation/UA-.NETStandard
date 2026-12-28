@@ -12326,10 +12326,33 @@ namespace Opc.Ua.Server
             bool deleteSubscriptions,
             CancellationToken cancellationToken)
         {
-            await InvokeSessionClosingHandlersAsync(sessionId, cancellationToken).ConfigureAwait(false);
-            await NotifyObserversAsync(
-                (observer, ct) => observer.OnSessionClosingAsync(context, sessionId, deleteSubscriptions, ct),
-                cancellationToken).ConfigureAwait(false);
+            // each of them releases resources of the session, so one that fails does not stop the others.
+            List<Exception>? errors = null;
+            try
+            {
+                await InvokeSessionClosingHandlersAsync(sessionId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AggregateException exception)
+            {
+                errors = [.. exception.InnerExceptions];
+            }
+            foreach (NodeManagerObserver observer in Definition.Observers)
+            {
+                try
+                {
+                    await observer
+                        .OnSessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    (errors ??= []).Add(exception);
+                }
+            }
+            if (errors != null)
+            {
+                throw new AggregateException("Session-resource cleanup failed.", errors);
+            }
         }
 
         private static async ValueTask NotifyMonitoredItemModifiedAsync(

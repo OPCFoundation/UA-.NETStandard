@@ -573,17 +573,24 @@ the methods of the condition find the branch by the EventId.
   `TimestampWrite` bit answers `Bad_WriteNotSupported`.
 - `AccessLevel`, `WriteMask` and `Executable` can depend on the user. With a
   context, return what its user may do (UserAccessLevel, UserWriteMask,
-  UserExecutable); with a null context, what the node allows. The host answers
-  `Bad_UserAccessDenied` when only the user is denied.
+  UserExecutable); with a null context, what the node allows. The host asks for
+  both and requires both; it answers `Bad_UserAccessDenied` when only the user is
+  denied.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
-  node that sets none of its own, as they do to in-memory nodes.
+  node that sets none of its own, as they do to in-memory nodes. Setting
+  `AccessRestrictions` to `None` is a setting of its own: the default does not apply.
 - `GetReferencesAsync` returns every reference of a node, forward and inverse
   (`HasTypeDefinition` included). The host filters by direction, reference type
   and node class, pages with BrowseNext and answers TranslateBrowsePathsToNodeIds
-  from the same list, so Browse and path translation always agree.
-  It leaves out targets the user may not browse, so set `RolePermissions` and
-  `AccessRestrictions` in the metadata of nodes that are not visible to everybody.
+  from the same list, so Browse and path translation always agree. The host does
+  not copy the list. A continuation point keeps it, so do not change it after you
+  returned it. Browse leaves out targets the user may not browse, so set
+  `RolePermissions` and `AccessRestrictions` in the metadata of nodes that are not
+  visible to everybody.
+- To translate a path, the host reads the metadata of every target of the matching
+  reference type. A path that needs more than 100,000 of them, or a request that
+  needs more than 1,000,000, answers `Bad_QueryTooComplex`.
 - A Browse of a raw provider's node with a View answers `Bad_ViewIdUnknown`.
 - `ReadAsync` answers the Value attribute. The host reads the attributes the
   metadata holds from the metadata when the provider leaves the operation alone,
@@ -596,6 +603,9 @@ the methods of the condition find the branch by the EventId.
 - The host reports an `AuditWriteUpdateEventType` event for every write, refused
   or not, when auditing is on. The event has no old value, because only the
   provider could read it.
+- The host reports an `AuditUpdateMethodEventType` event for a call it refuses,
+  without the input arguments. The provider reports the calls it runs, because it
+  knows which arguments are secret.
 - The outputs of a call count towards the size limit of the response. When a
   result exceeds it, `CallOperation.Error` is `Bad_ResponseTooLarge` and the whole
   Call fails, so stop running the remaining methods.
@@ -611,12 +621,15 @@ the methods of the condition find the branch by the EventId.
   Aggregate filters answer `Bad_MonitoredItemFilterUnsupported`.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
-  provider then creates the items with `MonitoredItem.Create` and reports the values
-  with `QueueValue`. The host checks the permissions and the `AccessLevel` for the
-  current user of the subscription before every value, and reports
-  `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the access is
-  denied. It refuses items of another class with `Bad_NotSupported`, because it
-  cannot check them.
+  provider then creates the items with the `IProviderMonitoredItemFactory` of the
+  request and reports the values with `QueueValue`. The host checks the permissions
+  and the `AccessLevel` for the current user of the subscription before every value,
+  and reports `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the
+  access is denied. When the check takes long, the reported values wait for it in
+  their order. The sampling interval still applies to the time you reported a value,
+  and when too many wait, the discard policy of the item applies. The host refuses an
+  item that was created in another way with `Bad_NotSupported`, because it cannot
+  check its values.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
   of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
   removal of the provider fails with a `NotSupportedException` while clients

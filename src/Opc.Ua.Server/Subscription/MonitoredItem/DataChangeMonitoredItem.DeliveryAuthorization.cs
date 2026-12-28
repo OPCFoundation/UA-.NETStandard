@@ -12,35 +12,39 @@ namespace Opc.Ua.Server
     public sealed partial class DataChangeMonitoredItem
     {
         /// <summary>
-        /// Checks the access of the subscriber before every value the source reports from now on,
-        /// and for the values it reported while it created the item.
+        /// Checks the access of the subscriber before every value the source reports. Call it
+        /// before the source gets the item, so no value is queued without the check.
         /// </summary>
         /// <remarks>
         /// For the items of a source outside the server, which only reports values and does not
         /// know who receives them. The nodes of the in-memory tier check their items themselves.
         /// </remarks>
-        /// <param name="context">The request that creates the item.</param>
-        /// <param name="validate">Validates the access for the context of the subscriber.</param>
-        internal async ValueTask AuthorizeDeliveriesAsync(
-            OperationContext context,
-            Func<OperationContext, ValueTask<ServiceResult>> validate)
+        /// <param name="session">
+        /// The session that creates the item. The item does not know it before it is part of its
+        /// subscription.
+        /// </param>
+        /// <param name="check">Checks the access for the context of the subscriber.</param>
+        internal void CheckDeliveries(
+            ISession? session,
+            Func<OperationContext, ValueTask<DeliveryAccess>> check)
         {
-            var deliveries = new AuthorizedDeliveries(context.Session, validate);
             lock (m_lock)
             {
-                // from here on no value is queued without the check.
-                Volatile.Write(ref m_deliveries, deliveries);
+                m_staged = new StagedDeliveries(session, check);
             }
-            ServiceResult access = await deliveries.ValidateAsync(context).ConfigureAwait(false);
-            if (ServiceResult.IsBad(access))
-            {
-                // the client does not have the item yet, so it receives the status only.
-                lock (m_lock)
-                {
-                    ClearQueuedNotifications();
-                    _ = QueueValueCore(default, access, ignoreFilters: true, initialValue: true);
-                }
-            }
+        }
+
+        /// <summary>
+        /// Whether the item checks the access of the subscriber before every value.
+        /// </summary>
+        internal bool ChecksDeliveries => m_staged != null;
+
+        /// <summary>
+        /// Reports why the subscriber has no access when the source did not report a value yet.
+        /// </summary>
+        internal void ReportDeniedAccess()
+        {
+            Stage(new Delivery(DeliveryKind.DenialOnly, default, null, IgnoreFilters: true));
         }
 
         /// <summary>
@@ -52,187 +56,388 @@ namespace Opc.Ua.Server
             bool ignoreFilters,
             bool initialValue)
         {
-            if (!TryDeliverAuthorized(in value, error, ignoreFilters, initialValue) &&
-                !QueueValueCore(in value, error, ignoreFilters, initialValue, authorized: false))
+            if (m_staged == null)
             {
-                // the check was bound in between.
-                _ = TryDeliverAuthorized(in value, error, ignoreFilters, initialValue);
+                QueueValueCore(in value, error, ignoreFilters, initialValue);
+                return;
+            }
+            Stage(new Delivery(
+                initialValue ? DeliveryKind.InitialValue : DeliveryKind.Value,
+                value.IsNull ? value : value.Copy(),
+                error,
+                ignoreFilters));
+        }
+
+        /// <summary>
+        /// Adds an entry to those that wait for the check, and checks them unless that is under way.
+        /// </summary>
+        private void Stage(in Delivery delivery)
+        {
+            StagedDeliveries staged = m_staged!;
+            lock (m_lock)
+            {
+                // the item could not queue the value now, so it must not appear later either.
+                if (m_isDisposed || MonitoringMode == MonitoringMode.Disabled)
+                {
+                    return;
+                }
+                if (delivery.Kind == DeliveryKind.DenialOnly && staged.HasReported)
+                {
+                    return;
+                }
+                staged.HasReported = true;
+                AddStagedLocked(staged, delivery);
+                if (staged.IsDelivering)
+                {
+                    return;
+                }
+                staged.IsDelivering = true;
+            }
+            // completes before it returns when the check needs no I/O.
+            _ = DeliverAsync(staged);
+        }
+
+        /// <summary>
+        /// Adds an entry the way the queue of the item would when it got the value now: a value
+        /// that comes before the next sample is due replaces the last one, and a loss follows the
+        /// discard policy and is reported with the Overflow bit.
+        /// </summary>
+        private void AddStagedLocked(StagedDeliveries staged, Delivery delivery)
+        {
+            LinkedList<Delivery> entries = staged.Entries;
+            LinkedListNode<Delivery>? last = entries.Last;
+            bool aggregates = AggregateFilter != null;
+            if (m_dataChangeQueueHandler is { } queue && !aggregates)
+            {
+                if (last == null)
+                {
+                    staged.NextSampleTime = queue.NextSampleTime;
+                }
+                long now = queue.Now;
+                // the check under way does not cover the new value, so it must not replace an entry
+                // that the check covers. The queue does that later, by the time of the values.
+                if (now < staged.NextSampleTime &&
+                    delivery.Kind == DeliveryKind.Value &&
+                    last?.Value.Kind == DeliveryKind.Value &&
+                    entries.Count > staged.Covered)
+                {
+                    last.Value = delivery with { ReceivedAt = last.Value.ReceivedAt, Overflow = last.Value.Overflow };
+                    return;
+                }
+                staged.NextSampleTime = queue.GetNextSampleTime(staged.NextSampleTime, now);
+                delivery = delivery with { ReceivedAt = now };
+            }
+
+            uint capacity = aggregates
+                ? AggregationFilterHandler.MaxPendingValues
+                : Math.Max(QueueSize, kMinStagedValues);
+            if (delivery.Kind != DeliveryKind.Value || entries.Count < capacity)
+            {
+                entries.AddLast(delivery);
+                return;
+            }
+
+            // only a queue with room for more than one value reports a loss.
+            bool reportsLoss = QueueSize > 1 && !aggregates;
+            if (reportsLoss)
+            {
+                QueueOverflowHandler();
+            }
+            if (reportsLoss && !m_discardOldest && last!.Value.Kind == DeliveryKind.Value)
+            {
+                last.Value = delivery with { Overflow = true };
+                staged.Covered = Math.Min(staged.Covered, entries.Count - 1);
+                return;
+            }
+            DiscardOldestStaged(staged, reportsLoss);
+            entries.AddLast(delivery);
+        }
+
+        /// <summary>
+        /// Drops the oldest value, and has the one that follows it report the loss.
+        /// </summary>
+        private static void DiscardOldestStaged(StagedDeliveries staged, bool reportsLoss)
+        {
+            int index = 0;
+            for (LinkedListNode<Delivery>? node = staged.Entries.First; node != null; node = node.Next, index++)
+            {
+                if (node.Value.Kind != DeliveryKind.Value)
+                {
+                    continue;
+                }
+                if (reportsLoss && node.Next is { } next)
+                {
+                    next.Value = next.Value with { Overflow = true };
+                }
+                staged.Entries.Remove(node);
+                if (index < staged.Covered)
+                {
+                    staged.Covered--;
+                }
+                return;
             }
         }
 
         /// <summary>
-        /// Passes a value on to the access check, when the item has one.
+        /// Checks and queues the waiting entries in their order. One check covers the entries that
+        /// were added before it started.
         /// </summary>
-        /// <returns><c>false</c> when the item has no check and the caller queues the value.</returns>
-        private bool TryDeliverAuthorized(
-            in DataValue value,
-            ServiceResult? error,
-            bool ignoreFilters,
-            bool initialValue)
+        private async Task DeliverAsync(StagedDeliveries staged)
         {
-            if (Volatile.Read(ref m_deliveries) is not { } deliveries)
-            {
-                return false;
-            }
-            var delivery = new Delivery(value.IsNull ? value : value.Copy(), error, ignoreFilters, initialValue);
-            if (deliveries.Add(delivery, QueueSize))
-            {
-                // completes before it returns when the check needs no I/O.
-                _ = DeliverAsync(deliveries);
-            }
-            return true;
-        }
-
-        /// <summary>
-        /// Checks and queues the pending values in their order. One check covers the values that
-        /// were reported before it started.
-        /// </summary>
-        private async Task DeliverAsync(AuthorizedDeliveries deliveries)
-        {
-            while (deliveries.TakePending() is { } pending)
+            while (TryCoverStaged(staged))
             {
                 try
                 {
-                    int next = 0;
-                    while (next < pending.Count)
-                    {
-                        next = await DeliverAsync(deliveries, pending, next).ConfigureAwait(false);
-                    }
+                    ISession? session = Volatile.Read(ref m_subscription) == null ? staged.Session : Session;
+                    _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, session);
+                    // the shared context is owned by the session's entry and never disposed by callers.
+#pragma warning disable CA2000
+                    OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(
+                        this, session, DiagnosticsMasks.SymbolicId);
+#pragma warning restore CA2000
+
+                    // a session that no SessionManager created, or without an identity, has no grants.
+                    bool known = session == null ||
+                        (context.NotificationAuthorization != null &&
+                            !session.HasStaleIdentity() &&
+                            !EventDeliveryEngine.IsUnknownSession(session));
+                    DeliveryAccess access = known
+                        ? await CheckAccessAsync(staged, context).ConfigureAwait(false)
+                        : new DeliveryAccess(StatusCodes.BadUserAccessDenied);
+                    QueueCovered(staged, context, access, known);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
                     m_logger.ValueDeliveryFailed(exception, Id, SubscriptionId);
+                    DropCovered(staged);
                 }
             }
         }
 
         /// <summary>
-        /// Checks the access once and queues the values from <paramref name="next"/> on, until the
-        /// identity of the subscriber changes.
+        /// Starts the next check, or ends the delivery when nothing waits for one.
         /// </summary>
-        /// <returns>The index of the first value that needs a new check.</returns>
-        private async ValueTask<int> DeliverAsync(AuthorizedDeliveries deliveries, List<Delivery> pending, int next)
+        private bool TryCoverStaged(StagedDeliveries staged)
         {
-            ISession? session = Volatile.Read(ref m_subscription) == null ? deliveries.Session : Session;
-            _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, session);
-            // the shared context is owned by the session's entry and never disposed by callers.
-#pragma warning disable CA2000
-            OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(
-                this, session, DiagnosticsMasks.SymbolicId);
-#pragma warning restore CA2000
-
-            // a session that no SessionManager created is an unknown session: no grants.
-            bool known = session?.HasStaleIdentity() != true && !EventDeliveryEngine.IsUnknownSession(session);
-            ServiceResult access = known
-                ? await deliveries.ValidateAsync(context).ConfigureAwait(false)
-                : StatusCodes.BadUserAccessDenied;
-            bool denied = ServiceResult.IsBad(access);
-            for (; next < pending.Count; next++)
+            lock (m_lock)
             {
-                Delivery delivery = pending[next];
-                bool queued = QueueValueIfCurrent(
-                    context,
-                    denied ? default : delivery.Value,
-                    denied ? access : delivery.Error,
-                    delivery.IgnoreFilters,
-                    delivery.InitialValue);
-                if (!queued && known)
+                if (m_isDisposed)
                 {
-                    break;
+                    staged.Clear();
                 }
+                staged.Covered = staged.Entries.Count;
+                staged.IsDelivering = staged.Covered > 0;
+                return staged.IsDelivering;
             }
-            return next;
         }
 
         /// <summary>
-        /// A value the source reported.
+        /// Runs the check. One that fails denies the access.
+        /// </summary>
+        private static async ValueTask<DeliveryAccess> CheckAccessAsync(
+            StagedDeliveries staged,
+            OperationContext context)
+        {
+            try
+            {
+                return await staged.Check(context).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                return new DeliveryAccess(ServiceResult.Create(
+                    exception,
+                    StatusCodes.BadUnexpectedError,
+                    "The access of the subscriber could not be checked."));
+            }
+        }
+
+        /// <summary>
+        /// Queues the entries the check covers, until the identity of the subscriber changes: the
+        /// rest needs a new check. The entries of a subscriber without grants are dropped.
+        /// </summary>
+        private void QueueCovered(
+            StagedDeliveries staged,
+            OperationContext context,
+            in DeliveryAccess access,
+            bool known)
+        {
+            lock (m_lock)
+            {
+                while (staged.Covered > 0)
+                {
+                    if (!TryQueueStaged(staged.Entries.First!.Value, context, access) && known)
+                    {
+                        break;
+                    }
+                    staged.Entries.RemoveFirst();
+                    staged.Covered--;
+                }
+                staged.Covered = 0;
+            }
+        }
+
+        /// <summary>
+        /// Queues what the subscriber may see of an entry.
+        /// </summary>
+        /// <returns><c>false</c> when the identity changed since the check.</returns>
+        private bool TryQueueStaged(in Delivery delivery, OperationContext context, in DeliveryAccess access)
+        {
+            bool denied = ServiceResult.IsBad(access.Status);
+            switch (delivery.Kind)
+            {
+                case DeliveryKind.InitialValuesComplete:
+                    ServiceResult completion = AggregateFilter?.CompleteInitialValue(QueueBufferedValue) ??
+                        ServiceResult.Good;
+                    return ServiceResult.IsGood(completion) ||
+                        QueueValueIfCurrent(context, default, completion, ignoreFilters: true, initialValue: true);
+                case DeliveryKind.DenialOnly when !denied:
+                    return NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization);
+                default:
+                    m_overflowPending |= delivery.Overflow && QueueSize > 1;
+                    return QueueValueIfCurrent(
+                        context,
+                        denied ? default : access.Restrict(delivery.Value),
+                        denied ? access.Status : delivery.Error,
+                        delivery.IgnoreFilters,
+                        initialValue: delivery.Kind != DeliveryKind.Value,
+                        receivedAt: delivery.ReceivedAt);
+            }
+        }
+
+        /// <summary>
+        /// Drops the entries the check covers.
+        /// </summary>
+        private void DropCovered(StagedDeliveries staged)
+        {
+            lock (m_lock)
+            {
+                for (; staged.Covered > 0; staged.Covered--)
+                {
+                    staged.Entries.RemoveFirst();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The least number of values that can wait, so a short queue does not lose a value because
+        /// of others that its filter skips. All samples of an aggregate wait, up to a large limit.
+        /// </summary>
+        private const uint kMinStagedValues = 16;
+
+        private enum DeliveryKind
+        {
+            /// <summary>A value the source reported.</summary>
+            Value,
+
+            /// <summary>A value the source reported to initialize the item.</summary>
+            InitialValue,
+
+            /// <summary>The source reported all values that initialize the item.</summary>
+            InitialValuesComplete,
+
+            /// <summary>Nothing; only a denied access is reported.</summary>
+            DenialOnly
+        }
+
+        /// <summary>
+        /// Something the source reported.
         /// </summary>
         private readonly record struct Delivery(
+            DeliveryKind Kind,
             DataValue Value,
             ServiceResult? Error,
-            bool IgnoreFilters,
-            bool InitialValue);
-
-        /// <summary>
-        /// The access check of an item and the values that wait for it.
-        /// </summary>
-        private sealed class AuthorizedDeliveries(
-            ISession? session,
-            Func<OperationContext, ValueTask<ServiceResult>> validate)
+            bool IgnoreFilters)
         {
             /// <summary>
-            /// The session that created the item: the item does not know it before it is part of
-            /// its subscription.
+            /// When the source reported the value, on the clock of the queue; null without a queue.
+            /// </summary>
+            public long? ReceivedAt { get; init; }
+
+            /// <summary>
+            /// Whether values before this one were lost.
+            /// </summary>
+            public bool Overflow { get; init; }
+        }
+
+        /// <summary>
+        /// The access check of an item and the entries that wait for it, guarded by the lock of the
+        /// item.
+        /// </summary>
+        private sealed class StagedDeliveries(
+            ISession? session,
+            Func<OperationContext, ValueTask<DeliveryAccess>> check)
+        {
+            /// <summary>
+            /// The session that created the item.
             /// </summary>
             public ISession? Session { get; } = session;
 
             /// <summary>
-            /// Validates the access for the context of the subscriber. A check that fails denies it.
+            /// Checks the access for the context of the subscriber.
             /// </summary>
-            public async ValueTask<ServiceResult> ValidateAsync(OperationContext context)
-            {
-                try
-                {
-                    return await validate(context).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    return ServiceResult.Create(
-                        exception,
-                        StatusCodes.BadUnexpectedError,
-                        "The access of the subscriber could not be checked.");
-                }
-            }
+            public Func<OperationContext, ValueTask<DeliveryAccess>> Check { get; } = check;
 
             /// <summary>
-            /// Adds a value. While a check takes long, only as many values wait as overflow the
-            /// queue of the item, which then reports the loss.
+            /// The entries, oldest first.
             /// </summary>
-            /// <returns><c>true</c> when the caller has to deliver the pending values.</returns>
-            public bool Add(in Delivery delivery, uint queueSize)
-            {
-                lock (m_pendingLock)
-                {
-                    if (m_pending.Count > Math.Max(queueSize, kMinPending))
-                    {
-                        m_pending.Dequeue();
-                    }
-                    m_pending.Enqueue(delivery);
-                    if (m_delivering)
-                    {
-                        return false;
-                    }
-                    m_delivering = true;
-                    return true;
-                }
-            }
+            public LinkedList<Delivery> Entries { get; } = new();
 
             /// <summary>
-            /// Takes the values that wait, or ends the delivery when there are none.
+            /// How many of the entries, from the oldest on, the check under way covers.
             /// </summary>
-            public List<Delivery>? TakePending()
+            public int Covered { get; set; }
+
+            /// <summary>
+            /// When the next sample is due, on the clock of the queue.
+            /// </summary>
+            public long NextSampleTime { get; set; }
+
+            /// <summary>
+            /// Whether the entries are being delivered.
+            /// </summary>
+            public bool IsDelivering { get; set; }
+
+            /// <summary>
+            /// Whether anything was reported for the item.
+            /// </summary>
+            public bool HasReported { get; set; }
+
+            /// <summary>
+            /// Drops the entries; the check under way covers nothing any more.
+            /// </summary>
+            public void Clear()
             {
-                lock (m_pendingLock)
-                {
-                    if (m_pending.Count == 0)
-                    {
-                        m_delivering = false;
-                        return null;
-                    }
-                    var pending = new List<Delivery>(m_pending);
-                    m_pending.Clear();
-                    return pending;
-                }
+                Entries.Clear();
+                Covered = 0;
             }
-
-            private const uint kMinPending = 16;
-
-            private readonly Lock m_pendingLock = new();
-            private readonly Queue<Delivery> m_pending = new();
-            private bool m_delivering;
         }
 
-        private AuthorizedDeliveries? m_deliveries;
+        private StagedDeliveries? m_staged;
+
+        /// <summary>
+        /// Whether the next queued value has to report that values before it were lost.
+        /// </summary>
+        private bool m_overflowPending;
+    }
+
+    /// <summary>
+    /// What a subscriber may currently see of a monitored attribute.
+    /// </summary>
+    /// <param name="Status">Whether the subscriber may read the attribute.</param>
+    /// <param name="WritableAttributes">
+    /// For the UserWriteMask, the bits of the attributes the subscriber has the permission to write.
+    /// </param>
+    internal readonly record struct DeliveryAccess(ServiceResult Status, uint WritableAttributes = uint.MaxValue)
+    {
+        /// <summary>
+        /// The value as the subscriber may see it.
+        /// </summary>
+        public DataValue Restrict(in DataValue value)
+        {
+            return WritableAttributes != uint.MaxValue && value.WrappedValue.TryGetValue(out uint mask)
+                ? value.WithWrappedValue(Variant.From(mask & WritableAttributes))
+                : value;
+        }
     }
 
     /// <summary>
