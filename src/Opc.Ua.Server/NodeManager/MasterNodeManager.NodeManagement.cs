@@ -34,13 +34,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            if (nodeManager is NodeProviderNodeManager { KeepsExternalReferences: false })
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadNotSupported,
-                    "The provider of node {0} does not keep references other node managers add.",
-                    sourceId);
-            }
+            NodeProviderNodeManager.EnsureKeepsExternalReferences(nodeManager, sourceId);
 
             var map = new Dictionary<NodeId, IList<IReference>> { { sourceId, references } };
             await nodeManager!.AddReferencesAsync(map, cancellationToken)

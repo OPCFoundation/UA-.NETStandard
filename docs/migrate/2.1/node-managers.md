@@ -736,8 +736,6 @@ See [Provider tiers](../../NodeManagers.md#provider-tiers).
   because the history would never be read from it. To use one provider per variable,
   return it from the override, or return `null` there to leave the variable to the
   registry.
-- `AddressSpace.AddReferenceAsync` removes the reference it added to its own node when
-  the other node manager refuses its half, so the call either adds both or none.
 - The InstrumentRange check also applies to writes of nodes that a manager
   resolves through `ValidateNodeAsync` (it used to apply to in-memory nodes
   only).
