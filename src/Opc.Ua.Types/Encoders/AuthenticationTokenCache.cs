@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-#if NET5_0_OR_GREATER
-using System.Security.Cryptography;
-#endif
+using System.Buffers.Binary;
 
 namespace Opc.Ua
 {
@@ -47,12 +45,10 @@ namespace Opc.Ua
         /// Compares the identifiers in a time that does not depend on where they differ:
         /// the token is a secret, and sessions of several users can share a channel.
         /// </summary>
-#if NET5_0_OR_GREATER
-        private static bool FixedTimeEquals(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
-        {
-            return CryptographicOperations.FixedTimeEquals(left, right);
-        }
-#else
+        /// <remarks>
+        /// Compares words, because CryptographicOperations.FixedTimeEquals compares single
+        /// bytes without optimization, which takes longer than the allocations it would save.
+        /// </remarks>
         private static bool FixedTimeEquals(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
         {
             if (left.Length != right.Length)
@@ -60,14 +56,19 @@ namespace Opc.Ua
                 return false;
             }
 
-            int different = 0;
-            for (int ii = 0; ii < left.Length; ii++)
+            ulong different = 0;
+            int ii = 0;
+            for (; ii <= left.Length - sizeof(ulong); ii += sizeof(ulong))
             {
-                different |= left[ii] ^ right[ii];
+                different |= BinaryPrimitives.ReadUInt64LittleEndian(left[ii..]) ^
+                    BinaryPrimitives.ReadUInt64LittleEndian(right[ii..]);
+            }
+            for (; ii < left.Length; ii++)
+            {
+                different |= (uint)(left[ii] ^ right[ii]);
             }
             return different == 0;
         }
-#endif
 
         private byte[] m_identifier = [];
         private NodeId m_token;

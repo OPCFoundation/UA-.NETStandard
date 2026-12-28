@@ -76,18 +76,20 @@ namespace Opc.Ua.Core.Encoders.Tests
         }
 
         [Test]
-        public void AnyChangedByteYieldsTheTokenThatWasSent()
+        public void AnyChangedByteYieldsTheTokenThatWasSent(
+            [Values(1, 8, 13, 32, 128)] int length,
+            [Values(0x01, 0x80)] int bit)
         {
             ServiceMessageContext context = CreateContext();
             var cache = new AuthenticationTokenCache();
-            NodeId token = CreateToken(1, 32);
+            NodeId token = CreateToken(1, length);
 
-            for (int ii = 0; ii < 32; ii++)
+            for (int ii = 0; ii < length; ii++)
             {
                 Assert.That(Decode(Encode(context, token), context, cache), Is.EqualTo(token));
 
                 byte[] bytes = (byte[])GetArray(token).Clone();
-                bytes[ii] ^= 1;
+                bytes[ii] ^= (byte)bit;
                 var changed = new NodeId(ByteString.From(bytes));
                 NodeId decoded = Decode(Encode(context, changed), context, cache);
 
