@@ -2645,7 +2645,10 @@ namespace Opc.Ua.Bindings
                 return;
             }
             TimeSpan period = TimeSpan.FromMilliseconds(Math.Max(1, lifetime / 2));
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // Not linked to ct: closed already completes on it. A cancelled delay could continue
+            // this loop inside ct's Cancel(), before the callback that completes closed. Every
+            // further delay would then complete at once and the loop would spin on that thread.
+            using var stop = new CancellationTokenSource();
             try
             {
                 while (!closed.IsCompleted)
