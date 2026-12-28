@@ -164,14 +164,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Throws if another entry would not fit a UInt16 index. The indexes of the table
+        /// Throws if more entries would not fit a UInt16 index. The indexes of the table
         /// are namespace / server indexes (UInt16) and 0xFFFF is the "not mapped" marker,
         /// so an entry past index 0xFFFE would silently wrap onto an existing index.
         /// </summary>
+        /// <param name="added">The number of entries to add.</param>
         /// <exception cref="ServiceResultException"></exception>
-        private void ThrowIfFull()
+        private void ThrowIfFull(int added = 1)
         {
-            if (m_strings.Count >= ushort.MaxValue)
+            if (m_strings.Count > ushort.MaxValue - added)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadEncodingLimitsExceeded,
@@ -355,9 +356,14 @@ namespace Opc.Ua
         /// however many URIs there are.
         /// </summary>
         /// <param name="uris">The URIs of the indexes 1, 2, …; index 0 is not listed.</param>
+        /// <param name="append">Whether the URIs this table does not have are appended to it. Either
+        /// all of them are, or none if they are too many.</param>
         /// <returns>The index in this table for index 0, which stays 0, and for each URI;
         /// <see cref="IndexMapping.Unknown"/> for a URI this table does not have.</returns>
-        internal ushort[] CreateIndexMapping(ArrayOf<string?> uris)
+        /// <exception cref="ServiceResultException"> with
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> if the table cannot hold the URIs to
+        /// append.</exception>
+        internal ushort[] CreateIndexMapping(ArrayOf<string?> uris, bool append = false)
         {
             ushort[] mapping = new ushort[uris.Count + 1];
             if (uris.Count == 0)
@@ -374,15 +380,22 @@ namespace Opc.Ua
                 }
             }
 
-            string?[] table = ToArray();
-            for (int ii = 0, missing = indexes.Count; ii < table.Length && missing > 0; ii++)
+            lock (m_syncRoot)
             {
-                if (table[ii] is { } uri &&
-                    indexes.TryGetValue(uri, out ushort index) &&
-                    index == IndexMapping.Unknown)
+                int missing = indexes.Count;
+                for (int ii = 0; ii < m_strings.Count && missing > 0; ii++)
                 {
-                    indexes[uri] = (ushort)ii;
-                    missing--;
+                    if (m_strings[ii] is { } uri &&
+                        indexes.TryGetValue(uri, out ushort index) &&
+                        index == IndexMapping.Unknown)
+                    {
+                        indexes[uri] = (ushort)ii;
+                        missing--;
+                    }
+                }
+                if (append && missing > 0)
+                {
+                    AppendMissing(uris, indexes, missing);
                 }
             }
 
@@ -391,6 +404,38 @@ namespace Opc.Ua
                 mapping[ii + 1] = uris[ii] is { Length: > 0 } uri ? indexes[uri] : IndexMapping.Unknown;
             }
             return mapping;
+        }
+
+        /// <summary>
+        /// Appends the URIs without an index, in their order. The caller holds the lock.
+        /// </summary>
+        /// <param name="uris">The URIs.</param>
+        /// <param name="indexes">The index of each URI, <see cref="IndexMapping.Unknown"/> for those
+        /// to append.</param>
+        /// <param name="missing">The number of different URIs to append.</param>
+        /// <exception cref="ServiceResultException"></exception>
+        private void AppendMissing(ArrayOf<string?> uris, Dictionary<string, ushort> indexes, int missing)
+        {
+            EnsureMutable();
+            ThrowIfFull(missing);
+            for (int ii = 0; ii < uris.Count; ii++)
+            {
+                if (uris[ii] is { Length: > 0 } uri && indexes[uri] == IndexMapping.Unknown)
+                {
+#if DEBUG
+                    if (m_shared)
+                    {
+                        Debug.WriteLine(
+                            "WARNING: Adding '{0}' to shared StringTable #{1}.",
+                            uri,
+                            InstanceId);
+                    }
+#endif
+                    indexes[uri] = (ushort)m_strings.Count;
+                    m_strings.Add(uri);
+                    Interlocked.Increment(ref m_version);
+                }
+            }
         }
 
         /// <summary>

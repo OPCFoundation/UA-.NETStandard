@@ -36,6 +36,7 @@ namespace Opc.Ua
         {
             m_channel = channel ?? throw new ArgumentNullException(nameof(channel));
             m_options = options ?? new SessionlessInvokeOptions();
+            m_disposedToken = m_disposed.Token;
 
             EndpointDescription endpoint = channel.EndpointDescription;
             if (Profiles.IsHttpsOpenApi(endpoint.TransportProfileUri) ||
@@ -152,12 +153,19 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref m_isDisposed, 1) != 0)
+            {
+                return;
+            }
             if (m_channel is IManagedTransportChannel managed)
             {
                 managed.StateChanged -= OnStateChanged;
             }
+            // Ends the read of the tables and the calls that wait for it. The inner channel does
+            // not do that if others use its connection as well.
+            m_disposed.Cancel();
             m_channel.Dispose();
-            m_readLock.Dispose();
+            m_disposed.Dispose();
         }
 
         /// <summary>
@@ -381,8 +389,8 @@ namespace Opc.Ua
 
             return response.DecodeBody(
                 MessageContext,
-                MapIndexes(MessageContext.NamespaceUris, namespaceUris),
-                MapIndexes(MessageContext.ServerUris, serverUris),
+                MessageContext.NamespaceUris.CreateIndexMapping(namespaceUris, append: true),
+                MessageContext.ServerUris.CreateIndexMapping(serverUris, append: true),
                 appendUris: true);
         }
 
@@ -428,9 +436,19 @@ namespace Opc.Ua
             return new MessageUris(
                 [],
                 [],
-                tables.Namespaces.CreateIndexMapping(WithoutIndexZero(MessageContext.NamespaceUris)),
-                tables.Servers.CreateIndexMapping(WithoutIndexZero(MessageContext.ServerUris)),
+                MapToServer(tables.Namespaces, MessageContext.NamespaceUris),
+                MapToServer(tables.Servers, MessageContext.ServerUris),
                 tables);
+        }
+
+        /// <summary>
+        /// Returns the index in a table of the Server for each index in a table of this channel;
+        /// <c>null</c> if every index means the same in both, so that nothing is to translate.
+        /// </summary>
+        private static ushort[]? MapToServer(StringTable serverTable, StringTable table)
+        {
+            ushort[] mapping = serverTable.CreateIndexMapping(WithoutIndexZero(table));
+            return IndexMapping.ChangesIndexes(mapping, serverTable.Count) ? mapping : null;
         }
 
         /// <summary>
@@ -470,6 +488,29 @@ namespace Opc.Ua
                 return (current, null);
             }
 
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, m_disposedToken);
+            try
+            {
+                return await ReadServerTablesAsync(request, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException e)
+                when (m_disposedToken.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecureChannelClosed,
+                    e,
+                    "The client was disposed while the tables of the Server were read.");
+            }
+        }
+
+        /// <summary>
+        /// Reads the tables of the Server, unless another call reads them meanwhile.
+        /// </summary>
+        /// <inheritdoc cref="GetServerTablesAsync"/>
+        private async ValueTask<(ServerTables?, ServiceFault?)> ReadServerTablesAsync(
+            IServiceRequest request,
+            CancellationToken ct)
+        {
             await m_readLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -488,6 +529,13 @@ namespace Opc.Ua
                         DataTypes.ReadRequest,
                         new MessageUris([], []),
                         ct).ConfigureAwait(false))!;
+                    if (IsReadLimitExceeded(response.ResponseHeader.ServiceResult))
+                    {
+                        // The Server can still accept requests that list their URIs.
+                        tables = ServerTables.CreateWithoutVersion(connection);
+                        m_serverTables = tables;
+                        return (tables, null);
+                    }
                     if (response is not ReadResponse read ||
                         StatusCode.IsBad(read.ResponseHeader.ServiceResult))
                     {
@@ -508,6 +556,16 @@ namespace Opc.Ua
             {
                 m_readLock.Release();
             }
+        }
+
+        /// <summary>
+        /// Whether the Server does not read the tables because of a limit: it can allow fewer nodes
+        /// in one Read, or its tables can be longer than a response.
+        /// </summary>
+        private static bool IsReadLimitExceeded(StatusCode serviceResult)
+        {
+            return serviceResult.CodeBits == StatusCodes.BadTooManyOperations ||
+                serviceResult.CodeBits == StatusCodes.BadResponseTooLarge;
         }
 
         /// <summary>
@@ -547,25 +605,6 @@ namespace Opc.Ua
                     }
                 ]
             };
-        }
-
-        /// <summary>
-        /// Returns the index in <paramref name="table"/> for each index of a list of URIs, and
-        /// appends the URIs it does not have.
-        /// </summary>
-        /// <param name="table">The table of this channel.</param>
-        /// <param name="uris">The URIs of the indexes 1, 2, ….</param>
-        private static ushort[] MapIndexes(StringTable table, ArrayOf<string?> uris)
-        {
-            ushort[] mapping = table.CreateIndexMapping(uris);
-            for (int ii = 0; ii < uris.Count; ii++)
-            {
-                if (mapping[ii + 1] == IndexMapping.Unknown && uris[ii] is { Length: > 0 } uri)
-                {
-                    mapping[ii + 1] = table.GetIndexOrAppend(uri);
-                }
-            }
-            return mapping;
         }
 
         private static ArrayOf<string?> WithoutIndexZero(StringTable table)
@@ -666,7 +705,15 @@ namespace Opc.Ua
 
         private readonly ITransportChannel m_channel;
         private readonly SessionlessInvokeOptions m_options;
+        // CA2213: a call can still hold or wait for the lock when the channel is disposed, and
+        // would never end or fail to release it. The lock has nothing to free, because its
+        // AvailableWaitHandle is not used.
+#pragma warning disable CA2213
         private readonly SemaphoreSlim m_readLock = new(1, 1);
+#pragma warning restore CA2213
+        private readonly CancellationTokenSource m_disposed = new();
+        private readonly CancellationToken m_disposedToken;
+        private int m_isDisposed;
         private volatile ServerTables? m_serverTables;
         private volatile SessionlessInvokeConnection m_connection = new();
         private int m_reconnects;

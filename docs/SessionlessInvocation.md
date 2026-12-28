@@ -339,7 +339,9 @@ the operations that use it fail.
 client arrives undecoded. `TryGetValue` with `client.MessageContext` translates its
 indexes once the type is registered. `TryGetAsBinary`, `TryGetAsXml` and `TryGetAsJson`
 return the body as it was received, with the indexes of the server. Until its type is
-registered, such a structure cannot be sent: the call fails with `Bad_EncodingError`.
+registered, such a structure can only be sent while the client has the same namespaces
+and servers with the same indexes as the server it is from. Otherwise the call fails
+with `Bad_EncodingError`.
 An undecoded body that the caller creates has the indexes of the client, like the rest
 of the request.
 
@@ -376,9 +378,15 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
 - If a table changed while the server ran a request, the response lists the URIs
   although the request had a version. The client uses these lists for the response
   and reads the tables again before the next request.
-- A server without a UrisVersion gets the lists. So does a request with an undecoded
-  body of an unknown type, because the client cannot translate the indexes in it to
-  those of the server.
+- A server without a UrisVersion gets the lists. So does one that cannot return the
+  UrisVersion and both tables in one Read, because its `MaxNodesPerRead` is less than
+  three (`Bad_TooManyOperations`) or the tables are too long for a response
+  (`Bad_ResponseTooLarge`).
+- A request with an undecoded body of an unknown type has the lists as well, unless
+  the indexes of the client are those of the server: the client cannot translate the
+  indexes in it.
+- Disposing the client while it reads the tables ends the calls that wait for them
+  with `Bad_SecureChannelClosed`.
 
 **Access token.** `AccessToken` is sent with every request and can be replaced at
 any time, for example before it expires. The client never sends it over a channel

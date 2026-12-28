@@ -275,8 +275,8 @@ namespace Opc.Ua
         /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
         /// <param name="serverMappings">The server index for each index in the data.</param>
         /// <param name="keepWithBodies">Whether an ExtensionObject whose body is not decoded keeps
-        /// the mappings, if they change an index. Its body can be decoded later then, but it cannot
-        /// be encoded before its type is known.</param>
+        /// the mappings. Its body can be decoded later then, but it cannot be encoded before its
+        /// type is known, unless its indexes are those of the context.</param>
         internal void SetIndexMappings(
             ushort[] namespaceMappings,
             ushort[] serverMappings,
@@ -285,8 +285,7 @@ namespace Opc.Ua
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = true;
-            m_keepsMappingsWithBodies = keepWithBodies &&
-                (IndexMapping.ChangesIndexes(namespaceMappings) || IndexMapping.ChangesIndexes(serverMappings));
+            m_keepsMappingsWithBodies = keepWithBodies;
         }
 
         /// <summary>

@@ -300,21 +300,22 @@ namespace Opc.Ua
         /// Sets already resolved mappings of the namespace and server indexes. An index
         /// beyond the end of its mapping becomes <see cref="IndexMapping.Unknown"/>.
         /// </summary>
-        /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
-        /// <param name="serverMappings">The server index for each index in the data.</param>
+        /// <param name="namespaceMappings">The namespace index for each index in the data;
+        /// <c>null</c> if it has none.</param>
+        /// <param name="serverMappings">The server index for each index in the data; <c>null</c> if
+        /// it has none.</param>
         /// <param name="keepWithBodies">Whether an ExtensionObject whose body is not decoded keeps
-        /// the mappings, if they change an index. Its body can be decoded later then, but it cannot
-        /// be encoded before its type is known.</param>
+        /// the mappings. Its body can be decoded later then, but it cannot be encoded before its
+        /// type is known, unless its indexes are those of the context.</param>
         internal void SetIndexMappings(
-            ushort[] namespaceMappings,
-            ushort[] serverMappings,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings,
             bool keepWithBodies = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = true;
-            m_keepsMappingsWithBodies = keepWithBodies &&
-                (IndexMapping.ChangesIndexes(namespaceMappings) || IndexMapping.ChangesIndexes(serverMappings));
+            m_keepsMappingsWithBodies = keepWithBodies;
         }
 
         /// <inheritdoc/>
@@ -2139,13 +2140,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Keeps the index mappings with a body that is not decoded, if that is wanted.
+        /// Keeps the index mappings, and whether unknown URIs are appended, with a body that is
+        /// not decoded, if that is wanted.
         /// </summary>
         private void KeepMappingsWithBody(ref ExtensionObject value)
         {
             if (m_keepsMappingsWithBodies)
             {
-                value = value.WithIndexMappings(m_namespaceMappings, m_serverMappings);
+                value = value.WithIndexMappings(
+                    m_namespaceMappings, m_serverMappings, m_options.UpdateNamespaceTable);
             }
         }
 

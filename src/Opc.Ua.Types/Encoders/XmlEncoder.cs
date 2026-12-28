@@ -984,7 +984,7 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         private void WriteExtensionObject(string? fieldName, ExtensionObject value, bool isArrayElement)
         {
-            if (value.HasMappedIndexes)
+            if (value.HasOtherIndexesThan(Context))
             {
                 // the indexes in the encoded body are not those of the context.
                 value = value.WithDecodedBody(Context);
@@ -2221,7 +2221,7 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         public void WriteExtensionObjectBody(ExtensionObject extensionObject)
         {
-            if (extensionObject.HasMappedIndexes)
+            if (extensionObject.HasOtherIndexesThan(Context))
             {
                 // the indexes in the encoded body are not those of the context.
                 extensionObject = extensionObject.WithDecodedBody(Context);

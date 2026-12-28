@@ -516,6 +516,142 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// A server whose limits do not allow to read the tables gets the lists. The client does
+        /// not try again on the same connection.
+        /// </summary>
+        [Test]
+        public async Task AServerThatCannotReadTheTablesGetsTheUrisAsync([Values] bool tooManyNodes)
+        {
+            StatusCode refused = tooManyNodes ? StatusCodes.BadTooManyOperations : StatusCodes.BadResponseTooLarge;
+            var server = new FakeServer(m_encoding, m_telemetry)
+            {
+                Refuse = envelope => envelope.Request is ReadRequest { NodesToRead.Count: > 1 }
+                    ? refused
+                    : StatusCodes.Good
+            };
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+
+            await ReadAsync(client, new NodeId("node", a)).ConfigureAwait(false);
+            await ReadAsync(client, new NodeId("node", a)).ConfigureAwait(false);
+
+            Assert.That(server.Requests, Has.Count.EqualTo(3));
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.All.Zero);
+            Assert.That(server.Requests.Skip(1).Select(r => r.NamespaceUris[a - 1]), Is.All.EqualTo(UriA));
+            Assert.That(
+                server.Requests.Skip(1).Select(r => ((ReadRequest)r.Request!).NodesToRead[0].NodeId),
+                Is.All.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
+        }
+
+        /// <summary>
+        /// Disposing the client ends the read of the tables and the calls that wait for it, also
+        /// if the channel does not.
+        /// </summary>
+        [Test]
+        public async Task DisposeEndsTheReadOfTheTablesAsync()
+        {
+            var reading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var server = new FakeServer(m_encoding, m_telemetry)
+            {
+                Hold = async ct =>
+                {
+                    reading.TrySetResult(true);
+                    await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+                }
+            };
+            SessionlessClient client = CreateClient(server, useVersion: true);
+            Task<ReadResponse>[] calls;
+            using (client)
+            {
+                calls = [.. Enumerable.Range(0, 3).Select(_ => ReadAsync(client, ObjectIds.Server))];
+                await reading.Task.ConfigureAwait(false);
+                Assert.That(calls.Select(c => c.IsCompleted), Is.All.False);
+            }
+
+            foreach (Task<ReadResponse> call in calls)
+            {
+                await AssertFailsAsync(call, StatusCodes.BadSecureChannelClosed).ConfigureAwait(false);
+            }
+            Assert.That(server.Requests, Is.Empty);
+
+            // later calls fail like those of every disposed client, and a second Dispose does nothing
+            await Assert.ThatAsync(
+                () => ReadAsync(client, ObjectIds.Server),
+                Throws.InstanceOf<ObjectDisposedException>()).ConfigureAwait(false);
+            Assert.That(client.Dispose, Throws.Nothing);
+        }
+
+        /// <summary>
+        /// The channel can end the read as well when it is disposed. The calls that wait then do
+        /// not start another one.
+        /// </summary>
+        [Test]
+        public async Task AReadOfTheTablesThatFailsAfterDisposeKeepsItsErrorAsync()
+        {
+            var reading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var disposed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            var server = new FakeServer(m_encoding, m_telemetry)
+            {
+                Hold = async _ =>
+                {
+                    Interlocked.Increment(ref reads);
+                    reading.TrySetResult(true);
+                    await disposed.Task.ConfigureAwait(false);
+                    throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                }
+            };
+            Task<ReadResponse> first;
+            Task<ReadResponse> second;
+            using (SessionlessClient client = CreateClient(server, useVersion: true))
+            {
+                first = ReadAsync(client, ObjectIds.Server);
+                await reading.Task.ConfigureAwait(false);
+                second = ReadAsync(client, ObjectIds.Server);
+            }
+
+            await AssertFailsAsync(second, StatusCodes.BadSecureChannelClosed).ConfigureAwait(false);
+            disposed.SetResult(true);
+            await AssertFailsAsync(first, StatusCodes.BadConnectionClosed).ConfigureAwait(false);
+            Assert.That(reads, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A call that is canceled while it waits for the tables does not affect the others.
+        /// </summary>
+        [Test]
+        public async Task ACallCanBeCanceledWhileTheTablesAreReadAsync()
+        {
+            var reading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var answered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var server = new FakeServer(m_encoding, m_telemetry)
+            {
+                Hold = _ =>
+                {
+                    reading.TrySetResult(true);
+                    return answered.Task;
+                }
+            };
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            Task<ReadResponse> first = ReadAsync(client, ObjectIds.Server);
+            await reading.Task.ConfigureAwait(false);
+            using var cts = new CancellationTokenSource();
+            Task<ReadResponse> second = client.ReadAsync(
+                null,
+                0,
+                TimestampsToReturn.Neither,
+                [new ReadValueId { NodeId = ObjectIds.Server, AttributeId = Attributes.Value }],
+                cts.Token).AsTask();
+
+            cts.Cancel();
+            await Assert.ThatAsync(() => second, Throws.InstanceOf<OperationCanceledException>())
+                .ConfigureAwait(false);
+            answered.SetResult(true);
+
+            Assert.That((await first.ConfigureAwait(false)).Results.Count, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// After a reconnect the client reads the version again.
         /// </summary>
         [Test]
@@ -1102,6 +1238,85 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// The indexes in a body of an unknown type need no translation if the client has the same
+        /// as the server.
+        /// </summary>
+        [TestCase(ExtensionObjectEncoding.Binary)]
+        [TestCase(ExtensionObjectEncoding.Xml)]
+        public async Task ABodyWithTheIndexesOfTheServerIsSentWithTheVersionAsync(ExtensionObjectEncoding encoding)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            Assert.That(a, Is.EqualTo(server.NamespaceIndex(UriA)), "the test needs the same indexes");
+            ExtensionObject body = Structure.Encoded(encoding, a, client.MessageContext);
+
+            Assert.That(await WriteAsync(client, server, body).ConfigureAwait(false), Is.EqualTo(body));
+
+            Assert.That(server.Requests[^1].UrisVersion, Is.EqualTo(server.Version));
+        }
+
+        /// <summary>
+        /// An index in a body that the server does not define never becomes one of the client,
+        /// also if the client gets a namespace with this index before it knows the type.
+        /// </summary>
+        [Test]
+        public async Task AnUndefinedIndexInABodyStaysUndefinedAsync(
+            [Values] bool useVersion,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding encoding)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            ushort undefined = (ushort)server.ServerContext.NamespaceUris.Count;
+            server.Handler = _ => FakeServer.Response(
+                new Variant(Structure.Encoded(encoding, undefined, server.ServerContext)));
+
+            ReadResponse response = await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(response.Results[0].WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+            // it means nothing to both as long as they have the same tables
+            Assert.That(await WriteAsync(client, server, body).ConfigureAwait(false), Is.EqualTo(body));
+
+            Assert.That(client.NamespaceUris.GetIndexOrAppend("urn:sessionless:own"), Is.EqualTo(undefined));
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => WriteAsync(client, server, body)).ConfigureAwait(false))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+
+            client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            Assert.That(body.TryGetValue(out Structure? structure, client.MessageContext), Is.True);
+            Assert.That(structure!.Node, Is.EqualTo(new NodeId("node", ushort.MaxValue)));
+        }
+
+        /// <summary>
+        /// JSON can have a URI that is not in the tables of the server. The client appends it, also
+        /// if it is in a body that is decoded later.
+        /// </summary>
+        [Test]
+        public async Task AUriInABodyIsAppendedWhenTheBodyIsDecodedAsync([Values] bool useVersion)
+        {
+            if (m_encoding == RequestEncoding.Binary)
+            {
+                Assert.Ignore("Only JSON messages can have a JSON body.");
+            }
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            server.Handler = _ => FakeServer.Response(new Variant(new ExtensionObject(
+                new Structure().TypeId, "{\"Node\":\"nsu=" + UriUnknown + ";s=node\"}")));
+
+            ReadResponse response = await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(response.Results[0].WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+            Assert.That(client.NamespaceUris.GetIndex(UriUnknown), Is.Negative);
+            client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            Assert.That(body.TryGetValue(out Structure? structure, client.MessageContext), Is.True);
+            Assert.That(client.NamespaceUris.GetIndex(UriUnknown), Is.Positive);
+            Assert.That(
+                structure!.Node,
+                Is.EqualTo(new NodeId("node", (ushort)client.NamespaceUris.GetIndex(UriUnknown))));
+        }
+
+        /// <summary>
         /// A request can list only the URIs it uses if the client knows more than a server
         /// accepts. That needs the indexes in every body.
         /// </summary>
@@ -1331,10 +1546,19 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 CancellationToken.None).ConfigureAwait(false);
         }
 
-        private static async Task AssertFailsAsync(SessionlessClient client, StatusCode expected)
+        private static Task AssertFailsAsync(SessionlessClient client, StatusCode expected)
         {
+            return AssertFailsAsync(ReadAsync(client, ObjectIds.Server), expected);
+        }
+
+        private static async Task AssertFailsAsync(Task<ReadResponse> call, StatusCode expected)
+        {
+            Assert.That(
+                await Task.WhenAny(call, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false),
+                Is.SameAs(call),
+                "the call does not end");
             ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
-                () => ReadAsync(client, ObjectIds.Server)).ConfigureAwait(false))!;
+                () => call).ConfigureAwait(false))!;
             Assert.That(exception.StatusCode, Is.EqualTo(expected));
         }
 
@@ -1446,7 +1670,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 });
                 channel
                     .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
-                    .Returns((IServiceRequest request, CancellationToken _) => SendAsync(request));
+                    .Returns((IServiceRequest request, CancellationToken ct) => SendAsync(request, ct));
                 Channel = channel.Object;
             }
 
@@ -1486,6 +1710,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             /// Returns the status to refuse a request with.
             /// </summary>
             public Func<SessionlessInvokeRequest, StatusCode>? Refuse { get; set; }
+
+            /// <summary>
+            /// Returns what a request waits for before the server gets it.
+            /// </summary>
+            public Func<CancellationToken, Task>? Hold { get; init; }
 
             public ushort NamespaceIndex(string uri)
             {
@@ -1527,9 +1756,13 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 return new ServiceFault { ResponseHeader = new ResponseHeader { ServiceResult = status } };
             }
 
-            private async ValueTask<IServiceResponse> SendAsync(IServiceRequest request)
+            private async ValueTask<IServiceResponse> SendAsync(IServiceRequest request, CancellationToken ct)
             {
                 await Task.Yield();
+                if (Hold != null)
+                {
+                    await Hold(ct).ConfigureAwait(false);
+                }
                 byte[] message = Encode(request, ClientContext);
                 SessionlessInvokeRequest envelope;
                 IServiceResponse response;

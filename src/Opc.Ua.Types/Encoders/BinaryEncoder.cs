@@ -305,8 +305,8 @@ namespace Opc.Ua
         /// <param name="serverMappings">The server index to write for each index in
         /// <paramref name="context"/>, like <paramref name="namespaceMappings"/>.</param>
         /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
-        /// if the mappings change an index and the value has an ExtensionObject whose body cannot be
-        /// decoded to translate the indexes in it.</exception>
+        /// if there is a mapping and the value has an ExtensionObject whose body cannot be decoded to
+        /// translate the indexes in it.</exception>
         internal void WriteFields<T>(
             T value,
             IServiceMessageContext context,
@@ -324,8 +324,8 @@ namespace Opc.Ua
                 m_namespaceMappings = namespaceMappings;
                 m_serverMappings = serverMappings;
                 m_undefinedIndexesAreUnknown = true;
-                m_translatesBodies = IndexMapping.ChangesIndexes(namespaceMappings) ||
-                    IndexMapping.ChangesIndexes(serverMappings);
+                // also a mapping that keeps its indexes changes those beyond its end
+                m_translatesBodies = namespaceMappings != null || serverMappings != null;
                 value.Encode(this);
             }
             finally
@@ -1238,7 +1238,7 @@ namespace Opc.Ua
                 return;
             }
 
-            if (m_translatesBodies || value.HasMappedIndexes)
+            if (m_translatesBodies || value.HasOtherIndexesThan(Context))
             {
                 // the indexes in an encoded body are not those to write.
                 value = value.WithDecodedBody(Context);

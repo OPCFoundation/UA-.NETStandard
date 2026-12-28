@@ -48,22 +48,27 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Whether a mapping changes one of the indexes it is for.
+        /// Whether a mapping changes the meaning of an index for a table. A mapping that keeps all
+        /// its indexes does so as well if the table is longer: an index beyond the end of the
+        /// mapping is <see cref="Unknown"/>, but the table has an entry for it.
         /// </summary>
-        /// <param name="mapping">The new index for each index, or <c>null</c> to keep them.</param>
-        public static bool ChangesIndexes(ushort[]? mapping)
+        /// <param name="mapping">The index in the table for each index, or <c>null</c> to keep
+        /// them.</param>
+        /// <param name="count">The number of entries in the table.</param>
+        public static bool ChangesIndexes(ushort[]? mapping, int count)
         {
-            if (mapping != null)
+            if (mapping == null)
             {
-                for (int ii = 0; ii < mapping.Length; ii++)
+                return false;
+            }
+            for (int ii = 0; ii < mapping.Length; ii++)
+            {
+                if (mapping[ii] != ii)
                 {
-                    if (mapping[ii] != ii)
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
-            return false;
+            return mapping.Length < count;
         }
 
         /// <summary>

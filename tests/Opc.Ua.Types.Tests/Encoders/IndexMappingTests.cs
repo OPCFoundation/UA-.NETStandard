@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics;
 using System.Text;
 using NUnit.Framework;
 using Opc.Ua.Tests;
@@ -31,6 +32,13 @@ namespace Opc.Ua.Types.Tests.Encoders
         private static readonly ushort[] s_namespaces = [0, 2, 1];
         private static readonly ushort[] s_servers = [0, 3];
 
+        /// <summary>
+        /// The mappings for a peer that has the first namespace only, with the same index.
+        /// </summary>
+        private static readonly ushort[] s_firstNamespace = [0, 1];
+        private static readonly ushort[] s_sameNamespaces = [0, 1, 2, 3];
+        private static readonly ushort[] s_noServers = [0];
+
         private static readonly bool[] s_firstUsed = [true, true, false, false];
         private static readonly bool[] s_twoUsed = [true, true, true, false];
         private static readonly bool[] s_lastUsed = [true, false, false, true];
@@ -40,17 +48,20 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         public static IEnumerable<TestCaseData> Mappings()
         {
-            yield return new TestCaseData(null, false);
-            yield return new TestCaseData(Array.Empty<ushort>(), false);
-            yield return new TestCaseData(new ushort[] { 0, 1, 2 }, false);
-            yield return new TestCaseData(new ushort[] { 0, 2, 1 }, true);
-            yield return new TestCaseData(new ushort[] { 0, 1, ushort.MaxValue }, true);
+            yield return new TestCaseData(null, 3, false);
+            yield return new TestCaseData(Array.Empty<ushort>(), 0, false);
+            yield return new TestCaseData(Array.Empty<ushort>(), 1, true);
+            yield return new TestCaseData(new ushort[] { 0, 1, 2 }, 2, false);
+            yield return new TestCaseData(new ushort[] { 0, 1, 2 }, 3, false);
+            yield return new TestCaseData(new ushort[] { 0, 1, 2 }, 4, true);
+            yield return new TestCaseData(new ushort[] { 0, 2, 1 }, 3, true);
+            yield return new TestCaseData(new ushort[] { 0, 1, ushort.MaxValue }, 2, true);
         }
 
         [TestCaseSource(nameof(Mappings))]
-        public void ChangesIndexesFindsAnIndexThatIsNotKept(ushort[]? mapping, bool expected)
+        public void ChangesIndexesFindsAnIndexThatIsNotKept(ushort[]? mapping, int count, bool expected)
         {
-            Assert.That(IndexMapping.ChangesIndexes(mapping), Is.EqualTo(expected));
+            Assert.That(IndexMapping.ChangesIndexes(mapping, count), Is.EqualTo(expected));
         }
 
         [TestCase("{\"A\":\"ns=1;i=2\"}", true)]
@@ -86,7 +97,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             Sample received = Transfer(sent, message, context, keep: true);
 
             Assert.That(received.Node, Is.EqualTo(s_node));
-            Assert.That(received.Inner.HasMappedIndexes, Is.True);
+            Assert.That(received.Inner.HasOtherIndexesThan(context), Is.True);
             Assert.That(received.Inner.Encoding, Is.EqualTo(body));
             Assert.That(received.Inner.TryGetValue(out IEncodeable? _, context), Is.False);
 
@@ -111,7 +122,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             Sample received = Transfer(sent, EncodingType.Json, context, keep: true);
 
-            Assert.That(received.Inner.HasMappedIndexes, Is.EqualTo(isMapped));
+            Assert.That(received.Inner.HasOtherIndexesThan(context), Is.EqualTo(isMapped));
             Assert.That(received.Inner.Encoding, Is.EqualTo(ExtensionObjectEncoding.Json));
             context.Factory.AddEncodeableType(typeof(InnerSample));
             Assert.That(received.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
@@ -135,27 +146,183 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             Sample received = Transfer(sent, message, context, keep: false);
 
-            Assert.That(received.Inner.HasMappedIndexes, Is.False);
+            Assert.That(received.Inner.HasOtherIndexesThan(context), Is.False);
             Assert.That(received.Inner, Is.EqualTo(sent.Inner));
         }
 
         /// <summary>
-        /// Mappings that keep every index are of no use, so the body can be sent as it is.
+        /// A body whose indexes are all those of the context can be sent as it is. That is so until
+        /// the context gets more of them.
         /// </summary>
         [Test]
-        public void ABodyKeepsNoMappingsThatChangeNothing()
+        public void ABodyWithTheIndexesOfTheContextIsEncodedAsItIs(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body)
         {
             ServiceMessageContext context = CreateContext();
-            ExtensionObject body = Encoded(ExtensionObjectEncoding.Binary, s_peerNode, context);
+            var sent = new Sample { Node = s_node, Inner = Encoded(body, s_node, context) };
+
+            Sample received = Transfer(
+                sent, message, context, keep: true, CreateContext(), s_sameNamespaces, s_noServers);
+
+            Assert.That(received.Inner.HasOtherIndexesThan(context), Is.False);
+            Assert.That(received.Inner, Is.EqualTo(sent.Inner));
+            Assert.That(received.Inner.GetHashCode(), Is.EqualTo(sent.Inner.GetHashCode()));
+            Assert.That(
+                Decode(Encode(received, message, context), message, context).Inner,
+                Is.EqualTo(sent.Inner));
+
+            context.NamespaceUris.Append("urn:indexmapping:new");
+            Assert.That(received.Inner.HasOtherIndexesThan(context), Is.True);
+            Assert.That(received.Inner, Is.EqualTo(sent.Inner));
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => Encode(received, message, context))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+        }
+
+        /// <summary>
+        /// An index the peer does not define never becomes one of the context, also if all the
+        /// indexes the peer defines are the same. It makes no difference when the body is decoded.
+        /// </summary>
+        [Test]
+        public void AnIndexBeyondTheMappingsStaysUnknownInABody(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body,
+            [Values] bool isTypeKnown)
+        {
+            ServiceMessageContext context = CreateContext();
+            if (isTypeKnown)
+            {
+                context.Factory.AddEncodeableType(typeof(InnerSample));
+            }
+            var sent = new Sample { Node = s_peerNode, Inner = Encoded(body, s_node, context) };
+
+            Sample received = Transfer(
+                sent, message, context, keep: true, CreateContext(Uri), s_firstNamespace, s_noServers);
+
+            Assert.That(received.Node, Is.EqualTo(s_peerNode));
+            if (!isTypeKnown)
+            {
+                Assert.That(received.Inner.HasOtherIndexesThan(context), Is.True);
+                context.Factory.AddEncodeableType(typeof(InnerSample));
+            }
+            Assert.That(received.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(new NodeId("node", IndexMapping.Unknown)));
+        }
+
+        /// <summary>
+        /// The same when a value is written with the indexes of a peer.
+        /// </summary>
+        [Test]
+        public void WriteFieldsTranslatesAnIndexBeyondTheMappingsInABody(
+            [Values(EncodingType.Binary, EncodingType.Json)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body)
+        {
+            ServiceMessageContext context = CreateContext();
+            var value = new Sample
+            {
+                Node = s_node,
+                Inner = Encoded(body, new NodeId("node", 9), context)
+            };
+
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => WriteFields(value, message, context))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            Sample received = Decode(WriteFields(value, message, context), message, context);
+            Assert.That(received.Node, Is.EqualTo(s_node));
+            Assert.That(received.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(new NodeId("node", IndexMapping.Unknown)));
+
+            static byte[] WriteFields(Sample value, EncodingType message, ServiceMessageContext context)
+            {
+                if (message == EncodingType.Binary)
+                {
+                    using var binary = new BinaryEncoder(context);
+                    binary.WriteFields(value, context, s_sameNamespaces, s_noServers);
+                    return binary.CloseAndReturnBuffer()!;
+                }
+                using var stream = new MemoryStream();
+                using (var json = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+                {
+                    json.WriteFields(value, context, s_sameNamespaces, s_noServers);
+                }
+                return stream.ToArray();
+            }
+        }
+
+        /// <summary>
+        /// A namespace URI in a JSON body that the context does not know is appended when the body
+        /// is decoded, if the decoder of the message appends those it finds.
+        /// </summary>
+        [Test]
+        public void AUriInAJsonBodyIsAppendedLater([Values] bool append, [Values] bool hasIndex, [Values] bool isNested)
+        {
+            const string newUri = "urn:indexmapping:new";
+            ServiceMessageContext context = CreateContext();
+            string json = hasIndex ? "{\"Other\":\"ns=1;i=1\"," : "{";
+            json += "\"Node\":\"nsu=" + newUri + ";s=node\"}";
+            if (isNested)
+            {
+                json = "{\"Inner\":{\"UaTypeId\":\"nsu=" + Uri + ";i=11\"," + json[1..] + "}";
+            }
+            var sent = new ExtensionObject(isNested ? new Sample().TypeId : new InnerSample().TypeId, json);
+            byte[] message = Encode(
+                new Sample { Node = s_peerNode, Inner = sent }, EncodingType.Json, CreatePeerContext());
+            var received = new Sample();
+            using (var decoder = new JsonDecoder(
+                Encoding.UTF8.GetString(message),
+                context,
+                new JsonDecoderOptions { UpdateNamespaceTable = append }))
+            {
+                decoder.SetIndexMappings(s_namespaces, s_servers, keepWithBodies: true);
+                received.Decode(decoder);
+            }
+            Assert.That(received.Inner.HasOtherIndexesThan(context), Is.EqualTo(hasIndex));
+            Assert.That(context.NamespaceUris.GetIndex(newUri), Is.Negative);
+
+            ExtensionObject body = received.Inner;
+            if (isNested)
+            {
+                context.Factory.AddEncodeableType(typeof(Sample));
+                Assert.That(body.TryGetValue(out Sample? outer, context), Is.True);
+                body = outer!.Inner;
+                Assert.That(body.Encoding, Is.EqualTo(ExtensionObjectEncoding.Json));
+                Assert.That(context.NamespaceUris.GetIndex(newUri), Is.Negative);
+            }
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            Assert.That(body.TryGetValue(out InnerSample? inner, context), Is.True);
+
+            int index = context.NamespaceUris.GetIndex(newUri);
+            Assert.That(index, append ? Is.EqualTo(4) : Is.Negative);
+            Assert.That(
+                inner!.Node,
+                append ? Is.EqualTo(new NodeId("node", 4)) : Is.Not.EqualTo(new NodeId("node", 4)));
+        }
+
+        /// <summary>
+        /// The unscaled value of a Decimal ends where its body does.
+        /// </summary>
+        [Test]
+        public void ADecimalIsDecodedFromItsBody([Values] bool isMapped)
+        {
+            ServiceMessageContext context = CreateContext();
+            context.Factory.AddEncodeableType(typeof(Decimal));
+            var value = new Decimal(new BigInteger(-1234567890123456789L), 5);
             using var encoder = new BinaryEncoder(context);
-            encoder.WriteExtensionObject(null, body);
-            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, context);
-            decoder.SetIndexMappings([0, 1, 2], [0], keepWithBodies: true);
+            value.Encode(encoder);
+            var body = new ExtensionObject(
+                value.BinaryEncodingId, ByteString.From(encoder.CloseAndReturnBuffer()!));
+            if (isMapped)
+            {
+                body = body.WithIndexMappings(s_namespaces, s_servers);
+            }
 
-            ExtensionObject received = decoder.ReadExtensionObject(null);
-
-            Assert.That(received.HasMappedIndexes, Is.False);
-            Assert.That(received, Is.EqualTo(body));
+            Assert.That(body.TryGetValue(out Decimal? decoded, context), Is.True);
+            Assert.That(decoded, Is.EqualTo(value));
+            Assert.That(body.WithDecodedBody(context), Is.EqualTo(new ExtensionObject(value)));
+            Assert.That(() => FindIndexes(body, context), Throws.Nothing);
         }
 
         /// <summary>
@@ -213,10 +380,13 @@ namespace Opc.Ua.Types.Tests.Encoders
                 Assert.That(body, Is.Not.EqualTo(mapped));
                 Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings(s_namespaces, null)));
                 Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings(null, s_servers)));
+                // the tables can have grown between two messages
+                Assert.That(mapped, Is.EqualTo(body.WithIndexMappings([0, 2, 1, 3], [0, 3, 2])));
+                Assert.That(mapped, Is.Not.EqualTo(body.WithIndexMappings([0, 2, 1, 4], s_servers)));
                 Assert.That(
                     mapped.GetHashCode(),
                     Is.EqualTo(body.WithIndexMappings([0, 2, 1], [0, 3]).GetHashCode()));
-                Assert.That(mapped.WithTypeId(other).HasMappedIndexes, Is.True);
+                Assert.That(mapped.WithTypeId(other).HasOtherIndexesThan(context), Is.True);
                 Assert.That(mapped.WithTypeId(other).TypeId, Is.EqualTo(other));
                 Assert.That(
                     mapped.TryGetAsBinary(out ByteString left) && body.TryGetAsBinary(out ByteString right) &&
@@ -240,7 +410,12 @@ namespace Opc.Ua.Types.Tests.Encoders
                 new(typeId, "{\"Node\":\"nsu=" + Uri + ";s=node\"}")
             })
             {
-                Assert.That(value.WithIndexMappings(s_namespaces, s_servers).HasMappedIndexes, Is.False);
+                foreach (bool appendUris in new[] { false, true })
+                {
+                    ExtensionObject mapped = value.WithIndexMappings(s_namespaces, s_servers, appendUris);
+                    Assert.That(mapped.HasOtherIndexesThan(CreateContext()), Is.False);
+                    Assert.That(mapped, Is.EqualTo(value));
+                }
                 Assert.That(value.WithDecodedBody(CreateContext()), Is.EqualTo(value));
             }
         }
@@ -374,26 +549,38 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext context,
             bool keep)
         {
-            byte[] message = Encode(value, encoding, CreatePeerContext());
+            return Transfer(value, encoding, context, keep, CreatePeerContext(), s_namespaces, s_servers);
+        }
+
+        private static Sample Transfer(
+            Sample value,
+            EncodingType encoding,
+            ServiceMessageContext context,
+            bool keep,
+            ServiceMessageContext peer,
+            ushort[] namespaces,
+            ushort[] servers)
+        {
+            byte[] message = Encode(value, encoding, peer);
             var received = new Sample();
             switch (encoding)
             {
                 case EncodingType.Binary:
                     using (var decoder = new BinaryDecoder(message, context))
                     {
-                        decoder.SetIndexMappings(s_namespaces, s_servers, keep);
+                        decoder.SetIndexMappings(namespaces, servers, keep);
                         received.Decode(decoder);
                     }
                     break;
                 case EncodingType.Json:
                     using (var decoder = new JsonDecoder(Encoding.UTF8.GetString(message), context))
                     {
-                        decoder.SetIndexMappings(s_namespaces, s_servers, keep);
+                        decoder.SetIndexMappings(namespaces, servers, keep);
                         received.Decode(decoder);
                     }
                     break;
                 default:
-                    return DecodeXml(message, context, s_namespaces, s_servers, keep);
+                    return DecodeXml(message, context, namespaces, servers, keep);
             }
             return received;
         }

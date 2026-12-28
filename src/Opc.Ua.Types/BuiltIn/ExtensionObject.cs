@@ -325,10 +325,15 @@ namespace Opc.Ua
             using BinaryDecoder decoder = MemoryMarshal.TryGetArray(memory, out ArraySegment<byte> segment)
                 ? new BinaryDecoder(segment, messageContext)
                 : new BinaryDecoder(memory.ToArray(), messageContext);
-            if (m_rawBody is MappedExtensionObjectBody mapped)
-            {
-                decoder.SetIndexMappings(mapped.NamespaceMappings, mapped.ServerMappings, keepWithBodies: true);
-            }
+            // The end of the body is passed on, because a Decimal has no length of its own.
+            var mapped = m_rawBody as MappedExtensionObjectBody;
+            decoder.InheritDecodingState(
+                mapped?.NamespaceMappings,
+                mapped?.ServerMappings,
+                nestingLevel: 0,
+                bodyEnd: binary.Length,
+                undefinedIndexesAreUnknown: mapped != null,
+                keepsMappingsWithBodies: mapped != null);
             encodeable.Decode(decoder);
 
             // The body is the whole encodeable (OPC 10000-6 5.2.2.15), as the
@@ -384,10 +389,12 @@ namespace Opc.Ua
                 return default;
             }
 
+            var mapped = m_rawBody as MappedExtensionObjectBody;
             using var decoder = new JsonDecoder(
                 "{\"" + JsonProperties.UaBody + "\":" + json + "}",
-                messageContext);
-            if (m_rawBody is MappedExtensionObjectBody mapped)
+                messageContext,
+                new JsonDecoderOptions { UpdateNamespaceTable = mapped?.AppendUris == true });
+            if (mapped != null)
             {
                 decoder.SetIndexMappings(mapped.NamespaceMappings, mapped.ServerMappings, keepWithBodies: true);
             }
@@ -683,10 +690,14 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Whether the body is not decoded and has the indexes of other tables than the context
-        /// the extension object was received with.
+        /// Whether the body is not decoded and an index in it can mean something else than in the
+        /// context the extension object was received with.
         /// </summary>
-        internal bool HasMappedIndexes => m_rawBody is MappedExtensionObjectBody;
+        /// <param name="messageContext">The context the extension object belongs to.</param>
+        internal bool HasOtherIndexesThan(IServiceMessageContext messageContext)
+        {
+            return m_rawBody is MappedExtensionObjectBody mapped && !mapped.HasIndexesOf(messageContext);
+        }
 
         /// <summary>
         /// Keeps with a body that is not decoded how to translate its namespace and server
@@ -697,21 +708,32 @@ namespace Opc.Ua
         /// the body.</param>
         /// <param name="serverMappings">The index in the context for each server index in the
         /// body.</param>
+        /// <param name="appendUris">Whether a namespace or server URI in a JSON body that the
+        /// context does not know is appended to its tables when the body is decoded.</param>
         [Pure]
-        internal ExtensionObject WithIndexMappings(ushort[]? namespaceMappings, ushort[]? serverMappings)
+        internal ExtensionObject WithIndexMappings(
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings,
+            bool appendUris = false)
         {
-            return m_rawBody switch
+            switch (m_rawBody)
             {
-                ByteString { IsNull: false } or XmlElement { IsEmpty: false } =>
-                    new ExtensionObject(
-                        TypeId,
-                        new MappedExtensionObjectBody(m_rawBody, namespaceMappings, serverMappings)),
-                string json when IndexMapping.MayHaveIndexes(json) =>
-                    new ExtensionObject(
-                        TypeId,
-                        new MappedExtensionObjectBody(m_rawBody, namespaceMappings, serverMappings)),
-                _ => this
-            };
+                case ByteString { IsNull: false }:
+                case XmlElement { IsEmpty: false }:
+                    break;
+                case string json when IndexMapping.MayHaveIndexes(json):
+                    break;
+                case string when appendUris:
+                    // there are no indexes to translate, so only the URIs matter
+                    namespaceMappings = null;
+                    serverMappings = null;
+                    break;
+                default:
+                    return this;
+            }
+            return new ExtensionObject(
+                TypeId,
+                new MappedExtensionObjectBody(m_rawBody, namespaceMappings, serverMappings, appendUris));
         }
 
         /// <summary>
