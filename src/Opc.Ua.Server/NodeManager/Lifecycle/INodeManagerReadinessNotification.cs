@@ -28,6 +28,10 @@ namespace Opc.Ua.Server
     /// for recovery or removal. DeleteAddressSpaceAsync must release any dependencies
     /// created before the failure.
     /// </para>
+    /// <para>
+    /// A manager that needs no class of its own uses
+    /// <see cref="AddressSpaceDefinitionBuilder.OnServerReady"/> instead.
+    /// </para>
     /// </remarks>
     public interface INodeManagerReadinessNotification
     {
@@ -135,13 +139,15 @@ namespace Opc.Ua.Server
     internal static class NodeManagerReadiness
     {
         /// <summary>
-        /// Gets whether a manager or its wrapped implementation has a readiness callback.
+        /// Gets whether a manager has a readiness callback or defines steps for the ready server.
         /// </summary>
         /// <param name="nodeManager">The manager to inspect.</param>
         /// <returns>True when the manager has a callback that must complete before readiness is released.</returns>
         internal static bool IsParticipant(IAsyncNodeManager nodeManager)
         {
-            return nodeManager is INodeManagerReadinessInitializer or INodeManagerReadinessNotification;
+            return nodeManager is INodeManagerReadinessInitializer
+                or INodeManagerReadinessNotification
+                or AsyncCustomNodeManager { HasServerReadySteps: true };
         }
 
         /// <summary>

@@ -560,6 +560,8 @@ reasons needs no subclass:
 | `OnMonitoredItem...`, `OnMonitoringModeChangedAsync`, `SessionClosingAsync` | `Observe(observer)` |
 | `ConditionRefreshAsync` | nothing for conditions in the address space: a refresh reports each retained condition with its retained branches. `NodeState.OnConditionRefresh` or `OnConditionRefresh` of the fluent builder on the notifier adds events from another source |
 | `DisposeAsyncCore` | `OnDispose(release)` |
+| `DeleteAddressSpaceAsync` or `Dispose`, to stop a timer or a simulation | `OnDeactivating(stop)` |
+| `INodeManagerReadinessNotification` | `OnServerReady(step)` |
 
 Acknowledge and Confirm of a condition branch need no `CallAsync` override either:
 the methods of the condition find the branch by the EventId.
@@ -1436,7 +1438,9 @@ protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definit
 | `BindValue(variableId, source, optional)`, `BindMethod(methodId, handler, optional)`, `UseMiddleware(nodeId, middleware, optional)` | node hooks that set `ValueSource`, `OnCall` or attribute middleware |
 | `Configure(step)` | a step that runs against the indexed address space |
 | `OnActivated(step)` | a step that runs after the seal |
-| `OnDispose(release)` | a step that releases a resource when the manager is disposed; the last one registered runs first |
+| `OnServerReady(step)` | a step that runs once the manager is published and the server is ready, see [Awaited readiness](#awaited-readiness) |
+| `OnDeactivating(stop)` | a step that stops what the manager runs, such as a timer, while its nodes still exist; the last one registered runs first |
+| `OnDispose(release)` | a step that releases a resource when the manager is disposed, after its nodes are released; the last one registered runs first |
 | `AllowNodeManagement()` | the permission for clients to add and delete nodes and references |
 | `ValidateMonitoringFilter(validator)` | a check that can refuse the filter of a data change item |
 | `Observe(observer)`, `UseHistorian(...)` | an [observer or a historian](#observers-and-the-historian) |
@@ -1492,6 +1496,34 @@ cancellation before the seal removes every node the activation indexed, undoes
 the type registrations made ahead of the nodes, and hands none of its staged
 references to the host, so no other manager is left with a reference to a
 rolled-back node.
+
+The deactivating steps are the counterpart of the configure and activated steps.
+They run once, before anything of the address space is released: at the start of
+`DeleteAddressSpaceAsync`, at the start of the disposal when the address space was
+not deleted, and before the nodes of a failed activation are removed. In the last
+case a step may not have started what `OnDeactivating` stops. The nodes are released
+when the steps have completed, also when one of them fails. Then the behaviors
+attached to the nodes, the nodes and the monitored items are released, and the
+`OnDispose` steps run last.
+
+```csharp
+definition
+    .OnActivated((activation, ct) =>
+    {
+        simulation = RunSimulationAsync(activation, stopping.Token);
+        return default;
+    })
+    .OnDeactivating(async () =>
+    {
+        stopping.Cancel();
+        await (simulation ?? Task.CompletedTask);
+    })
+    .OnDispose(() =>
+    {
+        stopping.Dispose();
+        return default;
+    });
+```
 
 ### Instance hooks
 
@@ -1738,8 +1770,18 @@ services.AddOpcUa()
 
 ### Awaited readiness
 
-Implement `INodeManagerReadinessNotification` when your manager needs initialized
-server subsystems or registers dependent runtime NodeManagers:
+Some work needs the initialized subsystems of the server, such as setting up a
+historian or registering dependent runtime NodeManagers. Add it to the definition as
+an `OnServerReady` step. This also works for a manager built from a delegate:
+
+```csharp
+definition.OnServerReady(async (activation, ct) =>
+    await new HistorianBuilder(activation.NodeManager.Context)
+        .UseProvider(historian)
+        .HistorizeAsync(level, activation.SystemContext, cancellationToken: ct));
+```
+
+A node manager class can implement `INodeManagerReadinessNotification` instead:
 
 ```csharp
 public interface INodeManagerReadinessNotification
@@ -1751,7 +1793,8 @@ public interface INodeManagerReadinessNotification
 Describe the manager's own address space in `DefineAddressSpace` (see
 [Declaring the address space](#declaring-the-address-space); the host activates it with
 `CreateAddressSpaceAsync`) and register dependent runtime managers in `OnServerReadyAsync`, when the server can process lifecycle operations. The async and
-sync adapters forward the callback. Readiness runs:
+sync adapters forward the callback. A manager with both completes the callback and its
+deferred configuration before the `OnServerReady` steps run. Readiness runs:
 
 - **At startup**, after the initial address spaces are built; startup awaits every initial manager.
 - **After a runtime transaction adds or replaces a manager**, once the new generation is visible;
@@ -1767,8 +1810,12 @@ Shutdown sends an offline update only if the server registered online.
 Readiness retries for dynamic registrations do not change the whole server's
 LDS status.
 
+A retry after a failed `OnServerReady` step continues with that step; the steps before it
+do not run again.
+
 `DeferConfigurationUntilReady` and `DeferPublishedAuthoringUntilReady` require
-a manager that implements `INodeManagerReadinessNotification`. A lifecycle-managed
+a manager that has an `OnServerReady` step or implements
+`INodeManagerReadinessNotification`. A lifecycle-managed
 readiness operation completes deferred configuration after the callback returns and
 before releasing readiness. A manager can call `CompletePublishedConfigurationAsync`
 from its callback when later callback work depends on those services. Custom hosts
@@ -2027,6 +2074,11 @@ for (int ii = 0; ii < initialManagers.Count; ii++)
     if (initialManagers[ii] is INodeManagerReadinessNotification participant)
     {
         await participant.OnServerReadyAsync(cancellationToken).ConfigureAwait(false);
+    }
+    if (initialManagers[ii] is AsyncCustomNodeManager defined)
+    {
+        // the OnServerReady steps of the definition
+        await defined.RunServerReadyStepsAsync(cancellationToken).ConfigureAwait(false);
     }
 }
 ```
@@ -2412,7 +2464,7 @@ during replacement readiness; an explicit candidate binding at that scope
 replaces the retained binding regardless of call order. Candidate bindings
 remain private until readiness publishes the candidate's complete set.
 
-A manager that stages historian state must implement
+A manager that stages historian state must have an `OnServerReady` step or implement
 `INodeManagerReadinessNotification`; preparation rejects it otherwise.
 After readiness succeeds and the candidate is confirmed current, its complete
 binding set replaces that owner's serving bindings. A failed readiness callback
@@ -3279,6 +3331,8 @@ sequenceDiagram
     M->>B: CompleteSealAsync
     Note over B: drain staged root notifiers,<br/>then start the simulations
     M->>U: OnActivated steps
+    Note over M: the server is ready
+    M->>U: OnServerReady steps
 ```
 
 Both ends of the seal matter. Sealing before the replay stops an

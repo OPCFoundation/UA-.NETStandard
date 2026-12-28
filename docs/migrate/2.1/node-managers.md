@@ -544,7 +544,9 @@ protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definit
 Configure steps run against the indexed address space before references to
 other managers are published and the manager is sealed; edits made there emit
 no model change events. Activated steps run after the seal, once every earlier
-step succeeded.
+step succeeded. `OnDeactivating` is their counterpart: it stops the timers before
+the nodes are released, without an override of `DeleteAddressSpaceAsync` or
+`Dispose`.
 
 ### Obsolete forwarders and analyzer rules
 

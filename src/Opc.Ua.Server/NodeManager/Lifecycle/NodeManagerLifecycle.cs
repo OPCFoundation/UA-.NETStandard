@@ -681,29 +681,42 @@ namespace Opc.Ua.Server
                     var readinessContext = new NodeManagerReadinessContext(readiness);
                     string waitContext = $"{state.Registration.Identity.GetQuiescenceWaitContext()}; " +
                         GetLifecycleWaitContext();
-                    ValueTask work = initializer is not null
+                    AsyncCustomNodeManager? defined =
+                        manager is AsyncCustomNodeManager { HasServerReadySteps: true } withSteps ? withSteps : null;
+                    ValueTask callback = initializer is not null
                         ? initializer.OnServerReadyAsync(readinessContext, ct)
-                        : (manager as INodeManagerReadinessNotification ??
-                            throw new InvalidOperationException(
-                                "A registration pending readiness does not expose a readiness callback."))
-                            .OnServerReadyAsync(ct);
-                    await LifecycleWaitDiagnostics.WaitAsync(
-                        work.AsTask(),
-                        m_timeProvider,
-                        LifecycleWaitDiagnostics.WarningThreshold,
-                        elapsed => server.Telemetry.CreateLogger<NodeManagerLifecycle>()
-                            .LifecycleWaitExceeded(
-                                "NodeManager readiness callback",
-                                elapsed,
-                                waitContext),
-                        ct).ConfigureAwait(false);
-                    ct.ThrowIfCancellationRequested();
-                    if (state.Prepared.NodeManager is FluentNodeManagerBase fluentNodeManager)
+                        : manager is INodeManagerReadinessNotification notification
+                            ? notification.OnServerReadyAsync(ct)
+                            : defined is not null
+                                ? default
+                                : throw new InvalidOperationException(
+                                    "A registration pending readiness does not expose a readiness callback.");
+                    await WaitForReadinessAsync(callback).ConfigureAwait(false);
+                    if (manager is FluentNodeManagerBase fluentNodeManager)
                     {
                         await fluentNodeManager.CompleteDeferredConfigurationForLifecycleAsync(readinessContext, ct)
                             .ConfigureAwait(false);
                     }
                     ct.ThrowIfCancellationRequested();
+                    if (defined is not null)
+                    {
+                        await WaitForReadinessAsync(defined.RunServerReadyStepsAsync(ct)).ConfigureAwait(false);
+                    }
+
+                    async ValueTask WaitForReadinessAsync(ValueTask work)
+                    {
+                        await LifecycleWaitDiagnostics.WaitAsync(
+                            work.AsTask(),
+                            m_timeProvider,
+                            LifecycleWaitDiagnostics.WarningThreshold,
+                            elapsed => server.Telemetry.CreateLogger<NodeManagerLifecycle>()
+                                .LifecycleWaitExceeded(
+                                    "NodeManager readiness callback",
+                                    elapsed,
+                                    waitContext),
+                            ct).ConfigureAwait(false);
+                        ct.ThrowIfCancellationRequested();
+                    }
 
                     EnsurePublicationServer(server, host, initial, shutdown: null, readiness);
                     if (!IsCurrentRegistration(state.Registration))

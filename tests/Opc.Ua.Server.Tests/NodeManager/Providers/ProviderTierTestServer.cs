@@ -35,7 +35,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     .ConfigureFluent(nodes => nodes.AddFolder("Authored"))
                     .Observe(Observer)
                     .UseHistorian(Historian)
-                    .ValidateMonitoringFilter(RefuseTimestampTrigger),
+                    .ValidateMonitoringFilter(RefuseTimestampTrigger)
+                    .OnServerReady(RecordReady),
                 InMemoryNamespaceUri)));
 
             AddNodeManager(NodeProviders.CreateFactory(
@@ -63,6 +64,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>The historian of the in-memory manager.</summary>
         public InMemoryHistorianProvider Historian { get; } = new();
+
+        /// <summary>The number of times the in-memory manager was told that the server is ready.</summary>
+        public int ReadyCalls => Volatile.Read(ref m_readyCalls);
 
         /// <summary>The raw provider that reports values to its monitored items.</summary>
         public PushingNodeProvider PushingProvider { get; } = new();
@@ -97,6 +101,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 change!.Trigger == DataChangeTrigger.StatusValueTimestamp
                     ? StatusCodes.BadFilterNotAllowed
                     : StatusCodes.Good);
+        }
+
+        private ValueTask RecordReady(AddressSpaceActivationContext activation, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_readyCalls);
+            return default;
         }
 
         private void BuildMachine(INodeManagerBuilder nodes)
@@ -241,6 +251,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         private int m_resetCalls;
+        private int m_readyCalls;
         private int m_counterReads;
     }
 
