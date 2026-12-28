@@ -832,6 +832,60 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// The event of an acknowledged state that is published after a branch of the next state was created
+        /// does not acknowledge the branch.
+        /// </summary>
+        [Test]
+        public void EventCapturedBeforeTheStateOfTheBranchDoesNotAcknowledgeTheBranch()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, true);
+            InstanceStateSnapshot late = Capture(alarm, out ByteString acknowledged);
+            alarm.SetAcknowledgedState(m_context, false);
+
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
+            Report(branch);
+            Report(alarm);
+            alarm.ReportEvent(m_context, late);
+
+            Assert.That(
+                alarm.CallAcknowledge(m_context, acknowledged).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(branch.AckedState!.Id!.Value, Is.False);
+            AssertAcknowledgesBranch(alarm, branch, branch.EventId!.Value);
+        }
+
+        /// <summary>
+        /// An EventId that acknowledged the condition after a branch was created does not acknowledge the
+        /// branch as well, when an event with this EventId is published much later.
+        /// </summary>
+        [Test]
+        public void EventPublishedLongAfterItsEventIdWasUsedDoesNotAcknowledgeTheBranch()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            InstanceStateSnapshot late = Capture(alarm, out ByteString used);
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
+            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, used)), Is.True);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.True);
+
+            for (int ii = 0; ii < 100; ii++)
+            {
+                Report(alarm);
+            }
+            alarm.ReportEvent(m_context, late);
+
+            Assert.That(alarm.GetReportedCondition(used), Is.SameAs(alarm));
+            Assert.That(
+                alarm.CallAcknowledge(m_context, used).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(branch.AckedState!.Id!.Value, Is.False);
+        }
+
+        /// <summary>
         /// Events that are published after their branches were removed count for the common limit of the
         /// removed branches.
         /// </summary>

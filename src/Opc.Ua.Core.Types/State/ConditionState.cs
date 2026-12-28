@@ -1100,15 +1100,21 @@ namespace Opc.Ua
         {
             var acknowledgeable = this as AcknowledgeableConditionState;
             ByteString currentEventId = EventId is { } eventId ? eventId.Value : default;
-            lock (GetRootCondition().m_reportedEventIdsLock)
-            {
-                m_currentEventId = currentEventId;
-            }
-            return (currentEventId, new ReportedConditionEvent(
+            var captured = new ReportedConditionEvent(
                 this, false, false, m_acknowledgeCount, m_confirmCount,
                 acknowledgeable?.AckedState?.Id?.Value == true,
                 acknowledgeable?.ConfirmedState?.Id?.Value == true,
-                m_occurrence));
+                m_occurrence);
+            lock (GetRootCondition().m_reportedEventIdsLock)
+            {
+                if (m_currentEvent == null || m_currentEventId != currentEventId)
+                {
+                    // an EventId stands for the state it was captured with first, also until it is published.
+                    m_currentEventId = currentEventId;
+                    m_currentEvent = captured;
+                }
+            }
+            return (currentEventId, captured);
         }
 
         /// <summary>
@@ -1196,7 +1202,7 @@ namespace Opc.Ua
             if (branch.EventId!.Value == currentEventId)
             {
                 // else the EventId belongs to an earlier occurrence, see EnsureOwnEventId.
-                RecordEventId(currentEventId, current);
+                RecordEventId(this, currentEventId);
             }
             var (_, branched) = branch.CaptureReportedEvent();
 
@@ -1220,7 +1226,7 @@ namespace Opc.Ua
                     ReportedConditionEvent reported = m_reportedEventIds[eventId];
                     if (ReferenceEquals(reported.Occurrence, ended))
                     {
-                        m_reportedEventIds[eventId] = reported.MoveToBranch(current, branched);
+                        m_reportedEventIds[eventId] = reported.MoveToBranch(ended);
                         TrackEventId(branch, eventId);
                     }
                     else
@@ -1243,9 +1249,14 @@ namespace Opc.Ua
             {
                 lock (m_reportedEventIdsLock)
                 {
-                    isTaken = m_reportedEventIds != null &&
-                        m_reportedEventIds.TryGetValue(eventId, out ReportedConditionEvent? reported) &&
-                        !ReferenceEquals(reported.Occurrence, m_occurrence);
+                    // the EventId may have been captured with an event that is not published yet.
+                    ReportedConditionEvent? reported = null;
+                    if (m_reportedEventIds?.TryGetValue(eventId, out reported) != true &&
+                        m_currentEventId == eventId)
+                    {
+                        reported = m_currentEvent;
+                    }
+                    isTaken = reported != null && !ReferenceEquals(reported.Occurrence, m_occurrence);
                 }
             }
             if (isTaken)
@@ -1261,6 +1272,13 @@ namespace Opc.Ua
         private void RecordEventId(ConditionState owner, ByteString eventId)
         {
             var (_, reported) = owner.CaptureReportedEvent();
+            lock (m_reportedEventIdsLock)
+            {
+                if (owner.m_currentEventId == eventId)
+                {
+                    reported = owner.m_currentEvent!;
+                }
+            }
             RecordEventId(eventId, reported);
         }
 
@@ -1279,11 +1297,15 @@ namespace Opc.Ua
                     !ReferenceEquals(existing.Owner, this))
                 {
                     // what the event reported as acknowledged or confirmed stays so.
-                    root.m_reportedEventIds[eventId] = changed with
+                    ReportedConditionEvent target = changed with
                     {
                         WasAcknowledged = changed.WasAcknowledged || existing.WasAcknowledged,
                         WasConfirmed = changed.WasConfirmed || existing.WasConfirmed
                     };
+                    root.m_reportedEventIds[eventId] = target;
+
+                    // an event that was captured before the branch was created may be published much later.
+                    existing.EndedOccurrence?.SetMethodTarget(eventId, target);
                     UntrackEventId(existing.Owner, eventId);
                     root.TrackEventId(this, eventId);
                 }
@@ -1304,11 +1326,15 @@ namespace Opc.Ua
 
             lock (m_reportedEventIdsLock)
             {
-                if (ReferenceEquals(reported.Owner, this) &&
-                    reported.Occurrence is { Ended: { } ended, Branched: { } branched })
+                while (reported.Occurrence?.GetMethodTarget(eventId) is { } target)
+                {
+                    // the event was captured before a method that used its EventId changed the condition.
+                    reported = target;
+                }
+                if (ReferenceEquals(reported.Owner, this) && reported.Occurrence is { Branched: not null } ended)
                 {
                     // the event was captured before its state became a branch.
-                    reported = reported.MoveToBranch(ended, branched);
+                    reported = reported.MoveToBranch(ended);
                 }
 
                 m_reportedEventIds ??= [];
@@ -1518,6 +1544,7 @@ namespace Opc.Ua
         /// <param name="WasAcknowledged">Whether the captured state was already acknowledged.</param>
         /// <param name="WasConfirmed">Whether the captured state was already confirmed.</param>
         /// <param name="Occurrence">The occurrence of the owner that the EventId was reported for.</param>
+        /// <param name="EndedOccurrence">The occurrence of the condition that the owner, a branch, keeps.</param>
         internal sealed record class ReportedConditionEvent(
             ConditionState Owner,
             bool IsCurrent,
@@ -1526,7 +1553,8 @@ namespace Opc.Ua
             uint ConfirmCount,
             bool WasAcknowledged = false,
             bool WasConfirmed = false,
-            ConditionOccurrence? Occurrence = null)
+            ConditionOccurrence? Occurrence = null,
+            ConditionOccurrence? EndedOccurrence = null)
         {
             /// <summary>
             /// True if the captured state was acknowledged or the owner was acknowledged after capture.
@@ -1544,14 +1572,14 @@ namespace Opc.Ua
             /// Moves the EventId to the branch that keeps its state, together with what was acknowledged and
             /// confirmed for the EventId until the branch was created.
             /// </summary>
-            /// <param name="ended">The state of the condition when the branch was created.</param>
-            /// <param name="branched">The state of the branch when it was created.</param>
-            public ReportedConditionEvent MoveToBranch(ReportedConditionEvent ended, ReportedConditionEvent branched)
+            /// <param name="ended">The occurrence that the branch keeps.</param>
+            public ReportedConditionEvent MoveToBranch(ConditionOccurrence ended)
             {
-                return branched with
+                return ended.Branched! with
                 {
-                    WasAcknowledged = WasAcknowledged || AcknowledgeCount != ended.AcknowledgeCount,
-                    WasConfirmed = WasConfirmed || ConfirmCount != ended.ConfirmCount
+                    WasAcknowledged = WasAcknowledged || AcknowledgeCount != ended.Ended!.AcknowledgeCount,
+                    WasConfirmed = WasConfirmed || ConfirmCount != ended.Ended!.ConfirmCount,
+                    EndedOccurrence = ended
                 };
             }
         }
@@ -1571,6 +1599,27 @@ namespace Opc.Ua
             /// The state of the branch when it was created, or null without a branch.
             /// </summary>
             public ReportedConditionEvent? Branched { get; set; }
+
+            /// <summary>
+            /// Remembers that Acknowledge or Confirm used an EventId of this occurrence for the condition,
+            /// after the branch was created. This can only be the EventId that was current at that time.
+            /// </summary>
+            public void SetMethodTarget(ByteString eventId, ReportedConditionEvent target)
+            {
+                m_targetEventId = eventId;
+                m_target = target;
+            }
+
+            /// <summary>
+            /// Gets what Acknowledge or Confirm used the EventId for, or null.
+            /// </summary>
+            public ReportedConditionEvent? GetMethodTarget(ByteString eventId)
+            {
+                return m_target != null && m_targetEventId == eventId ? m_target : null;
+            }
+
+            private ByteString m_targetEventId;
+            private ReportedConditionEvent? m_target;
         }
 
         /// <summary>
@@ -1609,9 +1658,11 @@ namespace Opc.Ua
         private List<ConditionState>? m_reportingBranches;
 
         /// <summary>
-        /// The EventId when the condition was captured last. Guarded by the EventId lock of the root condition.
+        /// The EventId when the condition was captured last, and the state that was captured with it first.
+        /// Guarded by the EventId lock of the root condition.
         /// </summary>
         private ByteString m_currentEventId;
+        private ReportedConditionEvent? m_currentEvent;
         private PropertyState<bool>? m_supportsFilteredRetain;
     }
 
