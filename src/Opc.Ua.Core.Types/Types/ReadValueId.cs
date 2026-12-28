@@ -53,18 +53,11 @@ namespace Opc.Ua
                 return StatusCodes.BadAttributeIdInvalid;
             }
 
-            // data encoding and index range is only valid for value attributes.
-            if (valueId.AttributeId != Attributes.Value)
+            // an index range is only valid for value attributes. The data encoding is no
+            // longer used and is ignored (Part 4 7.28).
+            if (valueId.AttributeId != Attributes.Value && !string.IsNullOrEmpty(valueId.IndexRange))
             {
-                if (!string.IsNullOrEmpty(valueId.IndexRange))
-                {
-                    return StatusCodes.BadIndexRangeNoData;
-                }
-
-                if (!valueId.DataEncoding.IsNull)
-                {
-                    return StatusCodes.BadDataEncodingInvalid;
-                }
+                return StatusCodes.BadIndexRangeNoData;
             }
 
             // parse the index range if specified.

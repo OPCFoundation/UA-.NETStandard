@@ -33,7 +33,9 @@ namespace Opc.Ua.SourceGeneration
             /// A endpoint object used by clients to access a UA service.
             /// </summary>
             [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+            #if !OPCUA_COVER_PARTIAL_TYPES
             [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+            #endif
             public partial class {{Tokens.ServiceSet}}Endpoint : global::Opc.Ua.EndpointBase
             {
                 /// <summary>

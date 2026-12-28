@@ -312,6 +312,54 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         /// <summary>
+        /// The JSON envelope does not consume a level of the XML body it carries.
+        /// </summary>
+        [Test]
+        public void JsonCaptureCountsXmlBodyDepthFromItsRoot()
+        {
+            ServiceMessageContext context = CreateContext();
+            context.ExtensionObjectCapturePolicy = new Policy();
+            context.MaxEncodingNestingLevels = 3;
+            const string json = """{"F":{"UaTypeId":"i=296","UaEncoding":2,"UaBody":"<a><b><c><d/></c></b></a>"}}""";
+            using var decoder = new JsonDecoder(json, context);
+            Assert.That(decoder.ReadExtensionObject("F").Encoding, Is.EqualTo(ExtensionObjectEncoding.Xml));
+
+            context.MaxEncodingNestingLevels = 2;
+            using var limited = new JsonDecoder(json, context);
+            Assert.That(() => limited.ReadExtensionObject("F"),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        /// <summary>
+        /// Replay counts the enclosing structure and Variant, but not a separate UaBody wrapper.
+        /// </summary>
+        [Test]
+        public void JsonReplayPreservesXmlFieldDepth([Values] bool separateBody)
+        {
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            context.Factory.AddEncodeableType(typeof(EncoderStackDepthTests.Holder));
+            context.ExtensionObjectCapturePolicy = new Policy();
+            context.MaxEncodingNestingLevels = 4;
+            const string field = "\"Value\":{\"UaType\":16,\"Value\":\"<a><b><c/></b></a>\"}";
+            string json = "{\"F\":{\"UaTypeId\":\"i=88901\"," +
+                (separateBody ? "\"UaBody\":{" + field + "}" : field) + "}}";
+            using var decoder = new JsonDecoder(json, context, new JsonDecoderOptions { ParseStrict = false });
+            ExtensionObject retained = decoder.ReadExtensionObject("F");
+            Assert.That(retained.TryDecodeRetained(context, out IEncodeable? value), Is.True);
+            var holder = (EncoderStackDepthTests.Holder)value!;
+            Assert.That(holder.Value.TryGetValue(out XmlElement element), Is.True);
+            Assert.That(element.OuterXml, Is.EqualTo("<a><b><c/></b></a>"));
+
+            context.MaxEncodingNestingLevels = 3;
+            Assert.That(() => retained.TryDecodeRetained(context, out _),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        /// <summary>
         /// An unset capture limit must not relax a tighter JSON replay limit.
         /// </summary>
         [Test]

@@ -150,6 +150,111 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Throws if the elements of an XML text that is kept as it was received
+        /// are nested deeper than <paramref name="maxDepth"/> below the root.
+        /// </summary>
+        /// <exception cref="ServiceResultException">Thrown with
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> when the text is
+        /// nested too deep.</exception>
+        public static void CheckXmlElementDepth(string? xml, int maxDepth)
+        {
+            if (XmlElementDepthExceeds(xml, maxDepth))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingLimitsExceeded,
+                    "XML element nesting exceeds the maximum depth of {0}.",
+                    maxDepth);
+            }
+        }
+
+        /// <summary>
+        /// Returns true when an element of the XML text is nested deeper than
+        /// <paramref name="maxDepth"/> below the root element. Malformed text is
+        /// measured up to the error, no parser gets any deeper.
+        /// </summary>
+        public static bool XmlElementDepthExceeds(string? xml, int maxDepth)
+        {
+            // An element at depth d is preceded by the start tags of its d
+            // ancestors, so a text with at most maxDepth '<' characters cannot
+            // nest too deep (entities are never expanded). Most values are that
+            // small. Not when the text has an XML declaration: a reader of its
+            // bytes decodes the rest in the declared encoding, where (UTF-7 on
+            // .NET Framework) '<' need not appear as that character.
+            if (string.IsNullOrEmpty(xml))
+            {
+                return false;
+            }
+
+            bool mayDeclareEncoding = xml!.IndexOf("<?", StringComparison.Ordinal) >= 0;
+            if (!mayDeclareEncoding && !HasMoreThan(xml, '<', maxDepth))
+            {
+                return false;
+            }
+
+            XmlReaderSettings settings = CoreUtils.DefaultXmlReaderSettings();
+            settings.DtdProcessing = DtdProcessing.Ignore;
+
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+            using var byteReader = XmlReader.Create(stream, settings);
+            if (DepthExceeds(byteReader, maxDepth))
+            {
+                return true;
+            }
+            if (!mayDeclareEncoding)
+            {
+                return false;
+            }
+
+            // A reader of the text ignores the declared encoding, so it can get
+            // deeper than a reader of the bytes, which fails if it is wrong.
+            using var textReader = XmlReader.Create(new StringReader(xml), settings);
+            return DepthExceeds(textReader, maxDepth);
+        }
+
+        /// <summary>
+        /// Reads until an element is nested deeper than <paramref name="maxDepth"/>,
+        /// the end or an error. Never recurses.
+        /// </summary>
+        private static bool DepthExceeds(XmlReader reader, int maxDepth)
+        {
+            try
+            {
+                while (reader.Read())
+                {
+                    if (reader.NodeType == XmlNodeType.Element && reader.Depth > maxDepth)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (XmlException)
+            {
+                // malformed, and not too deep up to the error.
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Returns true when <paramref name="text"/> contains
+        /// <paramref name="value"/> more than <paramref name="limit"/> times.
+        /// </summary>
+        private static bool HasMoreThan(string text, char value, int limit)
+        {
+            ReadOnlySpan<char> remaining = text.AsSpan();
+            int count = 0;
+            int index;
+            while ((index = remaining.IndexOf(value)) >= 0)
+            {
+                if (++count > limit)
+                {
+                    return true;
+                }
+                remaining = remaining.Slice(index + 1);
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Copies the element the reader is positioned on, with its content, to
         /// a string and leaves the reader on the node that follows it.
         /// </summary>

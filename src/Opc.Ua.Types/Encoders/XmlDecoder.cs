@@ -3709,7 +3709,9 @@ namespace Opc.Ua
                 {
                     return null;
                 }
-                using var decoder = new XmlDecoder(element, context, capture?.m_options ?? XmlDecoderOptions.Default);
+                // Read the nodes directly: serializing the DOM to OuterXml is quadratic in the nesting depth.
+                using var reader = new XmlNodeReader(element);
+                using var decoder = new XmlDecoder(reader, context, capture?.m_options ?? XmlDecoderOptions.Default);
                 if (capture != null)
                 {
                     decoder.InheritDecodingState(
