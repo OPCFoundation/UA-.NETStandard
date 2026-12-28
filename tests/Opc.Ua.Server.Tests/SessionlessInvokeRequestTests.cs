@@ -249,6 +249,49 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The UaTypeId of a structure is mapped whether or not its type is known. It is no
+        /// reason to refuse the body, and does not stay in the text with the index of the client.
+        /// </summary>
+        [TestCase(/*lang=json,strict*/ "{\"Count\":1}", true)]
+        [TestCase(/*lang=json,strict*/ "{\"UaEncoding\":0,\"Count\":1}", true)]
+        [TestCase(/*lang=json,strict*/ "{\"UaEncoding\":3,\"UaBody\":{\"Count\":1}}", true)]
+        [TestCase(/*lang=json,strict*/ "{\"UaEncoding\":3,\"UaBody\":{\"Id\":\"ns=1;i=5\"}}", false)]
+        [TestCase(/*lang=json,strict*/ "{\"Count\":1,\"Id\":\"ns=1;i=5\"}", false)]
+        [TestCase(/*lang=json,strict*/ "{\"Inner\":{\"UaTypeId\":\"ns=1;i=5\",\"Count\":1}}", false)]
+        [TestCase(/*lang=json,strict*/ "{\"Inner\":{\"UaTypeId\":\"i=5\",\"UaEncoding\":1,\"UaBody\":\"AQID\"}}", false)]
+        public void TheTypeIdOfAJsonBodyIsMapped(string body, bool accepted)
+        {
+            SessionlessInvokeRequest envelope = CreateWrite(
+                new ExtensionObject(new ExpandedNodeId(new NodeId(987654u, 1)), body));
+            envelope.NamespaceUris = [Second];
+
+            if (!accepted)
+            {
+                AssertRefused(() => Decode(envelope, json: true), StatusCodes.BadDataTypeIdUnknown);
+                return;
+            }
+            ServiceMessageContext context = Context();
+            SessionlessInvokeRequest decoded = Decode(envelope, json: true, context);
+            ExtensionObject value = WrittenValue(decoded);
+            Assert.That(
+                ExpandedNodeId.ToNodeId(value.TypeId, context.NamespaceUris),
+                Is.EqualTo(new NodeId(987654u, 2)));
+            Assert.That(value.TryGetAsJson(out string? kept), Is.True);
+            Assert.That(kept, Is.EqualTo(body));
+
+            // the type has the index of the server where the value is written again
+            string encoded = Encoding.UTF8.GetString(Encode(decoded.Request!, json: true, context: context));
+            Assert.That(encoded, Does.Contain("\"nsu=" + Second + ";i=987654\""));
+            Assert.That(encoded, Does.Not.Contain("ns=1"));
+
+            // a type of a namespace the server does not know is one of no namespace
+            envelope.NamespaceUris = ["urn:unknown"];
+            Assert.That(
+                WrittenValue(Decode(envelope, json: true)).TypeId.NamespaceIndex,
+                Is.EqualTo(ushort.MaxValue));
+        }
+
+        /// <summary>
         /// A body without content has no indexes.
         /// </summary>
         [Test]
@@ -861,9 +904,13 @@ namespace Opc.Ua.Server.Tests
             return context;
         }
 
-        private static byte[] Encode(IEncodeable message, bool json, JsonEncoderOptions? options = null)
+        private static byte[] Encode(
+            IEncodeable message,
+            bool json,
+            JsonEncoderOptions? options = null,
+            ServiceMessageContext? context = null)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            context ??= ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             if (!json)
             {
                 return BinaryEncoder.EncodeMessage(message, context);

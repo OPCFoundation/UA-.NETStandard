@@ -65,8 +65,7 @@ namespace Opc.Ua
         /// grown since then.</param>
         public bool HasIndexesOf(IServiceMessageContext context)
         {
-            return !IndexMapping.ChangesIndexes(NamespaceMappings, context.NamespaceUris.Count) &&
-                !IndexMapping.ChangesIndexes(ServerMappings, context.ServerUris.Count);
+            return !IndexMapping.ChangesIndexes(context, NamespaceMappings, ServerMappings);
         }
 
         /// <summary>

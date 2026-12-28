@@ -2125,20 +2125,14 @@ namespace Opc.Ua
                                         return true;
                                     }
                                     // Wrap the raw json inside an extension object
+                                    bool hasTypeId = !typeId.IsNull;
                                     if (!m_options.ParseStrict &&
                                         uaBody.ValueKind != JsonValueKind.Undefined)
                                     {
                                         element = uaBody;
+                                        hasTypeId = false;
                                     }
-                                    string json = element.GetRawText();
-                                    if (m_undefinedIndexesAreUnknown &&
-                                        !m_keepsMappingsWithBodies &&
-                                        IndexMapping.MayHaveIndexes(json))
-                                    {
-                                        IndexMapping.CheckEncodedBody(
-                                            typeId, Context, m_namespaceMappings, m_serverMappings);
-                                    }
-                                    value = new ExtensionObject(typeId, json);
+                                    value = new ExtensionObject(typeId, GetRawBody(element, typeId, hasTypeId));
                                     KeepMappingsWithBody(ref value);
                                     return true;
                                 default:
@@ -2170,6 +2164,58 @@ namespace Opc.Ua
                 value = value.WithIndexMappings(
                     m_namespaceMappings, m_serverMappings, m_options.UpdateNamespaceTable);
             }
+        }
+
+        /// <summary>
+        /// Gets the text of a JSON body that is not decoded. If the indexes in it are mapped, and
+        /// the mappings are not kept with it, it must not have any. The UaTypeId is not a part of
+        /// the body and already mapped, so it is left out then.
+        /// </summary>
+        /// <param name="element">The body, or the ExtensionObject if the body is inline.</param>
+        /// <param name="typeId">The type id of the ExtensionObject.</param>
+        /// <param name="hasTypeId">Whether the element has the UaTypeId of the ExtensionObject.</param>
+        /// <exception cref="ServiceResultException"> with
+        /// <see cref="StatusCodes.BadDataTypeIdUnknown"/> if the body can have an index that
+        /// changes.</exception>
+        private string GetRawBody(JsonElement element, ExpandedNodeId typeId, bool hasTypeId)
+        {
+            string json = element.GetRawText();
+            if (!m_undefinedIndexesAreUnknown ||
+                m_keepsMappingsWithBodies ||
+                !IndexMapping.ChangesIndexes(Context, m_namespaceMappings, m_serverMappings) ||
+                !IndexMapping.MayHaveIndexes(json))
+            {
+                return json;
+            }
+            if (!hasTypeId)
+            {
+                IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+            }
+
+            using var stream = new MemoryStream();
+            // the nesting was checked when the message was parsed
+            using (var writer = new Utf8JsonWriter(
+                stream, new JsonWriterOptions { MaxDepth = int.MaxValue, SkipValidation = true }))
+            {
+                writer.WriteStartObject();
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    if (property.Name == JsonProperties.UaTypeId)
+                    {
+                        continue;
+                    }
+                    // the UaEncoding of this ExtensionObject says that the body is JSON
+                    if (property.Name != JsonProperties.UaEncoding &&
+                        IndexMapping.MayHaveIndexes(property.Value.GetRawText()))
+                    {
+                        IndexMapping.CheckEncodedBody(
+                            typeId, Context, m_namespaceMappings, m_serverMappings);
+                    }
+                    property.WriteTo(writer);
+                }
+                writer.WriteEndObject();
+            }
+            return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
         }
 
         /// <summary>

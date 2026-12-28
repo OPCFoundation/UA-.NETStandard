@@ -40,6 +40,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         private static readonly ushort[] s_noServers = [0];
 
         private static readonly bool[] s_firstUsed = [true, true, false, false];
+        private static readonly bool[] s_secondUsed = [true, false, true, false];
         private static readonly bool[] s_twoUsed = [true, true, true, false];
         private static readonly bool[] s_lastUsed = [true, false, false, true];
 
@@ -75,6 +76,10 @@ namespace Opc.Ua.Types.Tests.Encoders
         [TestCase("{\"A\":\"svu=urn:x;nsu=urn:y;i=2\"}", false)]
         [TestCase("{\"A\":\"Name\",\"B\":12,\"C\":null,\"D\":true,\"E\":\"12\",\"F\":\":\",\"G\":\"\"}", false)]
         [TestCase("{\"A\":\"2026-12-28T12:00:00Z\"}", false)]
+        [TestCase("{\"A\":{\"UaTypeId\":\"ns=1;i=1\",\"UaEncoding\":0,\"B\":1}}", true)]
+        [TestCase("{\"A\":{\"UaTypeId\":\"i=1\",\"UaEncoding\":\"1\",\"UaBody\":\"AQ==\"}}", true)]
+        [TestCase("{\"A\":{\"UaTypeId\":\"i=1\",\"UaEncoding\":3,\"B\":\"ns=1;i=1\"}}", true)]
+        [TestCase("{\"A\":{\"UaTypeId\":\"i=1\",\"UaEncoding\":0,\"B\":1},\"UaEncoding\":3}", false)]
         [TestCase("{\"A\":", false)]
         [TestCase("no json", false)]
         public void MayHaveIndexesFindsTextThatLooksLikeAnIndex(string json, bool expected)
@@ -127,6 +132,50 @@ namespace Opc.Ua.Types.Tests.Encoders
             context.Factory.AddEncodeableType(typeof(InnerSample));
             Assert.That(received.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
             Assert.That(inner!.Node, Is.EqualTo(s_node));
+        }
+
+        /// <summary>
+        /// The UaTypeId in the text of a JSON body is mapped whether or not the type is known, so an
+        /// index in it is no reason to refuse to write the body. A server index cannot be written.
+        /// </summary>
+        [TestCase("ns=1;i=987654", "\"Count\":1", false)]
+        [TestCase("ns=1;i=987654", "\"UaEncoding\":0,\"Count\":1", false)]
+        [TestCase("ns=1;i=987654", "\"UaEncoding\":3,\"UaBody\":{\"Count\":1}", false)]
+        [TestCase("ns=1;i=987654", "\"UaEncoding\":3,\"UaBody\":{\"Node\":\"ns=1;i=5\"}", true)]
+        [TestCase("ns=1;i=987654", "\"Count\":1,\"Node\":\"ns=1;i=5\"", true)]
+        [TestCase("ns=1;i=987654", "\"Inner\":{\"UaTypeId\":\"ns=1;i=5\",\"Count\":1}", true)]
+        [TestCase("ns=1;i=987654", "\"Inner\":{\"UaTypeId\":\"i=5\",\"UaEncoding\":1,\"UaBody\":\"AQID\"}", true)]
+        [TestCase("svr=1;ns=1;i=987654", "\"Count\":1", true)]
+        public void TheTypeIdOfAJsonBodyIsNoIndexInIt(string typeId, string fields, bool hasIndexes)
+        {
+            ServiceMessageContext context = CreateContext();
+            string json = "{\"UaTypeId\":\"" + typeId + "\"," + fields + "}";
+            var received = new Sample();
+            using (var decoder = new JsonDecoder("{\"Inner\":" + json + "}", context))
+            {
+                decoder.SetIndexMappings(s_namespaces, s_servers, keepWithBodies: true);
+                received.Decode(decoder);
+            }
+
+            Assert.That(received.Inner.TypeId.InnerNodeId.TryGetValue(out uint id) ? id : 0, Is.EqualTo(987654u));
+            Assert.That(received.Inner.TryGetAsJson(out string? kept), Is.True);
+            Assert.That(json, Does.Contain(kept));
+            Assert.That(received.Inner.HasOtherIndexesThan(context), Is.EqualTo(hasIndexes));
+            context.NamespaceUris.Append("urn:indexmapping:new");
+            Assert.That(received.Inner.HasOtherIndexesThan(context), Is.EqualTo(hasIndexes));
+
+            if (hasIndexes)
+            {
+                ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                    () => WriteFieldsAsJson(received, context))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+                return;
+            }
+            Assert.That(FindIndexes(received.Inner, context), Is.EqualTo(s_secondUsed));
+            string message = Encoding.UTF8.GetString(WriteFieldsAsJson(received, context));
+            Assert.That(message, Does.Contain("\"UaTypeId\":\"nsu=" + InnerUri + ";i=987654\""));
+            Assert.That(message, Does.Contain("\"Count\":1"));
+            Assert.That(message, Does.Not.Contain("ns=1"));
         }
 
         /// <summary>

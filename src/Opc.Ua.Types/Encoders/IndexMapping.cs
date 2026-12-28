@@ -64,8 +64,7 @@ namespace Opc.Ua
             ushort[]? namespaceMappings,
             ushort[]? serverMappings)
         {
-            if (ChangesIndexes(namespaceMappings, context.NamespaceUris.Count) ||
-                ChangesIndexes(serverMappings, context.ServerUris.Count))
+            if (ChangesIndexes(context, namespaceMappings, serverMappings))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadDataTypeIdUnknown,
@@ -73,6 +72,21 @@ namespace Opc.Ua
                     "translated, because the body cannot be decoded.",
                     typeId);
             }
+        }
+
+        /// <summary>
+        /// Whether a mapping changes the meaning of a namespace or server index for a context.
+        /// </summary>
+        /// <param name="context">The context with the tables the mappings are for.</param>
+        /// <param name="namespaceMappings">The new index for each namespace index.</param>
+        /// <param name="serverMappings">The new index for each server index.</param>
+        public static bool ChangesIndexes(
+            IServiceMessageContext context,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings)
+        {
+            return ChangesIndexes(namespaceMappings, context.NamespaceUris.Count) ||
+                ChangesIndexes(serverMappings, context.ServerUris.Count);
         }
 
         /// <summary>
@@ -106,7 +120,9 @@ namespace Opc.Ua
         /// binary or an XML body (§5.4.2.16).
         /// </summary>
         /// <param name="json">The text. No indexes are found in a text that is not JSON.</param>
-        public static bool MayHaveIndexes(string json)
+        /// <param name="skipTypeId">Whether the text is an ExtensionObject whose own UaTypeId does
+        /// not count.</param>
+        public static bool MayHaveIndexes(string json, bool skipTypeId = false)
         {
             var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(json), new JsonReaderOptions
             {
@@ -118,11 +134,31 @@ namespace Opc.Ua
             {
                 while (reader.Read())
                 {
-                    if (reader.TokenType == JsonTokenType.String && StartsWithIndex(reader.GetString()!) ||
-                        reader.TokenType == JsonTokenType.PropertyName &&
-                            reader.ValueTextEquals(JsonProperties.UaEncoding))
+                    if (reader.TokenType == JsonTokenType.String && StartsWithIndex(reader.GetString()!))
                     {
                         return true;
+                    }
+                    if (reader.TokenType != JsonTokenType.PropertyName)
+                    {
+                        continue;
+                    }
+                    if (reader.ValueTextEquals(JsonProperties.UaEncoding))
+                    {
+                        // 0 and 3 are a JSON body, whose fields are in the text
+                        if (!reader.Read() ||
+                            reader.TokenType != JsonTokenType.Number ||
+                            !reader.TryGetByte(out byte encoding) ||
+                            encoding is not (0 or 3))
+                        {
+                            return true;
+                        }
+                    }
+                    else if (skipTypeId &&
+                        reader.CurrentDepth == 1 &&
+                        reader.ValueTextEquals(JsonProperties.UaTypeId))
+                    {
+                        // skips the text; the fields of another value are read next
+                        reader.Read();
                     }
                 }
             }

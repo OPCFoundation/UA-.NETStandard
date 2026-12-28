@@ -725,7 +725,7 @@ namespace Opc.Ua
                 case ByteString { IsNull: false }:
                 case XmlElement { IsEmpty: false }:
                     break;
-                case string json when IndexMapping.MayHaveIndexes(json):
+                case string json when MayHaveIndexes(json):
                     break;
                 case string when appendUris:
                     // there are no indexes to translate, so only the URIs matter
@@ -756,7 +756,7 @@ namespace Opc.Ua
         {
             object? body = ResolvedBody;
             if (body is null or IEncodeable or ByteString { IsNull: true } or XmlElement { IsEmpty: true } ||
-                (body is string json && !IndexMapping.MayHaveIndexes(json)))
+                (body is string json && !MayHaveIndexes(json)))
             {
                 return this;
             }
@@ -769,6 +769,16 @@ namespace Opc.Ua
                 "The body of the ExtensionObject {0} cannot be decoded, so the namespace and server indexes " +
                 "in it cannot be translated.",
                 TypeId);
+        }
+
+        /// <summary>
+        /// Whether a JSON body can have namespace or server indexes. The text of a received body
+        /// has the UaTypeId as well. It does not count, because an encoder writes the TypeId, which
+        /// is mapped, instead. A TypeId with a server index cannot be written, so the text stays.
+        /// </summary>
+        private bool MayHaveIndexes(string json)
+        {
+            return IndexMapping.MayHaveIndexes(json, skipTypeId: !TypeId.IsNull && TypeId.ServerIndex == 0);
         }
 
         /// <summary>

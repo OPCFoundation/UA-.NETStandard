@@ -347,7 +347,8 @@ indexes once the type is registered. `TryGetAsBinary`, `TryGetAsXml` and `TryGet
 return the body as it was received, with the indexes of the server. Until its type is
 registered, such a structure can only be sent while the client has the same namespaces
 and servers with the same indexes as the server it is from. Otherwise the call fails
-with `Bad_EncodingError`.
+with `Bad_EncodingError`. A JSON structure without indexes in its fields can always be
+sent.
 An undecoded body that the caller creates has the indexes of the client, like the rest
 of the request. A JSON body can only be sent with the JSON encoding, as in a Session. It
 can have URIs that the client does not know.
