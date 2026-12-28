@@ -22,6 +22,41 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
     public sealed class ComplexTypeDiscoveryTests
     {
         /// <summary>
+        /// An unmapped namespace contributes no references and must not hide a valid sibling.
+        /// </summary>
+        [Test]
+        public async Task BoundedDiscoverySkipsUnmappedSourcesAsync()
+        {
+            await using var session = SessionMock.Create();
+            var unknown = new ExpandedNodeId("type", "urn:test:unmapped");
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(session.NamespaceUris);
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var cache = new NodeCache(context.Object, telemetry);
+            using var resolver = new NodeCacheResolver(session, cache, telemetry) { MaxDictionaryTypes = 1 };
+
+            ArrayOf<NodeId> missing = await resolver.BrowseForEncodingsAsync([unknown], [BrowseNames.DefaultBinary])
+                .ConfigureAwait(false);
+            Assert.That(missing.IsEmpty, Is.True);
+
+            var type = new NodeId(1, session.NamespaceUris.GetIndexOrAppend("urn:test:mapped"));
+            NodeId encoding = EncodingId(type);
+            context.Setup(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(EncodingPage(type, omitNames: false).References);
+            context.Setup(c => c.FetchNodesAsync(null, It.Is<ArrayOf<NodeId>>(ids =>
+                    ids.Count == 1 && ids[0] == encoding), false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<Node>(
+                    [new ObjectNode { NodeId = encoding, BrowseName = new QualifiedName(BrowseNames.DefaultBinary) }],
+                    [ServiceResult.Good]));
+            context.Setup(c => c.FetchReferencesAsync(null, encoding, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+            ArrayOf<NodeId> encodings = await resolver.BrowseForEncodingsAsync(
+                [unknown, type], [BrowseNames.DefaultBinary]).ConfigureAwait(false);
+            Assert.That(encodings.Count, Is.EqualTo(1));
+            Assert.That(encodings[0], Is.EqualTo(encoding));
+        }
+
+        /// <summary>
         /// Legacy discovery rejects an oversized set of enumeration subtypes before fetching their attributes.
         /// </summary>
         [Test]

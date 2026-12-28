@@ -1213,6 +1213,11 @@ namespace Opc.Ua.Client
             var targets = new List<NodeId>();
             foreach (NodeId source in sources)
             {
+                // GetReferenceSetsAsync omits sources whose namespace URI has no local mapping.
+                if (source.IsNull)
+                {
+                    continue;
+                }
                 foreach (ReferenceDescription reference in bySource[source])
                 {
                     if (reference.IsForward == isInverse || reference.ReferenceTypeId != referenceType ||
