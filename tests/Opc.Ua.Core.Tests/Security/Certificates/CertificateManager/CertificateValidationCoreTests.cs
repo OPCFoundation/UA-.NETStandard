@@ -1958,8 +1958,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 s_rootFrom,
                 notAfter,
                 [1, 2, 3, 4]);
-            using X509Certificate2 native = publicOnly.CopyWithPrivateKey(key);
-            return Certificate.From(native);
+            return Certificate.From(publicOnly.CopyWithPrivateKey(key));
         }
 
         private static Certificate CreateSignedBy(Certificate issuer, bool ecdsa)
