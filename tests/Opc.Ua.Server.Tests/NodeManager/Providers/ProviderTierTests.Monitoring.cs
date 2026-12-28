@@ -770,8 +770,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(second.Detached, Is.EqualTo(refused ? second.Attached : 0));
                 if (refused)
                 {
-                    DataValue ended = await client.NextAsync().ConfigureAwait(false);
-                    Assert.That(StatusCode.IsBad(ended.StatusCode), Is.True);
+                    // the first value of the replacement is queued before its observers are asked.
+                    DataValue last;
+                    do
+                    {
+                        last = await client.NextAsync().ConfigureAwait(false);
+                    }
+                    while (!StatusCode.IsBad(last.StatusCode));
                 }
             }
             finally

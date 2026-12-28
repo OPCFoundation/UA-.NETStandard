@@ -51,6 +51,7 @@ namespace Opc.Ua.Server
         {
             await StopSamplingAsync().ConfigureAwait(false);
             await base.DisposeAsync().ConfigureAwait(false);
+            m_items.Dispose();
             m_registrationLock.Dispose();
         }
 

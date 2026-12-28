@@ -132,7 +132,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             Assert.That(
                 (await creation.ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
-            IStoredMonitoredItem stored = StoreItem(provider.Id(SpeedPath), 1);
+            StoredMonitoredItem stored = StoreItem(provider.Id(SpeedPath), 1);
             var items = new IMonitoredItem[1];
             await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity()).ConfigureAwait(false);
             Assert.That(stored.IsRestored, Is.False);
@@ -233,11 +233,32 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(
                 await client.NextAsync<uint>().ConfigureAwait(false), Is.EqualTo((uint)AttributeWriteMask.DisplayName));
 
-            await ReplaceProviderAsync(
-                slot, () => provider = Create(AttributeWriteMask.Description), timeout.Token).ConfigureAwait(false);
+            // the replacement reads the value twice for the takeover. The samples after that wait, so
+            // that they do not replace the value the item continues with.
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            try
+            {
+                await ReplaceProviderAsync(
+                    slot,
+                    () =>
+                    {
+                        provider = Create(AttributeWriteMask.Description);
+                        provider.BeforeRead = () => Interlocked.Increment(ref reads) <= 2
+                            ? default
+                            : new ValueTask(release.Task.WaitAsync(timeout.Token));
+                        return provider;
+                    },
+                    timeout.Token).ConfigureAwait(false);
 
-            Assert.That(
-                await client.NextAsync<uint>().ConfigureAwait(false), Is.EqualTo((uint)AttributeWriteMask.Description));
+                Assert.That(
+                    await client.NextAsync<uint>().ConfigureAwait(false),
+                    Is.EqualTo((uint)AttributeWriteMask.Description));
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
 
             static DictionaryNodeProvider Create(AttributeWriteMask visible)
