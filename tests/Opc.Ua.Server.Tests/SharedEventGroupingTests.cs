@@ -166,6 +166,48 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The lookup of another event that uses the same key at the same time does not
+        /// change how many groups a lookup keeps.
+        /// </summary>
+        [Test]
+        public void OverlappingLookupsOfOneKeyKeepTheirOwnGroups()
+        {
+            const int groups = EventMonitoredItem.SharedEventEvaluations.MaxGroupsPerHashCode;
+            var key = new EventMonitoredItem.SharedEventFilterKey(CreateFilter(100), null);
+            var others = new EventMonitoredItem.SharedEventEvaluations();
+            for (int ii = 1; ii <= groups; ii++)
+            {
+                others.GetOrAdd(new EventMonitoredItem.SharedEventFilterKey(CreateFilter(ii), null));
+            }
+
+            // the comparison with the first group runs the whole lookup of the other event.
+            bool overlapped = false;
+            var first = new CountingEventFilter(() =>
+            {
+                if (!overlapped)
+                {
+                    overlapped = true;
+                    var thread = new Thread(() => others.GetOrAdd(key));
+                    thread.Start();
+                    thread.Join();
+                }
+            })
+            {
+                SelectClauses = key.Filter.SelectClauses,
+                WhereClause = CreateFilter(101).WhereClause
+            };
+            var evaluations = new EventMonitoredItem.SharedEventEvaluations();
+            evaluations.GetOrAdd(new EventMonitoredItem.SharedEventFilterKey(first, null));
+            evaluations.GetOrAdd(new EventMonitoredItem.SharedEventFilterKey(CreateFilter(102), null));
+            overlapped = false;
+
+            EventMonitoredItem.SharedEventEvaluation evaluation = evaluations.GetOrAdd(key);
+
+            Assert.That(overlapped, Is.True);
+            Assert.That(evaluations.GetOrAdd(key), Is.SameAs(evaluation), "The group must be kept.");
+        }
+
+        /// <summary>
         /// After a filter was modified or an item was removed, the next event is evaluated
         /// with the current filters and shared by the items that have an equal one now.
         /// </summary>

@@ -213,7 +213,7 @@ namespace Opc.Ua.Server
                 if (!LocalesEqual(PreferredLocales, other.PreferredLocales) ||
                     !Filter.IsEqual(other.Filter))
                 {
-                    other.Mismatches++;
+                    t_mismatches++;
                     return false;
                 }
 
@@ -231,11 +231,12 @@ namespace Opc.Ua.Server
             internal SharedEventFilterKey Representative => Volatile.Read(ref m_equivalent) ?? this;
 
             /// <summary>
-            /// How often a held key with the same hash code was found different from this
-            /// key. A lookup reads the difference to bound the filters it compares; a count
-            /// lost to a lookup of another event at the same time only shifts that bound.
+            /// How often the current thread found two keys with the same hash code different.
+            /// A lookup runs on one thread and reads the difference to count the groups it
+            /// compared. The count is not kept in the keys, because lookups of other events
+            /// use the same keys at the same time.
             /// </summary>
-            internal int Mismatches { get; private set; }
+            internal static int Mismatches => t_mismatches;
 
             /// <inheritdoc/>
             public override bool Equals(object? obj)
@@ -270,6 +271,9 @@ namespace Opc.Ua.Server
                 }
                 return true;
             }
+
+            [ThreadStatic]
+            private static int t_mismatches;
 
             private readonly int m_hashCode;
             private SharedEventFilterKey? m_equivalent;
@@ -318,11 +322,11 @@ namespace Opc.Ua.Server
                     };
                 }
 
-                int mismatches = key.Mismatches;
+                int mismatches = SharedEventFilterKey.Mismatches;
                 if (!m_groups.TryGetValue(key, out SharedEventEvaluation? evaluation))
                 {
                     evaluation = new SharedEventEvaluation();
-                    if (key.Mismatches - mismatches < MaxGroupsPerHashCode)
+                    if (SharedEventFilterKey.Mismatches - mismatches < MaxGroupsPerHashCode)
                     {
                         m_groups.Add(key, evaluation);
                     }
