@@ -2112,7 +2112,7 @@ namespace Opc.Ua.Server.Tests
                 [],
                 [item.Object],
                 static _ => true,
-                rejectedSettings: new Dictionary<IMonitoredItem, long> { [item.Object] = settingsRevision });
+                rejections: Reject(item.Object));
 
             if (modifiedBeforeHandoff)
             {
@@ -2134,6 +2134,140 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 replacement.AttachCount,
                 Is.EqualTo((modifiedBeforeHandoff ? 1 : 0) + (modifiedAfterHandoff ? 1 : 0)));
+        }
+
+        /// <summary>
+        /// A client can modify an item each time the replacement is asked for it. A refusal never ends the item
+        /// for settings it does not have any more, but the reload does not follow the client forever.
+        /// </summary>
+        /// <param name="modifications">How often the client modifies the item in a row.</param>
+        [TestCase(1)]
+        [TestCase(9)]
+        [TestCase(int.MaxValue)]
+        public async Task ChangedItemIsAdoptedWithItsLastSettingsAsync(int modifications)
+        {
+            long settingsRevision = 1;
+            int invalidations = 0;
+            var item = new Mock<IMonitoredItem>();
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(() => settingsRevision);
+            binding.Setup(value => value.TryInvalidateSource(It.IsAny<long>(), false))
+                .Callback(() => invalidations++)
+                .Returns(true);
+            var replacement = new TestNodeManagerLifecycle();
+            replacement.AttachCallback = _ =>
+            {
+                if (replacement.AttachCount > modifications)
+                {
+                    return ServiceResult.Good;
+                }
+                settingsRevision++;
+                return StatusCodes.BadFilterNotAllowed;
+            };
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+            settingsRevision++;
+
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(invalidations, Is.EqualTo(modifications == int.MaxValue ? 1 : 0));
+            Assert.That(replacement.AttachCount, Is.EqualTo(Math.Min(modifications, 9) + 1));
+        }
+
+        /// <summary>
+        /// The client deletes an item while the replacement adopts it at the last moment. The replacement stops
+        /// to sample it.
+        /// </summary>
+        [Test]
+        public async Task ItemDeletedDuringItsLateAdoptionIsReleasedAsync([Values] bool isDeleted)
+        {
+            long settingsRevision = 1;
+            bool isRemoved = false;
+            var item = new Mock<IMonitoredItem>();
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(() => settingsRevision);
+            binding.SetupGet(value => value.IsRemoved).Returns(() => isRemoved);
+            var replacement = new TestNodeManagerLifecycle
+            {
+                AttachCallback = _ =>
+                {
+                    isRemoved = isDeleted;
+                    return ServiceResult.Good;
+                }
+            };
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+            settingsRevision++;
+
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(replacement.AttachCount, Is.EqualTo(1));
+            Assert.That(replacement.DetachCount, Is.EqualTo(isDeleted ? 1 : 0));
+        }
+
+        /// <summary>
+        /// Another subscriber can take over an item after the replacement refused it, or the grants of its
+        /// subscriber can change. The refusal does not count for the new one.
+        /// </summary>
+        [Test]
+        public async Task RefusalOfAnEarlierSubscriberEndsNoItemAsync([Values] bool changesBeforeHandoff)
+        {
+            IUserIdentity identity = new UserIdentity();
+            int invalidations = 0;
+            var item = new Mock<IMonitoredItem>();
+            item.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(1);
+            binding.Setup(value => value.TryInvalidateSource(It.IsAny<long>(), false))
+                .Callback(() => invalidations++)
+                .Returns(true);
+            binding.Setup(value => value.TryInvalidateRejectedSource(It.IsAny<long>(), It.IsAny<long>()))
+                .Callback(() => invalidations++)
+                .Returns(true);
+            var replacement = new TestNodeManagerLifecycle();
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+
+            if (changesBeforeHandoff)
+            {
+                identity = new UserIdentity();
+            }
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+            Assert.That(replacement.AttachCount, Is.EqualTo(changesBeforeHandoff ? 1 : 0));
+            identity = new UserIdentity();
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(replacement.AttachCount, Is.EqualTo(1));
+            Assert.That(invalidations, Is.Zero);
+        }
+
+        /// <summary>
+        /// The refusal of an item as it is now.
+        /// </summary>
+        private static Dictionary<IMonitoredItem, NodeManagerLifecycle.MonitoredItemRejection> Reject(
+            IMonitoredItem item)
+        {
+            return new Dictionary<IMonitoredItem, NodeManagerLifecycle.MonitoredItemRejection>
+            {
+                [item] = NodeManagerLifecycle.MonitoredItemRejection.Prepare(item)!
+            };
         }
 
         /// <summary>

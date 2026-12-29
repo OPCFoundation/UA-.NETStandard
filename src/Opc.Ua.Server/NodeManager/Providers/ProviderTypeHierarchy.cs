@@ -85,7 +85,9 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Finds the supertype of a type with the routes of the operation. A provider that is asked
-        /// for it does the work of a lookup, which is charged to the budget of the operation.
+        /// for it does the work of a lookup, which is charged to the budget of the operation. It is asked
+        /// also for a type that the type tree keeps for a type in memory: a provider that has replaced
+        /// another one can have another supertype for it.
         /// </summary>
         /// <returns>The supertype, or a null NodeId when there is none.</returns>
         /// <exception cref="ServiceResultException">
@@ -97,7 +99,7 @@ namespace Opc.Ua.Server
             NodeId typeId,
             CancellationToken cancellationToken)
         {
-            if (server.TypeTree.IsKnown(typeId))
+            if (server.TypeTree.IsKnown(typeId) && !server.TypeTree.IsBorrowed(typeId))
             {
                 return server.TypeTree.FindSuperType(typeId);
             }
@@ -106,7 +108,7 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadQueryTooComplex);
             }
             return await FindProvidedSuperTypeAsync(server, context, typeId, cancellationToken)
-                .ConfigureAwait(false) ?? NodeId.Null;
+                .ConfigureAwait(false) ?? server.TypeTree.FindSuperType(typeId);
         }
 
         /// <summary>
@@ -200,10 +202,9 @@ namespace Opc.Ua.Server
                 {
                     return true;
                 }
-                if (server.TypeTree.IsKnown(typeId))
+                if (server.TypeTree.IsOwnTypeOf(typeId, superTypeId) is { } isTypeOf)
                 {
-                    // the type tree also knows all supertypes of a type it knows.
-                    return server.TypeTree.IsTypeOf(typeId, superTypeId);
+                    return isTypeOf;
                 }
                 typeId = await FindSuperTypeAsync(server, context, typeId, cancellationToken).ConfigureAwait(false);
             }

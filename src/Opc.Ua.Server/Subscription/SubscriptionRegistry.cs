@@ -99,7 +99,8 @@ namespace Opc.Ua.Server
         /// The gate is released while waiting, so the transfer can take it to commit or roll
         /// back. On return the caller holds the gate. A transfer that tells its observers does not
         /// hold up what these observers do: it waits for them. Neither does it hold up what the
-        /// observers of another transfer do, because each of the two could wait for the other.
+        /// observers of another transfer do, because each of the two could wait for the other. Such an
+        /// observer waits for a transfer only until that one tells its observers too.
         /// </remarks>
         public async ValueTask EnterAfterTransfersAsync(
             Func<uint, Transfer, bool>? conflicts,
@@ -109,13 +110,14 @@ namespace Opc.Ua.Server
             {
                 await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 Task? pending = null;
+                bool isObserver = IsObserver();
                 foreach (KeyValuePair<Transfer, bool> entry in m_transfers)
                 {
                     Transfer transfer = entry.Key;
                     if ((conflicts == null || conflicts(transfer.SubscriptionId, transfer)) &&
-                        !IsNotifiedTogether(transfer))
+                        !(isObserver && transfer.IsNotifying))
                     {
-                        pending = transfer.Completion;
+                        pending = isObserver ? transfer.Notifying : transfer.Completion;
                         break;
                     }
                 }
@@ -177,17 +179,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether an observer of a transfer makes the current call while the given transfer, the same
-        /// one or another, tells its observers too. Both are committed, so the call finds the owner the
-        /// subscription has. The observer that calls last sees the other transfer notifying, so no
-        /// circle of observers waits for each other.
+        /// Whether an observer of a transfer that still tells its observers makes the current call. It does
+        /// not wait for a transfer, the same one or another, that tells its observers too. Both are
+        /// committed, so the call finds the owner the subscription has, and no circle of observers waits
+        /// for each other.
         /// </summary>
-        private bool IsNotifiedTogether(Transfer transfer)
+        private bool IsObserver()
         {
-            if (!transfer.IsNotifying)
-            {
-                return false;
-            }
             for (Notification? entry = m_notification.Value; entry != null; entry = entry.Outer)
             {
                 // work that an observer left behind waits like any other request.
@@ -412,6 +410,11 @@ namespace Opc.Ua.Server
             public Task Completion => m_completed.Task;
 
             /// <summary>
+            /// Completes when the transfer is committed and tells its observers, or has ended without that.
+            /// </summary>
+            public Task Notifying => m_notifying.Task;
+
+            /// <summary>
             /// Whether the transfer is committed and tells its observers.
             /// </summary>
             public bool IsNotifying => m_isNotifying;
@@ -426,11 +429,12 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
-            /// Sets <see cref="IsNotifying"/>.
+            /// Sets <see cref="IsNotifying"/> and completes <see cref="Notifying"/>.
             /// </summary>
             public void SetNotifying()
             {
                 m_isNotifying = true;
+                m_notifying.TrySetResult(true);
             }
 
             /// <summary>
@@ -438,12 +442,15 @@ namespace Opc.Ua.Server
             /// </summary>
             public void SetCompleted()
             {
+                m_notifying.TrySetResult(true);
                 m_completed.TrySetResult(true);
             }
 
             private readonly NodeId m_sourceSessionId;
             private readonly NodeId m_destinationSessionId;
             private volatile bool m_isNotifying;
+            private readonly TaskCompletionSource<bool> m_notifying =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
             private readonly TaskCompletionSource<bool> m_completed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }

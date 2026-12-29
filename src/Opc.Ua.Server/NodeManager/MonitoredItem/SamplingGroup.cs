@@ -502,7 +502,7 @@ namespace Opc.Ua.Server
                     long started = m_timeProvider.GetTimestamp();
                     try
                     {
-                        await DoSampleAsync(items, loopCts: null, ct).ConfigureAwait(false);
+                        await DoSampleAsync(items, loopCts: null, firstSample, ct).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -591,43 +591,71 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reads the values of items from a raw provider and remembers when it was asked.
+        /// Decides right before a raw provider is asked which items it is asked for, and remembers when that
+        /// was. The checks before the read can take long, and meanwhile the loop can have been stopped, or an
+        /// item can have left the group, maybe to join it again. At any time one pass of one group may read an
+        /// item: the pass for its first sample, and after that the loop. The next one counts from the last read,
+        /// so the variable is never read sooner than its provider allows.
         /// </summary>
-        private ValueTask ReadProviderAsync(
-            NodeProviderNodeManager host,
-            OperationContext context,
-            List<ISampledDataChangeMonitoredItem> items,
-            ReadOperation[] operations,
+        /// <typeparam name="TItems">The list or the array the pass has.</typeparam>
+        /// <param name="items">The items of the pass, by the index of their operation.</param>
+        /// <param name="enabled">Cleared for the items that are left out.</param>
+        /// <param name="operations">The operations the provider would be asked for.</param>
+        /// <param name="loopCts">The token source of the loop that takes the sample, or null.</param>
+        /// <param name="firstSample">The first sample the pass takes, or null for a pass of the loop.</param>
+        /// <param name="cancellationToken">The token of the pass.</param>
+        /// <returns>The operations to ask the provider for.</returns>
+        private ReadOnlyMemory<ReadOperation> AdmitProviderReads<TItems>(
+            TItems items,
+            bool[] enabled,
+            ReadOnlyMemory<ReadOperation> operations,
+            CancellationTokenSource? loopCts,
+            FirstSample? firstSample,
             CancellationToken cancellationToken)
+            where TItems : IReadOnlyList<ISampledDataChangeMonitoredItem>
         {
-            return host.ReadAsync(
-                context,
-                0,
-                operations,
-                () => Volatile.Write(ref m_lastProviderRead, MarkSourceReads(items)),
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Remembers when the provider is asked for the values of items. A pass does so when it begins too:
-        /// the checks before the read can take long, and an item can join another group meanwhile.
-        /// </summary>
-        /// <returns>The timestamp.</returns>
-        private long MarkSourceReads(List<ISampledDataChangeMonitoredItem> items)
-        {
-            long now = m_timeProvider.GetTimestamp();
-            foreach (ISampledDataChangeMonitoredItem item in items)
+            lock (m_lock)
             {
-                MarkSourceRead(item, now);
-            }
-            return now;
-        }
-
-        private static void MarkSourceRead(ISampledDataChangeMonitoredItem item, long timestamp)
-        {
-            if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
-            {
-                native.MarkSourceRead(timestamp);
+                long now = m_timeProvider.GetTimestamp();
+                bool isStopped = IsSamplingStopped(loopCts, cancellationToken);
+                HashSet<uint>? leaving = m_itemsToRemove.Count == 0
+                    ? null
+                    : [.. m_itemsToRemove.Select(item => item.Id)];
+                List<ReadOperation>? admitted = null;
+                for (int ii = 0; ii < operations.Length; ii++)
+                {
+                    ReadOperation operation = operations.Span[ii];
+                    ISampledDataChangeMonitoredItem item = items[operation.Index];
+                    m_firstSamples.TryGetValue(item.Id, out FirstSample? owner);
+                    if (!isStopped &&
+                        m_items.TryGetValue(item.Id, out ISampledDataChangeMonitoredItem? current) &&
+                        ReferenceEquals(current, item) &&
+                        leaving?.Contains(item.Id) != true &&
+                        ReferenceEquals(owner, firstSample))
+                    {
+                        if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+                        {
+                            native.MarkSourceRead(now);
+                        }
+                        admitted?.Add(operation);
+                        continue;
+                    }
+                    if (admitted == null)
+                    {
+                        admitted = new List<ReadOperation>(operations.Length);
+                        for (int jj = 0; jj < ii; jj++)
+                        {
+                            admitted.Add(operations.Span[jj]);
+                        }
+                    }
+                    enabled[operation.Index] = false;
+                    operation.SetError(StatusCodes.BadNothingToDo);
+                }
+                if (admitted is not { Count: 0 })
+                {
+                    Volatile.Write(ref m_lastProviderRead, now);
+                }
+                return admitted?.ToArray() ?? operations;
             }
         }
 
@@ -950,10 +978,14 @@ namespace Opc.Ua.Server
         /// The token source of the sampling loop that takes the sample, or null for a sample
         /// outside the loop; a loop sample stops as soon as that loop is detached from the group.
         /// </param>
+        /// <param name="firstSample">
+        /// The first sample of items of a raw provider, or null for a sample of the loop.
+        /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
         private async ValueTask DoSampleAsync(
             List<ISampledDataChangeMonitoredItem> items,
             CancellationTokenSource? loopCts,
+            FirstSample? firstSample,
             CancellationToken cancellationToken = default)
         {
             try
@@ -979,7 +1011,8 @@ namespace Opc.Ua.Server
                         .GroupBy(item => (object?)item.Session ?? item.EffectiveIdentity))
                     {
                         List<ISampledDataChangeMonitoredItem> ownedItems = [.. owned];
-                        await SampleItemsAsync(ownedItems, loopCts, emission, cancellationToken).ConfigureAwait(false);
+                        await SampleItemsAsync(ownedItems, loopCts, firstSample, emission, cancellationToken)
+                            .ConfigureAwait(false);
                     }
                 }
             }
@@ -1019,6 +1052,7 @@ namespace Opc.Ua.Server
         private async ValueTask SampleItemsAsync(
             List<ISampledDataChangeMonitoredItem> items,
             CancellationTokenSource? loopCts,
+            FirstSample? firstSample,
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission,
             CancellationToken cancellationToken)
         {
@@ -1031,7 +1065,6 @@ namespace Opc.Ua.Server
             if (m_providerHost != null)
             {
                 var readable = new List<ISampledDataChangeMonitoredItem>(items.Count);
-                MarkSourceReads(items);
                 foreach (ISampledDataChangeMonitoredItem item in items)
                 {
                     if (!await DenyBeforeReadAsync(item, context, loopCts, sourceEmission, cancellationToken)
@@ -1072,10 +1105,17 @@ namespace Opc.Ua.Server
             }
 
             // read values.
+            bool[]? enabled = null;
             if (m_providerHost != null)
             {
-                await ReadProviderAsync(m_providerHost, context, items, operations, cancellationToken)
-                    .ConfigureAwait(false);
+                bool[] admitted = enabled = new bool[count];
+                admitted.AsSpan().Fill(true);
+                await m_providerHost.ReadAsync(
+                    context,
+                    0,
+                    operations,
+                    reads => AdmitProviderReads(items, admitted, reads, loopCts, firstSample, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -1083,6 +1123,10 @@ namespace Opc.Ua.Server
             }
             for (int ii = 0; ii < count; ii++)
             {
+                if (enabled?[ii] == false)
+                {
+                    continue;
+                }
                 values[ii] = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
                     m_nodeManager, context, itemsToRead[ii].NodeId, itemsToRead[ii].AttributeId, values[ii],
                     cancellationToken).ConfigureAwait(false);
@@ -1093,6 +1137,10 @@ namespace Opc.Ua.Server
             // may already be deleted.
             for (int ii = 0; ii < items.Count; ii++)
             {
+                if (enabled?[ii] == false)
+                {
+                    continue;
+                }
                 if (IsSamplingStopped(loopCts, cancellationToken))
                 {
                     return;
@@ -1763,7 +1811,8 @@ namespace Opc.Ua.Server
                 m_enabled = new bool[items.Length];
                 m_verdicts = verdicts ?? new PermissionVerdict[items.Length];
                 m_run = RunAsync;
-                m_providerRead = () => Volatile.Write(ref m_group.m_lastProviderRead, MarkSourceReads());
+                m_admitReads = reads => m_group.AdmitProviderReads(
+                    m_items, m_enabled, reads, m_loopCts, firstSample: null, m_pendingToken);
             }
 
             /// <summary>
@@ -1799,28 +1848,12 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
-            /// Remembers when the provider is asked for the values of the enabled items.
-            /// </summary>
-            /// <returns>The timestamp.</returns>
-            private long MarkSourceReads()
-            {
-                long now = m_group.m_timeProvider.GetTimestamp();
-                for (int ii = 0; ii < m_items.Length; ii++)
-                {
-                    if (m_enabled[ii])
-                    {
-                        MarkSourceRead(m_items[ii], now);
-                    }
-                }
-                return now;
-            }
-
-            /// <summary>
             /// Reads and queues the values of the enabled items.
             /// </summary>
             public async ValueTask SampleAsync(long cycle, CancellationToken cancellationToken)
             {
                 long start = m_group.m_timeProvider.GetTimestamp();
+                m_pendingToken = cancellationToken;
                 try
                 {
                     await SampleItemsAsync(cycle, cancellationToken).ConfigureAwait(false);
@@ -1904,7 +1937,8 @@ namespace Opc.Ua.Server
                         }
                     }
 
-                    await m_group.DoSampleAsync(enabled, m_loopCts, cancellationToken).ConfigureAwait(false);
+                    await m_group.DoSampleAsync(enabled, m_loopCts, firstSample: null, cancellationToken)
+                        .ConfigureAwait(false);
                     return;
                 }
 
@@ -1934,7 +1968,6 @@ namespace Opc.Ua.Server
                 if (providerHost != null)
                 {
                     operationCount = 0;
-                    MarkSourceReads();
                     for (int ii = 0; ii < items.Length; ii++)
                     {
                         if (!m_enabled[ii])
@@ -1958,7 +1991,7 @@ namespace Opc.Ua.Server
                 var operations = new ReadOnlyMemory<ReadOperation>(m_operations, 0, operationCount);
                 if (providerHost != null)
                 {
-                    await providerHost.ReadAsync(context, 0, operations, m_providerRead, cancellationToken)
+                    await providerHost.ReadAsync(context, 0, operations, m_admitReads, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 else
@@ -2136,7 +2169,7 @@ namespace Opc.Ua.Server
             private readonly int m_revalidationStride;
             private readonly int m_slotOffset;
             private readonly Func<Task> m_run;
-            private readonly Action m_providerRead;
+            private readonly Func<ReadOnlyMemory<ReadOperation>, ReadOnlyMemory<ReadOperation>> m_admitReads;
             private readonly ISampledDataChangeMonitoredItem[] m_items;
             private readonly ReadValueId[] m_readValueIds;
             private readonly bool m_samplesUserWriteMask;

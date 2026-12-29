@@ -422,6 +422,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The name of a numeric DataType that only this provider has.</summary>
         public string? OwnDataType { get; init; }
 
+        /// <summary>The supertype of the ReferenceType Flows.</summary>
+        public NodeId FlowsSuperType { get; init; } = ReferenceTypeIds.NonHierarchicalReferences;
+
         /// <summary>The supertype of <see cref="OwnDataType"/>.</summary>
         public NodeId OwnSuperType { get; init; } = DataTypeIds.Double;
 
@@ -570,7 +573,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Add("Flows", NodeClass.ReferenceType, NodeId.Null, default);
             Add("Feeds", NodeClass.ReferenceType, NodeId.Null, default);
             Link("Flows", ReferenceTypeIds.HasSubtype, "Feeds");
-            Derive("Flows", ReferenceTypeIds.NonHierarchicalReferences);
+            Derive("Flows", FlowsSuperType);
             Add("Circular", NodeClass.ReferenceType, NodeId.Null, default);
             Link("Circular", ReferenceTypeIds.HasSubtype, "Circular");
             Add("Measurement", NodeClass.DataType, NodeId.Null, default);

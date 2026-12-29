@@ -198,6 +198,77 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The observers of a transfer close a session of another one that is still prepared, and the
+        /// observers of that one wait for them. They wait until the other transfer is committed, not until its
+        /// observers have returned.
+        /// </summary>
+        [Test]
+        public async Task ObserverWaitsForAnotherTransferUntilItIsCommittedAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            PushingNodeProvider pushing = m_server.PushingProvider;
+            var acting = new ActingObserver();
+            NodeManagerSlot slot = await AddObservedAsync([acting], timeout.Token).ConfigureAwait(false);
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber otherDestination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            // the observer closes the session of this one.
+            Subscriber otherSource = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(ReloadVariable()).ConfigureAwait(false);
+            await otherSource.MonitorAsync(ReloadVariable()).ConfigureAwait(false);
+            await otherSource.MonitorAsync(pushing.Sensor).ConfigureAwait(false);
+            NodeId otherSession = SubscriptionOf(otherSource)!.Session.Id;
+            NodeId expectedSession = SubscriptionOf(otherDestination)!.Session.Id;
+            var preparing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var prepare = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool? closedEarly = null;
+            int transfers = 0;
+            acting.Transferred = async () =>
+            {
+                if (Interlocked.Increment(ref transfers) != 1)
+                {
+                    await closed.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    return;
+                }
+                Task closing = m_server.CurrentInstance
+                    .CloseSessionAsync(null!, otherSession, true, timeout.Token).AsTask();
+                await Task.Delay(200, timeout.Token).ConfigureAwait(false);
+                closedEarly = closing.IsCompleted;
+                prepare.SetResult(true);
+                await closing.ConfigureAwait(false);
+                closed.SetResult(true);
+            };
+            pushing.BeforeTransfer = async () =>
+            {
+                preparing.TrySetResult(true);
+                await prepare.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            };
+            try
+            {
+                Task other = otherDestination.TransferAsync(otherSource);
+                await preparing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Task transfer = destination.TransferAsync(source);
+
+                await closed.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await Task.WhenAll(transfer, other).WaitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                prepare.TrySetResult(true);
+                pushing.BeforeTransfer = null;
+            }
+            Assert.That(closedEarly, Is.False);
+            Assert.That(transfers, Is.EqualTo(2));
+            Assert.That(SubscriptionOf(otherSource)!.Session.Id, Is.EqualTo(expectedSession));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The old session hears of the transfer before the observers do, which can give the subscription
         /// back. The next observer then hears only of that.
         /// </summary>

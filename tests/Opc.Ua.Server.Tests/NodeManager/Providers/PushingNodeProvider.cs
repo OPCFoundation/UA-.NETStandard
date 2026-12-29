@@ -43,6 +43,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Runs before the provider modifies the items of a request.</summary>
         public Func<Task>? BeforeModify { get; set; }
 
+        /// <summary>Runs before the provider prepares the transfer of items to another session.</summary>
+        public Func<Task>? BeforeTransfer { get; set; }
+
         /// <summary>Whether values of an item wait for the access check.</summary>
         public bool IsCheckingDelivery =>
             m_items.Values.Any(item => ((DataChangeMonitoredItem)item).IsCheckingDelivery);
@@ -247,14 +250,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
-        public ValueTask TransferMonitoredItemsAsync(
+        public async ValueTask TransferMonitoredItemsAsync(
             OperationContext context,
             bool sendInitialValues,
             ReadOnlyMemory<MonitoredItemOperation> operations,
             MonitoredItemTransferOptions options,
             CancellationToken cancellationToken = default)
         {
-            return default;
+            if (BeforeTransfer is { } before)
+            {
+                await before().ConfigureAwait(false);
+            }
         }
 
         private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_items = new();

@@ -130,6 +130,8 @@ namespace Opc.Ua.Server
                         m_requestWork.Dispose();
                         m_items.Dispose();
                         m_registrationLock.Dispose();
+                        m_continuations.Dispose();
+                        m_continuationCalls.Dispose();
                     }
                 }
             }
@@ -557,17 +559,11 @@ namespace Opc.Ua.Server
                 for (int ii = 0; ii < itemsToRestore.Count; ii++)
                 {
                     IStoredMonitoredItem stored = itemsToRestore[ii];
+                    // the handle claims the node, as for a request. The start of the server does not wait for
+                    // more: whether the provider has the node is found out once the server runs.
                     if (stored.IsRestored ||
-                        await Provider.ResolveAsync(stored.NodeId, cancellationToken).ConfigureAwait(false) is not
+                        await ResolveOwnAsync(stored.NodeId, cancellationToken).ConfigureAwait(false) is not
                             { } handle)
-                    {
-                        continue;
-                    }
-                    // an item whose node is missing stays unresolved: another node manager can have it.
-                    // Whether a provider that cannot tell yet has the node is found out later.
-                    (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
-                        null, handle, stored.AttributeId, cancellationToken).ConfigureAwait(false);
-                    if (metadata == null && NodeManagerLifecycle.IsExpectedMonitoredItemIncompatibility(error))
                     {
                         continue;
                     }
@@ -607,8 +603,9 @@ namespace Opc.Ua.Server
         /// Begins to sample registered items that nothing samples yet, once the server runs. The items of
         /// stored subscriptions are restored before that, when the provider may not be ready to be read:
         /// what it answers then would decide for good whether the filter of the item fits, and which
-        /// interval and EURange the item has. The provider is read for each item on its own, and an item
-        /// whose read does not return keeps no other one waiting for long.
+        /// interval and EURange the item has. The provider is read for each item on its own. An item whose read
+        /// does not return keeps no other one waiting for long, and a provider that blocks its caller holds a
+        /// limited number of threads, however many items and stored subscriptions there are.
         /// </summary>
         /// <param name="items">The items.</param>
         /// <param name="savedOwnerIdentity">The owner of the items that belong to no session.</param>
@@ -624,31 +621,44 @@ namespace Opc.Ua.Server
             {
                 await Task.Delay(kServerPollInterval, cancellationToken).ConfigureAwait(false);
             }
-            using var turns = new SemaphoreSlim(kMaxContinuedItems);
             await Task.WhenAll(items.ConvertAll(ContinueAsync)).ConfigureAwait(false);
 
             async Task ContinueAsync(ISampledDataChangeMonitoredItem item)
             {
                 for (bool isFirst = true; ; isFirst = false)
                 {
-                    await turns.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    await m_continuations.WaitAsync(cancellationToken).ConfigureAwait(false);
                     // a provider can also block the thread that calls it.
                     var attempt = Task.Run(() => TryContinueAsync(item), cancellationToken);
+                    bool isOverdue = false;
                     try
                     {
                         // the token of the attempt ends it: the wait for it goes on below in any case, because
                         // the host does not stop the provider while it is read.
-                        await attempt.WaitAsync(s_longestTurn, CancellationToken.None).ConfigureAwait(false);
+                        await attempt.WaitAsync(GetTurn(), CancellationToken.None).ConfigureAwait(false);
                     }
                     catch (TimeoutException) when (!attempt.IsFaulted)
                     {
                         // the next item has its turn.
+                        isOverdue = true;
+                        Interlocked.Increment(ref m_overdueContinuations);
                     }
                     finally
                     {
-                        turns.Release();
+                        m_continuations.Release();
                     }
-                    ServiceResult result = await attempt.ConfigureAwait(false);
+                    ServiceResult result;
+                    try
+                    {
+                        result = await attempt.ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        if (isOverdue)
+                        {
+                            Interlocked.Decrement(ref m_overdueContinuations);
+                        }
+                    }
                     if (!ServiceResult.IsBad(result))
                     {
                         return;
@@ -659,6 +669,14 @@ namespace Opc.Ua.Server
                     }
                     await Task.Delay(kContinueRetryInterval, cancellationToken).ConfigureAwait(false);
                 }
+            }
+
+            // the more reads do not return, the sooner the next item has its turn: a provider that hangs for most
+            // of its nodes delays the others by seconds, not by a second for every few of them.
+            TimeSpan GetTurn()
+            {
+                int overdue = Volatile.Read(ref m_overdueContinuations);
+                return TimeSpan.FromTicks(s_longestTurn.Ticks / (1 + (overdue / kMaxContinuedItems)));
             }
 
             async Task<ServiceResult> TryContinueAsync(ISampledDataChangeMonitoredItem item)
@@ -704,8 +722,7 @@ namespace Opc.Ua.Server
                 AdoptedSource? source = null;
                 try
                 {
-                    (error, source) = await PrepareAdoptionAsync(item, subscriber, cancellationToken)
-                        .ConfigureAwait(false);
+                    (error, source) = await PrepareAsync(subscriber).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (IsProviderFailure(exception, cancellationToken))
                 {
@@ -773,6 +790,12 @@ namespace Opc.Ua.Server
             }
             return ServiceResult.Create(
                 StatusCodes.BadInvalidState, "The item changes faster than the provider is read.");
+
+            async ValueTask<(ServiceResult Error, AdoptedSource? Source)> PrepareAsync(OperationContext subscriber)
+            {
+                using IDisposable limit = m_continuationCalls.Apply();
+                return await PrepareAdoptionAsync(item, subscriber, cancellationToken).ConfigureAwait(false);
+            }
 
             bool IsPending(long sourceRevision)
             {
@@ -1055,7 +1078,7 @@ namespace Opc.Ua.Server
             {
                 return (StatusCodes.BadNotSupported, null);
             }
-            NodeHandle? handle = await Provider.ResolveAsync(monitoredItem.NodeId, cancellationToken)
+            NodeHandle? handle = await ResolveOwnAsync(monitoredItem.NodeId, cancellationToken)
                 .ConfigureAwait(false);
             if (handle == null)
             {
@@ -1267,9 +1290,14 @@ namespace Opc.Ua.Server
                 errors[ii] = ServiceResult.Good;
                 operations[ii] = new ReadOperation(batch, ii);
             }
-            await ReadAsync(context, 0, operations, () => readTime = Clock.GetTimestamp(), cancellationToken)
-                .ConfigureAwait(false);
+            await ReadAsync(context, 0, operations, Admit, cancellationToken).ConfigureAwait(false);
             return (values, errors, readTime);
+
+            ReadOnlyMemory<ReadOperation> Admit(ReadOnlyMemory<ReadOperation> reads)
+            {
+                readTime = Clock.GetTimestamp();
+                return reads;
+            }
         }
 
         /// <summary>
@@ -1482,9 +1510,16 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// How long the read for an item counts as one of <see cref="kMaxContinuedItems"/>. After that the
-        /// next item has its turn, also when the read never returns.
+        /// next item has its turn, also when the read never returns. The time gets shorter with the number of
+        /// reads that have not returned in theirs.
         /// </summary>
         private static readonly TimeSpan s_longestTurn = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// How many threads the provider can block at a time while the host continues items. Reads the provider
+        /// awaits do not count.
+        /// </summary>
+        private const int kMaxBlockingCalls = 16;
 
         /// <summary>
         /// How often the provider is asked again for an item in a row because its client modified the item
@@ -1493,6 +1528,9 @@ namespace Opc.Ua.Server
         private const int kMaxPreparations = 10;
 
         private readonly SemaphoreSlim m_registrationLock = new(1, 1);
+        private readonly SemaphoreSlim m_continuations = new(kMaxContinuedItems);
+        private readonly ProviderCallLimit m_continuationCalls = new(kMaxBlockingCalls);
+        private int m_overdueContinuations;
         private readonly GenerationGate m_requests = new(NodeManagerGenerationState.Live);
         private readonly BackgroundTaskScope m_requestWork;
         private readonly CancellationToken m_stopping;

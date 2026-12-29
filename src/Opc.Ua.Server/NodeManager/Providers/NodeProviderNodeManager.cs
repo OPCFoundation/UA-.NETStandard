@@ -229,7 +229,91 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            return m_provider.ResolveAsync(nodeId, cancellationToken);
+            return ResolveOwnAsync(nodeId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Asks the provider for the handle of a node. What the host has to know about monitored nodes it asks
+        /// with this and the three methods that follow, so work in the background can limit the calls.
+        /// </summary>
+        protected ValueTask<NodeHandle?> ResolveOwnAsync(NodeId nodeId, CancellationToken cancellationToken)
+        {
+            return ProviderCallLimit.Current is { } limit
+                ? limit.CallAsync(
+                    (m_provider, nodeId, cancellationToken),
+                    static call => call.m_provider.ResolveAsync(call.nodeId, call.cancellationToken),
+                    cancellationToken)
+                : m_provider.ResolveAsync(nodeId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Asks the provider for the metadata of a node. A provider does not have to tell the NodeClass: the
+        /// node counts as a variable then, for every service.
+        /// </summary>
+        private async ValueTask<NodeMetadata?> GetOwnMetadataAsync(
+            OperationContext? context,
+            NodeHandle handle,
+            CancellationToken cancellationToken)
+        {
+            ValueTask<NodeMetadata?> answer = ProviderCallLimit.Current is { } limit
+                ? limit.CallAsync(
+                    (m_provider, context, handle, cancellationToken),
+                    static call => call.m_provider.GetMetadataAsync(call.context, call.handle, call.cancellationToken),
+                    cancellationToken)
+                : m_provider.GetMetadataAsync(context, handle, cancellationToken);
+            NodeMetadata? metadata = await answer.ConfigureAwait(false);
+            return metadata?.WithDefaultNodeClass(NodeClass.Variable);
+        }
+
+        /// <summary>
+        /// Asks the provider for the references of a node.
+        /// </summary>
+        private ValueTask<ArrayOf<ProviderReference>> GetOwnReferencesAsync(
+            OperationContext? context,
+            NodeHandle handle,
+            CancellationToken cancellationToken)
+        {
+            return ProviderCallLimit.Current is { } limit
+                ? limit.CallAsync(
+                    (m_provider, context, handle, cancellationToken),
+                    static call => call.m_provider.GetReferencesAsync(call.context, call.handle, call.cancellationToken),
+                    cancellationToken)
+                : m_provider.GetReferencesAsync(context, handle, cancellationToken);
+        }
+
+        /// <summary>
+        /// Asks the provider for the values that the caller admits.
+        /// </summary>
+        private ValueTask ReadOwnAsync(
+            OperationContext context,
+            double maxAge,
+            ReadOnlyMemory<ReadOperation> operations,
+            Func<ReadOnlyMemory<ReadOperation>, ReadOnlyMemory<ReadOperation>>? admitReads,
+            CancellationToken cancellationToken)
+        {
+            return ProviderCallLimit.Current is { } limit
+                ? limit.CallAsync(
+                    (host: this, context, maxAge, operations, admitReads, cancellationToken),
+                    static call => call.host.ReadAdmittedAsync(
+                        call.context, call.maxAge, call.operations, call.admitReads, call.cancellationToken),
+                    cancellationToken)
+                : ReadAdmittedAsync(context, maxAge, operations, admitReads, cancellationToken);
+        }
+
+        private ValueTask ReadAdmittedAsync(
+            OperationContext context,
+            double maxAge,
+            ReadOnlyMemory<ReadOperation> operations,
+            Func<ReadOnlyMemory<ReadOperation>, ReadOnlyMemory<ReadOperation>>? admitReads,
+            CancellationToken cancellationToken)
+        {
+            if (admitReads != null && !operations.IsEmpty)
+            {
+                operations = admitReads(operations);
+            }
+            return operations.IsEmpty
+                ? default
+                : m_provider.ReadAsync(context, maxAge, operations, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -244,8 +328,7 @@ namespace Opc.Ua.Server
             BrowseResultMask resultMask,
             CancellationToken cancellationToken = default)
         {
-            NodeMetadata? metadata = await m_provider
-                .GetMetadataAsync(context, targetHandle, cancellationToken)
+            NodeMetadata? metadata = await GetOwnMetadataAsync(context, targetHandle, cancellationToken)
                 .ConfigureAwait(false);
             return metadata == null
                 ? null
@@ -297,23 +380,26 @@ namespace Opc.Ua.Server
             ReadOnlyMemory<ReadOperation> operations,
             CancellationToken cancellationToken = default)
         {
-            return ReadAsync(context, maxAge, operations, providerRead: null, cancellationToken);
+            return ReadAsync(context, maxAge, operations, admitReads: null, cancellationToken);
         }
 
         /// <summary>
         /// Reads like <see cref="ReadAsync(OperationContext, double, ReadOnlyMemory{ReadOperation}, CancellationToken)"/>
-        /// and tells when the provider is asked: the checks before that can take long.
+        /// and lets the caller decide right before the provider is asked: the checks before that can take long.
         /// </summary>
         /// <param name="context">The context of the operation.</param>
         /// <param name="maxAge">The maximum age of the values.</param>
         /// <param name="operations">The operations.</param>
-        /// <param name="providerRead">Called right before the provider is asked, if it is.</param>
+        /// <param name="admitReads">
+        /// Called right before the provider is asked, if it is, with the operations it is asked for. Returns
+        /// those that still count, and sets an error for the others.
+        /// </param>
         /// <param name="cancellationToken">Cancels the request.</param>
         internal async ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
             ReadOnlyMemory<ReadOperation> operations,
-            Action? providerRead,
+            Func<ReadOnlyMemory<ReadOperation>, ReadOnlyMemory<ReadOperation>>? admitReads,
             CancellationToken cancellationToken)
         {
             List<ReadOperation>? allowed = null;
@@ -345,13 +431,8 @@ namespace Opc.Ua.Server
                     allowed?.Add(operation);
                 }
             }
-            if (allowed is not { Count: 0 })
-            {
-                providerRead?.Invoke();
-                await m_provider
-                    .ReadAsync(context, maxAge, allowed?.ToArray() ?? operations, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            await ReadOwnAsync(context, maxAge, allowed?.ToArray() ?? operations, admitReads, cancellationToken)
+                .ConfigureAwait(false);
             for (int ii = 0; readsMetadata && ii < operations.Length; ii++)
             {
                 ReadOperation operation = operations.Span[ii];
@@ -605,7 +686,7 @@ namespace Opc.Ua.Server
         {
             NodeMetadata? target = objectHandle == null
                 ? null
-                : await m_provider.GetMetadataAsync(context, objectHandle, cancellationToken).ConfigureAwait(false);
+                : await GetOwnMetadataAsync(context, objectHandle, cancellationToken).ConfigureAwait(false);
             if (target == null)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
@@ -1116,9 +1197,7 @@ namespace Opc.Ua.Server
         {
             (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
                 context, handle, cancellationToken).ConfigureAwait(false);
-            return metadata == null ||
-                metadata.NodeClass == NodeClass.Unspecified ||
-                Attributes.IsValid(metadata.NodeClass, attributeId)
+            return metadata == null || Attributes.IsValid(metadata.NodeClass, attributeId)
                 ? (error, metadata)
                 : (StatusCodes.BadAttributeIdInvalid, null);
         }
@@ -1361,12 +1440,10 @@ namespace Opc.Ua.Server
                                 .ConfigureAwait(false);
                         }
                     }
-                    else if ((handle = await m_provider
-                        .ResolveAsync(targetId, cancellationToken)
+                    else if ((handle = await ResolveOwnAsync(targetId, cancellationToken)
                         .ConfigureAwait(false)) != null)
                     {
-                        metadata = await m_provider
-                            .GetMetadataAsync(context, handle, cancellationToken)
+                        metadata = await GetOwnMetadataAsync(context, handle, cancellationToken)
                             .ConfigureAwait(false);
                     }
                 }
@@ -2544,7 +2621,7 @@ namespace Opc.Ua.Server
             {
                 return (error, null, null);
             }
-            if (node.NodeClass != NodeClass.Unspecified && !Attributes.IsValid(node.NodeClass, attributeId))
+            if (!Attributes.IsValid(node.NodeClass, attributeId))
             {
                 return (StatusCodes.BadAttributeIdInvalid, null, null);
             }
@@ -2574,7 +2651,7 @@ namespace Opc.Ua.Server
             {
                 return isRead || (metadata.WriteMask & Attributes.GetMask(attributeId)) != 0;
             }
-            if (metadata.NodeClass is NodeClass.Variable or NodeClass.Unspecified)
+            if (metadata.NodeClass == NodeClass.Variable)
             {
                 return (metadata.AccessLevel & access) == access;
             }
@@ -2638,8 +2715,7 @@ namespace Opc.Ua.Server
             }
             try
             {
-                NodeMetadata? metadata = await m_provider
-                    .GetMetadataAsync(context, handle, cancellationToken)
+                NodeMetadata? metadata = await GetOwnMetadataAsync(context, handle, cancellationToken)
                     .ConfigureAwait(false);
                 return (metadata == null ? StatusCodes.BadNodeIdUnknown : ServiceResult.Good, metadata);
             }
@@ -2666,9 +2742,7 @@ namespace Opc.Ua.Server
             out Variant value)
         {
             value = default;
-            // a node whose class the provider does not tell counts as a variable, as for its access.
-            NodeClass nodeClass = metadata.NodeClass == NodeClass.Unspecified ? NodeClass.Variable : metadata.NodeClass;
-            if (!Attributes.IsValid(nodeClass, attributeId))
+            if (!Attributes.IsValid(metadata.NodeClass, attributeId))
             {
                 return false;
             }
@@ -2912,7 +2986,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal async ValueTask<NodeId?> FindOwnSuperTypeAsync(NodeId typeId, CancellationToken cancellationToken)
         {
-            NodeHandle? handle = await m_provider.ResolveAsync(typeId, cancellationToken).ConfigureAwait(false);
+            NodeHandle? handle = await ResolveOwnAsync(typeId, cancellationToken).ConfigureAwait(false);
             return handle == null
                 ? null
                 : await FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false);
@@ -2940,16 +3014,13 @@ namespace Opc.Ua.Server
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
-            NodeMetadata? metadata = await m_provider
-                .GetMetadataAsync(context, handle, cancellationToken)
+            NodeMetadata? metadata = await GetOwnMetadataAsync(context, handle, cancellationToken)
                 .ConfigureAwait(false);
             if (metadata == null)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }
-            return await m_provider
-                .GetReferencesAsync(context, handle, cancellationToken)
-                .ConfigureAwait(false);
+            return await GetOwnReferencesAsync(context, handle, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

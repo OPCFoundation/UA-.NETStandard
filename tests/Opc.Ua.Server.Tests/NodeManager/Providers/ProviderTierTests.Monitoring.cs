@@ -156,6 +156,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 DataValue userAccess = await ReadAttributeAsync(speed, Attributes.UserAccessLevel)
                     .ConfigureAwait(false);
                 Assert.That(userAccess.WrappedValue, Is.EqualTo(Variant.From(AccessLevels.CurrentReadOrWrite)));
+
+                DataValue nodeClass = await ReadAttributeAsync(speed, Attributes.NodeClass).ConfigureAwait(false);
+                Assert.That(nodeClass.WrappedValue, Is.EqualTo(Variant.From(NodeClass.Variable)));
+                BrowseDescription variables = Describe(raw.Id("Plant.Line.Station"), BrowseDirection.Forward);
+                variables.NodeClassMask = (uint)NodeClass.Variable;
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                BrowseResponse response = await m_server.BrowseAsync(
+                    m_secureChannelContext, m_requestHeader, null, 0, [variables], RequestLifetime.None)
+                    .ConfigureAwait(false);
+                List<ReferenceDescription> references = response.Results[0].References.ToList();
+                Assert.That(references, Has.Count.EqualTo(1));
+                Assert.That(references[0].NodeId, Is.EqualTo(new ExpandedNodeId(speed)));
+                Assert.That(references[0].NodeClass, Is.EqualTo(NodeClass.Variable));
             }
             finally
             {
@@ -963,16 +976,56 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// A client can remove the filter of an item while the validator of the replacement decides about it:
+        /// before the replacement is published, and when it takes the item over. The item goes on.
+        /// </summary>
+        [Test]
+        public async Task FilterRemovedWhileTheValidatorDecidesEndsNoItemAsync([Values(1, 2)] int check)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var second = new CountingObserver();
+            NodeManagerSlot slot = await AddObservedAsync([new CountingObserver()], timeout.Token)
+                .ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client
+                .MonitorAsync(ReloadVariable(), Deadband(DeadbandType.Absolute, 1)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(1.0));
+            int checks = 0;
+            StatusCode? modified = null;
+
+            await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Replace(slot, new ReloadableManagerFactory([second], ValidateAsync, 2.0))],
+                timeout.Token).ConfigureAwait(false);
+
+            Assert.That(modified, Is.EqualTo(StatusCodes.Good));
+            Assert.That(checks, Is.EqualTo(check));
+            Assert.That(second.Attached, Is.EqualTo(1));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(2.0));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            async ValueTask<StatusCode> ValidateAsync()
+            {
+                if (Interlocked.Increment(ref checks) < check)
+                {
+                    return StatusCodes.Good;
+                }
+                modified = await client.ModifyAsync(item.MonitoredItemId, null)
+                    .WaitAsync(timeout.Token).ConfigureAwait(false);
+                return StatusCodes.BadMonitoredItemFilterUnsupported;
+            }
+        }
+
         private static ReloadableManagerFactory CreateObservedFactory(
             CountingObserver observer,
             StatusCode filterStatus = default)
         {
-            return new ReloadableManagerFactory([observer], filterStatus);
+            return new ReloadableManagerFactory([observer], () => new ValueTask<StatusCode>(filterStatus));
         }
 
         private static ReloadableManagerFactory CreateObservedFactory(NodeManagerObserver[] observers)
         {
-            return new ReloadableManagerFactory(observers, StatusCodes.Good);
+            return new ReloadableManagerFactory(observers, () => new ValueTask<StatusCode>(StatusCodes.Good));
         }
 
         private static StoredMonitoredItem StoreItem(NodeId nodeId, uint id)
@@ -1266,7 +1319,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             private ArrayOf<SubscriptionAcknowledgement> m_acknowledgements = [];
         }
 
-        private sealed class ReloadableManagerFactory(NodeManagerObserver[] observers, StatusCode filterStatus)
+        private sealed class ReloadableManagerFactory(
+            NodeManagerObserver[] observers,
+            Func<ValueTask<StatusCode>> validateFilter,
+            double initialValue = 1.0)
             : IAsyncNodeManagerFactory
         {
             public ArrayOf<string> NamespacesUris => [ReloadNamespaceUri];
@@ -1277,7 +1333,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new ReloadableManager(context, configuration, observers, filterStatus));
+                    new ReloadableManager(context, configuration, observers, validateFilter, initialValue));
             }
         }
 
@@ -1290,11 +1346,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 INodeProviderContext context,
                 ApplicationConfiguration configuration,
                 NodeManagerObserver[] observers,
-                StatusCode filterStatus)
+                Func<ValueTask<StatusCode>> validateFilter,
+                double initialValue)
                 : base(context, configuration, ReloadNamespaceUri)
             {
                 m_observers = observers;
-                m_filterStatus = filterStatus;
+                m_validateFilter = validateFilter;
+                m_initialValue = initialValue;
             }
 
             public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
@@ -1320,11 +1378,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                             ValueRank = ValueRanks.Scalar,
                             AccessLevel = AccessLevels.CurrentRead,
                             UserAccessLevel = AccessLevels.CurrentRead,
-                            Value = Variant.From(1.0)
+                            Value = Variant.From(m_initialValue)
                         }
                     ])
-                    .ValidateMonitoringFilter((_, _, _, filter, _) => new ValueTask<StatusCode>(
-                        filter.IsNull ? StatusCodes.Good : m_filterStatus));
+                    .ValidateMonitoringFilter((_, _, _, filter, _) => filter.IsNull
+                        ? new ValueTask<StatusCode>(StatusCodes.Good)
+                        : m_validateFilter());
                 foreach (NodeManagerObserver observer in m_observers)
                 {
                     definition.Observe(observer);
@@ -1332,7 +1391,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
 
             private readonly NodeManagerObserver[] m_observers;
-            private readonly StatusCode m_filterStatus;
+            private readonly Func<ValueTask<StatusCode>> m_validateFilter;
+            private readonly double m_initialValue;
         }
     }
 }

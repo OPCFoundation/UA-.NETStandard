@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -55,6 +56,46 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 raw.MinimumSamplingIntervals.Clear();
             }
             await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The handle of a node claims it for the provider. The server starts without an answer whether the
+        /// provider has the node, and an item on a missing one ends when the server runs.
+        /// </summary>
+        [Test]
+        public async Task RestoreDoesNotWaitForTheMetadataOfANodeAsync([Values] bool exists)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var server = (ServerInternalData)m_server.CurrentInstance;
+            StoredMonitoredItem stored = StoreItem(raw.Id(exists ? SpeedPath : "Remote.Speed"), 1);
+            var items = new IMonitoredItem[1];
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            server.CurrentState = ServerState.Suspended;
+            raw.BeforeMetadata = async () => await release.Task.ConfigureAwait(false);
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity()).AsTask()
+                    .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Assert.That(stored.IsRestored, Is.True);
+            }
+            finally
+            {
+                raw.BeforeMetadata = null;
+                release.SetResult(true);
+                server.CurrentState = ServerState.Running;
+            }
+
+            await ContinuedAsync(items[0], exists).ConfigureAwait(false);
+            if (exists)
+            {
+                await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+            }
+            else
+            {
+                items[0].Dispose();
+            }
         }
 
         /// <summary>
@@ -209,7 +250,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// also when many nodes hang.
         /// </summary>
         [Test]
-        public async Task RestoredItemDoesNotWaitForTheReadsOfOthersAsync([Values(1, 20)] int stuckItems)
+        public async Task RestoredItemDoesNotWaitForTheReadsOfOthersAsync([Values(1, 20, 600)] int stuckItems)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
@@ -238,6 +279,62 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 await ContinuedAsync(item).ConfigureAwait(false);
                 await DeleteRestoredAsync(host, item).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A provider can block the thread that calls it. The items of all stored subscriptions together hold
+        /// a limited number of threads, and below that number the other items are sampled.
+        /// </summary>
+        [Test]
+        public async Task BlockingReadsOfRestoredItemsHoldFewThreadsAsync()
+        {
+            const int allowed = 16;
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var restored = new List<IMonitoredItem>();
+            int blocked = 0;
+            raw.BeforeReadOf[LevelPath] = () =>
+            {
+                Interlocked.Increment(ref blocked);
+                release.Task.GetAwaiter().GetResult();
+                return default;
+            };
+            try
+            {
+                await RestoreAsync(LevelPath, allowed - 4).ConfigureAwait(false);
+                await RestoreAsync(SpeedPath, 1).ConfigureAwait(false);
+                await ContinuedAsync(restored[^1]).ConfigureAwait(false);
+
+                await RestoreAsync(LevelPath, 2 * allowed).ConfigureAwait(false);
+                // longer than it takes until each of them had its turn.
+                await Task.Delay(3000).ConfigureAwait(false);
+                Assert.That(Volatile.Read(ref blocked), Is.LessThanOrEqualTo(allowed));
+            }
+            finally
+            {
+                raw.BeforeReadOf.Clear();
+                release.SetResult(true);
+            }
+            foreach (IMonitoredItem item in restored)
+            {
+                await ContinuedAsync(item).ConfigureAwait(false);
+                await DeleteRestoredAsync(host, item).ConfigureAwait(false);
+            }
+
+            // each item belongs to another subscription, which the server restores on its own.
+            async Task RestoreAsync(string path, int count)
+            {
+                for (int ii = 0; ii < count; ii++)
+                {
+                    var items = new IMonitoredItem[1];
+                    await host.RestoreMonitoredItemsAsync(
+                        [StoreItem(raw.Id(path), (uint)restored.Count + 1)], items, new UserIdentity())
+                        .ConfigureAwait(false);
+                    restored.Add(items[0]);
+                }
             }
         }
 

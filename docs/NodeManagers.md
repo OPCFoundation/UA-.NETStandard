@@ -559,8 +559,10 @@ error and continues. Only `OnMonitoredItemAttachedAsync`, for an item that moves
 the manager, can refuse the item with an exception. `OnMonitoredItemsTransferredAsync`
 runs once the subscription belongs to its new session and the old session was told; a
 transfer that fails is not reported. It can delete that subscription, transfer it again
-or close a session, and wait for it. The next observer hears only of the items that the
-new session still has. Other requests for them wait until all observers have run.
+or close a session, and wait for it. When another transfer moves something of that at the
+same time, the observer waits until the other one is committed, but not for its observers.
+The next observer hears only of the items that the new session still has. Other requests for
+them wait until all observers have run.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
@@ -687,12 +689,14 @@ the methods of the condition find the branch by the EventId.
   Without an answer, or with one that is not positive, only the limits of the server apply.
   The host makes up for the samples it missed during a slow read, without an answer one right after
   the other. With an answer it asks the provider for a sample no sooner than that interval after it
-  asked for the last one, also when a client changes the sampling interval in between. An item that
+  asked for the last one, also when a client changes the sampling interval in between or during
+  the checks before a read. An item that
   is new, enabled again or continued by a replacement gets its first value at once.
   The host reads it for itself, with a context that has no Session and no user
   (`IsServerInitiated`), so the limit applies to a client that may not read the attribute too.
 - An item on an attribute that the `NodeClass` of the metadata does not have answers
-  `Bad_AttributeIdInvalid`. A node without a `NodeClass` in its metadata counts as a variable. An `AggregateFilter` answers
+  `Bad_AttributeIdInvalid`. A node without a `NodeClass` in its metadata counts as a variable, for
+  Browse, Read and every other service. An `AggregateFilter` answers
   `Bad_MonitoredItemFilterUnsupported`.
 - A deadband needs a numeric `DataType`: a number, or a type of a provider that derives from
   one. A deadband in percent also needs an `EURange` property that the provider returns with
@@ -705,17 +709,20 @@ the methods of the condition find the branch by the EventId.
   `GetMetadataAsync` counts, so an access that ends during the check hides the value, also for
   the values of an `IMonitoringNodeProvider`. The host checks the permissions
   before a sample too, and does not read a value its subscriber may not see.
-- The host reads the `MinimumSamplingInterval`, the `EURange` and the first value of a
-  durable item once the server runs, because the provider may not be ready before that. An
-  item whose filter does not fit any more reports `Bad_NodeIdUnknown`. When the read
-  fails, the item reports that, and the host tries again every second. The items do not wait for each
-  other for longer than a second, so a read that hangs delays only its own item.
+- The host restores a durable item when `ResolveAsync` returns a handle for its node. It asks for the
+  metadata of the node and reads the `MinimumSamplingInterval`, the `EURange` and the first value
+  once the server runs, because the provider may not be ready before that. An
+  item whose node does not exist or whose filter does not fit any more reports `Bad_NodeIdUnknown`.
+  When the provider fails, the item reports that, and the host tries again every second. The items do
+  not wait for each other for longer than a second, and for less when many calls hang, so a call
+  that does not complete delays only its own item. Do not block the thread in these calls: the
+  items that are left wait once 16 calls block theirs.
 - An item continues with the replacement of its provider under the terms of the replacement: the
   host checks the access of the subscriber before it reads the first value, and the item
   reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
   When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
-  When the client changes the filter meanwhile, or another session takes over the subscription, the
-  host asks the replacement again.
+  When the client changes the filter meanwhile, another session takes over the subscription or the
+  rights of the subscriber change, the host asks the replacement again.
 - The host calls `StopAsync` and disposes the provider after the last sample returned, after the
   last request that creates, modifies, restores or takes over an item, and after the last change of
   a reference of another node manager. Observe the cancellation in
@@ -775,7 +782,8 @@ the methods of the condition find the branch by the EventId.
   also holds for the nodes of in-memory node managers with references of such a type.
 - A type of an in-memory node manager can derive from a type of a provider. The type
   tree then takes over the type of the provider and its supertypes, as they are at that
-  time, until the last type that needs them is deleted. As with all types, they stay
+  time, until the last type that needs them is deleted. Browse and path translations still ask
+  the provider for the supertype, which a replacement can have changed. As with all types, they stay
   when the node manager is removed at runtime. The registration asks the provider, so
   register the provider before that node manager, and add such a type at runtime with
   an asynchronous method.

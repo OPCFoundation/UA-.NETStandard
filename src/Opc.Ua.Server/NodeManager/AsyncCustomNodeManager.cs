@@ -1530,14 +1530,43 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Resolves the current node and attaches an existing sampled item to its monitoring manager.
+        /// Resolves the current node and attaches an existing sampled item to its monitoring manager. A client
+        /// can modify the item until it is bound: what was found out for the settings it had before does not
+        /// count then, and the item is validated again.
         /// </summary>
-        /// <exception cref="AggregateException"></exception>
-        /// <exception cref="InvalidOperationException">The adopted source has no generation.</exception>
         private async ValueTask<(ServiceResult Result, bool Changed)> AdoptMonitoredItemSourceAsync(
             IMonitoredItem monitoredItem,
             MonitoredItemAdoption adoption,
             CancellationToken cancellationToken = default)
+        {
+            IMonitoredItemGenerationBinding? binding = MonitoredItemBinding.Find(monitoredItem);
+            for (int ii = 1; ; ii++)
+            {
+                long sourceRevision = adoption.SourceRevision;
+                long? settingsRevision = binding?.SettingsRevision;
+                adoption.SettingsRevision = settingsRevision;
+                (ServiceResult result, bool changed) = await AdoptValidatedItemSourceAsync(
+                    monitoredItem, adoption, cancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsGood(result) ||
+                    ii == kMaxAdoptions ||
+                    binding == null ||
+                    binding.SourceRevision != sourceRevision ||
+                    binding.SettingsRevision == settingsRevision)
+                {
+                    return (result, changed);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Validates an item and binds it, unless a client has modified it since the attempt began.
+        /// </summary>
+        /// <exception cref="AggregateException"></exception>
+        /// <exception cref="InvalidOperationException">The adopted source has no generation.</exception>
+        private async ValueTask<(ServiceResult Result, bool Changed)> AdoptValidatedItemSourceAsync(
+            IMonitoredItem monitoredItem,
+            MonitoredItemAdoption adoption,
+            CancellationToken cancellationToken)
         {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             if (m_monitoredItemManager is not IMonitoredItemSourceManager lifecycle ||
@@ -14509,6 +14538,12 @@ namespace Opc.Ua.Server
 
         private const byte kHistoryAccessMask = AccessLevels.HistoryRead | AccessLevels.HistoryWrite;
         private const int kMaxInitialHistoryPages = 100_000;
+
+        /// <summary>
+        /// How often an item is validated in a row for an adoption when a client modifies it each time.
+        /// </summary>
+        private const int kMaxAdoptions = 10;
+
         private const int kMaxInitialHistoryValues = 100_000;
 
         /// <summary>

@@ -72,42 +72,126 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.ForgetReferences("Tools", supplies);
-                // the types of a node manager that is removed at runtime stay, so they go before it.
-                Assert.That(added.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? owner), Is.True);
-                IAddressSpaceEditor addressSpace = ((AsyncCustomNodeManager)owner!).AddressSpace;
-                await addressSpace.RemoveNodeAsync(supplies, timeout.Token).ConfigureAwait(false);
-                await addressSpace.RemoveNodeAsync(new NodeId("PumpType", pump.NamespaceIndex), timeout.Token)
-                    .ConfigureAwait(false);
-                await m_server.NodeManagerLifecycle
-                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
-                    .ConfigureAwait(false);
+                await RemovePumpAsync(added, pump, timeout.Token).ConfigureAwait(false);
             }
             Assert.That(typeTree.IsKnown(supplies), Is.False);
             Assert.That(typeTree.IsKnown(feeds), Is.False);
             Assert.That(typeTree.IsKnown(flows), Is.False);
             Assert.That(typeTree.IsKnown(raw.Id("ToolsType")), Is.False);
 
-            async Task ExpectAsync(NodeId typeId, bool includeSubtypes, params NodeId[] targets)
+            Task ExpectAsync(NodeId typeId, bool includeSubtypes, params NodeId[] targets)
             {
-                List<ReferenceDescription> references = await BrowseTypeAsync(pump, typeId, includeSubtypes)
+                return ExpectTargetsAsync(pump, typeId, includeSubtypes, targets);
+            }
+        }
+
+        /// <summary>
+        /// The type tree keeps the types of a provider that a type in memory derives from. A replacement of
+        /// the provider can have another supertype for them, and the services follow it at once.
+        /// </summary>
+        [Test]
+        public async Task ReferenceTypesFollowTheReplacementOfTheirProviderAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            NodeId station = InMemoryId("Plant.Line.Station");
+            NodeId line = InMemoryId("Plant.Line");
+            NodeId pump = default;
+            var provider = new DictionaryNodeProvider(ReloadNamespaceUri);
+            NodeManagerSlot slot = await AddProviderAsync(() => provider, timeout.Token).ConfigureAwait(false);
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(CreatePumpFactory(
+                        derives: true, hasHooks: false, fails: false, id => pump = id, provider))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                await ExpectAsync(ReferenceTypeIds.NonHierarchicalReferences, ReferenceTypeIds.HierarchicalReferences)
                     .ConfigureAwait(false);
-                references.RemoveAll(reference => reference.NodeId != line && reference.NodeId != station);
-                Assert.That(
-                    references.ConvertAll(reference => ExpandedNodeId.ToNodeId(
-                        reference.NodeId, m_server.CurrentInstance.NamespaceUris)),
-                    Is.EquivalentTo(targets),
-                    typeId.ToString());
-                foreach ((string name, NodeId target) in new[] { ("Line", line), ("Station", station) })
+
+                await ReplaceProviderAsync(
+                    slot,
+                    () => provider = new DictionaryNodeProvider(ReloadNamespaceUri)
+                    {
+                        FlowsSuperType = ReferenceTypeIds.Organizes
+                    },
+                    timeout.Token).ConfigureAwait(false);
+
+                await ExpectAsync(ReferenceTypeIds.HierarchicalReferences, ReferenceTypeIds.NonHierarchicalReferences)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                await RemovePumpAsync(added, pump, timeout.Token).ConfigureAwait(false);
+                await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+            }
+
+            async Task ExpectAsync(NodeId superType, NodeId otherType)
+            {
+                await ExpectTargetsAsync(pump, provider.Id("Flows"), true, line, station).ConfigureAwait(false);
+                await ExpectTargetsAsync(pump, superType, true, line, station).ConfigureAwait(false);
+                await ExpectTargetsAsync(pump, ReferenceTypeIds.References, true, line, station)
+                    .ConfigureAwait(false);
+                await ExpectTargetsAsync(pump, otherType, true).ConfigureAwait(false);
+
+                // the other direction: a node of the provider with a type in memory.
+                provider.Refer("Tools", new NodeId("Supplies", pump.NamespaceIndex), station);
+                foreach (NodeId typeId in new[] { superType, otherType })
                 {
-                    RelativePathElement element = Element(typeId, name, line.NamespaceIndex);
-                    element.IncludeSubtypes = includeSubtypes;
-                    BrowsePathResult translated = await TranslateAsync(pump, element).ConfigureAwait(false);
+                    List<ReferenceDescription> references = await BrowseTypeAsync(
+                        provider.Id("Tools"), typeId, includeSubtypes: true).ConfigureAwait(false);
                     Assert.That(
-                        translated.StatusCode,
-                        Is.EqualTo(targets.Contains(target) ? StatusCodes.Good : StatusCodes.BadNoMatch),
-                        typeId + " " + name);
+                        references.Exists(reference => reference.NodeId == station),
+                        Is.EqualTo(typeId == superType),
+                        typeId.ToString());
                 }
             }
+        }
+
+        /// <summary>
+        /// Checks which of the station and the line Browse and TranslateBrowsePathsToNodeIds find with the
+        /// references of a type.
+        /// </summary>
+        private async Task ExpectTargetsAsync(
+            NodeId pump, NodeId typeId, bool includeSubtypes, params NodeId[] targets)
+        {
+            NodeId station = InMemoryId("Plant.Line.Station");
+            NodeId line = InMemoryId("Plant.Line");
+            List<ReferenceDescription> references = await BrowseTypeAsync(pump, typeId, includeSubtypes)
+                .ConfigureAwait(false);
+            references.RemoveAll(reference => reference.NodeId != line && reference.NodeId != station);
+            Assert.That(
+                references.ConvertAll(reference => ExpandedNodeId.ToNodeId(
+                    reference.NodeId, m_server.CurrentInstance.NamespaceUris)),
+                Is.EquivalentTo(targets),
+                typeId.ToString());
+            foreach ((string name, NodeId target) in new[] { ("Line", line), ("Station", station) })
+            {
+                RelativePathElement element = Element(typeId, name, line.NamespaceIndex);
+                element.IncludeSubtypes = includeSubtypes;
+                BrowsePathResult translated = await TranslateAsync(pump, element).ConfigureAwait(false);
+                Assert.That(
+                    translated.StatusCode,
+                    Is.EqualTo(targets.Contains(target) ? StatusCodes.Good : StatusCodes.BadNoMatch),
+                    typeId + " " + name);
+            }
+        }
+
+        /// <summary>
+        /// Removes the node manager of <see cref="CreatePumpFactory"/>. The types of a node manager that is
+        /// removed at runtime stay, so they go before it.
+        /// </summary>
+        private async Task RemovePumpAsync(LifecycleResult added, NodeId pump, CancellationToken cancellationToken)
+        {
+            Assert.That(added.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? owner), Is.True);
+            IAddressSpaceEditor addressSpace = ((AsyncCustomNodeManager)owner!).AddressSpace;
+            await addressSpace.RemoveNodeAsync(new NodeId("Supplies", pump.NamespaceIndex), cancellationToken)
+                .ConfigureAwait(false);
+            await addressSpace.RemoveNodeAsync(new NodeId("PumpType", pump.NamespaceIndex), cancellationToken)
+                .ConfigureAwait(false);
+            await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -255,11 +339,16 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <param name="hasHooks">Whether the types are registered before the nodes, for the hooks.</param>
         /// <param name="fails">Whether the activation fails after the nodes are registered.</param>
         /// <param name="created">Gets the id of the pump.</param>
+        /// <param name="provider">The provider of the types, or null for the raw one of the server.</param>
         private FluentNodeManagerFactory CreatePumpFactory(
-            bool derives, bool hasHooks, bool fails, Action<NodeId> created)
+            bool derives,
+            bool hasHooks,
+            bool fails,
+            Action<NodeId> created,
+            DictionaryNodeProvider? provider = null)
         {
             const string namespaceUri = "urn:opcfoundation.org:tests:providers:pump";
-            DictionaryNodeProvider raw = m_server.RawProvider;
+            DictionaryNodeProvider raw = provider ?? m_server.RawProvider;
             NodeId station = InMemoryId("Plant.Line.Station");
             NodeId line = InMemoryId("Plant.Line");
             return new FluentNodeManagerFactory(

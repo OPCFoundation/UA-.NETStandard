@@ -1041,6 +1041,21 @@ namespace Opc.Ua.Server
             return copy;
         }
 
+        /// <summary>
+        /// Returns the metadata with a NodeClass; this object, which its node manager may share between
+        /// requests, is not changed.
+        /// </summary>
+        internal NodeMetadata WithDefaultNodeClass(NodeClass nodeClass)
+        {
+            if (NodeClass != NodeClass.Unspecified)
+            {
+                return this;
+            }
+            var copy = (NodeMetadata)MemberwiseClone();
+            copy.NodeClass = nodeClass;
+            return copy;
+        }
+
         private AccessRestrictionType? m_accessRestrictions;
     }
 }

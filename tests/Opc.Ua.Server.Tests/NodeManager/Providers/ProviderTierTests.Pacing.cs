@@ -140,6 +140,68 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A client can change the interval of an item while its group waits for a check before the read. The
+        /// group of the new interval samples the item from then on. The old one goes on for the other items and
+        /// does not read this one any more.
+        /// </summary>
+        [Test]
+        public async Task ItemThatLeavesItsGroupDuringACheckKeepsTheIntervalAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            const double minimumInterval = 1000;
+            var times = new ConcurrentQueue<long>();
+            var otherTimes = new ConcurrentQueue<long>();
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int state = 0;
+            raw.MinimumSamplingIntervals[SpeedPath] = minimumInterval;
+            raw.MinimumSamplingIntervals[LevelPath] = minimumInterval;
+            raw.ValueRead = path => (path == SpeedPath ? times : otherTimes).Enqueue(Stopwatch.GetTimestamp());
+            raw.BeforeMetadata = async () =>
+            {
+                if (Interlocked.CompareExchange(ref state, 2, 1) == 1)
+                {
+                    entered.SetResult(true);
+                    await release.Task.ConfigureAwait(false);
+                }
+            };
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+                await client.MonitorAsync(raw.Id(LevelPath)).ConfigureAwait(false);
+                await ReadTimesAsync(times, 2).ConfigureAwait(false);
+                await ReadTimesAsync(otherTimes, 2).ConfigureAwait(false);
+                // the checks after a read come at once, so the next one belongs to the next sample.
+                await Task.Delay(200).ConfigureAwait(false);
+                Volatile.Write(ref state, 1);
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+                int reads = times.Count;
+                MonitoredItemModifyResult modified = await client
+                    .ModifyItemAsync(item.MonitoredItemId, null, 2 * minimumInterval)
+                    .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Assert.That(modified.StatusCode, Is.EqualTo(StatusCodes.Good));
+                // the old group goes on right after the new one has read the variable.
+                await ReadTimesAsync(times, reads + 1).ConfigureAwait(false);
+                int otherReads = otherTimes.Count;
+                release.SetResult(true);
+                await ReadTimesAsync(otherTimes, otherReads + 1).ConfigureAwait(false);
+                await ReadTimesAsync(times, reads + 2).ConfigureAwait(false);
+
+                AssertIntervals(times, minimumInterval);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+                raw.BeforeMetadata = null;
+                raw.ValueRead = null;
+                raw.MinimumSamplingIntervals.Clear();
+            }
+        }
+
+        /// <summary>
         /// An item that is enabled again needs a first value like a new one, which does not wait for the
         /// interval either.
         /// </summary>
