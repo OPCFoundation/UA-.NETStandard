@@ -50,6 +50,22 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
             GenerateStack(generationType, telemetry, out _);
         }
 
+        /// <summary>
+        /// A mixed request must not silently omit the client implementation or put it in Core.
+        /// </summary>
+        [TestCase(StackGenerationType.Stack)]
+        [TestCase(StackGenerationType.Models)]
+        [TestCase(StackGenerationType.All)]
+        public void ClientModeCannotBeCombinedWithCoreOutputs(StackGenerationType coreMode)
+        {
+            using var files = new VirtualFileSystem();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(logLevel: LogLevel.Error);
+            Assert.That(() => Generators.GenerateStack(
+                coreMode | StackGenerationType.Client, files, string.Empty, telemetry),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(files.CreatedFiles, Is.Empty);
+        }
+
         [Test]
         public void EncodedTicketUsesStringSupertype()
         {

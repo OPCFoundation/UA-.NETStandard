@@ -16,6 +16,151 @@ namespace Opc.Ua.Client.Subscriptions
     public sealed partial class SubscriptionTests
     {
         /// <summary>
+        /// A cold first message does not block another physical partition. Failure of a
+        /// mixed Republish produces one owned unit before the next successful message.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task MaterializedDeliveryOrdersRepublishFailureAndAllowsOtherPartitionsAsync(
+            bool clearFailureMessage, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivered = new ConcurrentQueue<SubscriptionNotificationMessage>();
+            var order = new ConcurrentQueue<uint>();
+            var failures = new ConcurrentQueue<ComplexTypeDeliveryFailedEventArgs>();
+            m_session.NotificationDelivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                if (message.SequenceNumber == 2)
+                {
+                    throw new ServiceResultException(StatusCodes.BadDecodingError);
+                }
+                return new NotificationMessage
+                {
+                    SequenceNumber = message.SequenceNumber,
+                    NotificationData = [new(new EventNotificationList
+                    {
+                        Events = [new EventFieldList { ClientHandle = 99, EventFields = [Variant.From("typed")] }]
+                    })]
+                };
+            })
+            {
+                Failed = failure =>
+                {
+                    failures.Enqueue(failure);
+                    order.Enqueue(failure.Message.SequenceNumber);
+                    if (clearFailureMessage)
+                    {
+                        failure.Message.NotificationData = [];
+                    }
+                }
+            };
+            m_completion.PoolNotifications = true;
+            Mock<ISubscriptionNotificationMessageHandler> messages =
+                m_mockNotificationDataHandler.As<ISubscriptionNotificationMessageHandler>();
+            messages.Setup(value => value.OnNotificationMessageAsync(
+                    It.IsAny<SubscriptionNotificationMessage>(), It.IsAny<CancellationToken>()))
+                .Callback((SubscriptionNotificationMessage message, CancellationToken _) =>
+                {
+                    delivered.Enqueue(message);
+                    order.Enqueue(message.Acknowledgement.SequenceNumber);
+                })
+                .Returns(default(ValueTask));
+            using var forwarding = new PartitionForwardingHandler(m_mockNotificationDataHandler.Object);
+            await using var first = new TestSubscription(
+                m_session, forwarding, m_completion, m_options, m_telemetry, 7);
+            var otherQueue = new FakeMessageAckQueue();
+            await using var other = new TestSubscription(
+                m_session, forwarding, otherQueue, OptionsFactory.Create<SubscriptionOptions>(), m_telemetry, 8);
+            NotificationMessage mixed = CreateMixedMessage();
+            mixed.SequenceNumber = 2;
+            m_mockSubscriptionServices.Setup(value => value.RepublishAsync(
+                    It.IsAny<RequestHeader>(), 7, 2, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RepublishResponse
+                {
+                    ResponseHeader = new ResponseHeader { StringTable = ["diagnostic"] },
+                    NotificationMessage = mixed
+                });
+
+            await first.OnPublishReceivedAsync(BuildDataMessage(1), [1], []).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await first.OnPublishReceivedAsync(BuildDataMessage(3), [1, 2, 3], []).ConfigureAwait(false);
+            await other.OnPublishReceivedAsync(BuildDataMessage(5), [5], []).ConfigureAwait(false);
+            await otherQueue.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(order, Is.EqualTo(new uint[] { 5 }));
+            Assert.That(m_completion.TrackedSequenceNumbers, Is.Empty);
+            release.TrySetResult(true);
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+
+            Assert.That(order, Is.EqualTo(new uint[] { 5, 1, 2, 3 }));
+            Assert.That(delivered.Select(message => message.Acknowledgement.SequenceNumber),
+                Is.EqualTo(new uint[] { 5, 1, 3 }));
+            Assert.That(delivered.Select(message => message.Notifications[0].Events[0].Fields[0]),
+                Is.All.EqualTo(Variant.From("typed")));
+            ComplexTypeDeliveryFailedEventArgs failed = failures.Single();
+            Assert.That(failed.Error.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
+            Assert.That(failed.SubscriptionId, Is.EqualTo(7));
+            Assert.That(failed.Message.NotificationData.Count, Is.EqualTo(clearFailureMessage ? 0 : 4));
+            Assert.That(failed.Message.StringTable[0], Is.EqualTo("diagnostic"));
+            Assert.That(first.LastPublishState, Is.EqualTo(PublishState.Republish),
+                "A failed data or event value must not suppress the independent status change.");
+            Assert.That(failed.Acknowledgement, Is.EqualTo(
+                new AcknowledgementHandle(first.GetAcknowledgementScope(first.MessageGeneration), 2)));
+            Assert.That(m_completion.TrackedSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            m_mockSubscriptionServices.Verify(value => value.RepublishAsync(
+                It.IsAny<RequestHeader>(), 7, 2, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// Explicit delivery forwards opaque values without consulting the materializer.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task ExplicitDeliveryNeverInvokesNotificationMaterializationAsync(CancellationToken ct)
+        {
+            int conversions = 0;
+            m_session.NotificationDelivery = new FakeNotificationDelivery((message, _) =>
+            {
+                Interlocked.Increment(ref conversions);
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                RequiresMaterializedNotifications = false
+            };
+            var delivered = new ConcurrentQueue<Variant>();
+            m_mockNotificationDataHandler.Setup(value => value.OnEventDataNotificationAsync(
+                    It.IsAny<ISubscription>(), It.IsAny<uint>(), It.IsAny<DateTime>(),
+                    It.IsAny<ReadOnlyMemory<EventNotification>>(), It.IsAny<PublishState>(),
+                    It.IsAny<IReadOnlyList<string>>()))
+                .Callback((ISubscription _, uint _, DateTime _, ReadOnlyMemory<EventNotification> events,
+                    PublishState _, IReadOnlyList<string> _) => delivered.Enqueue(events.Span[0].Fields[0]))
+                .Returns(default(ValueTask));
+            await using var subscription = new TestSubscription(
+                m_session, m_mockNotificationDataHandler.Object, m_completion, m_options, m_telemetry, 7);
+            Variant opaque = Variant.From(new ExtensionObject(new ExpandedNodeId(6001u, 2), ByteString.From(1, 2)));
+            for (uint sequence = 1; sequence <= 2; sequence++)
+            {
+                await subscription.OnPublishReceivedAsync(new NotificationMessage
+                {
+                    SequenceNumber = sequence,
+                    NotificationData = [new(new EventNotificationList
+                    {
+                        Events = [new EventFieldList { ClientHandle = 7, EventFields = [opaque] }]
+                    })]
+                }, [sequence], []).ConfigureAwait(false);
+            }
+            await m_completion.WaitForQueuedAckAsync(2).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(delivered, Is.EqualTo(new[] { opaque, opaque }));
+            Assert.That(Volatile.Read(ref conversions), Is.Zero);
+        }
+
+        /// <summary>
         /// With pooled notifications the data change and event memory passed to the handler is
         /// rented and returned (cleared) once the handler returned; without pooling the handler
         /// may keep it. Values the handler copied stay valid in both modes.

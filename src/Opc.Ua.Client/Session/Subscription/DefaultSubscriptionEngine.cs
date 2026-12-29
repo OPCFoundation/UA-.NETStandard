@@ -486,6 +486,9 @@ namespace Opc.Ua.Client
             public ISubscriptionServiceSetClientMethods SubscriptionServiceSet => m_services;
 
             /// <inheritdoc/>
+            public INotificationDelivery? NotificationDelivery => m_context as INotificationDelivery;
+
+            /// <inheritdoc/>
             public IMonitoredItemServiceSetClientMethods MonitoredItemServiceSet => m_services;
 
             /// <inheritdoc/>
@@ -596,7 +599,7 @@ namespace Opc.Ua.Client
                 ArrayOf<uint> subscriptionIds,
                 CancellationToken ct)
             {
-                return m_context.DeleteSubscriptionsAsync(
+                return m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(
                     requestHeader, subscriptionIds, ct);
             }
 
@@ -674,7 +677,6 @@ namespace Opc.Ua.Client
                     ct);
             }
 
-            /// <inheritdoc/>
             /// <inheritdoc/>
             public ValueTask<PublishResponse> PublishAsync(
                 RequestHeader? requestHeader,

@@ -376,6 +376,17 @@ to match the endpoint hostname before invoking a configured OPC UA certificate
 validator. Trusting a certificate or its issuer does not bypass hostname
 verification. This also applies to TLS-only JSON bindings.
 
+On .NET 10 and later, a TLS connection whose peer certificate is checked by the
+OPC UA certificate validator does not download missing intermediate
+certificates. The peer must send its intermediates during the handshake, or they
+must be available locally: in the issuer or trusted certificate store that the
+validator is configured with, or in a certificate store of the operating system.
+This applies to the client certificates of the HTTPS and WSS listeners and to the server
+certificates of the HTTPS, WSS and WebApi clients.
+`CertificateValidationOptions.AllowCertificateDownload` does not control the TLS
+handshake. HTTPS clients that leave the decision about the server certificate to
+the platform are not affected.
+
 All HTTP, WebSocket and WebApi dispatch paths forward the observed remote IP
 address for authentication lockout accounting. Unsecured clients cannot reset
 that bucket by opening a new connection or changing their ApplicationUri.
@@ -383,6 +394,9 @@ When a transport cannot supply a peer address, the fallback bucket is
 session-local, never shared by every client of a listener.
 
 ## Client-side usage
+
+[Lazy complex type delivery](ComplexTypes.md#lazy-complex-types-in-the-client) is a per-session client policy,
+not a transport profile. It never changes the negotiated wire encoding.
 
 The client API is the standard `ManagedSessionBuilder` flow; the
 transport is selected automatically from the endpoint URL scheme and

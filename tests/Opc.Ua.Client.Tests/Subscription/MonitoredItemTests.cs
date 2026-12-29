@@ -348,6 +348,109 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             Assert.That(result, Is.False);
         }
 
+        /// <summary>
+        /// A local filter delivery error replaces the prior diagnostics even if the modification was rejected.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RejectedModifyDeliveryFailureClearsPreviousFilterResult(bool raw)
+        {
+            m_options.Configure(o => o with { StartNodeId = new NodeId("test", 0) });
+            var item = new TestMonitoredItem(m_context, m_options, m_telemetry.CreateLogger("MonitoredItem"));
+            MonitoredItemOptions current = m_options.CurrentValue with { QueueSize = 1 };
+            var initial = new MonitoredItem.Change(item, current with { QueueSize = 2 }, current);
+            initial.SetModifyResult(initial.BindModifyRequest()!, new MonitoredItemModifyResult
+            {
+                RevisedQueueSize = 2,
+                FilterResult = raw
+                    ? new ExtensionObject(DataTypeIds.EventFilterResult, ByteString.From(1, 2))
+                    : new ExtensionObject(new EventFilterResult())
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.RawFilterResult.IsNull, Is.EqualTo(!raw));
+            Assert.That(item.FilterResult == null, Is.EqualTo(raw));
+            var change = new MonitoredItem.Change(item, current with { QueueSize = 3 }, current);
+            var failure = new ComplexTypeDeliveryException(new ModifyMonitoredItemsResponse(),
+                ["Results[0].FilterResult"], new ServiceResultException(StatusCodes.BadDecodingError));
+            item.FilterResultError = failure;
+            change.SetModifyResult(change.BindModifyRequest()!, new MonitoredItemModifyResult
+            {
+                StatusCode = StatusCodes.BadFilterNotAllowed
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.FilterResultError, Is.SameAs(failure));
+            Assert.That(item.RawFilterResult.IsNull, Is.True);
+            Assert.That(item.FilterResult, Is.Null);
+        }
+
+        /// <summary>
+        /// An empty rejection supersedes earlier raw diagnostics, but not an accepted typed filter.
+        /// </summary>
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        [TestCase(false, false)]
+        public void RejectedChangeWithoutFilterResultClearsRawDiagnostics(bool retryCreate, bool raw)
+        {
+            m_options.Configure(o => o with { StartNodeId = new NodeId("test", 0) });
+            var item = new TestMonitoredItem(m_context, m_options, m_telemetry.CreateLogger("MonitoredItem"));
+            Assert.That(item.TryGetPendingChange(out MonitoredItem.Change? create), Is.True);
+            create!.SetCreateResult(create.Create!, new MonitoredItemCreateResult
+            {
+                StatusCode = retryCreate ? StatusCodes.BadFilterNotAllowed : StatusCodes.Good,
+                MonitoredItemId = retryCreate ? 0u : 42u,
+                FilterResult = raw
+                    ? new ExtensionObject(DataTypeIds.EventFilterResult, ByteString.From(1, 2))
+                    : new ExtensionObject(new EventFilterResult())
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.RawFilterResult.IsNull, Is.EqualTo(!raw));
+            MonitoringFilterResult? accepted = item.FilterResult;
+            Assert.That(accepted == null, Is.EqualTo(raw));
+
+            if (retryCreate)
+            {
+                create.SetCreateResult(create.Create!, new MonitoredItemCreateResult
+                {
+                    StatusCode = StatusCodes.BadNodeIdUnknown
+                }, 0, [], new ResponseHeader());
+            }
+            else
+            {
+                MonitoredItemOptions current = m_options.CurrentValue;
+                var modify = new MonitoredItem.Change(item, current with { QueueSize = 3 }, current);
+                modify.SetModifyResult(modify.BindModifyRequest()!, new MonitoredItemModifyResult
+                {
+                    StatusCode = StatusCodes.BadNodeIdUnknown
+                }, 0, [], new ResponseHeader());
+            }
+            Assert.That(item.Error.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            Assert.That(item.RawFilterResult.IsNull, Is.True);
+            Assert.That(item.FilterResult, Is.SameAs(accepted));
+        }
+
+        /// <summary>
+        /// A failed monitoring mode change stays pending without resubmitting an accepted queue size change.
+        /// </summary>
+        [Test]
+        public void CompletedModificationIsNotRetriedWithPendingMonitoringMode()
+        {
+            m_options.Configure(o => o with { StartNodeId = new NodeId("test", 0) });
+            var item = new TestMonitoredItem(m_context, m_options, m_telemetry.CreateLogger("MonitoredItem"));
+            MonitoredItemOptions current = m_options.CurrentValue with
+            {
+                MonitoringMode = MonitoringMode.Reporting, QueueSize = 1
+            };
+            var change = new MonitoredItem.Change(item, current with
+            {
+                MonitoringMode = MonitoringMode.Sampling, QueueSize = 2
+            }, current);
+            MonitoredItemModifyRequest request = change.BindModifyRequest()!;
+            change.SetModifyResult(request, new MonitoredItemModifyResult { RevisedQueueSize = 2 },
+                0, [], new ResponseHeader());
+            change.SetMonitoringModeResult(MonitoringMode.Sampling, StatusCodes.BadCommunicationError,
+                0, [], new ResponseHeader());
+            Assert.That(change.BindModifyRequest(), Is.Null);
+            Assert.That(change.MonitoringModeChange, Is.EqualTo(MonitoringMode.Sampling));
+            Assert.That(item.CurrentQueueSize, Is.EqualTo(2));
+        }
+
         [Test]
         public void SetMonitoringModeShouldNotifyItemChangeResultWhenStatusCodeIsBad()
         {

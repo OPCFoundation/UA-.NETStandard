@@ -36,6 +36,7 @@ namespace Opc.Ua.Server
         /// <item><term><see cref="IMonitoredItemQueueFactory"/></term><description><see cref="Server.MonitoredItemQueueFactory"/></description></item>
         /// <item><term><see cref="ISubscriptionStore"/></term><description>none</description></item>
         /// <item><term><see cref="IHistoryContinuationPointStore"/></term><description>the subscription store when it is one</description></item>
+        /// <item><term><see cref="IUrisVersionStore"/></term><description>none</description></item>
         /// <item><term><see cref="IRoleManager"/></term><description>the role manager of the server internals</description></item>
         /// <item><term><see cref="UserManagement.IUserManagement"/></term><description>none</description></item>
         /// <item><term><see cref="IServerAuthorizationPolicy"/></term><description><see cref="ServerAuthorizationPolicy.Default"/></description></item>

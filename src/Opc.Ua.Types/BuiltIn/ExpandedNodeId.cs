@@ -1322,13 +1322,9 @@ namespace Opc.Ua
                     return false;
                 }
 
-                serverIndex = (int)svr;
-
-                if (options?.ServerMappings != null &&
-                    svr < (uint)options.ServerMappings.Length)
-                {
-                    serverIndex = options.ServerMappings[svr];
-                }
+                serverIndex = (int)(options == null
+                    ? svr
+                    : IndexMapping.Map(options.ServerMappings, svr, options.UndefinedIndexesAreUnknown));
 
                 text = text[(index + 1)..];
             }

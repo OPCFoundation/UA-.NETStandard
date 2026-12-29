@@ -910,21 +910,9 @@ namespace Opc.Ua.Gds.Client
             int chunkSize = Math.Max(m_options.FileTransferChunkSize, 4096);
 
             var file = new FileTypeClient(session, trustListId, MessageContext.Telemetry);
-            uint fileHandle = await file.OpenAsync((byte)OpenFileMode.Read, ct).ConfigureAwait(false);
-            try
-            {
-                return await TrustListFileTransferHelper.ReadAsync(
-                    file,
-                    fileHandle,
-                    session.MessageContext,
-                    sizeLimit,
-                    chunkSize,
-                    ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                await file.CloseAsync(fileHandle, ct).ConfigureAwait(false);
-            }
+            uint fileHandle = await file.OpenOwnedAsync((byte)OpenFileMode.Read, ct).ConfigureAwait(false);
+            return await TrustListFileTransferHelper.ReadAndCloseAsync(
+                file, fileHandle, session.MessageContext, sizeLimit, chunkSize, ct).ConfigureAwait(false);
         }
 
         /// <summary>

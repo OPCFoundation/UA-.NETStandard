@@ -26,6 +26,7 @@ migrations, is
   - [Kept for now](#kept-for-now)
   - [Custom certificate store types](#custom-certificate-store-types)
   - [Custom history continuation stores](#custom-history-continuation-stores)
+  - [Client complex type loading](#client-complex-type-loading)
   - [One session type, one session manager](#one-session-type-one-session-manager)
   - [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
@@ -325,6 +326,30 @@ public sealed class AuditingContinuationPoints(ISessionContinuationPoints inner)
 }
 ```
 
+### Client complex type loading
+
+**Breaking change:** replace the client's boolean loading switch with a
+[single session policy](ComplexTypes.md#lazy-complex-types-in-the-client). `AddManagedClient()`
+now discovers types on demand instead of preloading the server's model. If a custom transport
+cannot select a decoder context per request, the managed default is `Manual`. Choose `Full` if
+your application needs the registered definitions on initial connection. After a server session
+is recreated, `Full` restores subscriptions before reloading types in the background.
+
+| Previous setting | Replacement |
+|---|---|
+| `WithLoadComplexTypes()` or `LoadComplexTypes = true` | `WithComplexTypes(ComplexTypeMode.Full)` |
+| `WithLoadComplexTypes(false)` or `LoadComplexTypes = false` | `WithComplexTypes(ComplexTypeMode.Manual)` |
+| Preview `WithLazyComplexTypes(ComplexTypeDelivery.Materialized)` | `WithComplexTypes()` or `WithComplexTypes(ComplexTypeMode.OnDemand)` |
+| Preview `WithLazyComplexTypes(ComplexTypeDelivery.Explicit)` | `WithComplexTypes(ComplexTypeMode.Explicit)` |
+
+For options and session factories use `ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.Full }`.
+Move any preview `LazyComplexTypeOptions` limits into that record when choosing `OnDemand` or `Explicit`.
+In [configuration files](DependencyInjection.md#complex-types), replace the old `Session.LoadComplexTypes`
+or `Session.LazyComplexTypes` keys with `Session.ComplexTypes.Mode` and the corresponding limits.
+The client rejects the old keys rather than silently changing how it delivers values.
+`AddClient()` and unconfigured standalone clients still use manual discovery.
+The server setting `StandardServer.LoadComplexTypes` is unchanged.
+
 ### One session type, one session manager
 
 In 2.1 the server runs every session through the `Session` that a
@@ -574,6 +599,14 @@ uses the replacements:
   and reported as an event queue overflow, even when a queue holds fewer events
   than its revised queue size. Durable subscriptions are not limited. See
   [Server scalability](ServerScalability.md#configuration).
+- **Certificate downloads.** The certificate validator downloads missing issuer
+  certificates only if `CertificateValidationOptions.AllowCertificateDownload` is
+  `true`. This default now applies on .NET Framework as well. On .NET 10 and
+  later, HTTPS and WSS connections checked by the OPC UA certificate validator do
+  not download them during the TLS handshake either, regardless of that option.
+  Configure TLS peers to send their intermediate certificates, or add them to the
+  issuer store of the application or to a certificate store of the operating
+  system. See [Transports](Transports.md#security-configuration).
 - **Event filters of monitored items.** CreateMonitoredItems and
   ModifyMonitoredItems answer an invalid `EventFilter` with
   `Bad_MonitoredItemFilterInvalid` instead of `Bad_EventFilterInvalid`

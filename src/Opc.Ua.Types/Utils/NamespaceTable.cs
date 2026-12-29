@@ -113,6 +113,16 @@ namespace Opc.Ua
             lock (m_syncRoot)
             {
                 EnsureMutable();
+                for (int i = 0; i < m_strings.Count; i++)
+                {
+                    if (i >= updated.Count || !string.Equals(m_strings[i], updated[i], StringComparison.Ordinal))
+                    {
+                        Interlocked.Increment(ref m_storage.MappingEpoch);
+                        m_storage.Prefix = [];
+                        m_storage.PrefixLength = 0;
+                        break;
+                    }
+                }
                 m_strings.Clear();
                 m_strings.AddRange(updated);
                 Interlocked.Increment(ref m_version);
@@ -160,23 +170,6 @@ namespace Opc.Ua
                 m_strings.Add(value);
                 Interlocked.Increment(ref m_version);
                 return m_strings.Count - 1;
-            }
-        }
-
-        /// <summary>
-        /// Throws if another entry would not fit a UInt16 index. The indexes of the table
-        /// are namespace / server indexes (UInt16) and 0xFFFF is the "not mapped" marker,
-        /// so an entry past index 0xFFFE would silently wrap onto an existing index.
-        /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
-        private void ThrowIfFull()
-        {
-            if (m_strings.Count >= ushort.MaxValue)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadEncodingLimitsExceeded,
-                    "The string table cannot hold more than {0} entries.",
-                    ushort.MaxValue);
             }
         }
 
@@ -291,6 +284,11 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Changes when an existing index is removed or assigned to a different URI, not on append.
+        /// </summary>
+        internal long MappingEpoch => Volatile.Read(ref m_storage.MappingEpoch);
+
+        /// <summary>
         /// Creates a mapping between the URIs in a source table and the indexes in the current table.
         /// </summary>
         /// <param name="source">The string table to map.</param>
@@ -301,6 +299,32 @@ namespace Opc.Ua
         public ushort[]? CreateMapping(StringTable source, bool updateTable)
         {
             return CreateMapping(source, updateTable, preserveLocalServerIndex: false);
+        }
+
+        /// <summary>
+        /// Shares append-only URI prefixes between captured values. Published slots are never
+        /// overwritten, and a reassignment detaches the buffer before the new mapping is visible.
+        /// </summary>
+        internal ArrayOf<string> CapturePrefix(out long epoch)
+        {
+            lock (m_syncRoot)
+            {
+                epoch = m_storage.MappingEpoch;
+                int count = m_strings.Count;
+                if (m_storage.Prefix.Length < count)
+                {
+                    int capacity = Math.Max(count, Math.Min(ushort.MaxValue, m_storage.Prefix.Length * 2));
+                    m_storage.Prefix = new string[capacity];
+                    m_storage.PrefixLength = 0;
+                }
+                int start = m_storage.PrefixLength;
+                if (start < count)
+                {
+                    m_strings.CopyTo(start, m_storage.Prefix, start, count - start);
+                    m_storage.PrefixLength = count;
+                }
+                return new ArrayOf<string>(new ReadOnlyMemory<string>(m_storage.Prefix, 0, count));
+            }
         }
 
         /// <summary>
@@ -348,6 +372,66 @@ namespace Opc.Ua
             }
 
             return mapping;
+        }
+
+        /// <summary>
+        /// Maps the indexes of a list of URIs to the indexes in this table. Reads the table once,
+        /// however many URIs there are.
+        /// </summary>
+        /// <param name="uris">The URIs of the indexes 1, 2, …; index 0 is not listed.</param>
+        /// <returns>The index in this table for index 0, which stays 0, and for each URI;
+        /// <see cref="IndexMapping.Unknown"/> for a URI this table does not have.</returns>
+        internal ushort[] CreateIndexMapping(ArrayOf<string?> uris)
+        {
+            ushort[] mapping = new ushort[uris.Count + 1];
+            if (uris.Count == 0)
+            {
+                return mapping;
+            }
+
+            var indexes = new Dictionary<string, ushort>(uris.Count, StringComparer.Ordinal);
+            for (int ii = 0; ii < uris.Count; ii++)
+            {
+                if (uris[ii] is { Length: > 0 } uri)
+                {
+                    indexes[uri] = IndexMapping.Unknown;
+                }
+            }
+
+            string?[] table = ToArray();
+            for (int ii = 0, missing = indexes.Count; ii < table.Length && missing > 0; ii++)
+            {
+                if (table[ii] is { } uri &&
+                    indexes.TryGetValue(uri, out ushort index) &&
+                    index == IndexMapping.Unknown)
+                {
+                    indexes[uri] = (ushort)ii;
+                    missing--;
+                }
+            }
+
+            for (int ii = 0; ii < uris.Count; ii++)
+            {
+                mapping[ii + 1] = uris[ii] is { Length: > 0 } uri ? indexes[uri] : IndexMapping.Unknown;
+            }
+            return mapping;
+        }
+
+        /// <summary>
+        /// Throws if another entry would not fit a UInt16 index. The indexes of the table
+        /// are namespace / server indexes (UInt16) and 0xFFFF is the "not mapped" marker,
+        /// so an entry past index 0xFFFE would silently wrap onto an existing index.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private void ThrowIfFull()
+        {
+            if (m_strings.Count >= ushort.MaxValue)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingLimitsExceeded,
+                    "The string table cannot hold more than {0} entries.",
+                    ushort.MaxValue);
+            }
         }
 
         /// <summary>
@@ -506,6 +590,15 @@ namespace Opc.Ua
 
             /// <summary>Identifies the current string mapping revision.</summary>
             internal long Version;
+
+            /// <summary>Counts changes to existing mappings rather than additions.</summary>
+            internal long MappingEpoch;
+
+            /// <summary>Append-only backing storage for captured URI prefixes.</summary>
+            internal string[] Prefix = [];
+
+            /// <summary>Number of immutable entries already published.</summary>
+            internal int PrefixLength;
 
             /// <summary>Reserves the captured namespace prefix during a decision.</summary>
             internal Publication? PublicationPending;

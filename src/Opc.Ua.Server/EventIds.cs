@@ -113,6 +113,11 @@ namespace Opc.Ua
         public const int FileStorageQuota = 770;
 
         /// <summary>
+        /// Event identifier offset for messages about the stored UrisVersion.
+        /// </summary>
+        public const int ServerUrisVersion = 780;
+
+        /// <summary>
         /// Event identifier offset for historian sample capture messages.
         /// </summary>
         public const int HistorianCaptureSink = 170;

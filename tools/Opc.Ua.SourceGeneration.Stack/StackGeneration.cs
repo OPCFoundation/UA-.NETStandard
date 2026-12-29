@@ -124,8 +124,7 @@ namespace Opc.Ua.SourceGeneration
                 return false;
             }
 
-            if (!Enum.TryParse(m_options.Mode, ignoreCase: true, out type) ||
-                type == StackGenerationType.None)
+            if (!Enum.TryParse(m_options.Mode, ignoreCase: true, out type) || !Generators.IsStackGenerationMode(type))
             {
                 type = StackGenerationType.None;
                 m_context.ReportDiagnostic(
@@ -134,7 +133,8 @@ namespace Opc.Ua.SourceGeneration
                         Location.None,
                         $"'{m_options.Mode}' is not a valid {SourceGenerator.Name}Mode. " +
                             $"Use one of {StackGenerationType.Stack}, " +
-                            $"{StackGenerationType.Models} or {StackGenerationType.All}."));
+                            $"{StackGenerationType.Models}, {StackGenerationType.All} or " +
+                            $"{StackGenerationType.Client}."));
                 return false;
             }
             return true;

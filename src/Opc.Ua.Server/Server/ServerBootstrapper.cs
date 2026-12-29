@@ -209,6 +209,15 @@ namespace Opc.Ua.Server
                     m_components.CreateAuditEventSink(
                         m_host.ServerInternal,
                         m_host.ServerInternal.AuditEventSink));
+                if (m_components.CreateUrisVersionStore(m_host.ServerInternal, configuration) is { } urisVersionStore)
+                {
+                    m_host.ServerInternal.SetUrisVersionStore(
+                        urisVersionStore,
+                        await ServerUrisVersion.LoadNextAsync(
+                            urisVersionStore,
+                            m_host.ServerInternal.Telemetry,
+                            cancellationToken).ConfigureAwait(false));
+                }
 
                 if (m_host.ServerInternal.Factory is not EncodeableFactory)
                 {
@@ -454,7 +463,8 @@ namespace Opc.Ua.Server
                 // later URI changes each raise UrisVersion, also while requests are halted.
                 if (m_host.ServerInternal is { } startedServer)
                 {
-                    ServerUrisVersion.MarkStarted(startedServer);
+                    await ServerUrisVersion.MarkStartedAsync(startedServer, cancellationToken)
+                        .ConfigureAwait(false);
                 }
                 // Application setup servers enter NoConfiguration (OPC 10000-12 G.2).
                 await m_host.SetServerStateAsync(m_host.StartupServerState, cancellationToken)
@@ -684,7 +694,8 @@ namespace Opc.Ua.Server
         /// the server internals. Completed stages are retained so a later stop attempt
         /// only retries the stages that failed.
         /// </summary>
-        /// <param name="cancellationToken">Cancels the consumer drains.</param>
+        /// <param name="cancellationToken">Cancels the consumer drains and the wait for the
+        /// <see cref="IUrisVersionStore"/>.</param>
         public async ValueTask StopAsync(CancellationToken cancellationToken)
         {
             m_logger.ServerStopping();
@@ -815,11 +826,21 @@ namespace Opc.Ua.Server
             {
                 if ((progress.CompletedStages & ShutdownStage.NodeManagers) == 0)
                 {
+                    // the next run starts with a greater value than the last one saved. If the
+                    // wait is cancelled, the address space stays for a later stop attempt: its
+                    // cleanup may wait for the same save and cannot be cancelled.
                     int previousFailures = failures.Count;
-                    await CompleteNodeManagerShutdownAsync(serverInternal, failures).ConfigureAwait(false);
-                    if (failures.Count == previousFailures && !m_nodeManagerLifecycle.HasPendingShutdownCleanup)
+                    await RunShutdownStageAsync(
+                        failures,
+                        () => new ValueTask(ServerUrisVersion.WhenSavedAsync(serverInternal, cancellationToken)))
+                        .ConfigureAwait(false);
+                    if (failures.Count == previousFailures)
                     {
-                        progress.CompletedStages |= ShutdownStage.NodeManagers;
+                        await CompleteNodeManagerShutdownAsync(serverInternal, failures).ConfigureAwait(false);
+                        if (failures.Count == previousFailures && !m_nodeManagerLifecycle.HasPendingShutdownCleanup)
+                        {
+                            progress.CompletedStages |= ShutdownStage.NodeManagers;
+                        }
                     }
                 }
                 const ShutdownStage internals = ShutdownStage.NodeManagers | ShutdownStage.Registration |

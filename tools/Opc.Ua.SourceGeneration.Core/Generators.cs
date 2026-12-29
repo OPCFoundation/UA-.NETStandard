@@ -1077,6 +1077,9 @@ namespace Opc.Ua.SourceGeneration
         /// <param name="outputDir">Output folder or null</param>
         /// <param name="telemetry">A telemetry context for logging</param>
         /// <param name="options">Generator options</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The generation mode is unknown or combines Client with a Core generation mode.
+        /// </exception>
         public static void GenerateStack(
             StackGenerationType generatorType,
             IFileSystem fileSystem,
@@ -1086,6 +1089,11 @@ namespace Opc.Ua.SourceGeneration
         {
             options ??= new GeneratorOptions();
             options.Cancellation.ThrowIfCancellationRequested();
+            if (generatorType != StackGenerationType.None && !IsStackGenerationMode(generatorType))
+            {
+                throw new ArgumentOutOfRangeException(nameof(generatorType), generatorType,
+                    "Client session implementations must be generated separately from Core.");
+            }
             // Combine with embedded resources in this assembly.
             fileSystem = typeof(Generators).Assembly
                 .AsFileSystem("Opc.Ua.SourceGeneration.Design")
@@ -1120,6 +1128,11 @@ namespace Opc.Ua.SourceGeneration
                 Telemetry = telemetry,
                 Options = options
             };
+            if (generatorType == StackGenerationType.Client)
+            {
+                new ClientApiGenerator(generatorContext).EmitSessionServices();
+                return;
+            }
             if ((generatorType & StackGenerationType.Stack) != 0)
             {
                 var clientApiGenerator = new ClientApiGenerator(generatorContext);
@@ -1199,8 +1212,14 @@ namespace Opc.Ua.SourceGeneration
         }
 
         /// <summary>
-        /// Generates all files
+        /// Checks that the selected outputs belong to a single compilation.
         /// </summary>
+        internal static bool IsStackGenerationMode(StackGenerationType type)
+        {
+            return type is StackGenerationType.Stack or StackGenerationType.Models or
+                StackGenerationType.All or StackGenerationType.Client;
+        }
+
         /// <summary>
         /// Emits the bound <c>NodeManager</c> (and its factory) for a
         /// design. Shared by the full-model and accessors-only paths so

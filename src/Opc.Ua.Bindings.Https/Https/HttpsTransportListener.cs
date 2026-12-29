@@ -492,7 +492,7 @@ namespace Opc.Ua.Bindings
                 MaxEncodingNestingLevels = configuration.MaxEncodingNestingLevels,
                 MaxDecoderRecoveries = configuration.MaxDecoderRecoveries,
                 NamespaceUris = namespaceUris,
-                ServerUris = new StringTable()
+                ServerUris = settings.ServerUris ?? new StringTable()
             })
             {
                 MaxBufferSize = configuration.MaxBufferSize,
@@ -871,9 +871,7 @@ namespace Opc.Ua.Bindings
                 IServiceRequest input;
                 try
                 {
-                    input = BinaryDecoder.DecodeMessage<IServiceRequest>(
-                        buffer,
-                        m_quotas.MessageContext);
+                    input = ServiceRequestDecoder.FromBinary(buffer, m_quotas.MessageContext);
                 }
                 catch (ServiceResultException sre)
                 {
@@ -987,7 +985,11 @@ namespace Opc.Ua.Bindings
                     RequestEncoding.Binary,
                     context.Connection.ClientCertificate?.RawData,
                     ServerChannelCertificate,
-                    peerAddress: context.Connection.RemoteIpAddress);
+                    peerAddress: context.Connection.RemoteIpAddress)
+                {
+                    LocaleIds = HttpsRequestHeaders.GetLocaleIds(context.Request),
+                    BasicCredentials = GetBasicCredentials(context, input)
+                };
 
                 IServiceResponse output =
                     await m_callback.ProcessRequestAsync(
@@ -1090,7 +1092,8 @@ namespace Opc.Ua.Bindings
                 }
                 catch (ServiceResultException sre)
                 {
-                    IServiceResponse fault = JsonRequestMapper.CreateFault(m_logger, payload, sre);
+                    IServiceResponse fault = JsonRequestMapper.CreateFault(
+                        m_logger, payload, sre, m_quotas.MessageContext);
                     await WriteJsonResponseAsync(context, fault, ct).ConfigureAwait(false);
                     return;
                 }
@@ -1155,7 +1158,11 @@ namespace Opc.Ua.Bindings
                     RequestEncoding.Json,
                     context.Connection.ClientCertificate?.RawData,
                     ServerChannelCertificate,
-                    peerAddress: context.Connection.RemoteIpAddress);
+                    peerAddress: context.Connection.RemoteIpAddress)
+                {
+                    LocaleIds = HttpsRequestHeaders.GetLocaleIds(context.Request),
+                    BasicCredentials = GetBasicCredentials(context, input)
+                };
 
                 IServiceResponse output = await m_callback
                     .ProcessRequestAsync(secureChannelContext, input, ct)
@@ -1175,6 +1182,20 @@ namespace Opc.Ua.Bindings
 
             await WriteResponseAsync(context.Response, message, HttpStatusCode.InternalServerError)
                 .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The Basic credentials of a request that names no Session and has no Access Token.
+        /// Like the Bearer token, they are not used to create a Session.
+        /// </summary>
+        private static UserNameIdentityTokenHandler? GetBasicCredentials(
+            HttpContext context,
+            IServiceRequest request)
+        {
+            return request.RequestHeader.AuthenticationToken.IsNull &&
+                request.TypeId != DataTypeIds.CreateSessionRequest
+                ? HttpsRequestHeaders.GetBasicCredentials(context.Request)
+                : null;
         }
 
         /// <summary>
@@ -2243,6 +2264,11 @@ namespace Opc.Ua.Bindings
                     sharedReclaimCapacity ?? GetReclaimCallback(),
                     sharedReclaimCapacity,
                     connections));
+#if NET
+            // The chain is validated by ValidateClientCertificate.
+            httpsOptions.OnAuthenticate =
+                (_, sslOptions) => sslOptions.CertificateChainPolicy = OfflineTls.CreateChainPolicy();
+#endif
             options.UseHttps(httpsOptions);
         }
 
@@ -3199,7 +3225,7 @@ namespace Opc.Ua.Bindings
                         IServiceRequest request;
                         try
                         {
-                            request = JsonDecoder.DecodeMessage<IServiceRequest>(
+                            request = ServiceRequestDecoder.FromJson(
                                 messageBytes,
                                 m_quotas.MessageContext);
                         }
@@ -3229,12 +3255,14 @@ namespace Opc.Ua.Bindings
                     }
                     catch (ServiceResultException sre)
                     {
-                        responseToSend = JsonRequestMapper.CreateFault(m_logger, messageBytes, sre);
+                        responseToSend = JsonRequestMapper.CreateFault(
+                            m_logger, messageBytes, sre, m_quotas.MessageContext);
                     }
                     catch (Exception ex)
                     {
                         m_logger.ErrorProcessingJsonRequest(ex);
-                        responseToSend = JsonRequestMapper.CreateFault(m_logger, messageBytes, ex);
+                        responseToSend = JsonRequestMapper.CreateFault(
+                            m_logger, messageBytes, ex, m_quotas.MessageContext);
                     }
 
                     byte[] responseBytes = JsonRequestMapper.EncodeResponse(
@@ -4158,11 +4186,27 @@ namespace Opc.Ua.Bindings
             byte[] messageBytes,
             CancellationToken ct)
         {
+            // OPC 10000-6 §7.5.2 and G.3 name the Service in the envelope of the message;
+            // a message with a UaTypeId, as in opcua+uajson, is accepted as well. The
+            // response has the form of the request.
+            bool hasEnvelope = OpenApiMessageEnvelope.IsEnvelope(messageBytes, m_quotas.MessageContext);
             IServiceResponse response;
             try
             {
-                IServiceRequest request = JsonDecoder.DecodeMessage<IServiceRequest>(
-                    messageBytes, m_quotas.MessageContext);
+                IServiceRequest request;
+                if (hasEnvelope)
+                {
+                    request = OpenApiMessageEnvelope.Decode<IServiceRequest>(
+                        messageBytes, m_quotas.MessageContext, out ArrayOf<string?> localeIds);
+                    if (localeIds.Count > 0)
+                    {
+                        channelContext = channelContext.ForRequest(localeIds);
+                    }
+                }
+                else
+                {
+                    request = ServiceRequestDecoder.FromJson(messageBytes, m_quotas.MessageContext);
+                }
                 request.RequestHeader ??= new RequestHeader();
                 if (channelContext.EndpointDescription == null && !IsDiscoveryRequest(request.TypeId))
                 {
@@ -4187,15 +4231,17 @@ namespace Opc.Ua.Bindings
             }
             catch (ServiceResultException exception)
             {
-                response = JsonRequestMapper.CreateFault(m_logger, messageBytes, exception);
+                response = JsonRequestMapper.CreateOpenApiFault(
+                    m_logger, messageBytes, hasEnvelope, exception, m_quotas.MessageContext);
             }
             catch (Exception exception)
             {
                 m_logger.ErrorProcessingOpenApiRequest(exception);
-                response = JsonRequestMapper.CreateFault(m_logger, messageBytes, exception);
+                response = JsonRequestMapper.CreateOpenApiFault(
+                    m_logger, messageBytes, hasEnvelope, exception, m_quotas.MessageContext);
             }
             ct.ThrowIfCancellationRequested();
-            byte[] payload = JsonRequestMapper.EncodeResponse(response, m_quotas.MessageContext);
+            byte[] payload = JsonRequestMapper.EncodeResponse(response, m_quotas.MessageContext, hasEnvelope);
 
             // encoded: the response is no longer read (releases pooled and leased payloads).
             (response as IPooledEncodeable)?.Reuse();
