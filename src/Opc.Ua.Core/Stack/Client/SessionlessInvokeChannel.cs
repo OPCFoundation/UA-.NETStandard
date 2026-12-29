@@ -139,9 +139,13 @@ namespace Opc.Ua
                     "The access token is not sent over a channel without encryption.");
             }
 
+            // An index means what it does now. This call and others append URIs to the tables.
+            var defined = new DefinedIndexes(
+                MessageContext.NamespaceUris.Count,
+                MessageContext.ServerUris.Count);
             return m_options.UseUrisVersion
-                ? InvokeWithVersionAsync(request, serviceId, ct)
-                : InvokeWithUrisAsync(request, serviceId, ct);
+                ? InvokeWithVersionAsync(request, serviceId, defined, ct)
+                : InvokeWithUrisAsync(request, serviceId, defined, ct);
         }
 
         /// <inheritdoc/>
@@ -220,10 +224,11 @@ namespace Opc.Ua
         private ValueTask<IServiceResponse> InvokeWithUrisAsync(
             IServiceRequest request,
             uint serviceId,
+            DefinedIndexes defined,
             CancellationToken ct)
         {
             // there is always a response, because no tables are used that can be outdated
-            return InvokeAsync(request, serviceId, GetUris(request), ct)!;
+            return InvokeAsync(request, serviceId, GetUris(request, defined), ct)!;
         }
 
         /// <summary>
@@ -233,6 +238,7 @@ namespace Opc.Ua
         private async ValueTask<IServiceResponse> InvokeWithVersionAsync(
             IServiceRequest request,
             uint serviceId,
+            DefinedIndexes defined,
             CancellationToken ct)
         {
             IServiceResponse? refusal = null;
@@ -255,8 +261,8 @@ namespace Opc.Ua
                     return refusal;
                 }
 
-                IServiceResponse? response = await InvokeAsync(request, serviceId, GetUris(tables), ct)
-                    .ConfigureAwait(false);
+                IServiceResponse? response = await InvokeAsync(
+                    request, serviceId, GetUris(tables, defined), ct).ConfigureAwait(false);
                 if (response == null)
                 {
                     // the connection was lost before the request was sent over it
@@ -280,7 +286,7 @@ namespace Opc.Ua
             }
 
             // The Server has no version, or the connection is lost again and again.
-            return await InvokeWithUrisAsync(request, serviceId, ct).ConfigureAwait(false);
+            return await InvokeWithUrisAsync(request, serviceId, defined, ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -316,7 +322,9 @@ namespace Opc.Ua
                 MessageContext,
                 uris.NamespaceMappings,
                 uris.ServerMappings,
-                tables?.Connection);
+                tables?.Connection,
+                uris.Defined.Namespaces,
+                uris.Defined.Servers);
             var envelope = new SessionlessInvokeRequest
             {
                 UrisVersion = tables?.Version ?? 0,
@@ -341,10 +349,16 @@ namespace Opc.Ua
                 // Nothing was sent. The request can have a body the client cannot decode, so that
                 // the indexes in it cannot be translated to those of the Server. They need no
                 // translation if the request lists the URIs of the client.
-                return await InvokeWithUrisAsync(request, serviceId, ct).ConfigureAwait(false);
+                return await InvokeWithUrisAsync(request, serviceId, uris.Defined, ct).ConfigureAwait(false);
             }
             catch (ServiceResultException) when (body.IsNotEncodable)
             {
+                throw;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // The caller gave up, which says nothing about the connection. A channel that
+                // closes it then gets another one only when it reconnects, and reports that.
                 throw;
             }
             catch
@@ -403,23 +417,25 @@ namespace Opc.Ua
 
         /// <summary>
         /// Lists the URIs of the indexes a request can use, or only those it does use if there
-        /// are more than a Server accepts.
+        /// are more than a Server accepts. No others are listed, because an undecoded body can
+        /// have an index that is not defined.
         /// </summary>
-        private MessageUris GetUris(IServiceRequest request)
+        private MessageUris GetUris(IServiceRequest request, DefinedIndexes defined)
         {
-            // The tables only grow, so all indexes in the request are among these.
-            ArrayOf<string?> namespaceUris = WithoutIndexZero(MessageContext.NamespaceUris);
-            ArrayOf<string?> serverUris = WithoutIndexZero(MessageContext.ServerUris);
+            // the tables only grow, so the first entries are those of the start of the call
+            ArrayOf<string?> namespaceUris = WithoutIndexZero(MessageContext.NamespaceUris, defined.Namespaces);
+            ArrayOf<string?> serverUris = WithoutIndexZero(MessageContext.ServerUris, defined.Servers);
             if (namespaceUris.Count <= SessionlessInvokeRequest.MaxUris &&
                 serverUris.Count <= SessionlessInvokeRequest.MaxUris)
             {
-                return new MessageUris(namespaceUris, serverUris);
+                return new MessageUris(defined, namespaceUris, serverUris);
             }
 
             bool[] usedNamespaces = new bool[namespaceUris.Count + 1];
             bool[] usedServers = new bool[serverUris.Count + 1];
             BinaryEncoder.FindIndexes(request, MessageContext, usedNamespaces, usedServers);
             return new MessageUris(
+                defined,
                 Select(namespaceUris, usedNamespaces, out ushort[] namespaceMappings),
                 Select(serverUris, usedServers, out ushort[] serverMappings),
                 namespaceMappings,
@@ -429,11 +445,14 @@ namespace Opc.Ua
         /// <summary>
         /// Refers to the tables of the Server by their version. There are mappings also if the
         /// Server has the same tables as this channel: an index that neither of them defines has
-        /// to be sent as unknown, because the Server could define it later.
+        /// to be sent as unknown, because the Server could define it later. The mappings have all
+        /// indexes, not only the defined ones: a structure in the request can have a type in a
+        /// namespace this channel knows only since it has read the tables.
         /// </summary>
-        private MessageUris GetUris(ServerTables tables)
+        private MessageUris GetUris(ServerTables tables, DefinedIndexes defined)
         {
             return new MessageUris(
+                defined,
                 [],
                 [],
                 tables.Namespaces.CreateIndexMapping(WithoutIndexZero(MessageContext.NamespaceUris)),
@@ -520,12 +539,16 @@ namespace Opc.Ua
                         response = (await InvokeAsync(
                             CreateReadRequest(request.RequestHeader),
                             DataTypes.ReadRequest,
-                            new MessageUris([], []),
+                            new MessageUris(new DefinedIndexes(1, 1), [], []),
                             ct).ConfigureAwait(false))!;
                     }
-                    catch (ServiceResultException e) when (IsReadLimitExceeded(e.StatusCode))
+                    catch (ServiceResultException e) when (
+                        IsReadLimitExceeded(e.StatusCode) ||
+                        (e.InnerResult is { } reason && IsReadLimitExceeded(reason.StatusCode)))
                     {
-                        // UA TCP aborts a response that is too long, and there is no fault then
+                        // There is no fault if the Server aborts a response that is too long, or if
+                        // the channel refuses it. The channel can have closed its connection then. A
+                        // managed channel gets another one for the next request.
                         return (DoNotReadServerTables(), null);
                     }
                     if (IsReadLimitExceeded(response.ResponseHeader.ServiceResult))
@@ -568,13 +591,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Whether the Server does not read the tables because of a limit: it can allow fewer nodes
-        /// in one Read, or its tables can be longer than a response.
+        /// Whether the tables cannot be read because of a limit: the Server can allow fewer nodes
+        /// in one Read, or its tables can be longer than a response. The WebSocket channel with the
+        /// JSON encoding and the decoders have a status of their own for that.
         /// </summary>
         private static bool IsReadLimitExceeded(StatusCode serviceResult)
         {
             return serviceResult.CodeBits == StatusCodes.BadTooManyOperations ||
-                serviceResult.CodeBits == StatusCodes.BadResponseTooLarge;
+                serviceResult.CodeBits == StatusCodes.BadResponseTooLarge ||
+                serviceResult.CodeBits == StatusCodes.BadEncodingLimitsExceeded;
         }
 
         /// <summary>
@@ -616,10 +641,11 @@ namespace Opc.Ua
             };
         }
 
-        private static ArrayOf<string?> WithoutIndexZero(StringTable table)
+        private static ArrayOf<string?> WithoutIndexZero(StringTable table, int count = int.MaxValue)
         {
             string?[] uris = table.ToArray();
-            return uris.Length > 1 ? uris.AsSpan(1).ToArray() : [];
+            count = Math.Min(count, uris.Length);
+            return count > 1 ? uris.AsSpan(1, count - 1).ToArray() : [];
         }
 
         /// <summary>
@@ -689,8 +715,18 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// The indexes the request of a call can use: those in the tables of this channel when the
+        /// call started. Another index is sent as an unknown one, also if a table gets it before the
+        /// request is encoded, because the caller cannot have meant the URI it has then.
+        /// </summary>
+        /// <param name="Namespaces">The number of namespace indexes.</param>
+        /// <param name="Servers">The number of server indexes.</param>
+        private readonly record struct DefinedIndexes(int Namespaces, int Servers);
+
+        /// <summary>
         /// What the namespace and server indexes in a message refer to.
         /// </summary>
+        /// <param name="Defined">The indexes the request can use.</param>
         /// <param name="NamespaceUris">The namespace URIs of the indexes 1, 2, ….</param>
         /// <param name="ServerUris">The server URIs of the indexes 1, 2, ….</param>
         /// <param name="NamespaceMappings">The namespace index in the message for each index of
@@ -700,6 +736,7 @@ namespace Opc.Ua
         /// <param name="Tables">The tables of the Server the message refers to by their version;
         /// <c>null</c> if the message lists the URIs.</param>
         private readonly record struct MessageUris(
+            DefinedIndexes Defined,
             ArrayOf<string?> NamespaceUris,
             ArrayOf<string?> ServerUris,
             ushort[]? NamespaceMappings = null,

@@ -264,7 +264,7 @@ namespace Opc.Ua
                     IsActive &&
                     attempt < kMaxTransientSendRetries &&
                     !ct.IsCancellationRequested &&
-                    IsIdempotentRequest(request) &&
+                    (IsIdempotentRequest(request) || IsUnsentRequest(request)) &&
                     IsTransientChannelError(sre.StatusCode))
                 {
                     // The shared channel broke while the request was in
@@ -355,6 +355,17 @@ namespace Opc.Ua
                 or GetEndpointsRequest
                 or FindServersRequest
                 or FindServersOnNetworkRequest;
+        }
+
+        /// <summary>
+        /// Whether the server cannot have received a request, so that it can be sent again
+        /// whatever it does. Only known for a request in a SessionlessInvoke envelope: its body
+        /// notices when a transport encodes it. Without a Session nobody else recovers a
+        /// connection, and a client that only writes would never get a new one.
+        /// </summary>
+        private static bool IsUnsentRequest(IServiceRequest request)
+        {
+            return request is SessionlessInvokeRequest { Request: SessionlessInvokeBody { IsEncoded: false } };
         }
 
         private static bool IsTransientChannelError(StatusCode statusCode)

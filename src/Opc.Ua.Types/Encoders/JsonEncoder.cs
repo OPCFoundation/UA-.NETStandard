@@ -239,6 +239,12 @@ namespace Opc.Ua
         /// written as a URI.</param>
         /// <param name="serverMappings">The server index to write for each index in
         /// <paramref name="context"/>, like <paramref name="namespaceMappings"/>.</param>
+        /// <param name="definedNamespaces">The number of namespace indexes the value can use if
+        /// <paramref name="context"/> got others since the value was created. An index from there on
+        /// is written as <see cref="IndexMapping.Unknown"/>. <c>null</c> for those of the mapping, or
+        /// of <paramref name="context"/> if there is none.</param>
+        /// <param name="definedServers">The number of server indexes the value can use, like
+        /// <paramref name="definedNamespaces"/>.</param>
         /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
         /// if there is a mapping and the value has an ExtensionObject whose body cannot be decoded to
         /// translate the indexes in it.</exception>
@@ -246,7 +252,9 @@ namespace Opc.Ua
             T value,
             IServiceMessageContext context,
             ushort[]? namespaceMappings,
-            ushort[]? serverMappings) where T : IEncodeable
+            ushort[]? serverMappings,
+            int? definedNamespaces = null,
+            int? definedServers = null) where T : IEncodeable
         {
 #pragma warning disable CA2000 // Dispose would end the object this encoder is still writing
             var encoder = new JsonEncoder(this, context)
@@ -255,8 +263,9 @@ namespace Opc.Ua
                 m_serverMappings = serverMappings,
                 m_undefinedIndexesAreUnknown = true,
                 // a URI that is appended while the value is written defines no index in it
-                m_definedNamespaces = namespaceMappings?.Length ?? context.NamespaceUris.Count,
-                m_definedServers = serverMappings?.Length ?? context.ServerUris.Count,
+                m_definedNamespaces = definedNamespaces ??
+                    namespaceMappings?.Length ?? context.NamespaceUris.Count,
+                m_definedServers = definedServers ?? serverMappings?.Length ?? context.ServerUris.Count,
                 // also a mapping that keeps its indexes changes those beyond its end
                 m_translatesBodies = namespaceMappings != null || serverMappings != null
             };

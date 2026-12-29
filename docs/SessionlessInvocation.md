@@ -332,7 +332,9 @@ and refuses those of the [REST binding](WebApi.md), which have no envelope.
 `client.NamespaceUris` and `client.ServerUris`, not those of the server. Get the
 index for a URI with `GetIndexOrAppend`. The client appends the URIs the server
 uses, so an index keeps its meaning even if the server changes its tables. An index
-beyond the end of the tables of the client is sent as an unknown one.
+beyond the end of the tables of the client is sent as an unknown one. What counts is the
+start of the call: an index that the client appends meanwhile stays unknown in the
+request.
 
 **Namespaces the server does not know.** The binary encoding sends one as an unknown
 index, the JSON encoding as its URI, as OPC 10000-6
@@ -362,6 +364,8 @@ A server built with this stack refuses a structure of a type that it does not kn
 indexes in it. Write such a structure with `UseUrisVersion`: the client translates the
 indexes then. That needs a type the client knows. With the JSON encoding such a structure
 has URIs and no indexes, so the server accepts it either way.
+The binary encoding needs an index for the namespace of the type as well. Add it with
+`GetIndexOrAppend` before the call, which can fail with `Bad_EncodingError` otherwise.
 
 **A series of calls.** By default every request and response lists the URIs, which
 is right for a single call. If the client knows more than 1024 namespaces or
@@ -399,11 +403,19 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
 - A server without a UrisVersion gets the lists. So does one that cannot return the
   UrisVersion and both tables in one Read, because its `MaxNodesPerRead` is less than
   three (`Bad_TooManyOperations`) or the tables are too long for a response
-  (`Bad_ResponseTooLarge`). The client does not try to read them again then.
+  (`Bad_ResponseTooLarge`, `Bad_EncodingLimitsExceeded`). The client does not try to
+  read them again then.
+- A call that its caller cancels does not make the client read the tables again.
 - A request with an undecoded body of an unknown type has the lists as well: the
   client cannot translate the indexes in it.
 - Disposing the client while it reads the tables ends the calls that wait for them
   with `Bad_SecureChannelClosed`.
+
+**Lost connections.** A client of the factory gets a new connection when the next
+request needs one. As in a Session, a Read, a Browse or a TranslateBrowsePathsToNodeIds
+is repeated if the connection is lost before the response arrives. Every other request
+fails then, because the server can have run it, and is only sent over the new connection
+if nothing of it was sent before.
 
 **Access token.** `AccessToken` is sent with every request and can be replaced at
 any time, for example before it expires. The client never sends it over a channel

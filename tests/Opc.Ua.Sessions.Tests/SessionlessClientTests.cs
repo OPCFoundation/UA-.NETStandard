@@ -340,6 +340,55 @@ namespace Opc.Ua.Sessions.Tests
         }
 
         /// <summary>
+        /// The response with the tables of the server can be too long for the client. The channel
+        /// can close its connection then. The next request gets another one, also if it has side
+        /// effects.
+        /// </summary>
+        [Test]
+        public async Task TablesThatAreTooLongAreNotReadAsync()
+        {
+            const int length = 10_000;
+            // the requests list them as well, and the server limits those over WebSockets to 64 KB
+            const int count = 4;
+            for (int ii = 0; ii < count; ii++)
+            {
+                m_server.CurrentInstance.NamespaceUris.GetIndexOrAppend(
+                    "urn:sessionless:long:" + ii + new string('x', length));
+            }
+            using SessionlessClient client = await ConnectAsync(
+                new SessionlessInvokeOptions { UseUrisVersion = true },
+                maxMessageSize: length * count * 3 / 2).ConfigureAwait(false);
+            NodeId variable = Node(client, "Scalar_Static_Int32");
+
+            async Task WriteAndReadAsync(int value)
+            {
+                WriteResponse write = await client.WriteAsync(
+                    null,
+                    [
+                        new WriteValue
+                        {
+                            NodeId = variable,
+                            AttributeId = Attributes.Value,
+                            Value = new DataValue(new Variant(value))
+                        }
+                    ],
+                    CancellationToken.None).ConfigureAwait(false);
+                Assert.That(write.Results[0], Is.EqualTo(StatusCodes.Good));
+                ReadResponse read = await ReadAsync(client, (variable, Attributes.Value)).ConfigureAwait(false);
+                Assert.That(read.Results[0].WrappedValue, Is.EqualTo(new Variant(value)));
+            }
+
+            await WriteAndReadAsync(4711).ConfigureAwait(false);
+
+            // the URIs are in the value and in the list of the response
+            await Assert.ThatAsync(
+                () => ReadAsync(client, (VariableIds.Server_NamespaceArray, Attributes.Value)),
+                Throws.InstanceOf<ServiceResultException>(),
+                "the test needs a table that is too long").ConfigureAwait(false);
+            await WriteAndReadAsync(4712).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The server answers in the first locale it supports.
         /// </summary>
         [TestCase("de-DE", "Unbekannter Knoten")]
@@ -531,11 +580,17 @@ namespace Opc.Ua.Sessions.Tests
             return ConnectAsync(new SessionlessInvokeOptions { UseUrisVersion = useVersion });
         }
 
-        private async Task<SessionlessClient> ConnectAsync(SessionlessInvokeOptions options)
+        private async Task<SessionlessClient> ConnectAsync(
+            SessionlessInvokeOptions options,
+            int? maxMessageSize = null)
         {
-            SessionlessClient client = await m_clientFactory.CreateAsync(
-                Endpoint(IsTcp ? MessageSecurityMode.SignAndEncrypt : MessageSecurityMode.None),
-                options).ConfigureAwait(false);
+            ConfiguredEndpoint endpoint = Endpoint(
+                IsTcp ? MessageSecurityMode.SignAndEncrypt : MessageSecurityMode.None);
+            if (maxMessageSize != null)
+            {
+                endpoint.Configuration!.MaxMessageSize = maxMessageSize.Value;
+            }
+            SessionlessClient client = await m_clientFactory.CreateAsync(endpoint, options).ConfigureAwait(false);
             client.AccessToken = kAccessToken;
             return client;
         }

@@ -220,6 +220,16 @@ namespace Opc.Ua.Bindings
                 await m_requestGate.WaitAsync(cts.Token).ConfigureAwait(false);
                 entered = true;
 
+                lock (m_socketLock)
+                {
+                    // A request that is not encoded is known not to be sent, so that a
+                    // channel manager can send it over a new connection.
+                    if (m_url == null)
+                    {
+                        throw BadNotConnected();
+                    }
+                }
+
                 byte[] payload;
                 using (var memory = new MemoryStream())
                 {

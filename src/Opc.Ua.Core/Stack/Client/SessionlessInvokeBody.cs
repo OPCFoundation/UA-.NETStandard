@@ -21,18 +21,27 @@ namespace Opc.Ua
         /// <paramref name="context"/>; <c>null</c> to send the indexes as they are.</param>
         /// <param name="connection">The only connection the indexes are valid on; <c>null</c> if
         /// they are valid on every connection.</param>
+        /// <param name="definedNamespaces">The number of namespace indexes the caller can use, if
+        /// <paramref name="context"/> can get others before the request is encoded. An index from
+        /// there on is sent as an unknown one.</param>
+        /// <param name="definedServers">The number of server indexes the caller can use, like
+        /// <paramref name="definedNamespaces"/>.</param>
         public SessionlessInvokeBody(
             IServiceRequest request,
             IServiceMessageContext context,
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
-            SessionlessInvokeConnection? connection = null)
+            SessionlessInvokeConnection? connection = null,
+            int? definedNamespaces = null,
+            int? definedServers = null)
         {
             Request = request;
             m_context = context;
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_connection = connection;
+            m_definedNamespaces = definedNamespaces;
+            m_definedServers = definedServers;
         }
 
         /// <summary>
@@ -49,6 +58,12 @@ namespace Opc.Ua
         /// Whether the message was not sent because the request cannot be encoded.
         /// </summary>
         public bool IsNotEncodable { get; private set; }
+
+        /// <summary>
+        /// Whether a channel has begun to encode the message. The Server cannot have received it
+        /// before that.
+        /// </summary>
+        public bool IsEncoded { get; private set; }
 
         /// <inheritdoc/>
         public RequestHeader RequestHeader
@@ -94,15 +109,28 @@ namespace Opc.Ua
                     "The urisVersion was read before the connection was lost.");
             }
 
+            IsEncoded = true;
             try
             {
                 switch (encoder)
                 {
                     case BinaryEncoder binary:
-                        binary.WriteFields(Request, m_context, m_namespaceMappings, m_serverMappings);
+                        binary.WriteFields(
+                            Request,
+                            m_context,
+                            m_namespaceMappings,
+                            m_serverMappings,
+                            m_definedNamespaces,
+                            m_definedServers);
                         break;
                     case JsonEncoder json:
-                        json.WriteFields(Request, m_context, m_namespaceMappings, m_serverMappings);
+                        json.WriteFields(
+                            Request,
+                            m_context,
+                            m_namespaceMappings,
+                            m_serverMappings,
+                            m_definedNamespaces,
+                            m_definedServers);
                         break;
                     default:
                         throw ServiceResultException.Create(
@@ -145,5 +173,7 @@ namespace Opc.Ua
         private readonly ushort[]? m_namespaceMappings;
         private readonly ushort[]? m_serverMappings;
         private readonly SessionlessInvokeConnection? m_connection;
+        private readonly int? m_definedNamespaces;
+        private readonly int? m_definedServers;
     }
 }

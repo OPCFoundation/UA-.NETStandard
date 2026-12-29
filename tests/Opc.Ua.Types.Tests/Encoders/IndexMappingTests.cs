@@ -423,6 +423,74 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         /// <summary>
+        /// A value cannot use an index that its context got later. A type can, because it has a
+        /// URI, but only if the message has an index for it.
+        /// </summary>
+        [Test]
+        public void WriteFieldsKeepsAnIndexThatWasDefinedLaterUnknown(
+            [Values(EncodingType.Binary, EncodingType.Json)] EncodingType message,
+            [Values] bool hasMappings)
+        {
+            ServiceMessageContext context = CreateContext();
+            context.ServerUris.Append("urn:indexmapping:server");
+            context.ServerUris.Append("urn:indexmapping:later");
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            Sample Create(string typeUri)
+            {
+                return new Sample
+                {
+                    Node = new NodeId("node", 1),
+                    Inner = new ExtensionObject(new InnerSample
+                    {
+                        Node = s_node,
+                        DataTypeUri = typeUri,
+                        OtherEncodingUri = typeUri
+                    })
+                };
+            }
+
+            Sample known = Decode(WriteFields(Create(Uri)), message, context);
+            Assert.That(known.Node, Is.EqualTo(new NodeId("node", 1)));
+            Assert.That(known.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
+            // without a mapping it stays an index that the message does not define
+            Assert.That(
+                inner!.Node,
+                Is.EqualTo(message == EncodingType.Binary && !hasMappings
+                    ? s_node
+                    : new NodeId("node", IndexMapping.Unknown)));
+
+            if (message == EncodingType.Binary && !hasMappings)
+            {
+                ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                    () => WriteFields(Create(InnerUri)))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+                return;
+            }
+            Sample later = Decode(WriteFields(Create(InnerUri)), message, context);
+            Assert.That(
+                ExpandedNodeId.ToNodeId(later.Inner.TypeId, context.NamespaceUris).NamespaceIndex,
+                Is.EqualTo(2));
+
+            byte[] WriteFields(Sample value)
+            {
+                ushort[]? namespaces = hasMappings ? s_sameNamespaces : null;
+                ushort[]? servers = hasMappings ? [0, 1] : null;
+                if (message == EncodingType.Binary)
+                {
+                    using var binary = new BinaryEncoder(context);
+                    binary.WriteFields(value, context, namespaces, servers, 2, 1);
+                    return binary.CloseAndReturnBuffer()!;
+                }
+                using var stream = new MemoryStream();
+                using (var json = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+                {
+                    json.WriteFields(value, context, namespaces, servers, 2, 1);
+                }
+                return stream.ToArray();
+            }
+        }
+
+        /// <summary>
         /// A JSON body needs a JSON message, whether the indexes are translated or not.
         /// </summary>
         [Test]

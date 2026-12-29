@@ -304,20 +304,32 @@ namespace Opc.Ua
         /// <c>null</c> to write the indexes as they are.</param>
         /// <param name="serverMappings">The server index to write for each index in
         /// <paramref name="context"/>, like <paramref name="namespaceMappings"/>.</param>
+        /// <param name="definedNamespaces">The number of namespace indexes the value can use if
+        /// <paramref name="context"/> got others since the value was created; <c>null</c> if it can use
+        /// all of them. A mapping changes an index from there on to
+        /// <see cref="IndexMapping.Unknown"/>. Only a type, which has a URI, can use its index.</param>
+        /// <param name="definedServers">The number of server indexes the value can use, like
+        /// <paramref name="definedNamespaces"/>.</param>
         /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
         /// if there is a mapping and the value has an ExtensionObject whose body cannot be decoded to
-        /// translate the indexes in it.</exception>
+        /// translate the indexes in it, or if the value has an ExtensionObject whose type is in a
+        /// namespace that has no index in the message.</exception>
         internal void WriteFields<T>(
             T value,
             IServiceMessageContext context,
             ushort[]? namespaceMappings,
-            ushort[]? serverMappings) where T : IEncodeable
+            ushort[]? serverMappings,
+            int? definedNamespaces = null,
+            int? definedServers = null) where T : IEncodeable
         {
             IServiceMessageContext outerContext = Context;
             ushort[]? outerNamespaceMappings = m_namespaceMappings;
             ushort[]? outerServerMappings = m_serverMappings;
             bool outerUndefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
             bool outerTranslatesBodies = m_translatesBodies;
+            int outerDefinedNamespaces = m_definedNamespaces;
+            int outerDefinedServers = m_definedServers;
+            int outerTypeNamespaces = m_typeNamespaces;
             try
             {
                 Context = context;
@@ -326,6 +338,9 @@ namespace Opc.Ua
                 m_undefinedIndexesAreUnknown = true;
                 // also a mapping that keeps its indexes changes those beyond its end
                 m_translatesBodies = namespaceMappings != null || serverMappings != null;
+                m_definedNamespaces = definedNamespaces ?? int.MaxValue;
+                m_definedServers = definedServers ?? int.MaxValue;
+                m_typeNamespaces = namespaceMappings?.Length ?? m_definedNamespaces;
                 value.Encode(this);
             }
             finally
@@ -335,6 +350,9 @@ namespace Opc.Ua
                 m_serverMappings = outerServerMappings;
                 m_undefinedIndexesAreUnknown = outerUndefinedIndexesAreUnknown;
                 m_translatesBodies = outerTranslatesBodies;
+                m_definedNamespaces = outerDefinedNamespaces;
+                m_definedServers = outerDefinedServers;
+                m_typeNamespaces = outerTypeNamespaces;
             }
         }
 
@@ -1256,22 +1274,29 @@ namespace Opc.Ua
             }
 
             var localTypeId = ExpandedNodeId.ToNodeId(typeId, Context.NamespaceUris);
+            bool hasTypeUri = !string.IsNullOrEmpty(typeId.NamespaceUri);
+            // The context can know the namespace of the type since the message has its indexes.
+            bool isTypeUndefined = hasTypeUri && localTypeId.NamespaceIndex >= m_typeNamespaces;
 
-            if (localTypeId.IsNull && !typeId.IsNull)
+            if ((localTypeId.IsNull && !typeId.IsNull) || isTypeUndefined)
             {
-                if (encodeable != null && m_usedNamespaces == null)
+                if ((encodeable != null || isTypeUndefined) && m_usedNamespaces == null)
                 {
                     throw ServiceResultException.Create(
                         StatusCodes.BadEncodingError,
                         "Cannot encode bodies of type '{0}' in ExtensionObject unless the NamespaceUri ({1}) is in the encoder's NamespaceTable.",
-                        encodeable.GetType().FullName ?? string.Empty,
+                        encodeable?.GetType().FullName ?? typeId.InnerNodeId.ToString(),
                         typeId.NamespaceUri ?? string.Empty);
                 }
 
                 localTypeId = NodeId.Null;
             }
 
+            // the index is that of the URI, whether the value can use it or not
+            int definedNamespaces = m_definedNamespaces;
+            m_definedNamespaces = hasTypeUri ? int.MaxValue : definedNamespaces;
             WriteNodeId(null, localTypeId);
+            m_definedNamespaces = definedNamespaces;
 
             if (m_usedNamespaces != null)
             {
@@ -1392,6 +1417,9 @@ namespace Opc.Ua
                 encoder.m_serverMappings = m_serverMappings;
                 encoder.m_undefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
                 encoder.m_translatesBodies = m_translatesBodies;
+                encoder.m_definedNamespaces = m_definedNamespaces;
+                encoder.m_definedServers = m_definedServers;
+                encoder.m_typeNamespaces = m_typeNamespaces;
                 encoder.m_usedNamespaces = m_usedNamespaces;
                 encoder.m_usedServers = m_usedServers;
                 encoder.m_nestingLevel = m_nestingLevel;
@@ -2982,6 +3010,10 @@ namespace Opc.Ua
         /// </summary>
         private ushort MapNamespaceIndex(ushort index)
         {
+            if (index >= m_definedNamespaces)
+            {
+                return IndexMapping.Unknown;
+            }
             if (m_usedNamespaces != null && index < m_usedNamespaces.Length)
             {
                 m_usedNamespaces[index] = true;
@@ -2994,6 +3026,10 @@ namespace Opc.Ua
         /// </summary>
         private uint MapServerIndex(uint index)
         {
+            if (index >= (uint)m_definedServers)
+            {
+                return IndexMapping.Unknown;
+            }
             if (m_usedServers != null && index < (uint)m_usedServers.Length)
             {
                 m_usedServers[index] = true;
@@ -3204,6 +3240,11 @@ namespace Opc.Ua
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
         private bool m_translatesBodies;
+        // the first namespace and server index the value cannot use, and the first namespace
+        // index the message cannot have for a type
+        private int m_definedNamespaces = int.MaxValue;
+        private int m_definedServers = int.MaxValue;
+        private int m_typeNamespaces = int.MaxValue;
         private bool[]? m_usedNamespaces;
         private bool[]? m_usedServers;
         private uint m_nestingLevel;
