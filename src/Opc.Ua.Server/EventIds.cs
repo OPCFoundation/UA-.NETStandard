@@ -330,7 +330,7 @@ namespace Opc.Ua
         /// <summary>
         /// Event identifier offset for the historian registrations of a staged node manager.
         /// </summary>
-        public const int StagedHistorianProviderRegistry = 780;
+        public const int StagedHistorianProviderRegistry = 800;
     }
 
     /// <summary>
