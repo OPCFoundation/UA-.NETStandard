@@ -156,6 +156,15 @@ namespace Opc.Ua.Server
         bool TryInvalidateSource(long sourceRevision, bool terminal);
 
         /// <summary>
+        /// Invalidates a released source like <see cref="TryInvalidateSource"/> for an item that no other
+        /// source could take over, unless the client has modified the item since: it may fit by now.
+        /// </summary>
+        /// <param name="sourceRevision">The incarnation that was released.</param>
+        /// <param name="settingsRevision">The <see cref="SettingsRevision"/> that did not fit.</param>
+        /// <returns>Whether the item was invalidated.</returns>
+        bool TryInvalidateRejectedSource(long sourceRevision, long settingsRevision);
+
+        /// <summary>
         /// Clears a failed native release from the exact retired generation and invalidates the item terminally.
         /// </summary>
         /// <param name="sourceRevision">The source revision whose release failed.</param>

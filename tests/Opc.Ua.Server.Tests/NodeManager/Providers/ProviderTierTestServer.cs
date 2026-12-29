@@ -410,6 +410,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The value of the node Speed when the provider starts.</summary>
         public double InitialSpeed { get; init; } = 42.0;
 
+        /// <summary>The value of the node Level when the provider starts.</summary>
+        public double InitialLevel { get; init; } = 100.0;
+
         /// <summary>The upper end of the EURange of the node Level.</summary>
         public double LevelHigh { get; init; } = 200;
 
@@ -439,6 +442,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>Runs before every read of a node, by path.</summary>
         public ConcurrentDictionary<string, Func<ValueTask>> BeforeReadOf { get; } = new();
+
+        /// <summary>Runs with the path of a node right when its Value is to be read.</summary>
+        public Action<string>? ValueRead { get; set; }
+
+        /// <summary>Runs before the provider answers for the metadata of a node.</summary>
+        public Func<ValueTask>? BeforeMetadata { get; set; }
 
         /// <summary>Cancels the last read the host asked for.</summary>
         public CancellationToken LastReadToken { get; private set; }
@@ -534,7 +543,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Add("Tools", NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
             Add("Tools.Echo", NodeClass.Method, NodeId.Null, default);
             Link("Tools", ReferenceTypeIds.HasComponent, "Tools.Echo");
-            Add("Tools.Level", NodeClass.Variable, VariableTypeIds.AnalogUnitRangeType, Variant.From(100.0));
+            Add("Tools.Level", NodeClass.Variable, VariableTypeIds.AnalogUnitRangeType, Variant.From(InitialLevel));
             Link("Tools", ReferenceTypeIds.HasComponent, "Tools.Level");
             Add(
                 "Tools.Level.EURange",
@@ -636,15 +645,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
-        public ValueTask<NodeMetadata?> GetMetadataAsync(
+        public async ValueTask<NodeMetadata?> GetMetadataAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref m_metadataReads);
+            if (BeforeMetadata is { } beforeMetadata)
+            {
+                await beforeMetadata().ConfigureAwait(false);
+            }
             if (!TryGet(handle, out Node? node))
             {
-                return new ValueTask<NodeMetadata?>((NodeMetadata?)null);
+                return null;
             }
             var metadata = new NodeMetadata(handle, handle.NodeId)
             {
@@ -677,7 +690,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 userOverlay(metadata);
             }
-            return new ValueTask<NodeMetadata?>(metadata);
+            return metadata;
         }
 
         public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
@@ -716,6 +729,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 operations.Span[0].Request.AttributeId == Attributes.MinimumSamplingInterval;
             try
             {
+                for (int ii = 0; ValueRead is { } valueRead && ii < operations.Length; ii++)
+                {
+                    if (operations.Span[ii].Request.AttributeId == Attributes.Value)
+                    {
+                        valueRead(operations.Span[ii].Handle!.NodeId.IdentifierAsString);
+                    }
+                }
                 if (BeforeRead is { } beforeRead)
                 {
                     await beforeRead().ConfigureAwait(false);

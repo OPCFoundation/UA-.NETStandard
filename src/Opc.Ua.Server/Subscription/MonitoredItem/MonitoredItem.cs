@@ -885,6 +885,16 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        bool IMonitoredItemGenerationBinding.TryInvalidateRejectedSource(long sourceRevision, long settingsRevision)
+        {
+            lock (m_lock)
+            {
+                return settingsRevision == m_settingsRevision &&
+                    ((IMonitoredItemGenerationBinding)this).TryInvalidateSource(sourceRevision, terminal: false);
+            }
+        }
+
+        /// <inheritdoc/>
         bool IMonitoredItemGenerationBinding.TryInvalidateRetiredSource(
             long sourceRevision,
             NodeManagerGenerationReference generation)

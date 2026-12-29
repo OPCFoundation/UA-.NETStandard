@@ -632,7 +632,7 @@ namespace Opc.Ua.Server
                     retired.TransitionFinalization = Task.Run(async () =>
                     {
                         await transition.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
-                        transition.MarkDeletedItems();
+                        await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
                     });
                 }
                 finally

@@ -683,12 +683,14 @@ the methods of the condition find the branch by the EventId.
   `MinimumSamplingInterval` attribute in `ReadAsync`. The host reads it when an item is
   created, modified or restored, and when a replacement of the provider takes it over.
   Without an answer, or with one that is not positive, only the limits of the server apply.
-  The host then makes up for the samples it missed during a slow read. With an answer it does
-  not: the next sample starts no sooner than that interval after the last one.
+  The host makes up for the samples it missed during a slow read, without an answer one right after
+  the other. With an answer it asks the provider for a sample no sooner than that interval after it
+  asked for the last one, also when a client changes the sampling interval in between. An item that
+  is new, enabled again or continued by a replacement gets its first value at once.
   The host reads it for itself, with a context that has no Session and no user
   (`IsServerInitiated`), so the limit applies to a client that may not read the attribute too.
 - An item on an attribute that the `NodeClass` of the metadata does not have answers
-  `Bad_AttributeIdInvalid`. An `AggregateFilter` answers
+  `Bad_AttributeIdInvalid`. A node without a `NodeClass` in its metadata counts as a variable. An `AggregateFilter` answers
   `Bad_MonitoredItemFilterUnsupported`.
 - A deadband needs a numeric `DataType`: a number, or a type of a provider that derives from
   one. A deadband in percent also needs an `EURange` property that the provider returns with
@@ -702,11 +704,14 @@ the methods of the condition find the branch by the EventId.
 - The host reads the `MinimumSamplingInterval`, the `EURange` and the first value of a
   durable item once the server runs, because the provider may not be ready before that. An
   item whose filter does not fit any more reports `Bad_NodeIdUnknown`. When the read
-  fails, the item reports that, and the host tries again every second.
+  fails, the item reports that, and the host tries again every second. The items do not wait for each
+  other for longer than a second, so a read that hangs delays only its own item.
 - An item continues with the replacement of its provider under the terms of the replacement: the
   host checks the access of the subscriber before it reads the first value, and the item
   reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
   When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
+  When the client changes the filter meanwhile, or another session takes over the subscription, the
+  host asks the replacement again.
 - The host calls `StopAsync` and disposes the provider after the last sample returned, after the
   last request that creates, modifies, restores or takes over an item, and after the last change of
   a reference of another node manager. Observe the cancellation in

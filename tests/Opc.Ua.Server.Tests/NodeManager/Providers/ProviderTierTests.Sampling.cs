@@ -809,17 +809,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     .ConfigureAwait(false);
                 await Task.Delay(600).ConfigureAwait(false);
                 server.CurrentState = ServerState.Running;
-                var elapsed = Stopwatch.StartNew();
                 // the interval, and two samples.
-                while (times.Count < 3)
-                {
-                    Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The provider is not sampled.");
-                    await Task.Delay(20).ConfigureAwait(false);
-                }
+                await ReadTimesAsync(times, 3).ConfigureAwait(false);
 
-                long[] reads = [.. times];
-                double interval = (reads[2] - reads[1]) * 1000.0 / Stopwatch.Frequency;
-                Assert.That(interval, Is.GreaterThanOrEqualTo(1000));
+                AssertIntervals(times.Skip(1), 1000);
             }
             finally
             {
@@ -864,17 +857,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await client.MonitorAsync(raw.Id(LevelPath)).ConfigureAwait(false);
                 await sampled.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                 await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
-                var elapsed = Stopwatch.StartNew();
                 // the interval, and two samples.
-                while (times.Count < 3)
-                {
-                    Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The provider is not sampled.");
-                    await Task.Delay(20).ConfigureAwait(false);
-                }
+                await ReadTimesAsync(times, 3).ConfigureAwait(false);
 
-                long[] samples = [.. times];
-                double interval = (samples[2] - samples[1]) * 1000.0 / Stopwatch.Frequency;
-                Assert.That(interval, Is.GreaterThanOrEqualTo(1000));
+                AssertIntervals(times.Skip(1), 1000);
             }
             finally
             {
@@ -890,9 +876,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         [Test]
         public async Task LateSampleIsNotFollowedBySamplesInARowAsync()
         {
+            const double minimumInterval = 500;
             DictionaryNodeProvider raw = m_server.RawProvider;
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
-            const double minimumInterval = 500;
             var times = new ConcurrentQueue<long>();
             raw.MinimumSamplingIntervals[SpeedPath] = minimumInterval;
             raw.BeforeReadOf[SpeedPath] = async () =>
@@ -908,21 +894,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             try
             {
                 await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
-                var elapsed = Stopwatch.StartNew();
-                while (times.Count < 6)
-                {
-                    Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The provider is not sampled.");
-                    await Task.Delay(20).ConfigureAwait(false);
-                }
+                await ReadTimesAsync(times, 6).ConfigureAwait(false);
 
-                long[] samples = [.. times.Skip(1)];
-                for (int ii = 1; ii < samples.Length; ii++)
-                {
-                    Assert.That(
-                        (samples[ii] - samples[ii - 1]) * 1000.0 / Stopwatch.Frequency,
-                        Is.GreaterThanOrEqualTo(minimumInterval),
-                        "sample " + ii);
-                }
+                AssertIntervals(times.Skip(1), minimumInterval);
             }
             finally
             {
@@ -933,7 +907,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// A restored item can belong to a session by the time its first value was read. That session has
-        /// no use for the value that was read before, so the item is sampled at once.
+        /// no use for the value that was read before, so the provider is read again at once.
         /// </summary>
         [Test]
         public async Task RestoredItemIsSampledAtOnceForItsNewSessionAsync()
@@ -950,7 +924,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             raw.MinimumSamplingIntervals[SpeedPath] = 60000;
             raw.BeforeRead = async () =>
             {
-                // the first read is the one of the interval.
+                // the interval, and then the value.
                 if (Interlocked.Increment(ref reads) == 2)
                 {
                     await restored.Task.ConfigureAwait(false);
@@ -963,14 +937,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     .ConfigureAwait(false);
                 restored.SetResult(true);
                 var elapsed = Stopwatch.StartNew();
-                while (Volatile.Read(ref reads) < 3)
+                while (Volatile.Read(ref reads) < 4)
                 {
                     Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The item is not sampled.");
                     await Task.Delay(20).ConfigureAwait(false);
                 }
                 await Task.Delay(300).ConfigureAwait(false);
 
-                Assert.That(Volatile.Read(ref reads), Is.EqualTo(3));
+                Assert.That(Volatile.Read(ref reads), Is.EqualTo(4));
             }
             finally
             {
@@ -1062,7 +1036,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             Subscriber owner = isTransferred ? destination : source;
             Assert.That(await owner.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
-            Assert.That(Volatile.Read(ref reads), Is.EqualTo(5));
+            Assert.That(Volatile.Read(ref reads), Is.EqualTo(6));
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 

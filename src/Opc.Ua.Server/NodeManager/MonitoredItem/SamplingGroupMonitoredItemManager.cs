@@ -186,7 +186,11 @@ namespace Opc.Ua.Server
                 // 0 asks for the fastest rate.
                 samplingInterval > 0 ? samplingInterval : DataChangeMonitoredItem.PolledSourceInterval,
                 createDurable,
-                DataChangeMonitoredItem.ToPolledSourceInterval(minimumInterval));
+                DataChangeMonitoredItem.PolledSourceInterval);
+            if (MonitoredItemFastPath.TryGetNative(monitoredItem, out DataChangeMonitoredItem? native))
+            {
+                native.SetMinimumSamplingInterval(minimumInterval);
+            }
             MonitoredItems[monitoredItemId] = monitoredItem;
             return monitoredItem;
         }

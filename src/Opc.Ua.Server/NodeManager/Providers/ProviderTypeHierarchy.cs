@@ -105,18 +105,15 @@ namespace Opc.Ua.Server
             {
                 throw new ServiceResultException(StatusCodes.BadQueryTooComplex);
             }
-            (NodeHandle? handle, IAsyncNodeManager? owner) = await server.NodeManager
-                .ResolveManagerHandleAsync(context, typeId, cancellationToken)
-                .ConfigureAwait(false);
-            return handle != null && owner is NodeProviderNodeManager host
-                ? await host.FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false)
-                : NodeId.Null;
+            return await FindProvidedSuperTypeAsync(server, context, typeId, cancellationToken)
+                .ConfigureAwait(false) ?? NodeId.Null;
         }
 
         /// <summary>
-        /// The type itself when the type tree knows it, or else its first supertype that it knows. The type
-        /// tree tells the supertypes of that one. It is not asked for a type of the unrouted provider: it
-        /// can know the type from the provider that is replaced, which can have another supertype for it.
+        /// The type itself, or else its first supertype, from which on the type tree knows all supertypes. A
+        /// type of a raw provider is none of these, also when the type tree knows it: a type in memory can
+        /// keep it there with the supertype it had at a provider that is replaced since. Its provider tells
+        /// the supertype it has now.
         /// </summary>
         /// <param name="server">The server.</param>
         /// <param name="context">The operation whose routes find the types.</param>
@@ -125,7 +122,7 @@ namespace Opc.Ua.Server
         /// The provider to ask first for its own types, when the server does not route requests to it yet.
         /// </param>
         /// <param name="cancellationToken">Cancels the lookup.</param>
-        /// <returns>The type, or one the type tree does not know when none of its supertypes is known.</returns>
+        /// <returns>The type, or a null NodeId when the type tree knows none.</returns>
         /// <exception cref="ServiceResultException">The provider of a type cannot tell its supertype.</exception>
         public static async ValueTask<NodeId> FindKnownTypeAsync(
             IServerInternal server,
@@ -134,19 +131,56 @@ namespace Opc.Ua.Server
             NodeProviderNodeManager? unrouted,
             CancellationToken cancellationToken)
         {
+            // the first type after the last one of a provider.
+            NodeId known = NodeId.Null;
             for (int depth = 0; depth < MaxDepth && !typeId.IsNull; depth++)
             {
-                NodeId? own = unrouted == null
+                bool isKnown = server.TypeTree.IsKnown(typeId);
+                if (isKnown && typeId.NamespaceIndex == 0)
+                {
+                    // the hierarchy of the standard types is fixed.
+                    return known.IsNull ? typeId : known;
+                }
+                NodeId? provided = unrouted == null
                     ? null
                     : await unrouted.FindOwnSuperTypeAsync(typeId, cancellationToken).ConfigureAwait(false);
-                if (own == null && server.TypeTree.IsKnown(typeId))
+                provided ??= await FindProvidedSuperTypeAsync(server, context, typeId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (provided is { } superType)
                 {
-                    return typeId;
+                    known = NodeId.Null;
+                    typeId = superType;
+                    continue;
                 }
-                typeId = own ??
-                    await FindSuperTypeAsync(server, context, typeId, cancellationToken).ConfigureAwait(false);
+                if (!isKnown)
+                {
+                    return NodeId.Null;
+                }
+                if (known.IsNull)
+                {
+                    known = typeId;
+                }
+                typeId = server.TypeTree.FindSuperType(typeId);
             }
-            return typeId;
+            return known;
+        }
+
+        /// <summary>
+        /// The supertype of a type when a raw provider serves the type for the operation, or else null.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The provider of the type cannot tell its supertype.</exception>
+        private static async ValueTask<NodeId?> FindProvidedSuperTypeAsync(
+            IServerInternal server,
+            OperationContext? context,
+            NodeId typeId,
+            CancellationToken cancellationToken)
+        {
+            (NodeHandle? handle, IAsyncNodeManager? owner) = await server.NodeManager
+                .ResolveManagerHandleAsync(context, typeId, cancellationToken)
+                .ConfigureAwait(false);
+            return handle != null && owner is NodeProviderNodeManager host
+                ? await host.FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false)
+                : null;
         }
 
         /// <summary>

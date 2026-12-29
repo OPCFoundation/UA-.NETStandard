@@ -95,8 +95,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets what the adopting source does once the attempt has bound the item, before the item
         /// is sampled: it applies its settings to the item and queues the value the item continues with.
-        /// The result is <c>false</c> when the value was not queued, because it was read for another
-        /// subscriber than the item has now: the item is sampled at once then.
+        /// The result is <c>false</c> when neither the settings nor the value were applied, because they were
+        /// read for another subscriber than the item has now: the source then reads them again, and nothing
+        /// samples the item before that.
         /// </summary>
         internal Func<bool>? Bound { get; set; }
     }

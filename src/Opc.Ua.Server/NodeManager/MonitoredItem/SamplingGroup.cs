@@ -403,8 +403,11 @@ namespace Opc.Ua.Server
             {
                 // add items.
                 var itemsToSample = new List<ISampledDataChangeMonitoredItem>();
+                List<ISampledDataChangeMonitoredItem>? itemsToSampleLater = null;
                 FirstSample? firstSample = m_providerHost == null ? null : new FirstSample();
+                FirstSample? laterSample = null;
                 FirstSample? initialValue = null;
+                long now = m_timeProvider.GetTimestamp();
 
                 for (int ii = 0; ii < m_itemsToAdd.Count; ii++)
                 {
@@ -418,6 +421,13 @@ namespace Opc.Ua.Server
                     // sampled again right away (Part 4 5.13.2.1: queued once).
                     bool isSampledNow = monitoredItem.MonitoringMode != MonitoringMode.Disabled &&
                         !m_itemsWithInitialValue.Contains(monitoredItem.Id);
+                    if (isSampledNow && GetEarliestRead(monitoredItem) > now)
+                    {
+                        // the group it has left has just read it.
+                        (itemsToSampleLater ??= []).Add(monitoredItem);
+                        m_firstSamples[monitoredItem.Id] = laterSample ??= new FirstSample();
+                        continue;
+                    }
                     if (isSampledNow)
                     {
                         itemsToSample.Add(monitoredItem);
@@ -428,7 +438,7 @@ namespace Opc.Ua.Server
                             ? firstSample
                             : initialValue ??= new FirstSample
                             {
-                                NextSample = GetNextSample(m_timeProvider.GetTimestamp())
+                                NextSample = GetNextSample(now)
                             };
                     }
                 }
@@ -444,24 +454,13 @@ namespace Opc.Ua.Server
                 // collect first sample.
                 if (itemsToSample.Count > 0)
                 {
+                    TakeFirstSample(itemsToSample, firstSample);
+                }
+                if (itemsToSampleLater != null)
+                {
                     m_backgroundWork.Run(
-                        nameof(DoSampleAsync),
-                        async ct =>
-                        {
-                            long started = m_timeProvider.GetTimestamp();
-                            try
-                            {
-                                await DoSampleAsync(itemsToSample, loopCts: null, ct).ConfigureAwait(false);
-                            }
-                            finally
-                            {
-                                lock (m_lock)
-                                {
-                                    firstSample?.NextSample = GetNextSample(
-                                        Math.Max(started, Volatile.Read(ref m_lastProviderRead)));
-                                }
-                            }
-                        });
+                        nameof(TakeFirstSamplesWhenDueAsync),
+                        ct => TakeFirstSamplesWhenDueAsync(itemsToSampleLater, laterSample!, ct));
                 }
 
                 // remove items.
@@ -486,6 +485,149 @@ namespace Opc.Ua.Server
 
                 // can be shutdown if no items left.
                 return m_items.Count == 0;
+            }
+        }
+
+        /// <summary>
+        /// Samples items that joined the group in the background, without waiting for its next cycle.
+        /// </summary>
+        /// <param name="items">The items.</param>
+        /// <param name="firstSample">The first sample of the items of a raw provider.</param>
+        private void TakeFirstSample(List<ISampledDataChangeMonitoredItem> items, FirstSample? firstSample)
+        {
+            m_backgroundWork.Run(
+                nameof(DoSampleAsync),
+                async ct =>
+                {
+                    long started = m_timeProvider.GetTimestamp();
+                    try
+                    {
+                        await DoSampleAsync(items, loopCts: null, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        lock (m_lock)
+                        {
+                            firstSample?.NextSample = GetNextSample(
+                                Math.Max(started, Volatile.Read(ref m_lastProviderRead)));
+                        }
+                    }
+                });
+        }
+
+        /// <summary>
+        /// Takes the first sample of items that another group has just sampled, as soon as their variables
+        /// may be read again. The items that are due together are sampled together.
+        /// </summary>
+        /// <param name="items">The items.</param>
+        /// <param name="waiting">Marks the items as long as they wait.</param>
+        /// <param name="cancellationToken">Ends the wait.</param>
+        private async ValueTask TakeFirstSamplesWhenDueAsync(
+            List<ISampledDataChangeMonitoredItem> items,
+            FirstSample waiting,
+            CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                var due = new List<ISampledDataChangeMonitoredItem>();
+                var later = new List<ISampledDataChangeMonitoredItem>();
+                var firstSample = new FirstSample();
+                long now = m_timeProvider.GetTimestamp();
+                long next = long.MaxValue;
+                lock (m_lock)
+                {
+                    foreach (ISampledDataChangeMonitoredItem item in items)
+                    {
+                        // an item that has left the group, and maybe joined it again, is not this one's any more.
+                        if (!m_firstSamples.TryGetValue(item.Id, out FirstSample? current) ||
+                            !ReferenceEquals(current, waiting))
+                        {
+                            continue;
+                        }
+                        // a cycle of the other group that had begun before can have read the item since.
+                        long earliest = GetEarliestRead(item);
+                        if (earliest > now)
+                        {
+                            later.Add(item);
+                            next = Math.Min(next, earliest);
+                            continue;
+                        }
+                        due.Add(item);
+                        m_firstSamples[item.Id] = firstSample;
+                    }
+                }
+                if (due.Count > 0)
+                {
+                    TakeFirstSample(due, firstSample);
+                }
+                if (later.Count == 0)
+                {
+                    return;
+                }
+                items = later;
+                // the delay counts in whole milliseconds.
+                TimeSpan delay = SamplingSchedule.ToTimeSpan(next - now, m_timeProvider.TimestampFrequency) +
+                    TimeSpan.FromMilliseconds(1);
+                await Task.Delay(delay < s_longestDelay ? delay : s_longestDelay, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// When an item may be read again at the earliest: the provider can tell how fast it may be sampled,
+        /// and that also counts for an item that is sampled at another rate from now on.
+        /// </summary>
+        /// <returns>A timestamp, or 0 when nothing limits the next read.</returns>
+        private long GetEarliestRead(ISampledDataChangeMonitoredItem item)
+        {
+            if (m_providerHost == null ||
+                !MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+            {
+                return 0;
+            }
+            double minimumInterval = native.DeclaredMinimumInterval;
+            long lastRead = native.LastSourceRead;
+            return minimumInterval > 0 && lastRead > 0 ? lastRead + ToTicks(minimumInterval) : 0;
+        }
+
+        /// <summary>
+        /// Reads the values of items from a raw provider and remembers when it was asked.
+        /// </summary>
+        private ValueTask ReadProviderAsync(
+            NodeProviderNodeManager host,
+            OperationContext context,
+            List<ISampledDataChangeMonitoredItem> items,
+            ReadOperation[] operations,
+            CancellationToken cancellationToken)
+        {
+            return host.ReadAsync(
+                context,
+                0,
+                operations,
+                () => Volatile.Write(ref m_lastProviderRead, MarkSourceReads(items)),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Remembers when the provider is asked for the values of items. A pass does so when it begins too:
+        /// the checks before the read can take long, and an item can join another group meanwhile.
+        /// </summary>
+        /// <returns>The timestamp.</returns>
+        private long MarkSourceReads(List<ISampledDataChangeMonitoredItem> items)
+        {
+            long now = m_timeProvider.GetTimestamp();
+            foreach (ISampledDataChangeMonitoredItem item in items)
+            {
+                MarkSourceRead(item, now);
+            }
+            return now;
+        }
+
+        private static void MarkSourceRead(ISampledDataChangeMonitoredItem item, long timestamp)
+        {
+            if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+            {
+                native.MarkSourceRead(timestamp);
             }
         }
 
@@ -535,12 +677,13 @@ namespace Opc.Ua.Server
             double minimumInterval = 0;
             foreach (ISampledDataChangeMonitoredItem item in items)
             {
-                minimumInterval = Math.Max(minimumInterval, item.MinimumSamplingInterval);
+                if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+                {
+                    minimumInterval = Math.Max(minimumInterval, native.DeclaredMinimumInterval);
+                }
             }
             // the delay counts in whole milliseconds, so it can end up to one early.
-            return minimumInterval > DataChangeMonitoredItem.PolledSourceInterval
-                ? ToTicks(minimumInterval + 1)
-                : null;
+            return minimumInterval > 0 ? ToTicks(minimumInterval + 1) : null;
         }
 
         private long ToTicks(double milliseconds)
@@ -888,6 +1031,7 @@ namespace Opc.Ua.Server
             if (m_providerHost != null)
             {
                 var readable = new List<ISampledDataChangeMonitoredItem>(items.Count);
+                MarkSourceReads(items);
                 foreach (ISampledDataChangeMonitoredItem item in items)
                 {
                     if (!await DenyBeforeReadAsync(item, context, loopCts, sourceEmission, cancellationToken)
@@ -928,8 +1072,15 @@ namespace Opc.Ua.Server
             }
 
             // read values.
-            Volatile.Write(ref m_lastProviderRead, m_timeProvider.GetTimestamp());
-            await m_nodeManager.ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
+            if (m_providerHost != null)
+            {
+                await ReadProviderAsync(m_providerHost, context, items, operations, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await m_nodeManager.ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
+            }
             for (int ii = 0; ii < count; ii++)
             {
                 values[ii] = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
@@ -1612,6 +1763,7 @@ namespace Opc.Ua.Server
                 m_enabled = new bool[items.Length];
                 m_verdicts = verdicts ?? new PermissionVerdict[items.Length];
                 m_run = RunAsync;
+                m_providerRead = () => Volatile.Write(ref m_group.m_lastProviderRead, MarkSourceReads());
             }
 
             /// <summary>
@@ -1644,6 +1796,23 @@ namespace Opc.Ua.Server
             private Task RunAsync()
             {
                 return SampleAsync(m_pendingCycle, m_pendingToken).AsTask();
+            }
+
+            /// <summary>
+            /// Remembers when the provider is asked for the values of the enabled items.
+            /// </summary>
+            /// <returns>The timestamp.</returns>
+            private long MarkSourceReads()
+            {
+                long now = m_group.m_timeProvider.GetTimestamp();
+                for (int ii = 0; ii < m_items.Length; ii++)
+                {
+                    if (m_enabled[ii])
+                    {
+                        MarkSourceRead(m_items[ii], now);
+                    }
+                }
+                return now;
             }
 
             /// <summary>
@@ -1761,9 +1930,11 @@ namespace Opc.Ua.Server
                     first, m_group.m_diagnosticsMask);
 #pragma warning restore CA2000
 
-                if (m_group.m_providerHost != null)
+                NodeProviderNodeManager? providerHost = m_group.m_providerHost;
+                if (providerHost != null)
                 {
                     operationCount = 0;
+                    MarkSourceReads();
                     for (int ii = 0; ii < items.Length; ii++)
                     {
                         if (!m_enabled[ii])
@@ -1782,11 +1953,19 @@ namespace Opc.Ua.Server
                     {
                         return;
                     }
-                    Volatile.Write(ref m_group.m_lastProviderRead, m_group.m_timeProvider.GetTimestamp());
                 }
 
-                await m_group.m_nodeManager.ReadAsync(
-                    context, 0, new ReadOnlyMemory<ReadOperation>(m_operations, 0, operationCount), cancellationToken).ConfigureAwait(false);
+                var operations = new ReadOnlyMemory<ReadOperation>(m_operations, 0, operationCount);
+                if (providerHost != null)
+                {
+                    await providerHost.ReadAsync(context, 0, operations, m_providerRead, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await m_group.m_nodeManager.ReadAsync(context, 0, operations, cancellationToken)
+                        .ConfigureAwait(false);
+                }
 
                 for (int ii = 0; m_samplesUserWriteMask && ii < items.Length; ii++)
                 {
@@ -1957,6 +2136,7 @@ namespace Opc.Ua.Server
             private readonly int m_revalidationStride;
             private readonly int m_slotOffset;
             private readonly Func<Task> m_run;
+            private readonly Action m_providerRead;
             private readonly ISampledDataChangeMonitoredItem[] m_items;
             private readonly ReadValueId[] m_readValueIds;
             private readonly bool m_samplesUserWriteMask;
@@ -2039,6 +2219,11 @@ namespace Opc.Ua.Server
         /// without revalidation, in milliseconds.
         /// </summary>
         private const double kPermissionRevalidationPeriod = 1000;
+
+        /// <summary>
+        /// The longest time items wait for their first sample before the group looks at them again.
+        /// </summary>
+        private static readonly TimeSpan s_longestDelay = TimeSpan.FromHours(1);
 
         private readonly Lock m_lock = new();
         private readonly ILogger m_logger;

@@ -2062,6 +2062,81 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// An item the replacement has refused ends when the replacement is complete. The refusal does not count
+        /// any more once the client has modified the item: before the handoff of the item the replacement
+        /// adopts it like any other, and after that it is asked once more.
+        /// </summary>
+        /// <param name="modifiedBeforeHandoff">Whether the client modifies the item before its handoff.</param>
+        /// <param name="modifiedAfterHandoff">Whether the client modifies the item after its handoff.</param>
+        /// <param name="fits">Whether the replacement can adopt the modified item.</param>
+        [TestCase(false, false, false)]
+        [TestCase(true, false, true)]
+        [TestCase(true, false, false)]
+        [TestCase(true, true, true)]
+        [TestCase(false, true, true)]
+        [TestCase(false, true, false)]
+        public async Task RefusedItemEndsOnlyWithTheRefusedSettingsAsync(
+            bool modifiedBeforeHandoff, bool modifiedAfterHandoff, bool fits)
+        {
+            long settingsRevision = 1;
+            bool canAdopt = false;
+            bool isAdopted = false;
+            int invalidations = 0;
+            var item = new Mock<IMonitoredItem>();
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(() => settingsRevision);
+            binding.Setup(value => value.TryInvalidateSource(It.IsAny<long>(), false))
+                .Callback(() => invalidations++)
+                .Returns(true);
+            binding.Setup(value => value.TryInvalidateRejectedSource(It.IsAny<long>(), It.IsAny<long>()))
+                .Returns((long _, long rejected) =>
+                {
+                    if (rejected != settingsRevision)
+                    {
+                        return false;
+                    }
+                    invalidations++;
+                    return true;
+                });
+            var replacement = new TestNodeManagerLifecycle
+            {
+                AttachCallback = _ =>
+                {
+                    isAdopted |= canAdopt;
+                    return canAdopt ? ServiceResult.Good : StatusCodes.BadNodeIdUnknown;
+                }
+            };
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejectedSettings: new Dictionary<IMonitoredItem, long> { [item.Object] = settingsRevision });
+
+            if (modifiedBeforeHandoff)
+            {
+                settingsRevision++;
+                canAdopt = fits && !modifiedAfterHandoff;
+            }
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+            Assert.That(replacement.AttachCount, Is.EqualTo(modifiedBeforeHandoff ? 1 : 0));
+            if (modifiedAfterHandoff)
+            {
+                settingsRevision++;
+                canAdopt = fits;
+            }
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(isAdopted, Is.EqualTo(fits));
+            Assert.That(invalidations, Is.EqualTo(fits ? 0 : 1));
+            Assert.That(
+                replacement.AttachCount,
+                Is.EqualTo((modifiedBeforeHandoff ? 1 : 0) + (modifiedAfterHandoff ? 1 : 0)));
+        }
+
+        /// <summary>
         /// A replacement that reports BadMonitoredItemIdInvalid for an item the client deleted during the
         /// handoff is not a reconciliation failure; the same status for an item the client still owns is.
         /// </summary>

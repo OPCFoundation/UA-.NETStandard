@@ -643,6 +643,8 @@ namespace Opc.Ua.Server
         {
             m_lastError = null;
             m_lastValue = default;
+            // the item needs a first value again, as a new one does.
+            MarkSourceRead(0);
         }
 
         /// <summary>
@@ -725,35 +727,85 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Sets the EURange of the node, which a deadband in percent refers to.
-        /// </summary>
-        internal void SetRange(Range range)
-        {
-            lock (m_lock)
-            {
-                m_range = range.High - range.Low;
-            }
-        }
-
-        /// <summary>
         /// The <see cref="MinimumSamplingInterval"/> of an item whose source is polled and does not tell how
         /// fast it may be; 0 stands for a source that reports the changes itself.
         /// </summary>
         internal const int PolledSourceInterval = 1;
 
         /// <summary>
-        /// Continues with a source that is polled at the given interval, whatever the previous one did.
+        /// The shortest interval in milliseconds the polled source of the item tells it supports, or 0 when it
+        /// does not tell one. The <see cref="MinimumSamplingInterval"/> counts in whole milliseconds and cannot
+        /// tell an interval of 1 or less from none.
         /// </summary>
+        internal double DeclaredMinimumInterval => Volatile.Read(ref m_declaredMinimumInterval);
+
+        /// <summary>
+        /// When the source was last asked for the value of this item, as a timestamp, or 0 when it never was.
+        /// The item keeps it when it is polled at another rate from now on.
+        /// </summary>
+        internal long LastSourceRead => Volatile.Read(ref m_lastSourceRead);
+
+        /// <summary>
+        /// Remembers when the source is asked for the value of this item.
+        /// </summary>
+        internal void MarkSourceRead(long timestamp)
+        {
+            Volatile.Write(ref m_lastSourceRead, timestamp);
+        }
+
+        /// <summary>
+        /// Continues with a source that is polled at the given interval, whatever the previous one did, and
+        /// queues the value that was read for the user of the context.
+        /// </summary>
+        /// <param name="context">The context the source was asked with.</param>
+        /// <param name="range">The EURange a deadband in percent refers to, if the filter needs it.</param>
         /// <param name="samplingInterval">The interval at which the source is polled.</param>
         /// <param name="minimumInterval">The shortest interval the source supports, if it tells one.</param>
-        internal void SetPolling(double samplingInterval, double minimumInterval)
+        /// <param name="value">The value.</param>
+        /// <param name="error">The error that belongs to the value.</param>
+        /// <param name="ignoreFilters">Whether the value is queued also when the filter would skip it.</param>
+        /// <returns>
+        /// <c>false</c> when the item belongs to another user by now, who may see neither the value nor the
+        /// range. The item has no polled source then, until the source was asked again for the new user.
+        /// </returns>
+        internal bool TryContinue(
+            OperationContext context,
+            Range? range,
+            double samplingInterval,
+            double minimumInterval,
+            in DataValue value,
+            ServiceResult? error,
+            bool ignoreFilters)
         {
             lock (m_lock)
             {
-                m_sourceSamplingInterval = ToPolledSourceInterval(minimumInterval);
-                SetSamplingInterval(samplingInterval);
-                m_dataChangeQueueHandler?.SetSamplingInterval(m_samplingInterval);
+                double previousRange = m_range;
+                if (m_isDisposed || TryAdmitLocked(context))
+                {
+                    if (range != null)
+                    {
+                        m_range = range.High - range.Low;
+                    }
+                    m_sourceSamplingInterval = ToPolledSourceInterval(minimumInterval);
+                    SetDeclaredMinimumInterval(minimumInterval);
+                    SetSamplingInterval(samplingInterval);
+                    m_dataChangeQueueHandler?.SetSamplingInterval(m_samplingInterval);
+                    if (QueueValueIfCurrent(context, in value, error, ignoreFilters))
+                    {
+                        return true;
+                    }
+                }
+                m_range = previousRange;
+                m_sourceSamplingInterval = 0;
+                SetDeclaredMinimumInterval(0);
+                return false;
             }
+        }
+
+        private void SetDeclaredMinimumInterval(double minimumInterval)
+        {
+            Volatile.Write(
+                ref m_declaredMinimumInterval, minimumInterval > 0 ? Math.Min(minimumInterval, int.MaxValue) : 0);
         }
 
         /// <summary>
@@ -766,6 +818,7 @@ namespace Opc.Ua.Server
                 if (m_sourceSamplingInterval != 0)
                 {
                     m_sourceSamplingInterval = ToPolledSourceInterval(minimumInterval);
+                    SetDeclaredMinimumInterval(minimumInterval);
                 }
             }
         }
@@ -1525,6 +1578,8 @@ namespace Opc.Ua.Server
         private string? m_indexRange;
         private NumericRange m_parsedIndexRange;
         private double m_range;
+        private double m_declaredMinimumInterval;
+        private long m_lastSourceRead;
         private DataValue m_lastValue;
         private bool m_lastValueOptional;
         private ServiceResult? m_lastError;

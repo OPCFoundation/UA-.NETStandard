@@ -272,7 +272,7 @@ namespace Opc.Ua.Server
                         readable.Add(item);
                     }
                 }
-                (DataValue[] values, ServiceResult[] errors) = await ReadItemsAsync(
+                (DataValue[] values, ServiceResult[] errors, long readTime) = await ReadItemsAsync(
                     context, readable, cancellationToken).ConfigureAwait(false);
                 int read = 0;
                 for (; completed < created.Count; completed++)
@@ -281,6 +281,7 @@ namespace Opc.Ua.Server
                     DataValue value = default;
                     ServiceResult error = ServiceResult.Good;
                     ServiceResult? denial = denials[completed];
+                    bool isRead = denial == null;
                     if (denial == null)
                     {
                         value = values[read];
@@ -315,6 +316,10 @@ namespace Opc.Ua.Server
                         denial ?? error,
                         ignoreFilters: false,
                         initialValue: true);
+                    if (isQueued && isRead && MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+                    {
+                        native.MarkSourceRead(readTime);
+                    }
                     m_items.StartSampling(context, item, isQueued);
                     operation.SetResult(item);
                 }
@@ -525,7 +530,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// The items are registered at once, but the provider is read for them only when the server
-        /// runs, see <see cref="ContinueRestoredItemsAsync"/>.
+        /// runs, see <see cref="ContinueItemsAsync"/>.
         /// </remarks>
         public override async ValueTask RestoreMonitoredItemsAsync(
             IList<IStoredMonitoredItem> itemsToRestore,
@@ -592,73 +597,98 @@ namespace Opc.Ua.Server
                 if (restoredItems.Count > 0)
                 {
                     m_requestWork.Run(
-                        nameof(ContinueRestoredItemsAsync),
-                        ct => ContinueRestoredItemsAsync(restoredItems, savedOwnerIdentity, ct));
+                        nameof(ContinueItemsAsync),
+                        ct => ContinueItemsAsync(restoredItems, savedOwnerIdentity, ignoreFilters: false, ct));
                 }
             }
         }
 
         /// <summary>
-        /// Begins to sample restored items once the server runs. The items of stored subscriptions are
-        /// restored before that, when the provider may not be ready to be read: what it answers then
-        /// would decide for good whether the filter of the item fits, and which interval and EURange the
-        /// item has.
+        /// Begins to sample registered items that nothing samples yet, once the server runs. The items of
+        /// stored subscriptions are restored before that, when the provider may not be ready to be read:
+        /// what it answers then would decide for good whether the filter of the item fits, and which
+        /// interval and EURange the item has. The provider is read for each item on its own, and an item
+        /// whose read does not return keeps no other one waiting for long.
         /// </summary>
-        private async ValueTask ContinueRestoredItemsAsync(
+        /// <param name="items">The items.</param>
+        /// <param name="savedOwnerIdentity">The owner of the items that belong to no session.</param>
+        /// <param name="ignoreFilters">Whether the first value is queued also when the filter would skip it.</param>
+        /// <param name="cancellationToken">Ends the attempts.</param>
+        private async ValueTask ContinueItemsAsync(
             List<ISampledDataChangeMonitoredItem> items,
             IUserIdentity savedOwnerIdentity,
+            bool ignoreFilters,
             CancellationToken cancellationToken)
         {
             while (!Server.IsRunning)
             {
                 await Task.Delay(kServerPollInterval, cancellationToken).ConfigureAwait(false);
             }
-            for (bool isFirst = true; ; isFirst = false)
+            using var turns = new SemaphoreSlim(kMaxContinuedItems);
+            await Task.WhenAll(items.ConvertAll(ContinueAsync)).ConfigureAwait(false);
+
+            async Task ContinueAsync(ISampledDataChangeMonitoredItem item)
             {
-                var failed = new List<ISampledDataChangeMonitoredItem>();
-                foreach (ISampledDataChangeMonitoredItem item in items)
+                for (bool isFirst = true; ; isFirst = false)
                 {
-                    ServiceResult result;
+                    await turns.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    // a provider can also block the thread that calls it.
+                    var attempt = Task.Run(() => TryContinueAsync(item), cancellationToken);
                     try
                     {
-                        result = await ContinueRestoredItemAsync(item, savedOwnerIdentity, cancellationToken)
-                            .ConfigureAwait(false);
+                        // the token of the attempt ends it: the wait for it goes on below in any case, because
+                        // the host does not stop the provider while it is read.
+                        await attempt.WaitAsync(s_longestTurn, CancellationToken.None).ConfigureAwait(false);
                     }
-                    catch (Exception exception) when (IsProviderFailure(exception, cancellationToken))
+                    catch (TimeoutException) when (!attempt.IsFaulted)
                     {
-                        result = ToError(exception);
+                        // the next item has its turn.
                     }
-                    if (ServiceResult.IsBad(result))
+                    finally
                     {
-                        failed.Add(item);
-                        if (isFirst)
-                        {
-                            m_logger.RestoredItemNotContinued(item.Id, result);
-                        }
+                        turns.Release();
                     }
+                    ServiceResult result = await attempt.ConfigureAwait(false);
+                    if (!ServiceResult.IsBad(result))
+                    {
+                        return;
+                    }
+                    if (isFirst)
+                    {
+                        m_logger.ItemNotContinued(item.Id, result);
+                    }
+                    await Task.Delay(kContinueRetryInterval, cancellationToken).ConfigureAwait(false);
                 }
-                if (failed.Count == 0)
+            }
+
+            async Task<ServiceResult> TryContinueAsync(ISampledDataChangeMonitoredItem item)
+            {
+                try
                 {
-                    return;
+                    return await ContinueItemAsync(item, savedOwnerIdentity, ignoreFilters, cancellationToken)
+                        .ConfigureAwait(false);
                 }
-                items = failed;
-                await Task.Delay(kRestoreRetryInterval, cancellationToken).ConfigureAwait(false);
+                catch (Exception exception) when (IsProviderFailure(exception, cancellationToken))
+                {
+                    return ToError(exception);
+                }
             }
         }
 
         /// <summary>
-        /// Reads the settings and the first value of a restored item, and begins to sample it. An item whose
-        /// node is gone, or has changed so that the filter does not fit any more, becomes unresolved: the
-        /// server adopts it once a provider can.
+        /// Reads the settings and the first value of a registered item, and begins to sample it. An item
+        /// whose node is gone, or has changed so that the filter does not fit any more, becomes unresolved:
+        /// the server adopts it once a provider can.
         /// </summary>
         /// <returns>A bad status when the item has to be tried again.</returns>
-        private async ValueTask<ServiceResult> ContinueRestoredItemAsync(
+        private async ValueTask<ServiceResult> ContinueItemAsync(
             ISampledDataChangeMonitoredItem item,
             IUserIdentity savedOwnerIdentity,
+            bool ignoreFilters,
             CancellationToken cancellationToken)
         {
             IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(item);
-            for (int ii = 0; ii < kMaxPreparations; ii++)
+            for (int ii = 1; ii <= kMaxPreparations; ii++)
             {
                 long sourceRevision = binding.SourceRevision;
                 long settingsRevision = binding.SettingsRevision;
@@ -666,11 +696,16 @@ namespace Opc.Ua.Server
                 {
                     return ServiceResult.Good;
                 }
+                // CA2000: the session or the item owns the shared context, so callers never dispose it.
+#pragma warning disable CA2000
+                OperationContext subscriber = GetSubscriber(item);
+#pragma warning restore CA2000
                 ServiceResult error;
                 AdoptedSource? source = null;
                 try
                 {
-                    (error, source) = await PrepareAdoptionAsync(item, cancellationToken).ConfigureAwait(false);
+                    (error, source) = await PrepareAdoptionAsync(item, subscriber, cancellationToken)
+                        .ConfigureAwait(false);
                 }
                 catch (Exception exception) when (IsProviderFailure(exception, cancellationToken))
                 {
@@ -698,6 +733,11 @@ namespace Opc.Ua.Server
                     }
                     if (released != null)
                     {
+                        if (ii < kMaxPreparations && !IsSubscriber(item, subscriber))
+                        {
+                            // the filter may fit for the one the item belongs to now.
+                            continue;
+                        }
                         ServiceResult result = ReleaseSource(item, binding, released, sourceRevision);
                         if (ServiceResult.IsGood(result) && !binding.IsRemoved && !binding.IsDisposed)
                         {
@@ -716,9 +756,13 @@ namespace Opc.Ua.Server
                             context, item, CreateDenial(error), error, ignoreFilters: false, initialValue: false);
                         return error;
                     }
-                    bool isQueued = Continue(item, source, ignoreFilters: false);
+                    if (!Continue(item, source, ignoreFilters))
+                    {
+                        // the item has another subscriber by now, or the grants of its subscriber have changed.
+                        continue;
+                    }
                     m_items.ContinueSampling(
-                        context, item, isQueued, item.EffectiveIdentity ?? savedOwnerIdentity);
+                        context, item, initialValueQueued: true, item.EffectiveIdentity ?? savedOwnerIdentity);
                     m_items.ApplyChanges();
                     return ServiceResult.Good;
                 }
@@ -728,7 +772,7 @@ namespace Opc.Ua.Server
                 }
             }
             return ServiceResult.Create(
-                StatusCodes.BadInvalidState, "The client modifies the item faster than the provider is read.");
+                StatusCodes.BadInvalidState, "The item changes faster than the provider is read.");
 
             bool IsPending(long sourceRevision)
             {
@@ -747,27 +791,62 @@ namespace Opc.Ua.Server
         private static ServiceResult ToError(Exception exception)
         {
             return ServiceResult.Create(
-                exception, StatusCodes.BadUnexpectedError, "The provider failed for a restored monitored item.");
+                exception, StatusCodes.BadUnexpectedError, "The provider failed for a monitored item.");
         }
 
         /// <summary>
         /// Takes over the settings an item has at this provider, and queues its first value.
         /// </summary>
         /// <returns>
-        /// <c>false</c> when the item belongs to another subscriber since the value was read: the host has
-        /// to sample the item at once.
+        /// <c>false</c> when the item belongs to another subscriber since the provider was read, or the grants
+        /// of its subscriber have changed: neither the value nor the EURange counts then, and nothing samples
+        /// the item until the host has read the provider again.
         /// </returns>
         private static bool Continue(ISampledDataChangeMonitoredItem item, AdoptedSource source, bool ignoreFilters)
         {
-            if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+            if (!MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
             {
-                if (source.Range is { } range)
-                {
-                    native.SetRange(range);
-                }
-                native.SetPolling(source.SamplingInterval, source.MinimumInterval);
+                item.QueueValue(source.Value, source.Error, ignoreFilters);
+                return true;
             }
-            return Queue(source.Context, item, source.Value, source.Error, ignoreFilters, initialValue: false);
+            if (!native.TryContinue(
+                source.Context,
+                source.Range,
+                source.SamplingInterval,
+                source.MinimumInterval,
+                source.Value,
+                source.Error,
+                ignoreFilters))
+            {
+                return false;
+            }
+            native.MarkSourceRead(source.ReadTime);
+            return true;
+        }
+
+        /// <summary>
+        /// The context of the subscriber an item has now, which its session or the item owns. It stays the
+        /// same as long as the subscriber and its grants do.
+        /// </summary>
+        private OperationContext GetSubscriber(IMonitoredItem item)
+        {
+            // the channel of the session counts, as for a sample.
+            _ = MonitoredReadAuthorization.TryRefreshIdentity(Server, item.Session);
+            // CA2000: the session or the item owns the shared context, so callers never dispose it.
+#pragma warning disable CA2000
+            return MonitoredReadAuthorization.GetSubscriberContext(item);
+#pragma warning restore CA2000
+        }
+
+        /// <summary>
+        /// Whether an item still belongs to the subscriber with a context, whose grants are the same.
+        /// </summary>
+        private bool IsSubscriber(IMonitoredItem item, OperationContext subscriber)
+        {
+            // CA2000: the session or the item owns the shared context, so callers never dispose it.
+#pragma warning disable CA2000
+            return ReferenceEquals(GetSubscriber(item), subscriber);
+#pragma warning restore CA2000
         }
 
         /// <inheritdoc/>
@@ -784,9 +863,37 @@ namespace Opc.Ua.Server
         {
             ServiceResult result = StatusCodes.BadNodeIdUnknown;
             bool isServed = await TryRunAsync(
-                async ct => (result, _) = await PrepareAdoptionAsync(monitoredItem, ct).ConfigureAwait(false),
+                async ct => result = await ValidateItemAsync(monitoredItem, ct).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
             return isServed ? result : StatusCodes.BadNodeIdUnknown;
+        }
+
+        /// <summary>
+        /// Checks whether the provider can take over an item. What does not fit any more can be a filter
+        /// that the client has just replaced, or one that another subscriber may use: the provider is asked
+        /// again then.
+        /// </summary>
+        private async ValueTask<ServiceResult> ValidateItemAsync(
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            IMonitoredItemGenerationBinding? binding = MonitoredItemBinding.Find(monitoredItem);
+            for (int ii = 1; ; ii++)
+            {
+                long? settingsRevision = binding?.SettingsRevision;
+                // CA2000: the session or the item owns the shared context, so callers never dispose it.
+#pragma warning disable CA2000
+                OperationContext subscriber = GetSubscriber(monitoredItem);
+#pragma warning restore CA2000
+                (ServiceResult result, _) = await PrepareAdoptionAsync(monitoredItem, subscriber, cancellationToken)
+                    .ConfigureAwait(false);
+                if (ServiceResult.IsGood(result) ||
+                    ii == kMaxPreparations ||
+                    (binding?.SettingsRevision == settingsRevision && IsSubscriber(monitoredItem, subscriber)))
+                {
+                    return result;
+                }
+            }
         }
 
         /// <inheritdoc/>
@@ -855,8 +962,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Takes over an item. The value it continues with is queued before the host samples the
-        /// item, so it never follows a newer sample. A client can modify the item until it is bound: the
-        /// provider is then asked again for the new settings.
+        /// item, so it never follows a newer sample. A client can modify the item until it is bound, and
+        /// another subscriber can get it: the provider is then asked again.
         /// </summary>
         private async ValueTask<ServiceResult> AdoptItemAsync(
             IMonitoredItem monitoredItem,
@@ -868,16 +975,20 @@ namespace Opc.Ua.Server
             {
                 long sourceRevision = adoption.SourceRevision;
                 long settingsRevision = binding.SettingsRevision;
+                // CA2000: the session or the item owns the shared context, so callers never dispose it.
+#pragma warning disable CA2000
+                OperationContext subscriber = GetSubscriber(monitoredItem);
+#pragma warning restore CA2000
                 (ServiceResult result, AdoptedSource? source) = await PrepareAdoptionAsync(
-                    monitoredItem, cancellationToken).ConfigureAwait(false);
+                    monitoredItem, subscriber, cancellationToken).ConfigureAwait(false);
                 if (source != null)
                 {
                     result = await AdoptAsync(source, settingsRevision).ConfigureAwait(false);
                 }
                 if (ServiceResult.IsGood(result) ||
                     ii == kMaxPreparations ||
-                    binding.SettingsRevision == settingsRevision ||
-                    binding.SourceRevision != sourceRevision)
+                    binding.SourceRevision != sourceRevision ||
+                    (binding.SettingsRevision == settingsRevision && IsSubscriber(monitoredItem, subscriber)))
                 {
                     return result;
                 }
@@ -889,8 +1000,10 @@ namespace Opc.Ua.Server
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    bool isContinued = true;
                     adoption.SettingsRevision = settingsRevision;
-                    adoption.Bound = () => Continue(monitoredItem.DataChangeItem!, source, ignoreFilters: true);
+                    adoption.Bound = () =>
+                        isContinued = Continue(monitoredItem.DataChangeItem!, source, ignoreFilters: true);
                     // the session can have changed since the value was read.
                     // CA2000: the shared context is owned by the item and never disposed by callers.
 #pragma warning disable CA2000
@@ -905,6 +1018,15 @@ namespace Opc.Ua.Server
                         adoption.SourceRevision,
                         adoption);
                     adoption.Generation = null;
+                    if (ServiceResult.IsGood(result) && !isContinued)
+                    {
+                        // the item is this host's, but the provider has to be read for its new subscriber.
+                        IUserIdentity owner = monitoredItem.EffectiveIdentity;
+                        m_requestWork.Run(
+                            nameof(ContinueItemsAsync),
+                            ct => ContinueItemsAsync(
+                                [monitoredItem.DataChangeItem!], owner, ignoreFilters: true, ct));
+                    }
                     return result;
                 }
                 finally
@@ -919,9 +1041,13 @@ namespace Opc.Ua.Server
         /// the value the item continues with: the denial when the subscriber has no access to the
         /// node of this provider.
         /// </summary>
+        /// <param name="monitoredItem">The item.</param>
+        /// <param name="context">The context of the subscriber.</param>
+        /// <param name="cancellationToken">Cancels the reads.</param>
         /// <returns>The source is <c>null</c> when the item cannot be taken over.</returns>
         private async ValueTask<(ServiceResult Error, AdoptedSource? Source)> PrepareAdoptionAsync(
             IMonitoredItem monitoredItem,
+            OperationContext context,
             CancellationToken cancellationToken)
         {
             // the provider reports no events.
@@ -935,12 +1061,6 @@ namespace Opc.Ua.Server
             {
                 return (StatusCodes.BadNodeIdUnknown, null);
             }
-            // the channel of the session counts, as for a sample.
-            _ = MonitoredReadAuthorization.TryRefreshIdentity(Server, monitoredItem.Session);
-            // CA2000: the session owns the shared context, so callers never dispose it.
-#pragma warning disable CA2000
-            OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(monitoredItem);
-#pragma warning restore CA2000
             (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
                 context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
             if (metadata == null)
@@ -968,11 +1088,12 @@ namespace Opc.Ua.Server
             }
             ServiceResult access = await ValidateAccessAsync(context, monitoredItem, metadata, cancellationToken)
                 .ConfigureAwait(false);
+            long readTime = 0;
             if (ServiceResult.IsBad(access))
             {
                 return Deny();
             }
-            (DataValue[] values, ServiceResult[] errors) = await ReadAsync(
+            (DataValue[] values, ServiceResult[] errors, readTime) = await ReadAsync(
                 context, [item.GetReadValueId()], [handle], [item.IndexRange], cancellationToken)
                 .ConfigureAwait(false);
             if (IsRefused(errors[0], values[0], out ServiceResult? refusal))
@@ -1003,7 +1124,14 @@ namespace Opc.Ua.Server
                 : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
                     this, context, handle.NodeId, item.AttributeId, values[0], cancellationToken).ConfigureAwait(false);
             return (ServiceResult.Good, new AdoptedSource(
-                context, handle, value, ServiceResult.Good, validation.Range, samplingInterval, minimumInterval));
+                context,
+                handle,
+                value,
+                ServiceResult.Good,
+                readTime,
+                validation.Range,
+                samplingInterval,
+                minimumInterval));
 
             (ServiceResult, AdoptedSource?) Deny()
             {
@@ -1014,6 +1142,7 @@ namespace Opc.Ua.Server
                         handle,
                         CreateDenial(access),
                         access,
+                        readTime,
                         validation.Range,
                         samplingInterval,
                         minimumInterval));
@@ -1047,10 +1176,13 @@ namespace Opc.Ua.Server
         /// </summary>
         private DataValue CreateDenial(ServiceResult access)
         {
-            return DataValue.FromStatusCode(
-                access.StatusCode,
-                ((Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
+            return DataValue.FromStatusCode(access.StatusCode, Clock.GetUtcNow().UtcDateTime);
         }
+
+        /// <summary>
+        /// The clock of the sampling groups too.
+        /// </summary>
+        private TimeProvider Clock => (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
 
         /// <summary>
         /// The shortest interval at which the Value of each node may be sampled, or
@@ -1091,9 +1223,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reads the values of items for the user of the context.
+        /// Reads the values of items for the user of the context, and tells when the provider was asked.
         /// </summary>
-        private ValueTask<(DataValue[] Values, ServiceResult[] Errors)> ReadItemsAsync(
+        private ValueTask<(DataValue[] Values, ServiceResult[] Errors, long ReadTime)> ReadItemsAsync(
             OperationContext context,
             List<ISampledDataChangeMonitoredItem> items,
             CancellationToken cancellationToken)
@@ -1110,7 +1242,7 @@ namespace Opc.Ua.Server
             return ReadAsync(context, requests, handles, indexRanges, cancellationToken);
         }
 
-        private async ValueTask<(DataValue[] Values, ServiceResult[] Errors)> ReadAsync(
+        private async ValueTask<(DataValue[] Values, ServiceResult[] Errors, long ReadTime)> ReadAsync(
             OperationContext context,
             ReadValueId[] requests,
             NodeHandle?[] handles,
@@ -1119,9 +1251,10 @@ namespace Opc.Ua.Server
         {
             var values = new DataValue[requests.Length];
             var errors = new ServiceResult[requests.Length];
+            long readTime = 0;
             if (requests.Length == 0)
             {
-                return (values, errors);
+                return (values, errors, readTime);
             }
             var batch = new OperationBatch<ReadValueId, DataValue>(requests, handles, null, values, errors)
             {
@@ -1133,8 +1266,9 @@ namespace Opc.Ua.Server
                 errors[ii] = ServiceResult.Good;
                 operations[ii] = new ReadOperation(batch, ii);
             }
-            await ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
-            return (values, errors);
+            await ReadAsync(context, 0, operations, () => readTime = Clock.GetTimestamp(), cancellationToken)
+                .ConfigureAwait(false);
+            return (values, errors, readTime);
         }
 
         /// <summary>
@@ -1310,6 +1444,7 @@ namespace Opc.Ua.Server
         /// <param name="Handle">The handle of the node.</param>
         /// <param name="Value">The first value, or the status the item reports instead.</param>
         /// <param name="Error">The error that goes with the value.</param>
+        /// <param name="ReadTime">When the provider was asked for the value, as a timestamp, or 0.</param>
         /// <param name="Range">The EURange a deadband in percent refers to.</param>
         /// <param name="SamplingInterval">The interval at which the provider is polled.</param>
         /// <param name="MinimumInterval">The shortest interval the variable supports, if the provider tells
@@ -1319,6 +1454,7 @@ namespace Opc.Ua.Server
             NodeHandle Handle,
             DataValue Value,
             ServiceResult Error,
+            long ReadTime,
             Range? Range,
             double SamplingInterval,
             double MinimumInterval);
@@ -1334,13 +1470,24 @@ namespace Opc.Ua.Server
         private const int kServerPollInterval = 50;
 
         /// <summary>
-        /// The time until a restored item is tried again, in milliseconds.
+        /// The time until an item that could not be continued is tried again, in milliseconds.
         /// </summary>
-        private const int kRestoreRetryInterval = 1000;
+        private const int kContinueRetryInterval = 1000;
+
+        /// <summary>
+        /// For how many items at a time the host reads the provider to continue them.
+        /// </summary>
+        private const int kMaxContinuedItems = 16;
+
+        /// <summary>
+        /// How long the read for an item counts as one of <see cref="kMaxContinuedItems"/>. After that the
+        /// next item has its turn, also when the read never returns.
+        /// </summary>
+        private static readonly TimeSpan s_longestTurn = TimeSpan.FromSeconds(1);
 
         /// <summary>
         /// How often the provider is asked again for an item in a row because its client modified the item
-        /// meanwhile. The other items do not wait longer for such a client.
+        /// meanwhile or its subscriber changed. The other items do not wait longer for such a client.
         /// </summary>
         private const int kMaxPreparations = 10;
 
@@ -1373,8 +1520,8 @@ namespace Opc.Ua.Server
         public static partial void LateProviderDisposalFailed(this ILogger logger, Exception exception);
 
         [LoggerMessage(EventId = ServerEventIds.SampledNodeProviderNodeManager + 2, Level = LogLevel.Warning,
-            Message = "The restored monitored item {MonitoredItemId} is not sampled yet, the host tries again: {Error}")]
-        public static partial void RestoredItemNotContinued(
+            Message = "The monitored item {MonitoredItemId} is not sampled yet, the host tries again: {Error}")]
+        public static partial void ItemNotContinued(
             this ILogger logger, uint monitoredItemId, ServiceResult error);
     }
 }

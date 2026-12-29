@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -201,6 +202,43 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 raw.Statuses.Clear();
             }
             await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The provider can hang for some nodes. The restored items on the others are sampled nevertheless,
+        /// also when many nodes hang.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemDoesNotWaitForTheReadsOfOthersAsync([Values(1, 20)] int stuckItems)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            raw.BeforeReadOf[LevelPath] = async () => await release.Task.ConfigureAwait(false);
+            StoredMonitoredItem[] stored =
+            [
+                .. Enumerable.Range(1, stuckItems).Select(id => StoreItem(raw.Id(LevelPath), (uint)id)),
+                StoreItem(raw.Id(SpeedPath), (uint)stuckItems + 1)
+            ];
+            var items = new IMonitoredItem[stored.Length];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync(stored, items, new UserIdentity()).ConfigureAwait(false);
+
+                await ContinuedAsync(items[^1]).ConfigureAwait(false);
+                Assert.That(items[0].DataChangeItem!.MinimumSamplingInterval, Is.Zero);
+            }
+            finally
+            {
+                release.SetResult(true);
+                raw.BeforeReadOf.Clear();
+            }
+            foreach (IMonitoredItem item in items)
+            {
+                await ContinuedAsync(item).ConfigureAwait(false);
+                await DeleteRestoredAsync(host, item).ConfigureAwait(false);
+            }
         }
 
         /// <summary>

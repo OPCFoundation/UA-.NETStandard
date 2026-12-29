@@ -135,6 +135,34 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
+        /// <summary>
+        /// A provider does not have to describe the NodeClass: the node has the attributes of a variable.
+        /// </summary>
+        [Test]
+        public async Task NodeWithoutANodeClassHasTheAttributesOfAVariableAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id(SpeedPath);
+            raw.Overlays[SpeedPath] = metadata => metadata.NodeClass = NodeClass.Unspecified;
+            try
+            {
+                DataValue dataType = await ReadAttributeAsync(speed, Attributes.DataType).ConfigureAwait(false);
+                Assert.That(dataType.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(dataType.WrappedValue, Is.EqualTo(Variant.From(DataTypeIds.Double)));
+                DataValue valueRank = await ReadAttributeAsync(speed, Attributes.ValueRank).ConfigureAwait(false);
+                Assert.That(valueRank.WrappedValue, Is.EqualTo(Variant.From(ValueRanks.Scalar)));
+                DataValue access = await ReadAttributeAsync(speed, Attributes.AccessLevel).ConfigureAwait(false);
+                Assert.That(access.WrappedValue, Is.EqualTo(Variant.From(AccessLevels.CurrentReadOrWrite)));
+                DataValue userAccess = await ReadAttributeAsync(speed, Attributes.UserAccessLevel)
+                    .ConfigureAwait(false);
+                Assert.That(userAccess.WrappedValue, Is.EqualTo(Variant.From(AccessLevels.CurrentReadOrWrite)));
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+        }
+
         [Test]
         public async Task HostSamplesTheNodesOfARawProviderAsync()
         {

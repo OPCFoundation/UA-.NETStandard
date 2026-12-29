@@ -544,6 +544,151 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The deadband of a new item applies to the type as the replacement describes it, although a type in
+        /// memory that derives from it keeps the one of the replaced provider in the type tree.
+        /// </summary>
+        [Test]
+        public async Task DeadbandOfANewItemNeedsANumericTypeOfTheReplacementAsync(
+            [Values] bool isNumeric, [Values] bool isDerived)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(() => Create(DataTypeIds.Double), timeout.Token)
+                .ConfigureAwait(false);
+            NodeId pressure = provider.Id("Pressure");
+            var derived = new NodeId("DerivedPressure", provider.NamespaceIndex);
+            TypeTable typeTree = m_server.CurrentInstance.TypeTree;
+            typeTree.AddSubtype(pressure, DataTypeIds.Double);
+            typeTree.AddSubtype(derived, pressure);
+            try
+            {
+                await ReplaceProviderAsync(
+                    slot,
+                    () => Create(isNumeric ? DataTypeIds.Float : DataTypeIds.String),
+                    timeout.Token).ConfigureAwait(false);
+                await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+
+                MonitoredItemCreateResult created = await client
+                    .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Absolute, 20)).ConfigureAwait(false);
+                StatusCode expected = isNumeric ? StatusCodes.Good : StatusCodes.BadFilterNotAllowed;
+                Assert.That(created.StatusCode, Is.EqualTo(expected));
+
+                created = await client.MonitorAsync(provider.Id(LevelPath)).ConfigureAwait(false);
+                Assert.That(
+                    await client.ModifyAsync(created.MonitoredItemId, Deadband(DeadbandType.Absolute, 20))
+                        .ConfigureAwait(false),
+                    Is.EqualTo(expected));
+            }
+            finally
+            {
+                typeTree.Remove(derived);
+                typeTree.Remove(pressure);
+            }
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            DictionaryNodeProvider Create(NodeId superType)
+            {
+                var next = new DictionaryNodeProvider(ReloadNamespaceUri)
+                {
+                    OwnDataType = "Pressure",
+                    OwnSuperType = superType
+                };
+                next.Overlays[LevelPath] = metadata =>
+                    metadata.DataType = next.Id(isDerived ? "DerivedPressure" : "Pressure");
+                return provider = next;
+            }
+        }
+
+        /// <summary>
+        /// The EURange that was read for the takeover does not count when the item has another subscriber by
+        /// then, or its grants have changed: the host reads it again.
+        /// </summary>
+        [Test]
+        public async Task EuRangeOfAnotherSubscriberIsReadAgainAsync([Values] bool isTransferred)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+            Assert.That(await source.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            int reads = 0;
+
+            await ReplaceProviderAsync(
+                slot,
+                () =>
+                {
+                    provider = new DictionaryNodeProvider(ReloadNamespaceUri);
+                    provider.BeforeReadOf[LevelPath] = async () =>
+                    {
+                        // each time the interval and the value: the fourth read is the one of the takeover.
+                        if (Interlocked.Increment(ref reads) != 4)
+                        {
+                            return;
+                        }
+                        provider.SetValue(LevelRangePath, Variant.FromStructure(new Range { Low = 0, High = 2000 }));
+                        if (isTransferred)
+                        {
+                            await destination.TransferAsync(source).WaitAsync(timeout.Token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            ChangeRoles();
+                        }
+                    };
+                    return provider;
+                },
+                timeout.Token).ConfigureAwait(false);
+
+            Subscriber owner = isTransferred ? destination : source;
+            Assert.That(await owner.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            // 10 % are 200 now, and were 20 before.
+            provider.SetValue(LevelPath, Variant.From(150.0));
+            await SampledAsync(provider).ConfigureAwait(false);
+            provider.SetValue(LevelPath, Variant.From(350.0));
+            Assert.That(await owner.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(350.0));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A client can remove the filter of an item while the replacement is asked whether it fits. The item
+        /// goes on, without a status in between.
+        /// </summary>
+        [Test]
+        public async Task FilterRemovedDuringTheCheckOfTheReplacementEndsNoItemAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(
+                provider.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            StatusCode? modified = null;
+
+            await ReplaceProviderAsync(
+                slot,
+                () =>
+                {
+                    provider = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialLevel = 300.0 };
+                    provider.Statuses[LevelRangePath] = StatusCodes.BadNoData;
+                    provider.BeforeReadOf[LevelRangePath] = async () => modified ??= await client
+                        .ModifyAsync(item.MonitoredItemId, null).WaitAsync(timeout.Token).ConfigureAwait(false);
+                    return provider;
+                },
+                timeout.Token).ConfigureAwait(false);
+
+            Assert.That(modified, Is.EqualTo(StatusCodes.Good));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(300.0));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// A client can modify an item after the replaced provider has released it and before the new one
         /// has bound it. The replacement serves the item with the settings the client asked for, also when
         /// the filter it had before does not fit any more.

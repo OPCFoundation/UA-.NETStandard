@@ -291,11 +291,30 @@ namespace Opc.Ua.Server
         /// a variable that is not readable does not reach the provider. An attribute the provider
         /// leaves unanswered is read from the metadata of the node.
         /// </remarks>
-        public async ValueTask ReadAsync(
+        public ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
             ReadOnlyMemory<ReadOperation> operations,
             CancellationToken cancellationToken = default)
+        {
+            return ReadAsync(context, maxAge, operations, providerRead: null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads like <see cref="ReadAsync(OperationContext, double, ReadOnlyMemory{ReadOperation}, CancellationToken)"/>
+        /// and tells when the provider is asked: the checks before that can take long.
+        /// </summary>
+        /// <param name="context">The context of the operation.</param>
+        /// <param name="maxAge">The maximum age of the values.</param>
+        /// <param name="operations">The operations.</param>
+        /// <param name="providerRead">Called right before the provider is asked, if it is.</param>
+        /// <param name="cancellationToken">Cancels the request.</param>
+        internal async ValueTask ReadAsync(
+            OperationContext context,
+            double maxAge,
+            ReadOnlyMemory<ReadOperation> operations,
+            Action? providerRead,
+            CancellationToken cancellationToken)
         {
             List<ReadOperation>? allowed = null;
             bool readsMetadata = false;
@@ -328,6 +347,7 @@ namespace Opc.Ua.Server
             }
             if (allowed is not { Count: 0 })
             {
+                providerRead?.Invoke();
                 await m_provider
                     .ReadAsync(context, maxAge, allowed?.ToArray() ?? operations, cancellationToken)
                     .ConfigureAwait(false);
@@ -1228,7 +1248,7 @@ namespace Opc.Ua.Server
                 {
                     if (deadband.DeadbandType != (uint)DeadbandType.None)
                     {
-                        // a deadband needs a number, and the type tree knows no type of a raw provider.
+                        // a deadband needs a number, and the type tree cannot tell that of a raw provider's type.
                         variable.DataType = await ProviderTypeHierarchy
                             .FindKnownTypeAsync(
                                 m_context.GetServer(),
@@ -2608,7 +2628,9 @@ namespace Opc.Ua.Server
             out Variant value)
         {
             value = default;
-            if (!Attributes.IsValid(metadata.NodeClass, attributeId))
+            // a node whose class the provider does not tell counts as a variable, as for its access.
+            NodeClass nodeClass = metadata.NodeClass == NodeClass.Unspecified ? NodeClass.Variable : metadata.NodeClass;
+            if (!Attributes.IsValid(nodeClass, attributeId))
             {
                 return false;
             }

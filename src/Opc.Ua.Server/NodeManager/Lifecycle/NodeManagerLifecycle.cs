@@ -1064,7 +1064,7 @@ namespace Opc.Ua.Server
                     CancellationToken.None).ConfigureAwait(false);
             try
             {
-                monitoredItemTransition.MarkDeletedItems();
+                await monitoredItemTransition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
@@ -1134,8 +1134,10 @@ namespace Opc.Ua.Server
 
             var compatibleItems = new List<IMonitoredItem>(items.Length);
             var deletedItems = new List<IMonitoredItem>();
+            var rejectedSettings = new Dictionary<IMonitoredItem, long>(MonitoredItemReferenceComparer.Instance);
             foreach (IMonitoredItem monitoredItem in items)
             {
+                long? settingsRevision = MonitoredItemBinding.Find(monitoredItem)?.SettingsRevision;
                 ServiceResult result = await replacementLifecycle
                     .ValidateSourceAsync(monitoredItem, ct)
                     .ConfigureAwait(false);
@@ -1146,6 +1148,10 @@ namespace Opc.Ua.Server
                 else if (IsExpectedMonitoredItemIncompatibility(result))
                 {
                     deletedItems.Add(monitoredItem);
+                    if (settingsRevision is { } rejected)
+                    {
+                        rejectedSettings[monitoredItem] = rejected;
+                    }
                 }
                 else
                 {
@@ -1157,7 +1163,8 @@ namespace Opc.Ua.Server
                 currentLifecycle,
                 replacementLifecycle,
                 compatibleItems,
-                deletedItems);
+                deletedItems,
+                rejectedSettings: rejectedSettings);
         }
 
         /// <summary>
@@ -1614,13 +1621,18 @@ namespace Opc.Ua.Server
             /// <param name="deletedItems">Items whose nodes disappeared during reload.</param>
             /// <param name="isOwnedBySubscription">Optional test hook that verifies subscription ownership.</param>
             /// <param name="terminal">Whether lost items require client-side recreation.</param>
+            /// <param name="rejectedSettings">
+            /// The settings revisions of the deleted items the replacement refused. The refusal does not count
+            /// for an item the client modifies afterwards.
+            /// </param>
             public MonitoredItemTransition(
                 INodeManagerMonitoredItemSource? current,
                 INodeManagerMonitoredItemSource? replacement,
                 IReadOnlyList<IMonitoredItem> compatibleItems,
                 IReadOnlyList<IMonitoredItem> deletedItems,
                 Func<IMonitoredItem, bool>? isOwnedBySubscription = null,
-                bool terminal = false)
+                bool terminal = false,
+                IReadOnlyDictionary<IMonitoredItem, long>? rejectedSettings = null)
             {
                 if (current is null && (compatibleItems.Count != 0 || deletedItems.Count != 0))
                 {
@@ -1632,6 +1644,13 @@ namespace Opc.Ua.Server
                 m_deletedItems = deletedItems;
                 m_isOwnedBySubscription = isOwnedBySubscription;
                 m_terminal = terminal;
+                if (rejectedSettings is not null)
+                {
+                    foreach (KeyValuePair<IMonitoredItem, long> rejected in rejectedSettings)
+                    {
+                        m_rejectedSettings[rejected.Key] = rejected.Value;
+                    }
+                }
                 var sourceMonitoredNodeDrains = new List<Func<CancellationToken, ValueTask>>();
                 var sourceNodeIds = new HashSet<NodeId>();
                 foreach (IMonitoredItem monitoredItem in compatibleItems.Concat(deletedItems))
@@ -1668,7 +1687,8 @@ namespace Opc.Ua.Server
 
             /// <summary>
             /// Releases and adopts each subscribed item before moving to the next item.
-            /// Incompatible items are released for invalidation after admitted notifications drain.
+            /// Incompatible items are released for invalidation after admitted notifications drain, unless
+            /// the client has modified them since the replacement refused them.
             /// </summary>
             /// <param name="ct">The token that aborts handoff work.</param>
             /// <returns>The non-fatal failures that occurred while releasing or adopting individual items.</returns>
@@ -1711,7 +1731,7 @@ namespace Opc.Ua.Server
                             }
                             throw new ServiceResultException(result);
                         }
-                        if (!compatible ||
+                        if ((!compatible && !IsRejectionOutdated(monitoredItem, binding)) ||
                             m_replacement is null ||
                             binding?.IsRemoved == true ||
                             !IsOwnedBySubscription(monitoredItem))
@@ -1720,6 +1740,7 @@ namespace Opc.Ua.Server
                             continue;
                         }
                         var adoption = new MonitoredItemAdoption(sourceRevision);
+                        long? settingsRevision = binding?.SettingsRevision;
                         try
                         {
                             result = await m_replacement.AdoptSourceAsync(
@@ -1729,6 +1750,8 @@ namespace Opc.Ua.Server
                             if (ServiceResult.IsGood(result))
                             {
                                 attached = true;
+                                // it is no deleted item any more, if it was one.
+                                m_markedDeletedItems.Add(monitoredItem);
                             }
                             else if (IsDeletedDuringHandoff(monitoredItem, binding, result.StatusCode))
                             {
@@ -1740,6 +1763,10 @@ namespace Opc.Ua.Server
                                 if (!IsExpectedMonitoredItemIncompatibility(result))
                                 {
                                     failures.Add(new ServiceResultException(result));
+                                }
+                                else if (settingsRevision is { } rejected)
+                                {
+                                    m_rejectedSettings[monitoredItem] = rejected;
                                 }
                             }
                         }
@@ -1816,10 +1843,17 @@ namespace Opc.Ua.Server
             /// Marks deleted or incompatible items as removed after the replacement transition
             /// succeeds.
             /// </summary>
-            public void MarkDeletedItems()
+            /// <returns>
+            /// The items that are left out, because the client has modified them since the replacement refused
+            /// them.
+            /// </returns>
+            public IReadOnlyList<IMonitoredItem> MarkDeletedItems()
             {
+                var modified = new List<IMonitoredItem>();
                 var failures = new List<Exception>();
-                foreach (IMonitoredItem monitoredItem in m_deletedItems.Concat(m_failedItems))
+                foreach (IMonitoredItem monitoredItem in m_deletedItems
+                    .Concat(m_failedItems)
+                    .Distinct(MonitoredItemReferenceComparer.Instance))
                 {
                     if (!m_reconciledItems.TryGetValue(monitoredItem, out long sourceRevision) ||
                         m_markedDeletedItems.Contains(monitoredItem) ||
@@ -1831,8 +1865,18 @@ namespace Opc.Ua.Server
 
                     try
                     {
-                        MonitoredItemBinding.Get(monitoredItem).TryInvalidateSource(
-                            sourceRevision, m_terminal);
+                        IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(monitoredItem);
+                        if (m_replacement is null ||
+                            !m_rejectedSettings.TryGetValue(monitoredItem, out long settingsRevision))
+                        {
+                            binding.TryInvalidateSource(sourceRevision, m_terminal);
+                        }
+                        else if (!binding.TryInvalidateRejectedSource(sourceRevision, settingsRevision) &&
+                            IsRejectionOutdated(monitoredItem, binding))
+                        {
+                            modified.Add(monitoredItem);
+                            continue;
+                        }
                         m_markedDeletedItems.Add(monitoredItem);
                     }
                     catch (Exception failure) when (failure is not OutOfMemoryException)
@@ -1846,6 +1890,61 @@ namespace Opc.Ua.Server
                         "One or more invalidated monitored items could not be marked deleted.",
                         failures);
                 }
+                return modified;
+            }
+
+            /// <summary>
+            /// Marks deleted or incompatible items as removed after the replacement transition succeeds. The
+            /// replacement is asked once more to adopt an item whose client has modified it since the
+            /// replacement refused it.
+            /// </summary>
+            /// <param name="ct">Cancels the adoption.</param>
+            /// <exception cref="AggregateException">Some items were neither adopted nor marked.</exception>
+            public async ValueTask FinalizeDeletedItemsAsync(CancellationToken ct)
+            {
+                var failures = new List<Exception>();
+                foreach (IMonitoredItem monitoredItem in MarkDeletedItems())
+                {
+                    IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(monitoredItem);
+                    var adoption = new MonitoredItemAdoption(m_reconciledItems[monitoredItem]);
+                    try
+                    {
+                        ServiceResult result = await m_replacement!.AdoptSourceAsync(monitoredItem, adoption, ct)
+                            .ConfigureAwait(false);
+                        if (ServiceResult.IsGood(result))
+                        {
+                            m_markedDeletedItems.Add(monitoredItem);
+                            continue;
+                        }
+                        if (!IsExpectedMonitoredItemIncompatibility(result) &&
+                            !IsDeletedDuringHandoff(monitoredItem, binding, result.StatusCode))
+                        {
+                            failures.Add(new ServiceResultException(result));
+                        }
+                    }
+                    catch (Exception failure) when (failure is not OutOfMemoryException)
+                    {
+                        failures.Add(failure);
+                    }
+                    binding.TryInvalidateSource(adoption.SourceRevision, m_terminal);
+                    m_markedDeletedItems.Add(monitoredItem);
+                }
+                if (failures.Count > 0)
+                {
+                    throw new AggregateException(
+                        "One or more modified monitored items could not be handed over.",
+                        failures);
+                }
+            }
+
+            /// <summary>
+            /// Whether the client has modified an item since the replacement refused it.
+            /// </summary>
+            private bool IsRejectionOutdated(IMonitoredItem monitoredItem, IMonitoredItemGenerationBinding? binding)
+            {
+                return binding != null &&
+                    m_rejectedSettings.TryGetValue(monitoredItem, out long settingsRevision) &&
+                    binding.SettingsRevision != settingsRevision;
             }
 
             private void MarkAttachFailure(IMonitoredItem monitoredItem)
@@ -1879,7 +1978,13 @@ namespace Opc.Ua.Server
                 new(MonitoredItemReferenceComparer.Instance);
 
             private readonly List<IMonitoredItem> m_failedItems = [];
+
+            /// <summary>The items nothing is left to do for: those marked deleted, and those adopted.</summary>
             private readonly HashSet<IMonitoredItem> m_markedDeletedItems =
+                new(MonitoredItemReferenceComparer.Instance);
+
+            /// <summary>The settings revision with which the replacement refused each item.</summary>
+            private readonly Dictionary<IMonitoredItem, long> m_rejectedSettings =
                 new(MonitoredItemReferenceComparer.Instance);
 
             /// <summary>Whether the source consumers have already completed this transition's fences.</summary>
