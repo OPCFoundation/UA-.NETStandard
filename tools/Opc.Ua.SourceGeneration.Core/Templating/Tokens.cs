@@ -239,5 +239,17 @@ namespace Opc.Ua.SourceGeneration
         public static string ListOfInitOnlyBackingFields => nameof(ListOfInitOnlyBackingFields);
         public static string ListOfPooledExtensions => nameof(ListOfPooledExtensions);
         public static string ListOfFieldResets => nameof(ListOfFieldResets);
+        public static string Index => nameof(Index);
+        public static string TableData => nameof(TableData);
+        public static string ListOfNodeStateFactories => nameof(ListOfNodeStateFactories);
+        public static string ListOfStateClassCases => nameof(ListOfStateClassCases);
+        public static string ListOfStateClassMethods => nameof(ListOfStateClassMethods);
+        public static string ListOfStateClasses => nameof(ListOfStateClasses);
+        public static string ListOfValueCases => nameof(ListOfValueCases);
+        public static string ListOfValueMethods => nameof(ListOfValueMethods);
+        public static string ListOfValueFactories => nameof(ListOfValueFactories);
+        public static string SetChildMethod => nameof(SetChildMethod);
+        public static string ListOfChildSetters => nameof(ListOfChildSetters);
+        public static string ChildSetterCode => nameof(ChildSetterCode);
     }
 }

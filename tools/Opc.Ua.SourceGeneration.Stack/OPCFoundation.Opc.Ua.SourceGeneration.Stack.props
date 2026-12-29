@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project>
   <!--
     Makes the stack generator's MSBuild properties visible to the compiler.
@@ -7,5 +9,6 @@
   <ItemGroup>
     <CompilerVisibleProperty Include="StackSourceGeneratorMode" />
     <CompilerVisibleProperty Include="StackSourceGeneratorExclude" />
+    <CompilerVisibleProperty Include="StackSourceGeneratorNodeStateFormat" />
   </ItemGroup>
 </Project>

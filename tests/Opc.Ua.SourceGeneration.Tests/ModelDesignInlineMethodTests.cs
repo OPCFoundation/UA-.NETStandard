@@ -80,7 +80,9 @@ namespace Opc.Ua.SourceGeneration
             var options = new AnalyzerOptionsProvider(
                 new Dictionary<string, string>
                 {
-                    ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true"
+                    ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
+                    // The test checks the text of the generated code.
+                    ["build_property.ModelSourceGeneratorNodeStateFormat"] = "Code"
                 });
             GeneratorDriver driver = CSharpGeneratorDriver.Create(new ModelSourceGenerator())
                 .WithUpdatedParseOptions(
