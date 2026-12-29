@@ -131,8 +131,10 @@ namespace Opc.Ua
             }
             finally
             {
-                Interlocked.Decrement(ref m_reconnects);
+                // The tables that were read meanwhile can be those of the old connection. They are
+                // outdated before any tables can be used again.
                 OnConnectionLost();
+                Interlocked.Decrement(ref m_reconnects);
             }
         }
 
@@ -253,7 +255,7 @@ namespace Opc.Ua
         /// </summary>
         private void OnConnectionLost()
         {
-            Interlocked.Exchange(ref m_connection, new SessionlessInvokeConnection()).Lose();
+            SessionlessInvokeConnection.Replace(ref m_connection);
         }
 
         /// <summary>
@@ -593,7 +595,7 @@ namespace Opc.Ua
                         return (tables, null);
                     }
 
-                    SessionlessInvokeConnection connection = m_connection;
+                    SessionlessInvokeConnection connection = Volatile.Read(ref m_connection);
                     IServiceResponse response;
                     try
                     {
@@ -631,7 +633,7 @@ namespace Opc.Ua
                         return (tables, null);
                     }
                 }
-                return (ServerTables.CreateWithoutVersion(m_connection), null);
+                return (ServerTables.CreateWithoutVersion(Volatile.Read(ref m_connection)), null);
             }
             finally
             {
@@ -876,7 +878,7 @@ namespace Opc.Ua
         // inner channel's lock
         private int m_holds = 1;
         private volatile ServerTables? m_serverTables;
-        private volatile SessionlessInvokeConnection m_connection = new();
+        private SessionlessInvokeConnection m_connection = new();
         private int m_reconnects;
     }
 }

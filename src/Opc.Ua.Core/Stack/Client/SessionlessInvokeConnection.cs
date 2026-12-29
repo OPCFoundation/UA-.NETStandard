@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Threading;
+
 namespace Opc.Ua
 {
     /// <summary>
@@ -21,6 +23,29 @@ namespace Opc.Ua
         public void Lose()
         {
             m_isLost = true;
+        }
+
+        /// <summary>
+        /// Marks a connection as lost and puts another one in its place. In this order, so that
+        /// nobody can use the old one as valid when another call has replaced it.
+        /// </summary>
+        /// <param name="connection">The connection.</param>
+        public static void Replace(ref SessionlessInvokeConnection connection)
+        {
+            var replacement = new SessionlessInvokeConnection();
+            SessionlessInvokeConnection current = Volatile.Read(ref connection);
+            while (true)
+            {
+                current.Lose();
+                SessionlessInvokeConnection seen = Interlocked.CompareExchange(
+                    ref connection, replacement, current);
+                if (ReferenceEquals(seen, current))
+                {
+                    return;
+                }
+                // another call replaced it meanwhile, maybe before this loss
+                current = seen;
+            }
         }
 
         private volatile bool m_isLost;
