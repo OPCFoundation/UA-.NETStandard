@@ -350,8 +350,9 @@ namespace Opc.Ua.AI.Tests
                 });
         }
 
-        [Test]
-        public async Task InvokeAsyncWhenFallbackReturnsNoOutputsUsesDefaultsAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task InvokeAsyncWhenFallbackHasNoUsageUsesDefaultsAsync(bool nullBody)
         {
             var harness = new AISessionHarness();
             SetupFirstResolutionMissingThenPresent(
@@ -363,7 +364,9 @@ namespace Opc.Ua.AI.Tests
             List<CallMethodRequest> calls = SetupCallResults(
                 harness,
                 CallResult(StatusCodes.BadMethodInvalid),
-                CallResult(StatusCodes.Good));
+                CallResult(StatusCodes.Good, nullBody
+                    ? [Variant.Null, Variant.Null, Variant.Null, Variant.From(ExtensionObject.Null)]
+                    : []));
 
             AIInvokeResult result = await harness.Client.Deployment(harness.DeploymentNodeId)
                 .InvokeAsync(

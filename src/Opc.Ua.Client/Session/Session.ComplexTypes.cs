@@ -12,7 +12,7 @@ namespace Opc.Ua.Client
     /// <summary>
     /// Owns per-generation type discovery and installs the optional delivery adapter.
     /// </summary>
-    public partial class Session
+    public partial class Session : ITypeMetadataInvalidator
     {
         /// <summary>
         /// Gets the effective discovery and application value delivery policy for this session.
@@ -203,6 +203,12 @@ namespace Opc.Ua.Client
                 }
                 return ResponsePolicyChannel.SendAsync(channel, request, origin, ct);
             }
+        }
+
+        /// <inheritdoc/>
+        void ITypeMetadataInvalidator.InvalidateTypeMetadata()
+        {
+            InvalidateTypeMetadata();
         }
 
         /// <summary>
@@ -437,5 +443,12 @@ namespace Opc.Ua.Client
         [LoggerMessage(EventId = ClientEventIds.SessionContinued + 2, Level = LogLevel.Warning,
             Message = "Full complex type loading did not register every type. Unknown values may remain encoded.")]
         public static partial void IncompleteComplexTypeLoad(this ILogger logger);
+
+        /// <summary>
+        /// Reports a failed discovery shutdown without preventing the rest of the session from closing.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.SessionContinued + 3, Level = LogLevel.Error,
+            Message = "Error retiring complex type discovery during session disposal.")]
+        public static partial void ComplexTypeRetirementFailed(this ILogger logger, Exception exception);
     }
 }

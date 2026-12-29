@@ -207,7 +207,7 @@ namespace Opc.Ua.WotCon.Client
         /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<WoTValidationOutcomeDataType> ValidateAsync(CancellationToken ct = default)
         {
-            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+            ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(Session, ct).ConfigureAwait(false);
             var request = new CallMethodRequest
             {
                 ObjectId = ResourceNodeId,

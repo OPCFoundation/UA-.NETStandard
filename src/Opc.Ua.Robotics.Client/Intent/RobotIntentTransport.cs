@@ -653,11 +653,11 @@ namespace Opc.Ua.Robotics.Client.Intent
         }
 
         /// <summary>
-        /// Selects one session for the submission and all typed reads made by its tracking handle.
+        /// Selects a typed session for a single snapshot or a submission and its initial snapshot.
         /// </summary>
-        internal UaRobotIntentTransport ForTracking()
+        internal async ValueTask<IRobotIntentTransport> ForTrackingAsync(CancellationToken ct)
         {
-            ISessionClient owner = ObjectTypeClient.RequireTypedOutputs(m_session);
+            ISessionClient owner = await ObjectTypeClient.RequireTypedOutputsAsync(m_session, ct).ConfigureAwait(false);
             return ReferenceEquals(owner, m_session) ? this : new UaRobotIntentTransport(
                 owner as ISession ?? throw new ServiceResultException(StatusCodes.BadNotSupported),
                 ControllerId,

@@ -512,7 +512,14 @@ namespace Opc.Ua.Client
                 return;
             }
             m_disposeAsyncCalled = true;
-            await DisposeComplexTypesAsync().ConfigureAwait(false);
+            try
+            {
+                await DisposeComplexTypesAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                m_logger.ComplexTypeRetirementFailed(ex);
+            }
 
             if (disposing)
             {

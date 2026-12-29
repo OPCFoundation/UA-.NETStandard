@@ -131,8 +131,8 @@ namespace Opc.Ua.Robotics.Client.Intent
             IntentDataType intent,
             CancellationToken cancellationToken = default)
         {
-            RobotIntentControllerClient controller = ForTracking();
-            IntentSubmissionResult result = await controller.Transport.SubmitIntentAsync(intent, cancellationToken)
+            IRobotIntentTransport target = await GetTrackingTransportAsync(cancellationToken).ConfigureAwait(false);
+            IntentSubmissionResult result = await target.SubmitIntentAsync(intent, cancellationToken)
                 .ConfigureAwait(false);
             if (!result.Accepted)
             {
@@ -142,7 +142,7 @@ namespace Opc.Ua.Robotics.Client.Intent
                     result.Failure,
                     result.Message.Text ?? string.Empty);
             }
-            return await controller.StartOperationAsync(result.IntentId, result.Operation, cancellationToken)
+            return await StartOperationAsync(result.IntentId, result.Operation, target, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -164,7 +164,7 @@ namespace Opc.Ua.Robotics.Client.Intent
             NodeId operation,
             CancellationToken cancellationToken = default)
         {
-            return ForTracking().StartOperationAsync(intentId, operation, cancellationToken);
+            return StartOperationAsync(intentId, operation, null, cancellationToken);
         }
 
         /// <summary>
@@ -309,9 +309,9 @@ namespace Opc.Ua.Robotics.Client.Intent
             MissionDataType mission,
             CancellationToken cancellationToken = default)
         {
-            RobotIntentControllerClient controller = ForTracking();
+            IRobotIntentTransport target = await GetTrackingTransportAsync(cancellationToken).ConfigureAwait(false);
             MissionSubmissionResult result = await SubmitMissionCoreAsync(
-                controller.Transport, mission, cancellationToken).ConfigureAwait(false);
+                target, mission, cancellationToken).ConfigureAwait(false);
             if (!result.Accepted)
             {
                 throw ServiceResultException.Create(
@@ -321,7 +321,7 @@ namespace Opc.Ua.Robotics.Client.Intent
                     result.Message.Text ?? string.Empty);
             }
             string id = result.MissionId.Length == 0 ? mission.MissionId ?? string.Empty : result.MissionId;
-            return await controller.StartMissionAsync(id, result.Operation, cancellationToken).ConfigureAwait(false);
+            return await StartMissionAsync(id, result.Operation, target, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -332,7 +332,7 @@ namespace Opc.Ua.Robotics.Client.Intent
             NodeId missionNode,
             CancellationToken cancellationToken = default)
         {
-            return ForTracking().StartMissionAsync(missionId, missionNode, cancellationToken);
+            return StartMissionAsync(missionId, missionNode, null, cancellationToken);
         }
 
         /// <summary>
@@ -399,10 +399,14 @@ namespace Opc.Ua.Robotics.Client.Intent
             return lease;
         }
 
-        private RobotIntentControllerClient ForTracking()
+        /// <summary>
+        /// Checks the target for one submission or snapshot. Handles retain the controller's original facade.
+        /// </summary>
+        internal ValueTask<IRobotIntentTransport> GetTrackingTransportAsync(CancellationToken ct)
         {
-            IRobotIntentTransport target = Transport is UaRobotIntentTransport ua ? ua.ForTracking() : Transport;
-            return ReferenceEquals(target, Transport) ? this : new RobotIntentControllerClient(target);
+            return Transport is UaRobotIntentTransport ua
+                ? ua.ForTrackingAsync(ct)
+                : new ValueTask<IRobotIntentTransport>(Transport);
         }
 
         private async ValueTask<MissionSubmissionResult> SubmitMissionCoreAsync(
@@ -430,12 +434,13 @@ namespace Opc.Ua.Robotics.Client.Intent
         private async ValueTask<IntentOperationHandle> StartOperationAsync(
             string intentId,
             NodeId operation,
+            IRobotIntentTransport? target,
             CancellationToken cancellationToken)
         {
             IntentOperationHandle handle = new(this, intentId, operation);
             try
             {
-                await handle.StartAsync(cancellationToken).ConfigureAwait(false);
+                await handle.StartAsync(target, cancellationToken).ConfigureAwait(false);
                 return handle;
             }
             catch
@@ -448,12 +453,13 @@ namespace Opc.Ua.Robotics.Client.Intent
         private async ValueTask<MissionHandle> StartMissionAsync(
             string missionId,
             NodeId missionNode,
+            IRobotIntentTransport? target,
             CancellationToken cancellationToken)
         {
             MissionHandle handle = new(this, missionId, missionNode);
             try
             {
-                await handle.StartAsync(cancellationToken).ConfigureAwait(false);
+                await handle.StartAsync(target, cancellationToken).ConfigureAwait(false);
                 return handle;
             }
             catch

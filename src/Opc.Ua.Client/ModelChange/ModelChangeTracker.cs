@@ -18,6 +18,12 @@ namespace Opc.Ua.Client.ModelChange
     /// streaming subscription on the Server object's
     /// <c>GeneralModelChangeEventType</c> notifier.
     /// </summary>
+    /// <remarks>
+    /// The tracker invalidates lazy type definitions through the owning session supplied as
+    /// the acknowledgement or namespace facet, or through the built-in session node cache.
+    /// When only a custom cache or a stream is supplied and no session can be identified,
+    /// the application is responsible for refreshing any private type definitions.
+    /// </remarks>
     public sealed class ModelChangeTracker : IModelChangeTracker
     {
         private readonly IStreamingSubscription? m_streaming;
@@ -524,14 +530,17 @@ namespace Opc.Ua.Client.ModelChange
             // Refresh its private definitions once, even if node cache invalidation failed.
             try
             {
-                switch (m_acknowledgements as ISession ?? m_namespaceTables as ISession)
+                ITypeMetadataInvalidator? owner =
+                    GetMetadataOwner(m_acknowledgements) ??
+                    GetMetadataOwner(m_namespaceTables) ??
+                    GetMetadataOwner((m_nodeCache as NodeCache)?.Session);
+                if (owner != null)
                 {
-                    case Session session:
-                        session.InvalidateTypeMetadata();
-                        break;
-                    case ManagedSession managed:
-                        managed.InvalidateTypeMetadata();
-                        break;
+                    owner.InvalidateTypeMetadata();
+                }
+                else
+                {
+                    m_logger.ModelChangeTrackerNoMetadataOwner();
                 }
             }
             catch (Exception ex)
@@ -552,6 +561,13 @@ namespace Opc.Ua.Client.ModelChange
                 m_logger.ModelChangeTrackerSubscriberThrew(ex);
             }
             return succeeded;
+        }
+
+        private static ITypeMetadataInvalidator? GetMetadataOwner(object? source)
+        {
+            // Resolve a movable facade on every event, not when the tracker is constructed.
+            return source as ITypeMetadataInvalidator ??
+                (source as IActiveSessionSource)?.Current as ITypeMetadataInvalidator;
         }
 
         private ModelChangeStructureDataType? ReadChange(ExtensionObject entry)
@@ -597,14 +613,17 @@ namespace Opc.Ua.Client.ModelChange
             CancellationToken ct)
         {
             INamespaceTableRefresher? namespaceTables = m_namespaceTables;
-            if (namespaceTables == null ||
-                !RequiresNamespaceTableRefresh(namespaceTables, changes,
-                    requiresFullInvalidation))
+            if (namespaceTables == null)
             {
                 return (false, true);
             }
             try
             {
+                // A redundant session can lose its leader while we inspect NamespaceUris.
+                if (!RequiresNamespaceTableRefresh(namespaceTables, changes, requiresFullInvalidation))
+                {
+                    return (false, true);
+                }
                 await namespaceTables.FetchNamespaceTablesAsync(ct)
                     .ConfigureAwait(false);
                 return (true, true);
@@ -703,5 +722,12 @@ namespace Opc.Ua.Client.ModelChange
         [LoggerMessage(EventId = ClientEventIds.ModelChangeTrackerContinued + 0, Level = LogLevel.Warning,
             Message = "Could not decode a model change ({StatusCode}); invalidating the entire node cache.")]
         public static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
+
+        /// <summary>
+        /// Reports when a standalone tracker cannot refresh a session's private definitions.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.ModelChangeTrackerContinued + 1, Level = LogLevel.Debug,
+            Message = "No owning session was available to invalidate lazy type definitions after a model change.")]
+        public static partial void ModelChangeTrackerNoMetadataOwner(this ILogger logger);
     }
 }

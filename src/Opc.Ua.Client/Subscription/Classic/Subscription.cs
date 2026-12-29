@@ -4569,12 +4569,6 @@ namespace Opc.Ua.Client
                 response.RevisedMaxKeepAliveCount,
                 response.RevisedLifetimeCount);
 
-            if (deliveryError != null && !recovering)
-            {
-                CurrentPublishingEnabled = false;
-                ChangesCompleted();
-                deliveryError.Rethrow();
-            }
             try
             {
                 try

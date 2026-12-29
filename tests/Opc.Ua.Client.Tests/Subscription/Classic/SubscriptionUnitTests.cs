@@ -854,19 +854,38 @@ namespace Opc.Ua.Client.Tests
                 response,
                 ["ResponseHeader.AdditionalHeader"],
                 new ServiceResultException(StatusCodes.BadDecodingError));
-            ISession session = BuildSessionMock(setup: mock => mock.Setup(service => service.CreateSubscriptionAsync(
-                It.IsAny<RequestHeader>(), It.IsAny<double>(), It.IsAny<uint>(), It.IsAny<uint>(),
-                It.IsAny<uint>(), false, It.IsAny<byte>(), It.IsAny<CancellationToken>())).Throws(failure));
+            ISession session = BuildSessionMock(setup: mock =>
+            {
+                mock.Setup(service => service.CreateSubscriptionAsync(
+                    It.IsAny<RequestHeader>(), It.IsAny<double>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                    It.IsAny<uint>(), false, It.IsAny<byte>(), It.IsAny<CancellationToken>())).Throws(failure);
+                mock.Setup(service => service.CreateMonitoredItemsAsync(
+                    It.IsAny<RequestHeader>(), 64, It.IsAny<TimestampsToReturn>(),
+                    It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new CreateMonitoredItemsResponse
+                    {
+                        Results = [new MonitoredItemCreateResult { MonitoredItemId = 42 }]
+                    });
+                mock.Setup(service => service.SetPublishingModeAsync(
+                    It.IsAny<RequestHeader>(), true, It.Is<ArrayOf<uint>>(ids => ids.Count == 1 && ids[0] == 64),
+                    It.IsAny<CancellationToken>())).ReturnsAsync(new SetPublishingModeResponse
+                    {
+                        Results = [StatusCodes.Good]
+                    });
+            });
             using var subscription = new Subscription(
                 NUnitTelemetryContext.Create(), new() { PublishingEnabled = true })
             {
                 Session = session
             };
+            var item = new MonitoredItem(NUnitTelemetryContext.Create()) { StartNodeId = new NodeId(123u, 2) };
+            subscription.AddItem(item);
             ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
                 async () => await subscription.CreateAsync().ConfigureAwait(false)).ConfigureAwait(false);
             Assert.That(thrown, Is.SameAs(failure));
             Assert.That(subscription.Id, Is.EqualTo(64));
-            Assert.That(subscription.CurrentPublishingEnabled, Is.False);
+            Assert.That(item.Status.Id, Is.EqualTo(42));
+            Assert.That(subscription.CurrentPublishingEnabled, Is.True);
         }
 
         /// <summary>

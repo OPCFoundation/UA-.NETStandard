@@ -126,6 +126,73 @@ namespace Opc.Ua.Robotics.Tests
                 It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        /// <summary>
+        /// A handle keeps the facade for commands and selects a fresh typed session for later snapshots.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task TrackingFollowsPromotedSessionAsync(bool mission, bool submit)
+        {
+            NodeId node = mission ? MissionNode : OperationNode;
+            using TransportHarness first = TransportHarness.Create(SubmitAccepted("id", node));
+            using TransportHarness second = TransportHarness.Create([Variant.From(true)]);
+            if (mission)
+            {
+                first.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 1 });
+                second.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 2 });
+            }
+            else
+            {
+                first.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "first" });
+                second.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "second" });
+            }
+            ISession active = first.Session.Object;
+            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => active);
+            facade.Session.Setup(s => s.CallAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .Returns<RequestHeader, ArrayOf<CallMethodRequest>, CancellationToken>(
+                    (header, calls, ct) => active.CallAsync(header, calls, ct));
+            facade.Streaming.Setup(s => s.SubscribeDataChangesAsync(
+                It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>())).Returns(NoChangesAsync());
+            RobotIntentControllerClient controller = new(facade.Transport);
+
+            if (mission)
+            {
+                await using MissionHandle handle = submit
+                    ? await controller.SubmitAndTrackMissionAsync(new MissionDataType()).ConfigureAwait(false)
+                    : await controller.TrackMissionAsync("id", node).ConfigureAwait(false);
+                Assert.That(handle.Current.Mission.MissionUpdateId, Is.EqualTo(1));
+                active = second.Session.Object;
+                MissionWaitResult wait = await handle.WaitForCompletionAsync(TimeSpan.Zero).ConfigureAwait(false);
+                Assert.That(wait.Current.Mission.MissionUpdateId, Is.EqualTo(2));
+                IntentCommandOutcome cancel = await handle.CancelAsync(StopModeEnum.QuickStop).ConfigureAwait(false);
+                Assert.That(cancel.Accepted, Is.True);
+                AssertMethod(second.SingleCall(), second.MethodNode(RiMethodIds.IntentControllerType_CancelMission), 2);
+            }
+            else
+            {
+                await using IntentOperationHandle handle = submit
+                    ? await controller.SubmitIntentAsync(WaitIntent()).ConfigureAwait(false)
+                    : await controller.TrackOperationAsync("id", node).ConfigureAwait(false);
+                Assert.That(handle.Current.CurrentPose.FrameId, Is.EqualTo("first"));
+                active = second.Session.Object;
+                await handle.RefreshAsync().ConfigureAwait(false);
+                Assert.That(handle.Current.CurrentPose.FrameId, Is.EqualTo("second"));
+                IntentCommandOutcome pause = await handle.PauseAsync().ConfigureAwait(false);
+                IntentCommandOutcome cancel = await handle.CancelAsync(StopModeEnum.QuickStop).ConfigureAwait(false);
+                Assert.That(pause.Accepted, Is.True);
+                Assert.That(cancel.Accepted, Is.True);
+                Assert.That(second.Calls, Has.Count.EqualTo(2));
+                AssertMethod(second.Calls[0], second.MethodNode(RiMethodIds.IntentControllerType_Pause), 0);
+                AssertMethod(second.Calls[1], second.MethodNode(RiMethodIds.IntentControllerType_CancelIntent), 2);
+            }
+            Assert.That(first.Calls, Has.Count.EqualTo(submit ? 1 : 0));
+            facade.Streaming.Verify(s => s.SubscribeDataChangesAsync(
+                It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Test]
         public async Task SubmitIntentMarshalsDeclaredObjectMethodAndIntentArgument()
         {

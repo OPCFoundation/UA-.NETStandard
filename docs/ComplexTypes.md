@@ -449,6 +449,9 @@ Connecting, prefetching a monitored item's declaration and forwarding a compatib
 the dictionary load. No additional configuration is needed. On demand, the client checks the number of
 dictionaries and counts type declarations as it reads each schema. It stops at `MaxTypesPerLoad` rather
 than parsing the remaining dictionaries or walking the full Structure subtype tree to prefetch encodings.
+The client logs and skips an unreadable or malformed dictionary. Declarations scanned before a parse
+error still count toward the limit. A description with multiple possible owners is skipped rather than
+assigned to an arbitrary type.
 
 The client caches the resulting types privately for the session generation. Other types from those
 dictionaries are available without another download while cached. Eviction or a model change can require
@@ -519,8 +522,12 @@ decoded CLR type. `TryGetAsBinary`, `TryGetAsJson` and `TryGetAsXml` expose enco
 a request to resolve. `ResolveAsync` returns a separate instance; reuse it when reading multiple fields. An unbound
 raw body has no session from which to discover its definition. A stale body cannot be resolved against a successor.
 Register application codecs before opening the session when possible. If a companion client registers codecs
-later, the next lookup rebuilds the private cache from the new registrations. A model change also clears cached
-definitions without invalidating open file handles. Discovery never publishes types to the shared channel
+later, the next lookup rebuilds the private cache from the new registrations. `ModelChangeTracker` also clears
+the private definitions when supplied with the session, its built-in node cache or a redundant session with
+an active leader. If a custom cache or stream does not identify a session, the application must refresh its
+own definitions. When the cache changes during conversion, the client starts again from the received value
+within the original timeout. It does not repeat the service request or invalidate open file handles.
+Discovery never publishes types to the shared channel
 factory. OnDemand decodes even registered application bodies after receipt, so a codec failure cannot
 hide a completed service response. Handwritten codecs that
 contain nested application bodies must implement `IVisitableEncodeable` or `IStructure`. Otherwise a nested
@@ -529,7 +536,9 @@ The same applies when a generated `[DataType]` derives from an older assembly wi
 If decoding the base captures a nested body, regenerate the base assembly and rebuild the derived type.
 An inherited scalar or a nested body declared only by the derived type does not require that helper.
 
-In Explicit mode, generated proxies reject calls with typed structure outputs before sending the request.
+In Explicit mode, node reads still decode standard role permissions and structure and enum definitions
+using registered codecs. Application values remain encoded. Generated proxies reject calls with typed
+structure outputs before sending the request.
 This includes scalar, array and matrix outputs backed by the `OptionSet` structure. Integer-backed
 flags and outputs returned as raw `Variant` values do not trigger this check.
 Use `CallAsync` with `Variant` arguments and resolve only the outputs you need. Typed helpers such as
@@ -541,11 +550,13 @@ If a generated proxy cannot convert a completed method's outputs to its declared
 Inspect those results instead of retrying a method that may already have changed server state.
 When writing a typed helper, call `ExtensionObjectResolution.RequireTypedValue(value)` before treating a
 failed structure lookup as an absent value. If the operation changes server state before returning a typed
-result, first select the target with `ObjectTypeClient.RequireTypedOutputs(session)` and use that target
+result, first select the target with `await ObjectTypeClient.RequireTypedOutputsAsync(session, ct)` and use it
 throughout the operation. For example, `RegisterWeightAsync` and a bulk WoT upload with refresh reject
 Explicit mode before the first change. To upload without a typed refresh, set `refresh: false`.
 Session wrappers should implement `IApplicationValueDelivery` and return the active `TypedOutputSession`
-or `null` for Explicit mode. Generated proxies use that session for the call and any instance-method fallback.
+or `null` for Explicit mode. Wrappers that must wait for a target implement `IAsyncApplicationValueDelivery`.
+For example, a redundant client waits for a leader or cancellation before a typed call or file open.
+Generated proxies use the selected session for the call and any instance-method fallback.
 If a redundant client switches leaders during fallback, the proxy stops rather than sending to a different leader.
 
 Avoid awaiting discovery in a subscription handler: copy the notification data you need, then process it outside
@@ -561,7 +572,9 @@ costs an extra encoding pass, but does not resolve the opaque bodies or require 
 reserves space for generated request handles and timestamps, so a message right at the size limit can
 be rejected even if the next actual header would have been shorter.
 
-OnDemand writes also reject captured values from a session whose namespace or server indexes have a different
+OnDemand forwards an encoded `ExtensionObject` you constructed yourself without looking up its type.
+You are responsible for its embedded identifiers because the client has no source session to compare.
+OnDemand writes reject captured values from a session whose namespace or server indexes have a different
 meaning at the destination. Resolve the value at the source and explicitly map the identifiers before submitting
 the typed value. When a Web API response introduces a URI inside a captured JSON body, resolving it registers
 the URI in the source session's tables, not just in a private type cache.
@@ -590,13 +603,17 @@ fails rather than silently discarding a possible default instance. Eager decodin
 - Operation limits can split a service into several wire requests. The client converts the combined response.
   If the session generation changes between batches, the client stops rather than sending the rest under a
   different identity. Earlier batches may already have changed the server.
+- A managed session waits asynchronously for channel recovery before preparing an application request.
+  If the transport drops during an idempotent request such as Read, the client can prepare it again with a
+  fresh decoder. It does not retry Write or Call, or repeat a request because response conversion failed.
 - When creating or modifying monitored items, inspect `RawFilterResult` and `FilterResultError` on the classic
   item status or the V2 `IMonitoredItemFilterResult` interface. A rejected filter can still carry diagnostics.
   On a rejected Classic modification with no new diagnostics, `FilterResult` shows the last accepted result.
   A failed filter-result conversion hides the typed result. It does not mean the server rejected the item.
   The error contains the original results and server-assigned identifiers.
-  During initial creation, the classic client keeps the issued IDs and tries to enable publishing before it
-  reports a filter conversion error. This completion step has its own 10-second timeout, independent of caller
+  During initial creation, the classic client keeps the issued IDs, creates the monitored items and tries
+  to enable publishing before reporting a subscription header or filter conversion error.
+  The activation step has its own 10-second timeout, independent of caller
   cancellation. If activation also fails, check `CurrentPublishingEnabled` and the client log before retrying
   activation, not creation. The V2 client reports `SubscriptionState.Error` for a local failure in a
   subscription control response and keeps the server's revised settings instead of repeating the operation.
@@ -750,6 +767,8 @@ old decoder may no longer be usable. Check both the gap buffer and the incoming 
 before requesting another copy with Republish. An empty transfer list means the server has no copies.
 Reactivation of the same session supplies no list, so the worker can still try Republish. A response
 decoded before reactivation can arrive after it; the live session can recover it without a second activation.
+If the channel drops during discovery, the worker keeps the sequence for recovery even if the session
+has not yet received the reconnect callback.
 
 - **Classic:** The worker waits up to 10 seconds for session and channel recovery, including managed reconnect
   backoff, then tries once in the original delivery slot. With `RepublishAfterTransfer`, a live transfer

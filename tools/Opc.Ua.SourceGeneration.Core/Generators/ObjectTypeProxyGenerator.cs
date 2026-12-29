@@ -733,7 +733,9 @@ namespace Opc.Ua.SourceGeneration
                     output.ValueRank, targetNamespace, namespaces, output.IsOptional) != "global::Opc.Ua.Variant");
             if (typed)
             {
-                context.Out.WriteLine("    var {0} = base.EnsureTypedOutputsSupported();", typedSession);
+                context.Out.WriteLine(
+                    "    var {0} = await base.EnsureTypedOutputsSupportedAsync(ct).ConfigureAwait(false);",
+                    typedSession);
             }
 
             if (outputs.Length != 0)

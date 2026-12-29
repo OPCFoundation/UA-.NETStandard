@@ -25,7 +25,8 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentNullException(nameof(document));
             }
-            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(document.Session);
+            ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(document.Session, ct)
+                .ConfigureAwait(false);
             if (!ReferenceEquals(target, document.Session))
             {
                 document = new WoTDocumentTypeClient(target, document.ObjectId, document.Telemetry);

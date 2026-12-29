@@ -29,6 +29,11 @@ namespace Opc.Ua.Client
         public StringTable ServerUris => m_session.MessageContext.ServerUris;
 
         /// <summary>
+        /// Gets the client that owns the metadata used for node reads.
+        /// </summary>
+        internal ISessionClient Session => m_session;
+
+        /// <summary>
         /// Prevents lazy discovery from treating an inaccessible definition as a legacy server.
         /// </summary>
         internal bool CheckDataTypeDefinitionStatus { get; init; }
@@ -833,10 +838,9 @@ namespace Opc.Ua.Client
                     // DataTypeDefinition Attribute
                     value = GetAttribute(attributes, Attributes.DataTypeDefinition);
 
-                    if (!value.IsNull)
+                    if (!value.IsNull && value.WrappedValue.TryGetValue(out ExtensionObject definition))
                     {
-                        dataTypeNode.DataTypeDefinition =
-                            value.WrappedValue.TryGetValue(out ExtensionObject eo) ? eo : default;
+                        dataTypeNode.DataTypeDefinition = ReadDataTypeDefinition(definition);
                     }
 
                     node = dataTypeNode;
@@ -966,41 +970,16 @@ namespace Opc.Ua.Client
 
             // RolePermissions Attribute
             if (attributes.TryGetValue(Attributes.RolePermissions, out value) &&
-                !value.IsNull)
+                !value.IsNull && value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> rolePermissions))
             {
-                if (value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> rolePermissions))
-                {
-                    ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
-                    // Preserve original behavior of inserting null entries when an
-                    // ExtensionObject cannot be decoded into a RolePermissionType. The
-                    // declared element type of node.RolePermissions is non-nullable so
-                    // the failure branch uses null! to suppress nullability metadata.
-                    var rolePermissionList = new List<RolePermissionType>();
-                    foreach (ExtensionObject rolePermission in rolePermissions)
-                    {
-                        rolePermissionList.Add(rolePermission.TryGetValue(
-                            out RolePermissionType? rolePermissionType) ? rolePermissionType! : null!);
-                    }
-                    node.RolePermissions = rolePermissionList;
-                }
+                node.RolePermissions = rolePermissions.ConvertAll(ReadRolePermission);
             }
 
             // UserRolePermissions Attribute
             if (attributes.TryGetValue(Attributes.UserRolePermissions, out value) &&
-                !value.IsNull)
+                !value.IsNull && value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> userRolePermissions))
             {
-                if (value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> userRolePermissions))
-                {
-                    ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
-                    // See RolePermissions above for the rationale behind the null! casts.
-                    var userRolePermissionList = new List<RolePermissionType>();
-                    foreach (ExtensionObject rolePermission in userRolePermissions)
-                    {
-                        userRolePermissionList.Add(rolePermission.TryGetValue(
-                            out RolePermissionType? rolePermissionType) ? rolePermissionType! : null!);
-                    }
-                    node.UserRolePermissions = userRolePermissionList;
-                }
+                node.UserRolePermissions = userRolePermissions.ConvertAll(ReadRolePermission);
             }
 
             // AccessRestrictions Attribute
@@ -1011,6 +990,37 @@ namespace Opc.Ua.Client
             }
 
             return node;
+        }
+
+        private static RolePermissionType ReadRolePermission(ExtensionObject body)
+        {
+            if (body.CapturePolicy != null &&
+                body.TypeId != DataTypeIds.RolePermissionType &&
+                body.TypeId != ObjectIds.RolePermissionType_Encoding_DefaultBinary &&
+                body.TypeId != ObjectIds.RolePermissionType_Encoding_DefaultXml)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "Expected a standard RolePermissionType in the role permissions attribute.");
+            }
+            // Preserve null entries for untyped legacy values, but never for a failed retained decode.
+            return body.TryGetOrDecodeRegisteredValue(out RolePermissionType? permission) ? permission : null!;
+        }
+
+        private static ExtensionObject ReadDataTypeDefinition(ExtensionObject body)
+        {
+            // A vendor-defined subtype remains an application value. Only replay standard metadata.
+            if (body.CapturePolicy != null &&
+                (body.TypeId == DataTypeIds.StructureDefinition ||
+                body.TypeId == ObjectIds.StructureDefinition_Encoding_DefaultBinary ||
+                body.TypeId == ObjectIds.StructureDefinition_Encoding_DefaultXml ||
+                body.TypeId == DataTypeIds.EnumDefinition ||
+                body.TypeId == ObjectIds.EnumDefinition_Encoding_DefaultBinary ||
+                body.TypeId == ObjectIds.EnumDefinition_Encoding_DefaultXml) &&
+                body.TryGetOrDecodeRegisteredValue(out DataTypeDefinition? definition))
+            {
+                return new ExtensionObject(body.TypeId, definition);
+            }
+            return body;
         }
 
         /// <summary>

@@ -577,7 +577,8 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient Session { get; }
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
-                    protected ISessionClient EnsureTypedOutputsSupported() => Session;
+                    protected ValueTask<ISessionClient> EnsureTypedOutputsSupportedAsync(
+                        CancellationToken ct) => new ValueTask<ISessionClient>(Session);
                     protected ValueTask<CallResponse> CallMethodForProjectionAsync(
                         ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
                         CancellationToken ct, ArrayOf<Variant> args) => default;
@@ -1416,7 +1417,9 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient Session { get; }
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
-                    protected ISessionClient EnsureTypedOutputsSupported() => Session;
+                    protected System.Threading.Tasks.ValueTask<ISessionClient> EnsureTypedOutputsSupportedAsync(
+                        System.Threading.CancellationToken ct)
+                        => new System.Threading.Tasks.ValueTask<ISessionClient>(Session);
                     protected System.Threading.Tasks.ValueTask<CallResponse> CallMethodForProjectionAsync(
                         ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
                         System.Threading.CancellationToken ct, ArrayOf<Variant> args) => default;

@@ -470,14 +470,20 @@ namespace Opc.Ua.Client.Tests.ModelChange
         /// Standalone tracking refreshes the private type image before observers run,
         /// without retiring the generation used by an open handle.
         /// </summary>
-        [Test]
-        public async Task StandaloneModelChangeRefreshesMetadataWithoutRetiringHandlesAsync()
+        [TestCase("session")]
+        [TestCase("cache")]
+        [TestCase("facade")]
+        [TestCase("leaderless")]
+        public async Task StandaloneModelChangeRefreshesMetadataWithoutRetiringHandlesAsync(string source)
         {
             await using SessionMock transport = SessionMock.Create();
             transport.SetConnected();
             await using SessionRequestContext context = transport.CreateRequestContext(owner: null);
             var session = (Client.Session)context.Session;
-            session.ConfigureComplexTypes(new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit });
+            session.ConfigureComplexTypes(new ClientComplexTypeOptions
+            {
+                Mode = source == "session" ? ComplexTypeMode.Explicit : ComplexTypeMode.OnDemand
+            });
             ComplexTypeCoordinator coordinator = session.GetComplexTypes();
             await using SessionRequestContext handle = session.CreateRequestContext(owner: null);
 
@@ -488,11 +494,19 @@ namespace Opc.Ua.Client.Tests.ModelChange
             Assert.That(coordinator.RegistrationsCurrent, Is.False);
 
             var fake = new FakeStreamingSubscription();
-            await using var tracker = new ModelChangeTracker(fake, session.NodeCache, namespaceTables: session);
+            var facade = new MovableSession { Current = transport };
+            await using var tracker = source switch
+            {
+                "session" => new ModelChangeTracker(fake, namespaceTables: session),
+                "cache" => new ModelChangeTracker(fake, session.NodeCache),
+                "leaderless" => new ModelChangeTracker(fake, session.NodeCache, namespaceTables: facade),
+                _ => new ModelChangeTracker(fake, transport.NodeCache, namespaceTables: facade)
+            };
             bool refreshed = false;
             tracker.ModelChanged += (_, _) => refreshed = coordinator.RegistrationsCurrent;
             await tracker.StartTrackingAsync();
             await fake.WaitForSubscribeAsync();
+            facade.Current = source == "leaderless" ? null : session;
             fake.Push(CreateGeneralModelChangeNotification(affected, DataTypeIds.Range));
             await fake.QuiesceAsync();
 
@@ -753,6 +767,32 @@ namespace Opc.Ua.Client.Tests.ModelChange
             return new EventNotification(
                 null,
                 ArrayOf.Wrapped(default, default, Variant.From(changes)));
+        }
+
+        /// <summary>
+        /// Exposes the same moving leader and namespace facets as a redundant session.
+        /// </summary>
+        private sealed class MovableSession : IActiveSessionSource, INamespaceTableRefresher
+        {
+            /// <inheritdoc/>
+            public ISession? Current { get; set; }
+
+            /// <inheritdoc/>
+            public NamespaceTable NamespaceUris => Leader.NamespaceUris;
+
+            private ISession Leader => Current ?? throw new ServiceResultException(StatusCodes.BadNotConnected);
+
+            /// <inheritdoc/>
+            public Task FetchNamespaceTablesAsync(CancellationToken ct = default)
+            {
+                return Leader.FetchNamespaceTablesAsync(ct);
+            }
+
+            /// <inheritdoc/>
+            public ValueTask<ISession> GetActiveAsync(CancellationToken ct)
+            {
+                return new ValueTask<ISession>(Leader);
+            }
         }
 
         /// <summary>

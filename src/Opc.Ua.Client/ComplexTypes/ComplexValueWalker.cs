@@ -16,10 +16,12 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Creates an operation-local walker, optionally validating an outgoing explicit relay.
         /// </summary>
-        internal ComplexValueWalker(ComplexTypeCoordinator owner, bool relay, CapturedBodyBudget? budget = null)
+        internal ComplexValueWalker(ComplexTypeCoordinator owner, bool relay, CapturedBodyBudget? budget = null,
+            bool preparingRequest = false)
         {
             m_owner = owner;
             m_relay = relay;
+            m_preparingRequest = preparingRequest;
             Budget = budget ?? new CapturedBodyBudget(owner.Options.MaxBodiesPerDelivery);
         }
 
@@ -98,7 +100,9 @@ namespace Opc.Ua.Client
             {
                 return value;
             }
-            if (m_relay)
+            // Caller-supplied bytes have no discovery origin. Only captured values need conversion
+            // for an OnDemand write. Validate the remaining opaque values before the first batch.
+            if (m_relay || (m_preparingRequest && value.CapturePolicy == null))
             {
                 m_owner.ValidateRelay(value);
                 HasOpaqueRelay = true;
@@ -260,6 +264,7 @@ namespace Opc.Ua.Client
 
         private readonly ComplexTypeCoordinator m_owner;
         private readonly bool m_relay;
+        private readonly bool m_preparingRequest;
         private readonly List<(string Name, int Index)> m_path = [];
         private StringBuilder? m_pathBuilder;
         private ExtensionObject[]? m_replacements;

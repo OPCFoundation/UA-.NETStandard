@@ -294,7 +294,7 @@ namespace Opc.Ua.WotCon.Client
             string requestId = "",
             CancellationToken ct = default)
         {
-            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+            ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(Session, ct).ConfigureAwait(false);
             IServiceMessageContext context = target.MessageContext;
             var request = new CallMethodRequest
             {
@@ -487,7 +487,8 @@ namespace Opc.Ua.WotCon.Client
             WotRegistryClient owner = this;
             if (refresh)
             {
-                ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+                ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(Session, ct)
+                    .ConfigureAwait(false);
                 if (!ReferenceEquals(target, Session))
                 {
                     owner = new WotRegistryClient(

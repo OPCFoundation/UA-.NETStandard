@@ -46,13 +46,14 @@ namespace Opc.Ua.Client
         /// Captures the real session only after entering the same gate as ordinary service requests.
         /// </summary>
         internal ValueTask<SessionRequestContext> CaptureRequestContextAsync(
-            bool requireConfidentiality, CancellationToken ct)
+            bool requireConfidentiality, CancellationToken ct, bool handleOwner = false)
         {
             ct.ThrowIfCancellationRequested();
             return CallServiceCoreAsync(
-                (owner: this, requireConfidentiality),
+                (owner: this, requireConfidentiality, handleOwner),
                 static (session, args, _) => new ValueTask<SessionRequestContext>(
-                    session.CreateRequestContext(args.owner, args.requireConfidentiality)),
+                    session.CreateRequestContext(args.owner, args.requireConfidentiality,
+                        handleOwner: args.handleOwner)),
                 ct);
         }
 

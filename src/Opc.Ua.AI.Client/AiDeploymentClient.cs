@@ -87,7 +87,8 @@ namespace Opc.Ua.AI.Client
             string payloadUri = "",
             CancellationToken cancellationToken = default)
         {
-            ISessionClient target = m_operations.TypedOutputSession;
+            ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(
+                m_operations.Session, cancellationToken).ConfigureAwait(false);
             try
             {
                 return await InvokeProxyAsync(
@@ -189,7 +190,8 @@ namespace Opc.Ua.AI.Client
         private async ValueTask<ArrayOf<CapabilityDataType>> GetCapabilitiesCoreAsync(
             CancellationToken cancellationToken)
         {
-            ISessionClient target = m_operations.TypedOutputSession;
+            ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(
+                m_operations.Session, cancellationToken).ConfigureAwait(false);
             try
             {
                 return await m_proxy.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
@@ -313,7 +315,8 @@ namespace Opc.Ua.AI.Client
 
         private static UsageDataType? GetUsage(ArrayOf<Variant> outputs, IServiceMessageContext context)
         {
-            if (outputs.Count <= 3 || outputs[3].IsNull)
+            if (outputs.Count <= 3 || outputs[3].IsNull ||
+                (outputs[3].TryGetValue(out ExtensionObject body) && body.IsNull))
             {
                 return null;
             }

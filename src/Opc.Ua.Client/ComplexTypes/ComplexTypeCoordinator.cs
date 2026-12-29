@@ -154,26 +154,28 @@ namespace Opc.Ua.Client
             bool relay = Options.Delivery == ComplexTypeDelivery.Explicit;
             long started = relay ? 0 : m_clock.GetTimestamp();
             var copy = (T)request.Clone();
+            var walker = new ComplexValueWalker(this, relay, preparingRequest: true);
             if (relay)
             {
-                var walker = new ComplexValueWalker(this, relay: true);
                 walker.Walk(copy);
-                if (walker.HasOpaqueRelay)
-                {
-                    if (batching != null && copy is IServiceRequest service)
-                    {
-                        batching.ValidateRelayBatches(service, ValidateRelayMessage, ct);
-                    }
-                    else
-                    {
-                        ValidateRelayMessage(copy);
-                    }
-                }
-                return copy;
             }
-            await ConvertAsync(copy, new ComplexValueWalker(this, relay: false), started, ct).ConfigureAwait(false);
-            ThrowIfRetired();
-            if (copy is CreateMonitoredItemsRequest create)
+            else
+            {
+                await ConvertAsync(copy, walker, started, ct).ConfigureAwait(false);
+                ThrowIfRetired();
+            }
+            if (walker.HasOpaqueRelay)
+            {
+                if (batching != null && copy is IServiceRequest service)
+                {
+                    batching.ValidateRelayBatches(service, ValidateRelayMessage, ct);
+                }
+                else
+                {
+                    ValidateRelayMessage(copy);
+                }
+            }
+            if (!relay && copy is CreateMonitoredItemsRequest create)
             {
                 Prefetch(create.ItemsToCreate);
             }
@@ -186,10 +188,34 @@ namespace Opc.Ua.Client
         /// <typeparam name="T">The response or notification type.</typeparam>
         internal async ValueTask<T> DeliverAsync<T>(T original, CancellationToken ct) where T : class, IEncodeable
         {
+            long started = m_clock.GetTimestamp();
+            while (true)
+            {
+                LazyTypeCache snapshot = Volatile.Read(ref m_cache);
+                try
+                {
+                    return await DeliverOnceAsync(original, snapshot, started, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is ComplexTypeDeliveryException or ServiceResultException &&
+                    CanRetryMetadata(snapshot, started, ct))
+                {
+                    // Only the cache retired. Start from the unchanged receipt, never repeat the service.
+                }
+            }
+        }
+
+        private bool CanRetryMetadata(LazyTypeCache snapshot, long started, CancellationToken ct)
+        {
+            return !ct.IsCancellationRequested && !ReferenceEquals(snapshot, Volatile.Read(ref m_cache)) &&
+                IsCurrent && m_clock.GetElapsedTime(started) < Options.ResolutionTimeout;
+        }
+
+        private async ValueTask<T> DeliverOnceAsync<T>(
+            T original, LazyTypeCache snapshot, long started, CancellationToken ct) where T : class, IEncodeable
+        {
             ComplexValueWalker? walker = null;
             CapturedBodyBudget? budget = null;
             int cachedIndex = -1;
-            long started = 0;
             try
             {
                 ThrowIfRetired();
@@ -198,7 +224,6 @@ namespace Opc.Ua.Client
                 {
                     return original;
                 }
-                started = m_clock.GetTimestamp();
                 if (original is PublishResponse publish)
                 {
                     NotificationDelivery.DetachDeferredBodies(publish.NotificationMessage);
@@ -250,7 +275,7 @@ namespace Opc.Ua.Client
                 copy ??= (T)original.Clone();
                 walker = new ComplexValueWalker(this, relay: false, budget);
                 await ConvertAsync(copy, walker, started, ct, budget == null ? 0 : 1).ConfigureAwait(false);
-                ThrowIfRetired();
+                ValidateSource(this, snapshot);
                 return copy;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && original is IServiceResponse)
@@ -267,13 +292,20 @@ namespace Opc.Ua.Client
             catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException) &&
                 original is NotificationMessage)
             {
-                bool retired = !IsCurrent || ex is ServiceResultException { Result: RetiredComplexValueOrigin };
+                bool disconnected = ex is ServiceResultException failure &&
+                    (ManagedTransportChannelLease.IsTransientChannelError(failure.StatusCode) ||
+                    failure.StatusCode == StatusCodes.BadSessionIdInvalid ||
+                    failure.StatusCode == StatusCodes.BadSessionClosed ||
+                    failure.StatusCode == StatusCodes.BadSessionNotActivated);
+                bool retired = !IsCurrent || disconnected ||
+                    ex is ServiceResultException { Result: RetiredComplexValueOrigin };
                 // A late Publish can have an older decoder than this delivery. Mapping replacement
                 // also invalidates a decoder without requiring a new authenticated session.
                 throw new ServiceResultException(new NotificationConversionError(
                     ex, walker == null ? [] : [.. walker.Paths], retired)
                 {
-                    CanRepublishNow = retired && m_session.Connected && !m_session.NotificationRecoveryInProgress &&
+                    CanRepublishNow = retired && (!disconnected || !IsCurrent) &&
+                        m_session.Connected && !m_session.NotificationRecoveryInProgress &&
                         !m_session.Closing && ReferenceEquals(m_session.NullableTransportChannel, m_channel)
                 });
             }
@@ -284,13 +316,29 @@ namespace Opc.Ua.Client
         /// </summary>
         internal async ValueTask<ExtensionObject> ResolveAsync(ExtensionObject raw, CancellationToken ct)
         {
-            ThrowIfRetired();
             long started = m_clock.GetTimestamp();
+            while (true)
+            {
+                ThrowIfRetired();
+                LazyTypeCache cache = GetCache();
+                try
+                {
+                    return await ResolveOnceAsync(raw, cache, started, ct).ConfigureAwait(false);
+                }
+                catch (ServiceResultException) when (CanRetryMetadata(cache, started, ct))
+                {
+                    // A fresh copy must use a single metadata generation for all nested bodies.
+                }
+            }
+        }
+
+        private async ValueTask<ExtensionObject> ResolveOnceAsync(
+            ExtensionObject raw, LazyTypeCache cache, long started, CancellationToken ct)
+        {
             CapturedBodyBudget? budget = null;
             if (CanReplayBinary(raw))
             {
                 CheckDeadline(started, ct);
-                LazyTypeCache cache = GetCache();
                 if (cache.FindCached(raw.TypeId, EncodingType.Binary) is { } image)
                 {
                     budget = new CapturedBodyBudget(Options.MaxBodiesPerDelivery);
@@ -313,7 +361,7 @@ namespace Opc.Ua.Client
             var root = new CallMethodResult { OutputArguments = [Variant.From(raw)] };
             await ConvertAsync(root, new ComplexValueWalker(this, relay: false, budget), started, ct,
                 budget == null ? 0 : 1).ConfigureAwait(false);
-            ThrowIfRetired();
+            ValidateSource(this, cache);
             if (!root.OutputArguments[0].TryGetValue(out ExtensionObject typed) ||
                 !typed.TryGetValue(out IEncodeable? _))
             {

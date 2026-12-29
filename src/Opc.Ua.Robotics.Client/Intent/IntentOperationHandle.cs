@@ -69,50 +69,17 @@ namespace Opc.Ua.Robotics.Client.Intent
         /// <summary>
         /// Starts observation, subscribing before reading the initial state to close the fast-completion race.
         /// </summary>
-        public async ValueTask StartAsync(CancellationToken cancellationToken = default)
+        public ValueTask StartAsync(CancellationToken cancellationToken = default)
         {
-            NodeId executionState = await m_controller.Transport.ResolveChildAsync(
-                Operation,
-                "ExecutionState",
-                cancellationToken).ConfigureAwait(false);
-            NodeId progress = await m_controller.Transport.ResolveChildAsync(
-                Operation,
-                "Progress",
-                cancellationToken).ConfigureAwait(false);
-            NodeId currentPose = await m_controller.Transport.ResolveChildAsync(
-                Operation,
-                "CurrentPose",
-                cancellationToken).ConfigureAwait(false);
-            NodeId resultNode = await m_controller.Transport.ResolveChildAsync(
-                Operation,
-                "Result",
-                cancellationToken).ConfigureAwait(false);
-            m_executionStateNode = executionState;
-            m_progressNode = progress;
-            m_currentPoseNode = currentPose;
-            m_resultNode = resultNode;
-            ArrayOf<NodeId> nodes = [executionState, progress, currentPose, resultNode];
-            m_pumpTask = PumpAsync(nodes, m_disposeCts.Token);
-            await RefreshAsync(cancellationToken).ConfigureAwait(false);
+            return StartAsync(null, cancellationToken);
         }
 
         /// <summary>
         /// Re-reads the operation after reconnect or on demand.
         /// </summary>
-        public async ValueTask RefreshAsync(CancellationToken cancellationToken = default)
+        public ValueTask RefreshAsync(CancellationToken cancellationToken = default)
         {
-            IntentOperationSnapshot snapshot = await m_controller.Transport.ReadOperationSnapshotAsync(
-                Operation,
-                cancellationToken).ConfigureAwait(false);
-            bool resultObserved = RobotIntentRules.IsTerminal(snapshot.ExecutionState) &&
-                snapshot.Result.State == snapshot.ExecutionState;
-            Apply(
-                snapshot,
-                stateObserved: true,
-                progressObserved: true,
-                poseObserved: true,
-                resultObserved: resultObserved,
-                fullyObserved: true);
+            return RefreshAsync(null, cancellationToken);
         }
 
         /// <summary>
@@ -225,6 +192,41 @@ namespace Opc.Ua.Robotics.Client.Intent
             {
                 m_disposeCts.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Starts observation on the submission target, or checks the active target for an existing operation.
+        /// </summary>
+        internal async ValueTask StartAsync(IRobotIntentTransport? target, CancellationToken cancellationToken)
+        {
+            target ??= await m_controller.GetTrackingTransportAsync(cancellationToken).ConfigureAwait(false);
+            m_executionStateNode = await target.ResolveChildAsync(
+                Operation, "ExecutionState", cancellationToken).ConfigureAwait(false);
+            m_progressNode = await target.ResolveChildAsync(
+                Operation, "Progress", cancellationToken).ConfigureAwait(false);
+            m_currentPoseNode = await target.ResolveChildAsync(
+                Operation, "CurrentPose", cancellationToken).ConfigureAwait(false);
+            m_resultNode = await target.ResolveChildAsync(
+                Operation, "Result", cancellationToken).ConfigureAwait(false);
+            ArrayOf<NodeId> nodes = [m_executionStateNode, m_progressNode, m_currentPoseNode, m_resultNode];
+            m_pumpTask = PumpAsync(nodes, m_disposeCts.Token);
+            await RefreshAsync(target, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async ValueTask RefreshAsync(IRobotIntentTransport? target, CancellationToken cancellationToken)
+        {
+            target ??= await m_controller.GetTrackingTransportAsync(cancellationToken).ConfigureAwait(false);
+            IntentOperationSnapshot snapshot = await target.ReadOperationSnapshotAsync(
+                Operation, cancellationToken).ConfigureAwait(false);
+            bool resultObserved = RobotIntentRules.IsTerminal(snapshot.ExecutionState) &&
+                snapshot.Result.State == snapshot.ExecutionState;
+            Apply(
+                snapshot,
+                stateObserved: true,
+                progressObserved: true,
+                poseObserved: true,
+                resultObserved: resultObserved,
+                fullyObserved: true);
         }
 
         private async Task PumpAsync(ArrayOf<NodeId> nodes, CancellationToken cancellationToken)

@@ -57,12 +57,13 @@ namespace Opc.Ua.Client
         /// </summary>
         internal SessionRequestContext CreateRequestContext(
             ManagedSession? owner, bool requireConfidentiality = false, ComplexTypeCoordinator? metadataOwner = null,
-            bool applicationClient = false)
+            bool applicationClient = false, bool handleOwner = false)
         {
             lock (m_requestContextIdentity)
             {
                 return new SessionRequestContext(
-                    owner, this, m_requestContextGeneration, requireConfidentiality, metadataOwner, applicationClient);
+                    owner, this, m_requestContextGeneration, requireConfidentiality, metadataOwner, applicationClient,
+                    handleOwner);
             }
         }
 

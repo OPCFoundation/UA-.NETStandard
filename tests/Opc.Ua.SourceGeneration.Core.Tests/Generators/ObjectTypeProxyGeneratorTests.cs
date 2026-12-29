@@ -253,7 +253,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
             Assert.That(content, Does.Contain("int _typedSession,"));
             Assert.That(content, Does.Contain("(uint completedCall, global::Test.MyStruct projectionError)"));
-            Assert.That(content, Does.Contain("var _typedSession_ = base.EnsureTypedOutputsSupported()"));
+            Assert.That(content, Does.Contain("var _typedSession_ = await base.EnsureTypedOutputsSupportedAsync(ct)"));
             Assert.That(content, Does.Contain("out _projectionError, _typedSession_.MessageContext"));
             Assert.That(content, Does.Contain("var _completedCall_ = await base.CallMethodForProjectionAsync("));
             Assert.That(content, Does.Contain("_completedCall_, _projectionError_);"));
@@ -511,8 +511,9 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(content, Does.Contain("global::Test.MyStruct _payload;"));
-                Assert.That(content, Does.Contain("base.EnsureTypedOutputsSupported();"));
-                Assert.That(content.IndexOf("base.EnsureTypedOutputsSupported();", StringComparison.Ordinal),
+                const string select = "await base.EnsureTypedOutputsSupportedAsync(ct).ConfigureAwait(false);";
+                Assert.That(content, Does.Contain(select));
+                Assert.That(content.IndexOf(select, StringComparison.Ordinal),
                     Is.LessThan(content.IndexOf("await base.CallMethodForProjectionAsync(", StringComparison.Ordinal)));
                 Assert.That(content, Does.Contain("throw new global::Opc.Ua.MethodOutputException("));
                 Assert.That(
@@ -544,7 +545,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             {
                 Assert.That(method, Does.Contain(typeName + " _options;"));
                 Assert.That(method, Does.Match(
-                    @"var _typedSession = base\.EnsureTypedOutputsSupported\(\);\s*" +
+                    @"var _typedSession = await base\.EnsureTypedOutputsSupportedAsync\(ct\)" +
+                    @"\.ConfigureAwait\(false\);\s*" +
                     @"var _completedCall = await base\.CallMethodForProjectionAsync\(\s*_typedSession,"));
                 Assert.That(method, Does.Contain("TryGetValue(out _options, _typedSession.MessageContext)"));
             }

@@ -155,6 +155,11 @@ namespace Opc.Ua.Client
         public NamespaceTable NamespaceUris => m_context.NamespaceUris;
 
         /// <summary>
+        /// Gets the source for session-owned metadata when only this cache was supplied to a tracker.
+        /// </summary>
+        internal ISessionClient? Session => (m_context as NodeCacheContext)?.Session;
+
+        /// <summary>
         /// Allows tests to complete a competing fetch between a cache miss and the ownership claim.
         /// </summary>
         internal Func<NodeId, Task>? BeforeFetchClaimForTest { get; set; }

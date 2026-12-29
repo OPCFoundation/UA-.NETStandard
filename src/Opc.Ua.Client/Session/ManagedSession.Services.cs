@@ -578,11 +578,38 @@ namespace Opc.Ua.Client
             Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
             CancellationToken ct)
         {
-            Session client = await CallServiceCoreAsync(
-                this,
-                static (session, managed, _) => new ValueTask<Session>(session.GetApplicationClient(managed)),
-                ct).ConfigureAwait(false);
-            return await call(client, args, ct).ConfigureAwait(false);
+            int retries = 0;
+            while (true)
+            {
+                (Session? client, Task? ready) = await CallServiceCoreAsync(
+                    this, static (session, managed, token) =>
+                    {
+                        // Do not hold the service reader while the channel reactivates its participants.
+                        if (session.NullableTransportChannel is ManagedTransportChannelLease lease &&
+                            lease.Entry.WaitForReadyAsync(token) is { Status: not TaskStatus.RanToCompletion } waiting)
+                        {
+                            return new ValueTask<(Session?, Task?)>((null, waiting));
+                        }
+                        return new ValueTask<(Session?, Task?)>((session.GetApplicationClient(managed), null));
+                    }, ct).ConfigureAwait(false);
+                if (ready != null)
+                {
+                    await ready.ConfigureAwait(false);
+                    continue;
+                }
+                try
+                {
+                    return await call(client!, args, ct).ConfigureAwait(false);
+                }
+                catch (ServiceResultException ex) when (ex.Result is InterruptedApplicationRequest interrupted)
+                {
+                    if (retries++ >= ManagedTransportChannelLease.kMaxTransientSendRetries ||
+                        !await interrupted.RecoverAsync(ct).ConfigureAwait(false))
+                    {
+                        interrupted.Failure.Throw();
+                    }
+                }
+            }
         }
 
         /// <summary>

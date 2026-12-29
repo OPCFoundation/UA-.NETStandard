@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,6 +17,33 @@ namespace Opc.Ua.Client
         /// Gets the current session, or null while no replica owns the service.
         /// </summary>
         ISession? Current { get; }
+
+        /// <summary>
+        /// Waits for a leader before pinning a new operation to its server session.
+        /// </summary>
+        ValueTask<ISession> GetActiveAsync(CancellationToken ct);
+    }
+
+    /// <summary>
+    /// Marks only a transport failure of an idempotent application request. Server faults and
+    /// failures converting an already received result must never trigger a second request.
+    /// </summary>
+    internal sealed class InterruptedApplicationRequest(
+        ServiceResultException failure, ManagedTransportChannelLease lease, ChannelEntry entry, long generation)
+        : ServiceResult(failure.StatusCode, failure)
+    {
+        /// <summary>
+        /// Gets the transport failure to surface if the channel cannot recover.
+        /// </summary>
+        internal ExceptionDispatchInfo Failure { get; } = ExceptionDispatchInfo.Capture(failure);
+
+        /// <summary>
+        /// Starts or joins recovery outside the managed service reader.
+        /// </summary>
+        internal ValueTask<bool> RecoverAsync(CancellationToken ct)
+        {
+            return lease.TryRecoverSendAsync(entry, generation, ct);
+        }
     }
 
     /// <summary>
@@ -37,9 +65,12 @@ namespace Opc.Ua.Client
         /// </summary>
         internal SessionRequestContext(
             ManagedSession? owner, Session session, long generation, bool requireConfidentiality = false,
-            ComplexTypeCoordinator? metadataOwner = null, bool applicationClient = false)
+            ComplexTypeCoordinator? metadataOwner = null, bool applicationClient = false, bool handleOwner = false)
         {
             m_owner = owner;
+            m_applicationClient = applicationClient;
+            m_handleOwner = handleOwner && !requireConfidentiality &&
+                session.ComplexTypes.Delivery == ComplexTypeDelivery.Registered;
             m_metadataOwner = metadataOwner;
             m_originalSession = session;
             m_generation = generation;
@@ -72,7 +103,7 @@ namespace Opc.Ua.Client
             m_serverEpoch = session.ServerUris.MappingEpoch;
             m_namespaceUris = session.NamespaceUris.ToArrayOf();
             m_serverUris = session.ServerUris.ToArrayOf();
-            m_shareMappings = metadataOwner != null || applicationClient;
+            m_shareMappings = metadataOwner != null || applicationClient || m_handleOwner;
             m_messageContext = new ServiceMessageContext(
                 session.MessageContext, session.MessageContext.Telemetry, m_shareMappings);
             m_endpoint = SnapshotEndpoint(endpoint ?? session.ConfiguredEndpoint.Description);
@@ -96,7 +127,7 @@ namespace Opc.Ua.Client
                 throw;
             }
             session.RequestContextChanged += Invalidate;
-            if (owner != null)
+            if (owner != null && !m_handleOwner)
             {
                 owner.ConnectionStateChanged += OnConnectionStateChanged;
                 owner.ChannelStateChanged += OnChannelStateChanged;
@@ -238,7 +269,7 @@ namespace Opc.Ua.Client
             ISessionClient original, Func<CallOwner, ValueTask<T>> operation, CancellationToken ct)
         {
             ISessionClient source = original is IActiveSessionSource facade
-                ? facade.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
+                ? await facade.GetActiveAsync(ct).ConfigureAwait(false)
                 : original;
             Session? live = source is ManagedSession managedSource ? managedSource.InnerSession : source as Session;
             SessionClient? concrete = live ?? source as SessionClient;
@@ -257,7 +288,8 @@ namespace Opc.Ua.Client
             // Reuse an existing request context rather than nesting one.
             if (source is Session { IsGenerationBound: false } or ManagedSession)
             {
-                SessionRequestContext context = await CaptureOwnerAsync((ISession)source, ct).ConfigureAwait(false);
+                SessionRequestContext context = await CaptureHandleOwnerAsync((ISession)source, ct)
+                    .ConfigureAwait(false);
                 await using (context.ConfigureAwait(false))
                 {
                     return await SendAsync(new CallOwner(context.Session, () => !context.Invalidated.IsCompleted))
@@ -291,13 +323,6 @@ namespace Opc.Ua.Client
                     await SendUnboundAsync().ConfigureAwait(false);
             }
 
-            static ValueTask<SessionRequestContext> CaptureOwnerAsync(ISession owner, CancellationToken token)
-            {
-                return owner is Session session
-                    ? new ValueTask<SessionRequestContext>(session.CreateRequestContext(owner: null))
-                    : CaptureAsync(owner, token);
-            }
-
             ValueTask<T> SendUnboundAsync()
             {
                 if (concrete != null)
@@ -322,6 +347,25 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// A file handle belongs to the authenticated server session, not a particular transport connection.
+        /// Wait outside the service reader and still reject a replacement session, token or URI mapping.
+        /// </summary>
+        internal static async ValueTask<SessionRequestContext> CaptureHandleOwnerAsync(
+            ISession owner, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (owner.TransportChannel is ManagedTransportChannelLease lease)
+            {
+                await lease.Entry.WaitForReadyAsync(ct).ConfigureAwait(false);
+            }
+            if (owner is ManagedSession managed)
+            {
+                return await managed.CaptureRequestContextAsync(false, ct, handleOwner: true).ConfigureAwait(false);
+            }
+            return ((Session)owner).CreateRequestContext(owner: null, handleOwner: true);
+        }
+
+        /// <summary>
         /// Validates and begins a single send while the owner's service gate and session identity guard are held.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
@@ -343,9 +387,9 @@ namespace Opc.Ua.Client
                 (m_lease != null &&
                     (!m_lease.IsActive ||
                         !ReferenceEquals(m_lease.Entry, m_entry) ||
-                        m_entry!.ReconnectGeneration != m_channelGeneration ||
-                        m_entry.State != ChannelState.Ready ||
-                        !ReferenceEquals(m_entry.Underlying, m_transport))) ||
+                        m_entry!.State != ChannelState.Ready ||
+                        (!m_handleOwner && (m_entry.ReconnectGeneration != m_channelGeneration ||
+                            !ReferenceEquals(m_entry.Underlying, m_transport))))) ||
                 !Matches(current.NamespaceUris, m_messageContext.NamespaceUris, m_namespaceUris, m_namespaceEpoch) ||
                 !Matches(current.ServerUris, m_messageContext.ServerUris, m_serverUris, m_serverEpoch))
             {
@@ -372,14 +416,43 @@ namespace Opc.Ua.Client
             request.RequestHeader.AuthenticationToken = m_authenticationToken;
             m_metadataOwner?.RecordMetadataRequest();
 
+            if (m_handleOwner && m_entry != null)
+            {
+                ITransportChannel transport = m_entry.Underlying ?? throw InvalidSession();
+                return transport.SendRequestAsync(request, ct);
+            }
+
             // A managed lease may wait, swap transports, retry, or reject an already completed
             // response on cancellation. Send once on the physical transport captured above instead.
-            return responseContextFactory switch
+            return m_applicationClient && m_lease != null && ManagedTransportChannelLease.IsIdempotentRequest(request)
+                ? SendIdempotentAsync(current, request, responseContextFactory, ct)
+                : DispatchAsync(current, request, responseContextFactory, ct);
+        }
+
+        private ValueTask<IServiceResponse> DispatchAsync(
+            Session current, IServiceRequest request, IResponseContextFactory? factory, CancellationToken ct)
+        {
+            return factory switch
             {
                 null => m_transport.SendRequestAsync(request, ct),
                 ComplexValueOrigin origin => current.SendForGenerationAsync(m_transport, request, origin, ct),
-                _ => ResponsePolicyChannel.SendAsync(m_transport, request, responseContextFactory, ct)
+                _ => ResponsePolicyChannel.SendAsync(m_transport, request, factory, ct)
             };
+        }
+
+        private async ValueTask<IServiceResponse> SendIdempotentAsync(
+            Session current, IServiceRequest request, IResponseContextFactory? factory, CancellationToken ct)
+        {
+            try
+            {
+                return await DispatchAsync(current, request, factory, ct).ConfigureAwait(false);
+            }
+            catch (ServiceResultException ex) when (!ct.IsCancellationRequested &&
+                ManagedTransportChannelLease.IsTransientChannelError(ex.StatusCode))
+            {
+                throw new ServiceResultException(
+                    new InterruptedApplicationRequest(ex, m_lease!, m_entry!, m_channelGeneration));
+            }
         }
 
         /// <summary>
@@ -626,9 +699,26 @@ namespace Opc.Ua.Client
                     throw InvalidSession();
                 }
 
+                if (m_context.m_handleOwner && m_context.m_entry != null)
+                {
+                    return SendHandleRequestAsync(request, ct);
+                }
                 return m_context.m_owner != null
                     ? m_context.m_owner.SendRequestContextAsync(m_context, request, ct)
                     : m_context.m_originalSession.SendRequestContextAsync(m_context, request, ct);
+            }
+
+            private async ValueTask<IServiceResponse> SendHandleRequestAsync(
+                IServiceRequest request, CancellationToken ct)
+            {
+                await m_context.m_entry!.WaitForReadyAsync(ct).ConfigureAwait(false);
+                if (m_context.m_owner != null)
+                {
+                    return await m_context.m_owner.SendRequestContextAsync(m_context, request, ct)
+                        .ConfigureAwait(false);
+                }
+                return await m_context.m_originalSession.SendRequestContextAsync(m_context, request, ct)
+                    .ConfigureAwait(false);
             }
 
             /// <inheritdoc/>
@@ -668,6 +758,8 @@ namespace Opc.Ua.Client
         }
 
         private readonly ManagedSession? m_owner;
+        private readonly bool m_applicationClient;
+        private readonly bool m_handleOwner;
         private readonly Session m_originalSession;
         private readonly Session m_session;
         private readonly RequestContextTransport m_requestTransport;

@@ -256,7 +256,8 @@ namespace Opc.Ua.Scales.Client
         public async ValueTask<ScaleReading?> RegisterWeightAsync(
             NodeId scale, CancellationToken cancellationToken = default)
         {
-            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+            ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(Session, cancellationToken)
+                .ConfigureAwait(false);
             ScalesClient client = ReferenceEquals(target, Session) ? this :
                 new ScalesClient(target as ISession ?? throw new ServiceResultException(StatusCodes.BadNotSupported),
                     Telemetry);

@@ -121,6 +121,17 @@ namespace Opc.Ua
     }
 
     /// <summary>
+    /// Allows a facade to wait for an active session before checking typed output support.
+    /// </summary>
+    public interface IAsyncApplicationValueDelivery : IApplicationValueDelivery
+    {
+        /// <summary>
+        /// Selects a non-owning target for one operation, or null if it requires explicit resolution.
+        /// </summary>
+        ValueTask<ISessionClient?> GetTypedOutputSessionAsync(CancellationToken ct = default);
+    }
+
+    /// <summary>
     /// Shared abstract base class for all source-generated OPC UA
     /// <c>ObjectType</c> client proxies.
     /// </summary>
@@ -195,8 +206,24 @@ namespace Opc.Ua
             {
                 return session;
             }
-            return delivery.TypedOutputSession ?? throw new ServiceResultException(StatusCodes.BadNotSupported,
-                "Use CallAsync and resolve the returned ExtensionObjects explicitly.");
+            return delivery.TypedOutputSession ?? throw TypedOutputsNotSupported();
+        }
+
+        /// <summary>
+        /// Waits for a target that can deliver typed outputs before dispatching a method with side effects.
+        /// Use the selected session for both dispatch and projection, not for subsequent operations.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The selected session requires explicit resolution.</exception>
+        public static async ValueTask<ISessionClient> RequireTypedOutputsAsync(
+            ISessionClient session, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (session is not IAsyncApplicationValueDelivery delivery)
+            {
+                return RequireTypedOutputs(session);
+            }
+            return await delivery.GetTypedOutputSessionAsync(ct).ConfigureAwait(false)
+                ?? throw TypedOutputsNotSupported();
         }
 
         /// <summary>
@@ -206,6 +233,14 @@ namespace Opc.Ua
         protected ISessionClient EnsureTypedOutputsSupported()
         {
             return RequireTypedOutputs(Session);
+        }
+
+        /// <summary>
+        /// Waits for and checks the target of a generated method with typed structure outputs.
+        /// </summary>
+        protected ValueTask<ISessionClient> EnsureTypedOutputsSupportedAsync(CancellationToken ct)
+        {
+            return RequireTypedOutputsAsync(Session, ct);
         }
 
         /// <summary>
@@ -410,6 +445,12 @@ namespace Opc.Ua
             {
                 throw new MethodOutputException(response, ex);
             }
+        }
+
+        private static ServiceResultException TypedOutputsNotSupported()
+        {
+            return new ServiceResultException(StatusCodes.BadNotSupported,
+                "Use CallAsync and resolve the returned ExtensionObjects explicitly.");
         }
 
         private async ValueTask<NodeId> ResolveChildNodeIdAsync(

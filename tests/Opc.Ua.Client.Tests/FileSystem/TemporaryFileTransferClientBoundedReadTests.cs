@@ -163,6 +163,80 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         /// <summary>
+        /// A temporary handle survives a transport reconnect when the same server session reactivates.
+        /// </summary>
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [CancelAfter(30_000)]
+        public async Task TransferWaitsForReactivationAndClosesTheOriginalHandleAsync(
+            bool managed, bool bounded, CancellationToken ct)
+        {
+            var gate = new AsyncOperationGate();
+            await using var channels = new SessionChannelHarness(configureChannel: channel =>
+            {
+                channel.SupportedFeatures = TransportChannelFeatures.Reconnect;
+                channel.ReconnectHandler = gate.WaitAsync;
+            });
+            await using Client.ManagedSession owner = await Client.ManagedSession.CreateAsync(
+                new ManagedSessionOptions { Endpoint = SessionChannelHarness.CreateEndpoint() },
+                channels.Configuration, new DefaultSessionFactory(channels.Telemetry),
+                channelManager: channels.Manager, updateBeforeConnect: false, ct: ct).ConfigureAwait(false);
+            var lease = (IManagedTransportChannel)owner.TransportChannel;
+            NodeId sessionId = owner.SessionId;
+            Task? recovery = null;
+            var script = new TransferScript
+            {
+                OnGenerate = async token =>
+                {
+                    owner.NamespaceUris.GetIndexOrAppend("urn:appended");
+                    recovery = channels.Manager.ReconnectAsync(lease, token).AsTask();
+                    await gate.Entered.WaitAsync(token).ConfigureAwait(false);
+                }
+            };
+            script.GenerationResponse.Results[0].OutputArguments =
+                [Variant.From(s_file), Variant.From(kHandle), Variant.From(s_stateMachine)];
+            script.Chunks.Enqueue(ByteString.Empty);
+            ScriptedChannel transport = channels.CreatedChannels[0];
+            transport.RequestHandler = (request, token) =>
+                request is CallRequest or TranslateBrowsePathsToNodeIdsRequest ||
+                (request is ReadRequest { NodesToRead.Count: 1 } read && read.NodesToRead[0].NodeId == s_stateId)
+                    ? script.DispatchAsync(request, token)
+                    : new ValueTask<IServiceResponse>(transport.CreateResponse(request));
+            using var destination = new MemoryStream();
+            var client = new TemporaryFileTransferClient(managed ? owner : owner.InnerSession, s_transfer);
+            Task transfer = TransferAsync();
+            try
+            {
+                await gate.Entered.WaitAsync(ct).ConfigureAwait(false);
+                Assert.That(transfer.IsCompleted, Is.False);
+            }
+            finally
+            {
+                gate.Release();
+            }
+            await recovery!.ConfigureAwait(false);
+            await transfer.ConfigureAwait(false);
+            Assert.That(owner.SessionId, Is.EqualTo(sessionId));
+            NodeId[] expected = bounded
+                ? [s_generateMethod, s_readMethod, MethodIds.FileType_Close]
+                : [MethodIds.TemporaryFileTransferType_GenerateFileForRead, MethodIds.FileType_Close];
+            Assert.That(script.Methods, Is.EqualTo(expected));
+
+            async Task TransferAsync()
+            {
+                if (bounded)
+                {
+                    Assert.That(await client.CopyToAsync(default, destination, 3, ct).ConfigureAwait(false), Is.Zero);
+                    return;
+                }
+                await using UaFileStream stream = await client.GenerateFileForReadAsync(default, ct)
+                    .ConfigureAwait(false);
+                Assert.That(stream.Handle, Is.EqualTo(kHandle));
+            }
+        }
+
+        /// <summary>
         /// Cancellation cannot discard a generated handle returned through a managed transport lease.
         /// </summary>
         [TestCase(false)]
@@ -522,7 +596,8 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 Assert.That(call.MethodsToCall.Count, Is.EqualTo(1));
                 CallMethodRequest method = call.MethodsToCall[0];
                 m_methods.Add(method.MethodId);
-                if (method.MethodId == s_generateMethod)
+                if (method.MethodId == s_generateMethod ||
+                    method.MethodId == MethodIds.TemporaryFileTransferType_GenerateFileForRead)
                 {
                     Assert.That(method.ObjectId, Is.EqualTo(s_transfer));
                     if (OnGenerate != null)

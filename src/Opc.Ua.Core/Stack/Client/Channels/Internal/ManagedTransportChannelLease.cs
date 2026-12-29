@@ -279,36 +279,37 @@ namespace Opc.Ua
                     // reconnect policy / budget; if the channel terminally
                     // faults the original transport error is surfaced.
                     attempt++;
-                    ChannelState state = entry.State;
-                    if (entry.IsClosing)
+                    if (!await TryRecoverSendAsync(entry, generation, ct).ConfigureAwait(false))
                     {
-                        // The entry is already terminal (e.g. the reconnect
-                        // policy / budget was exhausted by a concurrent cycle).
-                        // Surface the ORIGINAL transport error rather than
-                        // looping back into WaitForReadyAsync, which would throw
-                        // a generic BadSecureChannelClosed and mask the real
-                        // failure signal.
                         throw;
                     }
-                    if (entry.ReconnectGeneration == generation &&
-                        state == ChannelState.Ready)
-                    {
-                        bool recovered;
-                        try
-                        {
-                            recovered = await entry.RequestReconnectAsync(ct).ConfigureAwait(false);
-                        }
-                        catch (ServiceResultException)
-                        {
-                            throw sre;
-                        }
-
-                        if (!recovered)
-                        {
-                            throw;
-                        }
-                    }
                 }
+            }
+        }
+
+        /// <summary>
+        /// Coalesces recovery after an interrupted send. A policy-bound caller must prepare
+        /// its request again after recovery instead of resending the old decoder context.
+        /// </summary>
+        internal async ValueTask<bool> TryRecoverSendAsync(ChannelEntry entry, long generation, CancellationToken ct)
+        {
+            ChannelState state = entry.State;
+            if (!IsActive || entry.IsClosing)
+            {
+                return false;
+            }
+            if (entry.ReconnectGeneration != generation || state != ChannelState.Ready)
+            {
+                return true;
+            }
+            try
+            {
+                return await entry.RequestReconnectAsync(ct).ConfigureAwait(false);
+            }
+            catch (ServiceResultException)
+            {
+                // Surface the original transport failure, not the secondary failure to reconnect.
+                return false;
             }
         }
 
@@ -394,7 +395,10 @@ namespace Opc.Ua
             }
         }
 
-        private static bool IsIdempotentRequest(IServiceRequest request)
+        /// <summary>
+        /// Whether a request is safe to repeat if its transport failed without a response.
+        /// </summary>
+        internal static bool IsIdempotentRequest(IServiceRequest request)
         {
             // Only requests with no server-side side effects are safe to
             // transparently re-send after a transport drop: the request may
@@ -414,7 +418,10 @@ namespace Opc.Ua
                 or FindServersOnNetworkRequest;
         }
 
-        private static bool IsTransientChannelError(StatusCode statusCode)
+        /// <summary>
+        /// Whether a transport error can be recovered by reopening the channel.
+        /// </summary>
+        internal static bool IsTransientChannelError(StatusCode statusCode)
         {
             uint code = statusCode.CodeBits;
             return code == StatusCodes.BadConnectionClosed ||
@@ -518,10 +525,12 @@ namespace Opc.Ua
             private int m_disposed;
         }
 
+        /// <summary>Maximum retries for a single interrupted idempotent operation.</summary>
+        internal const int kMaxTransientSendRetries = 3;
+
         private ChannelEntry m_entry;
         private int m_active;
         private int m_swapCount;
-        private const int kMaxTransientSendRetries = 3;
         private readonly Lock m_participantLock = new();
         private IReconnectParticipant m_participant;
     }

@@ -32,8 +32,8 @@ namespace Opc.Ua.Client.FileSystem
         /// fails. Close uses the FileType declaration method directly, with a
         /// fresh, independent five-second deadline. A managed session uses one
         /// captured <see cref="SessionRequestContext"/> throughout the transfer
-        /// and cleanup; recovery invalidates it rather than sending an old
-        /// handle through a replacement session.
+        /// and cleanup. A replacement server session invalidates the handle;
+        /// ordinary sessions can wait for reactivation on their existing lease.
         /// </para>
         /// <para>
         /// The destination and borrowed session are never closed or disposed.
@@ -87,7 +87,7 @@ namespace Opc.Ua.Client.FileSystem
             ct.ThrowIfCancellationRequested();
 
             SessionRequestContext? requestContext = Session is ManagedSession
-                ? await SessionRequestContext.CaptureAsync(Session, ct).ConfigureAwait(false)
+                ? await SessionRequestContext.CaptureHandleOwnerAsync(Session, ct).ConfigureAwait(false)
                 : null;
             try
             {

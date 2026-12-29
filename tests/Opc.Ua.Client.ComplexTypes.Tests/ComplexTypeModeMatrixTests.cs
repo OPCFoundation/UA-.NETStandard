@@ -343,6 +343,105 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         }
 
         /// <summary>
+        /// A metadata change during the first discovery restarts conversion, not the application read.
+        /// </summary>
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        [CancelAfter(60_000)]
+        public async Task ResetDuringDiscoveryKeepsTheOriginalReadAsync(ComplexTypeMode mode, CancellationToken ct)
+        {
+            using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
+            using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
+            await using var session = new Session(new ClientComplexTypeOptions { Mode = mode },
+                channel, m_client.Config, new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
+            await session.OpenAsync(mode.ToString(), 60_000, new UserIdentity(), default, false, ct)
+                .ConfigureAwait(false);
+            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            bridge.ApplicationNodes = [id];
+            int metadataAttempts = 0;
+            bridge.BeforeDispatch = request =>
+            {
+                if (request is BrowseRequest && Interlocked.Increment(ref metadataAttempts) == 1)
+                {
+                    session.InvalidateTypeMetadata();
+                }
+            };
+            int before = bridge.Reads;
+            DataValue value = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
+            ExtensionObject body = value.WrappedValue.GetExtensionObject();
+            if (mode == ComplexTypeMode.Explicit)
+            {
+                body = await body.ResolveAsync(ct).ConfigureAwait(false);
+            }
+            Assert.That(Decoded(body, mode.ToString()).TypeId, Is.EqualTo(ModelTypes.Vector));
+            Assert.That(metadataAttempts, Is.GreaterThan(1));
+            Assert.That(bridge.Reads, Is.EqualTo(before + 1));
+        }
+
+        /// <summary>
+        /// An unrelated model change retries the received message locally. A channel loss instead
+        /// leaves the sequence available for recovery before the reconnect callback has run.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(60_000)]
+        public async Task NotificationDiscoveryKeepsTheSequenceAsync(bool drop, CancellationToken ct)
+        {
+            using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
+            using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
+            await using var session = new Session(new ClientComplexTypeOptions { Mode = ComplexTypeMode.OnDemand },
+                channel, m_client.Config, new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
+            await session.OpenAsync("Notification", 60_000, new UserIdentity(), default, false, ct)
+                .ConfigureAwait(false);
+            ComplexTypeCoordinator coordinator = session.GetComplexTypes();
+            using var encoder = new BinaryEncoder(session.MessageContext);
+            encoder.WriteVariant(null, Variant.FromStructure(FirstVector()));
+            using var decoder = new BinaryDecoder(
+                encoder.CloseAndReturnBuffer()!, coordinator.Origin.Create(session.MessageContext));
+            Variant original = decoder.ReadVariant(null);
+            var message = new NotificationMessage
+            {
+                SequenceNumber = 31,
+                NotificationData = [new ExtensionObject(new DataChangeNotification
+                {
+                    MonitoredItems = [new MonitoredItemNotification { Value = new DataValue(original) }]
+                })]
+            };
+            int attempts = 0;
+            bridge.BeforeDispatch = request =>
+            {
+                if (request is BrowseRequest && Interlocked.Increment(ref attempts) == 1)
+                {
+                    if (drop)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                    }
+                    session.InvalidateTypeMetadata();
+                }
+            };
+            if (drop)
+            {
+                ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await session.MaterializeNotificationAsync(message, ct).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+                Assert.That(failure!.Result, Is.TypeOf<NotificationConversionError>());
+                Assert.That(((NotificationConversionError)failure.Result).GenerationRetired, Is.True);
+                Assert.That(coordinator.IsCurrent, Is.True);
+            }
+            else
+            {
+                NotificationMessage result = await session.MaterializeNotificationAsync(message, ct)
+                    .ConfigureAwait(false);
+                Assert.That(result.SequenceNumber, Is.EqualTo(31u));
+                Assert.That(result.NotificationData[0].TryGetValue(out DataChangeNotification? change), Is.True);
+                ExtensionObject body = change!.MonitoredItems[0].Value.WrappedValue.GetExtensionObject();
+                Assert.That(Decoded(body, "notification").TypeId, Is.EqualTo(ModelTypes.Vector));
+            }
+            Assert.That(attempts, Is.Positive);
+            Assert.That(original.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+        }
+
+        /// <summary>
         /// A newly registered vector codec handles the next read or explicit resolution without changing raw data.
         /// </summary>
         [TestCase(ComplexTypeMode.OnDemand)]
@@ -1103,6 +1202,10 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             /// </summary>
             public StatusCode DefinitionStatus { get; init; }
             /// <summary>
+            /// Invoked after decoding the request and before the in-memory server handles it.
+            /// </summary>
+            public Action<IServiceRequest>? BeforeDispatch { get; set; }
+            /// <summary>
             /// Gets or sets the nodes counted as application reads, or an empty list to count all timestamped reads.
             /// </summary>
             public ArrayOf<NodeId> ApplicationNodes { get; set; }
@@ -1148,6 +1251,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 using Stream stream = await request.Content!.ReadAsStreamAsync().ConfigureAwait(false);
 #endif
                 IServiceRequest service = BinaryDecoder.DecodeMessage<IServiceRequest>(stream, m_server.MessageContext);
+                BeforeDispatch?.Invoke(service);
                 if (service is CreateSessionRequest)
                 {
                     SessionCreated = true;

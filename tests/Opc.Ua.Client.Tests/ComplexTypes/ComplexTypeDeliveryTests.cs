@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -703,6 +704,45 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                     ? variable.Value.GetExtensionObject()
                     : ((DataTypeNode)instance).DataTypeDefinition;
             }
+        }
+
+        /// <summary>
+        /// A failed retirement must not skip the rest of the session's disposal.
+        /// </summary>
+        [Test]
+        public async Task FailedTypeRetirementStillReleasesTheChannelAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            typeof(Session).GetField("m_retiredTypes", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(session, Task.FromException(new InvalidOperationException("retirement failed")));
+            await session.DisposeAsync().ConfigureAwait(false);
+            session.Channel.Verify(channel => channel.Dispose(), Times.Once);
+        }
+
+        /// <summary>
+        /// A caller can send its own encoded values even when the server publishes no type information.
+        /// </summary>
+        [Test]
+        public async Task OnDemandForwardsUnboundWriteAndCallWithoutDiscoveryAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
+            var raw = new ExtensionObject(new ExpandedNodeId(909090u), ByteString.From(4, 5, 6));
+            var write = new WriteRequest
+            {
+                NodesToWrite = [new WriteValue { Value = new DataValue(raw) }]
+            };
+            var call = new CallRequest
+            {
+                MethodsToCall = [new CallMethodRequest { InputArguments = [Variant.From(raw)] }]
+            };
+            WriteRequest prepared = await owner.PrepareAsync(write, CancellationToken.None).ConfigureAwait(false);
+            CallRequest invocation = await owner.PrepareAsync(call, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(prepared.NodesToWrite[0].Value.WrappedValue.GetExtensionObject(), Is.EqualTo(raw));
+            Assert.That(invocation.MethodsToCall[0].InputArguments[0].GetExtensionObject(), Is.EqualTo(raw));
+            session.Channel.Verify(c => c.SendRequestAsync(
+                It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         /// <summary>

@@ -213,8 +213,9 @@ namespace Opc.Ua.Client.ComplexTypes
                         ct)
                         .ConfigureAwait(false);
                 }
-                catch (ServiceResultException exception) when (exception is not UnstableTypeDiscoveryException)
+                catch (ServiceResultException exception) when (CanSkipDictionary(exception))
                 {
+                    ct.ThrowIfCancellationRequested();
                     m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
                         dictionaryNodeId, exception.Message);
                     references = references.Filter(reference => reference.NodeId != dictionaryNodeId);
@@ -288,42 +289,33 @@ namespace Opc.Ua.Client.ComplexTypes
             // read all type dictionaries in the type system
             foreach (INode r in references.ToList())
             {
+                ct.ThrowIfCancellationRequested();
                 var dictionaryId = ExpandedNodeId.ToNodeId(r.NodeId, NamespaceUris);
-                if (dictionaryId.NamespaceIndex != 0 &&
-                    !DataTypeSystem.TryGetValue(dictionaryId, out DataDictionary? dictionaryToLoad))
+                if (dictionaryId.NamespaceIndex == 0 || DataTypeSystem.ContainsKey(dictionaryId))
                 {
-                    try
-                    {
-                        dictionaryToLoad = new DataDictionary();
-                        if (schemas.TryGetValue(dictionaryId, out byte[]? schema))
-                        {
-                            await LoadDictionaryAsync(
-                                    dictionaryToLoad,
-                                    dictionaryId,
-                                    dictionaryId.ToString(),
-                                    schema,
-                                    imports,
-                                    ct)
-                                .ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            await LoadDictionaryAsync(
-                                dictionaryToLoad,
-                                dictionaryId,
-                                dictionaryId.ToString(),
-                                ct: ct)
-                                .ConfigureAwait(false);
-                        }
-                        DataTypeSystem[dictionaryId] = dictionaryToLoad;
-                    }
-                    catch (Exception ex) when (ex is not (UnstableTypeDiscoveryException or OperationCanceledException)
-                        && MaxDictionaryTypes == null)
-                    {
-                        m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
-                            r.NodeId,
-                            ex.Message);
-                    }
+                    continue;
+                }
+                if (!schemas.TryGetValue(dictionaryId, out byte[]? schema) && MaxDictionaryTypes.HasValue)
+                {
+                    // Failed the bounded scan. Retrying here would bypass the declaration budget.
+                    continue;
+                }
+                try
+                {
+                    var dictionaryToLoad = new DataDictionary();
+                    await LoadDictionaryAsync(
+                        dictionaryToLoad,
+                        dictionaryId,
+                        dictionaryId.ToString(),
+                        schema,
+                        schema == null ? null : imports,
+                        ct).ConfigureAwait(false);
+                    DataTypeSystem[dictionaryId] = dictionaryToLoad;
+                }
+                catch (Exception ex) when (CanSkipDictionary(ex))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(r.NodeId, ex.Message);
                 }
             }
             return DataTypeSystem;
@@ -438,36 +430,16 @@ namespace Opc.Ua.Client.ComplexTypes
             ExpandedNodeId nodeId,
             CancellationToken ct = default)
         {
-            ExpandedNodeId encodingId;
-            DataTypeNode? dataTypeNode;
-
-#pragma warning disable IDE0008 // Use explicit type
-            var references = await FindReferencesAsync(
-                nodeId,
-                ReferenceTypeIds.HasDescription,
-                true,
-                ct)
-                .ConfigureAwait(false);
-#pragma warning restore IDE0008 // Use explicit type
-
-            if (references.Count == 1)
+            ExpandedNodeId encodingId = await FindDictionaryOwnerAsync(
+                nodeId, ReferenceTypeIds.HasDescription, ct).ConfigureAwait(false);
+            if (!encodingId.IsNull)
             {
-                encodingId = references[0].NodeId;
-                references = await FindReferencesAsync(
-                    encodingId,
-                    ReferenceTypeIds.HasEncoding,
-                    true,
-                    ct)
-                    .ConfigureAwait(false);
-                encodingId = NormalizeExpandedNodeId(encodingId);
-
-                if (references.Count == 1)
+                ExpandedNodeId typeId = await FindDictionaryOwnerAsync(
+                    encodingId, ReferenceTypeIds.HasEncoding, ct).ConfigureAwait(false);
+                if (!typeId.IsNull)
                 {
-                    ExpandedNodeId typeId = references[0].NodeId;
-                    dataTypeNode = await GetNodeAsync(typeId, ct).ConfigureAwait(
-                        false) as DataTypeNode;
-                    typeId = NormalizeExpandedNodeId(typeId);
-                    return (typeId, encodingId, dataTypeNode);
+                    var node = await GetNodeAsync(typeId, ct).ConfigureAwait(false) as DataTypeNode;
+                    return (NormalizeExpandedNodeId(typeId), NormalizeExpandedNodeId(encodingId), node);
                 }
             }
             return (default, default, null);
@@ -757,8 +729,9 @@ namespace Opc.Ua.Client.ComplexTypes
                         .ConfigureAwait(false);
                     return result.ToArray();
                 }
-                catch
+                catch (Exception error) when (CanSkipDictionary(error))
                 {
+                    ct.ThrowIfCancellationRequested();
                     ExceptionDispatchInfo.Capture(ex).Throw();
                     throw;
                 }
@@ -832,7 +805,7 @@ namespace Opc.Ua.Client.ComplexTypes
                 }
                 return result;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (CanSkipDictionary(ex))
             {
                 foreach (NodeId nodeId in dictionaryIds.ToList())
                 {
@@ -841,7 +814,7 @@ namespace Opc.Ua.Client.ComplexTypes
                         result[nodeId] = await ReadDictionaryAsync(nodeId, ct)
                             .ConfigureAwait(false);
                     }
-                    catch (Exception readEx)
+                    catch (Exception readEx) when (CanSkipDictionary(readEx))
                     {
                         m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
                             NodeId.ToExpandedNodeId(nodeId, NamespaceUris),
@@ -858,6 +831,35 @@ namespace Opc.Ua.Client.ComplexTypes
                 "The legacy data type dictionaries exceed the type discovery limit.");
         }
 
+        /// <summary>
+        /// Full discovery is best effort. Lazy discovery can skip invalid dictionary data,
+        /// but must propagate session failures, cancellation and exhausted limits.
+        /// </summary>
+        private bool CanSkipDictionary(Exception error)
+        {
+            if (error is OperationCanceledException or UnstableTypeDiscoveryException or OutOfMemoryException)
+            {
+                return false;
+            }
+            if (!MaxDictionaryTypes.HasValue)
+            {
+                return true;
+            }
+
+            if (error is not ServiceResultException serviceError)
+            {
+                return error is XmlException or InvalidDataException or FormatException or
+                    ArgumentException or InvalidOperationException;
+            }
+            uint code = serviceError.StatusCode.CodeBits;
+            return code == StatusCodes.BadUserAccessDenied || code == StatusCodes.BadNotReadable ||
+                code == StatusCodes.BadSecurityModeInsufficient || code == StatusCodes.BadNodeIdUnknown ||
+                code == StatusCodes.BadNodeIdInvalid || code == StatusCodes.BadNodeClassInvalid ||
+                code == StatusCodes.BadAttributeIdInvalid || code == StatusCodes.BadNotSupported ||
+                code == StatusCodes.BadNoData || code == StatusCodes.BadTypeMismatch ||
+                code == StatusCodes.BadEncodingError || code == StatusCodes.BadDecodingError;
+        }
+
         private async Task<IDictionary<NodeId, byte[]>> ReadBoundedDictionariesAsync(
             ArrayOf<NodeId> ids, int remaining, CancellationToken ct)
         {
@@ -867,21 +869,31 @@ namespace Opc.Ua.Client.ComplexTypes
             for (int i = 0; i < ids.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                byte[] bytes = await ReadDictionaryAsync(ids[i], ct).ConfigureAwait(false);
-                int length = Array.IndexOf<byte>(bytes, 0);
-                using var stream = new MemoryStream(bytes, 0, length < 0 ? bytes.Length : length, writable: false);
-                using var reader = XmlReader.Create(stream, CoreUtils.DefaultXmlReaderSettings());
-                while (reader.Read())
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (reader.NodeType == XmlNodeType.Element && reader.Depth == 1 &&
-                        reader.LocalName is "StructuredType" or "EnumeratedType" or "OpaqueType" &&
-                        --remaining < 0)
+                    byte[] bytes = await ReadDictionaryAsync(ids[i], ct).ConfigureAwait(false);
+                    int length = Array.IndexOf<byte>(bytes, 0);
+                    using var stream = new MemoryStream(bytes, 0, length < 0 ? bytes.Length : length, writable: false);
+                    using var reader = XmlReader.Create(stream, CoreUtils.DefaultXmlReaderSettings());
+                    while (reader.Read())
                     {
-                        throw DictionaryLimitExceeded();
+                        ct.ThrowIfCancellationRequested();
+                        if (reader.NodeType == XmlNodeType.Element && reader.Depth == 1 &&
+                            reader.LocalName is "StructuredType" or "EnumeratedType" or "OpaqueType" &&
+                            --remaining < 0)
+                        {
+                            throw DictionaryLimitExceeded();
+                        }
                     }
+                    schemas.Add(ids[i], bytes);
                 }
-                schemas.Add(ids[i], bytes);
+                catch (Exception error) when (CanSkipDictionary(error))
+                {
+                    // Declarations already scanned still count even if a later element is malformed.
+                    ct.ThrowIfCancellationRequested();
+                    m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
+                        NodeId.ToExpandedNodeId(ids[i], NamespaceUris), error.Message);
+                }
             }
             return schemas;
         }
@@ -926,6 +938,11 @@ namespace Opc.Ua.Client.ComplexTypes
             }
 
             dictionaryToLoad.Validate(schema, m_logger, imports);
+            if (MaxDictionaryTypes.HasValue && dictionaryToLoad.TypeSystemId == ObjectIds.OPCBinarySchema_TypeSystem &&
+                dictionaryToLoad.TypeDictionary == null)
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError, "Cannot parse binary data dictionary.");
+            }
 
             await AddDataTypesAsync(dictionaryToLoad, dictionaryId, ct).ConfigureAwait(false);
 
@@ -941,20 +958,34 @@ namespace Opc.Ua.Client.ComplexTypes
             NodeId dictionaryId,
             CancellationToken ct)
         {
-#pragma warning disable IDE0008 // Use explicit type
-            var references = await FindReferencesAsync(
-                dictionaryId,
-                ReferenceTypeIds.HasComponent,
-                true,
-                ct)
-                .ConfigureAwait(false);
-#pragma warning restore IDE0008 // Use explicit type
-            if (references.Count > 0)
+            INode? typeSystem = null;
+            if (MaxDictionaryTypes.HasValue && m_nodeCache is NodeCache)
             {
-                dictionaryToLoad.TypeSystemId = ExpandedNodeId.ToNodeId(
-                    references[0].NodeId,
-                    NamespaceUris);
-                dictionaryToLoad.TypeSystemName = references[0].ToString();
+                ExpandedNodeId id = await FindDictionaryOwnerAsync(
+                    dictionaryId, ReferenceTypeIds.HasComponent, ct).ConfigureAwait(false);
+                if (!id.IsNull)
+                {
+                    typeSystem = await GetNodeAsync(id, ct).ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                ArrayOf<INode> references = await FindReferencesAsync(
+                    dictionaryId, ReferenceTypeIds.HasComponent, true, ct).ConfigureAwait(false);
+                if (references.Count == 1 || (!MaxDictionaryTypes.HasValue && references.Count > 0))
+                {
+                    typeSystem = references[0];
+                }
+            }
+            if (typeSystem != null)
+            {
+                dictionaryToLoad.TypeSystemId = ExpandedNodeId.ToNodeId(typeSystem.NodeId, NamespaceUris);
+                dictionaryToLoad.TypeSystemName = typeSystem.ToString();
+            }
+            else if (MaxDictionaryTypes.HasValue)
+            {
+                throw new ServiceResultException(StatusCodes.BadTypeMismatch,
+                    "The dictionary has no unique type system.");
             }
         }
 
@@ -1104,6 +1135,63 @@ namespace Opc.Ua.Client.ComplexTypes
         }
 
         /// <summary>
+        /// A second inverse reference means the owner is ambiguous. Stop before reading
+        /// either target and release any unfinished browse.
+        /// </summary>
+        private async ValueTask<ExpandedNodeId> FindDictionaryOwnerAsync(
+            ExpandedNodeId nodeId, NodeId referenceTypeId, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!MaxDictionaryTypes.HasValue || m_nodeCache is not NodeCache cache)
+            {
+                ArrayOf<INode> references = await FindReferencesAsync(
+                    nodeId, referenceTypeId, true, ct).ConfigureAwait(false);
+                return references.Count == 1 ? references[0].NodeId : default;
+            }
+
+            var source = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
+            if (source.IsNull)
+            {
+                return default;
+            }
+            NodeId owner = default;
+            if (cache.TryGetDiscoveredReferences(source, out ArrayOf<ReferenceDescription> discovered))
+            {
+                foreach (ReferenceDescription reference in discovered)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!reference.IsForward && reference.ReferenceTypeId == referenceTypeId && !TrySetOwner(reference))
+                    {
+                        return default;
+                    }
+                }
+            }
+            else
+            {
+                await foreach (ReferenceDescription reference in m_session.EnumerateReferencesAsync(
+                    source, referenceTypeId, BrowseDirection.Inverse, includeSubtypes: false, pageSize: 2, ct: ct)
+                    .ConfigureAwait(false))
+                {
+                    if (reference.IsForward || reference.ReferenceTypeId != referenceTypeId || !TrySetOwner(reference))
+                    {
+                        return default;
+                    }
+                }
+            }
+            return owner;
+
+            bool TrySetOwner(ReferenceDescription reference)
+            {
+                if (!owner.IsNull)
+                {
+                    return false;
+                }
+                owner = ExpandedNodeId.ToNodeId(reference.NodeId, NamespaceUris);
+                return !owner.IsNull;
+            }
+        }
+
+        /// <summary>
         /// Returns the references of the specified node that meet the criteria specified.
         /// </summary>
         private ValueTask<ArrayOf<INode>> FindReferencesAsync(
@@ -1112,14 +1200,6 @@ namespace Opc.Ua.Client.ComplexTypes
             bool isInverse,
             CancellationToken ct)
         {
-            if (MaxDictionaryTypes.HasValue && isInverse && m_nodeCache is NodeCache cache &&
-                (referenceTypeId == ReferenceTypeIds.HasDescription ||
-                    referenceTypeId == ReferenceTypeIds.HasEncoding ||
-                    referenceTypeId == ReferenceTypeIds.HasComponent))
-            {
-                return cache.GetBoundedReferencesAsync([ExpandedNodeId.ToNodeId(nodeId, NamespaceUris)],
-                    referenceTypeId, true, 1, null, ct);
-            }
             if (MaxDictionaryTypes.HasValue && !isInverse)
             {
                 return FindReferencesAsync([nodeId], referenceTypeId, isInverse, ct);

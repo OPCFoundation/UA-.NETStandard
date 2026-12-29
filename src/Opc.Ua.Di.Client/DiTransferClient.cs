@@ -131,7 +131,7 @@ namespace Opc.Ua.Di.Client
             [EnumeratorCancellation] CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+            ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(Session, ct).ConfigureAwait(false);
             TransferServicesTypeClient proxy = ReferenceEquals(target, Session)
                 ? Proxy : new TransferServicesTypeClient(target, TransferServicesNodeId, Telemetry);
             int sequence = 0;

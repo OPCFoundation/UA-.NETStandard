@@ -290,17 +290,17 @@ namespace Opc.Ua.Client
         /// Selects the live session for the returned stream and borrows its dispatch binding only for acquisition.
         /// </summary>
         /// <typeparam name="T">The initialized file or stream.</typeparam>
-        internal static ValueTask<T> WithFileHandleOwnerAsync<T>(
+        internal static async ValueTask<T> WithFileHandleOwnerAsync<T>(
             this ISession source, Func<CallOwner, ISession, ValueTask<T>> operation, CancellationToken ct)
         {
             ISession session = source is IActiveSessionSource active
-                ? active.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
+                ? await active.GetActiveAsync(ct).ConfigureAwait(false)
                 : source;
-            return SessionRequestContext.WithHandleOwnerAsync(session, owner =>
+            return await SessionRequestContext.WithHandleOwnerAsync(session, owner =>
             {
                 source.ValidateActiveSession(session);
                 return operation(owner, session);
-            }, ct);
+            }, ct).ConfigureAwait(false);
         }
 
         /// <summary>
