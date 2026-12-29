@@ -370,6 +370,8 @@ namespace Opc.Ua
                     mapped.NamespaceMappings,
                     mapped.ServerMappings,
                     nestingLevel: 0,
+                    // the binary bodies in this one stay encoded, so nothing counts there
+                    recoveries: new DecoderRecoveries(),
                     undefinedIndexesAreUnknown: true,
                     keepsMappingsWithBodies: true);
             }

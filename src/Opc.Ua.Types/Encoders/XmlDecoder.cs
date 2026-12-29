@@ -358,10 +358,20 @@ namespace Opc.Ua
         /// is decoded from inside another decoder - the nested body is part of
         /// the same message and must share both.
         /// </summary>
+        /// <param name="namespaceMappings">The outer namespace mappings.</param>
+        /// <param name="serverMappings">The outer server mappings.</param>
+        /// <param name="nestingLevel">The outer nesting level.</param>
+        /// <param name="recoveries">What the bodies of the message share. The binary bodies in
+        /// this one count their encodeables there.</param>
+        /// <param name="undefinedIndexesAreUnknown">Whether the outer decoder maps the indexes
+        /// beyond its mappings to <see cref="IndexMapping.Unknown"/>.</param>
+        /// <param name="keepsMappingsWithBodies">Whether an ExtensionObject whose body is not
+        /// decoded keeps the mappings.</param>
         internal void InheritDecodingState(
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             uint nestingLevel,
+            DecoderRecoveries recoveries,
             bool undefinedIndexesAreUnknown = false,
             bool keepsMappingsWithBodies = false)
         {
@@ -370,6 +380,7 @@ namespace Opc.Ua
             m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
             m_keepsMappingsWithBodies = keepsMappingsWithBodies;
             m_nestingLevel = nestingLevel;
+            m_recoveries = recoveries;
         }
 
         /// <inheritdoc/>
@@ -2706,7 +2717,7 @@ namespace Opc.Ua
                                 m_namespaceMappings,
                                 m_serverMappings,
                                 m_nestingLevel,
-                                null,
+                                m_recoveries,
                                 m_undefinedIndexesAreUnknown,
                                 m_keepsMappingsWithBodies));
                     }
@@ -3661,5 +3672,8 @@ namespace Opc.Ua
         private bool m_undefinedIndexesAreUnknown;
         private bool m_keepsMappingsWithBodies;
         private uint m_nestingLevel;
+
+        // What the bodies of the message share, if this decoder reads one of them.
+        private DecoderRecoveries? m_recoveries;
     }
 }

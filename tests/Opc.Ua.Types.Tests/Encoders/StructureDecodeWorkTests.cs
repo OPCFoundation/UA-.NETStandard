@@ -110,6 +110,60 @@ namespace Opc.Ua.Types.Tests.Encoders
             }
         }
 
+        /// <summary>
+        /// A decoder that maps the indexes of a message decodes the binary bodies in its XML
+        /// bodies. One such body is within the limit, two of one message are not, whether they
+        /// are in one XML body or in two.
+        /// </summary>
+        [Test]
+        public void BinaryBodiesInXmlBodiesShareTheLimitOfTheMessage(
+            [Values] XmlBodyReader reader,
+            [Values] bool oneXmlBody)
+        {
+            ServiceMessageContext context = CreateContext(16, out _);
+            RegisterXmlContainer(context);
+
+            Assert.That(ReadXmlBodies(context, reader, 1, 1), Is.EqualTo(1));
+
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => ReadXmlBodies(context, reader, oneXmlBody ? 1 : 2, oneXmlBody ? 2 : 1));
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        /// <summary>
+        /// A binary body beside an XML body counts with the binary bodies in it.
+        /// </summary>
+        [Test]
+        public void BinaryBodiesInAndBesideXmlBodiesShareTheLimitOfTheMessage(
+            [Values(XmlBodyReader.Binary, XmlBodyReader.Json)] XmlBodyReader reader,
+            [Values] bool xmlFirst)
+        {
+            ServiceMessageContext context = CreateContext(16, out _);
+            RegisterXmlContainer(context);
+
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => ReadXmlBodies(context, reader, 1, 1, binaryBefore: !xmlFirst, binaryAfter: xmlFirst));
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        /// <summary>
+        /// A decoder that keeps the mappings with the bodies leaves the binary bodies in an XML
+        /// body encoded, also if the XML body itself is decoded later, as that of a JSON message
+        /// is. Each of them is decoded, and counted, when it is read.
+        /// </summary>
+        [Test]
+        public void BinaryBodiesInXmlBodiesAreCountedAloneIfTheMappingsAreKept(
+            [Values] XmlBodyReader reader,
+            [Values] bool oneXmlBody)
+        {
+            ServiceMessageContext context = CreateContext(16, out _);
+            RegisterXmlContainer(context);
+
+            Assert.That(
+                ReadXmlBodies(context, reader, oneXmlBody ? 1 : 2, oneXmlBody ? 2 : 1, keepMappings: true),
+                Is.EqualTo(2));
+        }
+
         [Test]
         public void ExtensionObjectBodiesOfOneMessageShareTheLimit([Values] bool forwardOnly)
         {
@@ -499,6 +553,140 @@ namespace Opc.Ua.Types.Tests.Encoders
                 new Dictionary<string, BuiltInType> { ["Flag"] = BuiltInType.Boolean })).Commit();
         }
 
+        /// <summary>
+        /// Registers Flagged, a Boolean and a T16, and Container, an array of ExtensionObjects.
+        /// </summary>
+        private static void RegisterXmlContainer(ServiceMessageContext context)
+        {
+            int ns = context.NamespaceUris.GetIndexOrAppend(kNs);
+            ArrayOf<StructureField> flagged =
+            [
+                new StructureField { Name = "Flag", DataType = DataTypeIds.Boolean, ValueRank = ValueRanks.Scalar },
+                new StructureField
+                {
+                    Name = "Nested",
+                    DataType = new NodeId("T16", (ushort)ns),
+                    ValueRank = ValueRanks.Scalar
+                }
+            ];
+            ArrayOf<StructureField> container =
+            [
+                new StructureField
+                {
+                    Name = "Items",
+                    DataType = DataTypeIds.Structure,
+                    ValueRank = ValueRanks.OneDimension
+                }
+            ];
+            IEncodeableFactoryBuilder builder = context.Factory.Builder;
+            builder.AddEncodeableType(CreateStructure(
+                context,
+                new NodeId("Flagged", (ushort)ns),
+                flagged,
+                new Dictionary<string, BuiltInType> { ["Flag"] = BuiltInType.Boolean }));
+            builder.AddEncodeableType(CreateStructure(
+                context,
+                new NodeId("Container", (ushort)ns),
+                container,
+                new Dictionary<string, BuiltInType> { ["Items"] = BuiltInType.ExtensionObject }));
+            builder.Commit();
+        }
+
+        /// <summary>
+        /// Decodes a message whose indexes are mapped, with XML bodies of Container that have
+        /// binary bodies of Flagged, and returns how many Flagged were decoded.
+        /// </summary>
+        private static int ReadXmlBodies(
+            ServiceMessageContext context,
+            XmlBodyReader reader,
+            int xmlBodies,
+            int binaryBodies,
+            bool binaryBefore = false,
+            bool binaryAfter = false,
+            bool keepMappings = false)
+        {
+            int ns = context.NamespaceUris.GetIndexOrAppend(kNs);
+            var xml = new StringBuilder("<Container xmlns=\"" + kNs + "\"><Items>");
+            for (int i = 0; i < binaryBodies; i++)
+            {
+                xml.Append("<ExtensionObject xmlns=\"" + Namespaces.OpcUaXsd + "\"><TypeId><Identifier>ns=")
+                    .Append(ns)
+                    .Append(";s=Flagged_Binary</Identifier></TypeId>")
+                    .Append("<Body><ByteString>AQ==</ByteString></Body></ExtensionObject>");
+            }
+            xml.Append("</Items></Container>");
+            var binaryBody = new ExtensionObject(
+                new ExpandedNodeId("Flagged_Binary", (ushort)ns), new byte[] { 1 }.ToByteString());
+            var bodies = new List<ExtensionObject>();
+            if (binaryBefore)
+            {
+                bodies.Add(binaryBody);
+            }
+            for (int i = 0; i < xmlBodies; i++)
+            {
+                bodies.Add(new ExtensionObject(
+                    new ExpandedNodeId("Container_Xml", (ushort)ns), XmlElement.From(xml.ToString())));
+            }
+            if (binaryAfter)
+            {
+                bodies.Add(binaryBody);
+            }
+
+            ushort[] namespaceMappings = [0, .. new ushort[ns]];
+            namespaceMappings[ns] = (ushort)ns;
+            var values = new List<IEncodeable>();
+            if (reader == XmlBodyReader.Binary)
+            {
+                using var encoder = new BinaryEncoder(context);
+                encoder.WriteExtensionObjectArray(null, bodies.ToArrayOf());
+                using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, context);
+                decoder.SetIndexMappings(namespaceMappings, [0], keepMappings);
+                AddValues(decoder.ReadExtensionObjectArray(null));
+            }
+            else
+            {
+                using var encoder = new JsonEncoder(context, JsonEncoderOptions.Compact);
+                encoder.WriteExtensionObjectArray("F", bodies.ToArrayOf());
+                using var decoder = new JsonDecoder(encoder.CloseAndReturnText()!, context);
+                decoder.SetIndexMappings(namespaceMappings, [0], keepMappings);
+                if (reader == XmlBodyReader.Json)
+                {
+                    AddValues(decoder.ReadExtensionObjectArray("F"));
+                }
+                else
+                {
+                    values.AddRange(decoder.ReadEncodeableArrayAsExtensionObjects<IEncodeable>("F").ToArray()!);
+                }
+            }
+
+            int decoded = 0;
+            foreach (IEncodeable value in values)
+            {
+                if (value.TypeId == new ExpandedNodeId("Flagged", kNs))
+                {
+                    decoded++;
+                    continue;
+                }
+                foreach (ExtensionObject item in ((Structure)value)["Items"].GetExtensionObjectArray())
+                {
+                    Assert.That(item.Encoding == ExtensionObjectEncoding.Binary, Is.EqualTo(keepMappings));
+                    Assert.That(item.TryGetValue(out IEncodeable? flagged, context), Is.True);
+                    Assert.That(((Structure)flagged!)["Flag"], Is.EqualTo(new Variant(true)));
+                    decoded++;
+                }
+            }
+            return decoded;
+
+            void AddValues(ArrayOf<ExtensionObject> extensions)
+            {
+                foreach (ExtensionObject extension in extensions)
+                {
+                    Assert.That(extension.TryGetValue(out IEncodeable? value, context), Is.True);
+                    values.Add(value!);
+                }
+            }
+        }
+
         private static BinaryDecoder CreateDecoder(byte[] buffer, ServiceMessageContext context, bool forwardOnly)
         {
             return forwardOnly
@@ -587,6 +775,16 @@ namespace Opc.Ua.Types.Tests.Encoders
             builder.Commit();
             top = new ExpandedNodeId("T" + levels, kNs);
             return context;
+        }
+
+        /// <summary>
+        /// How the XML bodies of a message are read.
+        /// </summary>
+        public enum XmlBodyReader
+        {
+            Binary,
+            Json,
+            JsonEncodeables
         }
 
         /// <summary>

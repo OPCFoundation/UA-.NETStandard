@@ -435,18 +435,29 @@ namespace Opc.Ua.Server.Tests.Compliance
         /// <summary>
         /// The NodeManagement Services wait until no other change of the address space runs,
         /// and capture the tables they run with after that, so they check the version again.
-        /// Nothing is changed for a version of older tables.
+        /// A namespace that is published during the wait changes nothing for version 0, and a
+        /// version of older tables is refused.
         /// </summary>
         [Test]
         public async Task SessionlessInvokeVersionIsCheckedAfterTheWaitOfNodeManagementAsync()
         {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             IServerInternal server = m_server.CurrentInstance;
             IMasterNodeManager nodeManager = server.NodeManager;
             uint version = CurrentUrisVersion(m_server);
+            // an item without a parent is refused before the wait
+            var node = new AddNodesItem
+            {
+                ParentNodeId = N("Unknown_Parent"),
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                BrowseName = new QualifiedName("Unknown_Child", m_ns),
+                NodeClass = NodeClass.Object,
+                TypeDefinition = ObjectTypeIds.BaseObjectType
+            };
             Func<OperationContext, Task<int>>[] services =
             [
                 async context => (await nodeManager.AddNodesAsync(
-                    context, [new AddNodesItem()]).ConfigureAwait(false)).results.Count,
+                    context, [node]).ConfigureAwait(false)).results.Count,
                 async context => (await nodeManager.DeleteNodesAsync(
                     context, [new DeleteNodesItem()]).ConfigureAwait(false)).results.Count,
                 async context => (await nodeManager.AddReferencesAsync(
@@ -463,16 +474,55 @@ namespace Opc.Ua.Server.Tests.Compliance
                 }
             }
 
-            server.NamespaceUris.Append("urn:sessionless:published-during-the-wait");
-            foreach (Func<OperationContext, Task<int>> service in services)
+            // the services wait for the decision about another change, which adds a namespace
+            const string namespaceUri = "urn:sessionless:published-during-the-wait";
+            await using IPreparedChanges change = await m_server.NodeManagerLifecycle.PrepareAsync(
+                [LifecycleChange.Add(new EmptyNodeManagerFactory(namespaceUri))],
+                timeout.Token).ConfigureAwait(false);
+            var deciding = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var decide = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<LifecycleResult> commit = change.CommitAsync(
+                async token =>
+                {
+                    deciding.TrySetResult(true);
+                    await decide.Task.WaitAsync(token).ConfigureAwait(false);
+                },
+                timeout.Token).AsTask();
+            Task<int>[] ofOlderTables;
+            Task<int>[] ofTheirOwnUris;
+            try
+            {
+                await deciding.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                version = CurrentUrisVersion(m_server);
+                ofOlderTables = [.. services.Select(service => service(Context(version)))];
+                ofTheirOwnUris = [.. services.Select(service => service(Context(0u)))];
+                Assert.That(
+                    ofOlderTables.Concat(ofTheirOwnUris).Select(response => response.IsCompleted),
+                    Is.All.False);
+                Assert.That(server.NamespaceUris.GetIndex(namespaceUri), Is.EqualTo(-1));
+            }
+            finally
+            {
+                decide.TrySetResult(true);
+            }
+            await commit.WaitAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(server.NamespaceUris.GetIndex(namespaceUri), Is.GreaterThan(0));
+
+            foreach (Task<int> response in ofOlderTables)
             {
                 ServiceResultException? refused = await Assert.ThrowsAsync<ServiceResultException>(
-                    async () => await service(Context(version)).ConfigureAwait(false));
+                    async () => await response.WaitAsync(timeout.Token).ConfigureAwait(false));
                 Assert.That(refused!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
-                Assert.That(await service(Context(0u)).ConfigureAwait(false), Is.EqualTo(1));
+            }
+            foreach (Task<int> response in ofTheirOwnUris)
+            {
+                Assert.That(await response.WaitAsync(timeout.Token).ConfigureAwait(false), Is.EqualTo(1));
             }
             Assert.That(
                 await services[0](Context(CurrentUrisVersion(m_server))).ConfigureAwait(false), Is.EqualTo(1));
+
+            await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Remove(change.Slots[0])]).ConfigureAwait(false);
 
             OperationContext Context(uint? urisVersion)
             {
@@ -1144,6 +1194,28 @@ namespace Opc.Ua.Server.Tests.Compliance
 
             private readonly NamespaceTable m_namespaceUris = server.NamespaceUris;
         }
+
+        /// <summary>
+        /// Creates a node manager without nodes.
+        /// </summary>
+        private sealed class EmptyNodeManagerFactory(string namespaceUri) : IAsyncNodeManagerFactory
+        {
+            public ArrayOf<string> NamespacesUris => [namespaceUri];
+
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<IAsyncNodeManager>(
+                    new EmptyNodeManager(server, configuration, namespaceUri));
+            }
+        }
+
+        private sealed class EmptyNodeManager(
+            INodeProviderContext server,
+            ApplicationConfiguration configuration,
+            string namespaceUri) : AsyncCustomNodeManager(server, configuration, namespaceUri);
 
         /// <summary>
         /// Lets the factory of a client decode the envelope.

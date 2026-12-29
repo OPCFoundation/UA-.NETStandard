@@ -800,6 +800,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 namespaces,
                 servers,
                 nestingLevel: 0,
+                recoveries: new DecoderRecoveries(),
                 undefinedIndexesAreUnknown: namespaces != null,
                 keepsMappingsWithBodies: keep);
             decoder.PushNamespace(Uri);
