@@ -15,7 +15,7 @@ using Opc.Ua.Tests;
 namespace Opc.Ua.OpenUsd.Client.Tests
 {
     /// <summary>
-    /// Exercises local descriptor discovery and the Connector's startup composition.
+    /// Exercises descriptor discovery and the Connector's startup composition.
     /// </summary>
     [TestFixture]
     [Category("OpenUsd")]
@@ -174,7 +174,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         private sealed partial class Fixture : IAsyncDisposable
         {
             public Fixture(OpenUsdCardinality cardinality, int? rawCardinality = null, string? layerPath = null,
-                NodeId childType = default)
+                NodeId childType = default, Func<string, CancellationToken, Task<ISession>>? remoteFactory = null)
             {
                 ushort ns = Space.OpenUsdNamespaceIndex;
                 var representationType = new NodeId(OpenUsdModel.RepresentationTypeId, ns);
@@ -185,6 +185,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 Owner = Space.AddObject(Opc.Ua.ObjectIds.Server, "Parent", Opc.Ua.ObjectTypeIds.BaseObjectType);
                 NodeId representation = Space.AddObject(Owner, "Representation", representationType,
                     ReferenceTypeIds.HasAddIn);
+                m_representation = representation;
                 Space.AddObject(registry, "Parent", representationType, nodeId: representation);
                 NodeId type = childType.IsNull ? Opc.Ua.ObjectTypeIds.BaseObjectType : childType;
                 Child = Space.AddObject(Owner, "Pump_1", type, ReferenceTypeIds.HasComponent);
@@ -232,8 +233,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new DeleteSubscriptionsResponse { Results = [StatusCodes.Good] });
                 IUsdSink sink = layerPath is null ? Sink : new CompositeUsdSink(new UsdFileSink(layerPath), Sink);
-                m_connector = new OpenUsdConnector(session.Object, sink, new OpenUsdConnectorOptions(),
-                    telemetry.Object);
+                m_connector = new OpenUsdConnector(session.Object, sink,
+                    new OpenUsdConnectorOptions { RemoteSessionFactory = remoteFactory }, telemetry.Object);
             }
 
             public FakeAddressSpace Space { get; } = new();
@@ -292,6 +293,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             }
 
             private readonly RecordingLoggerProvider m_logs = new(LogLevel.Debug);
+            private readonly NodeId m_representation;
             private readonly NodeId m_descriptor;
             private readonly OpenUsdConnector m_connector;
             private readonly Mock<ISession> m_session;

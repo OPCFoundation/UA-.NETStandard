@@ -14,7 +14,9 @@ namespace Opc.Ua.OpenUsd.Client
     {
         private RemotePeer? m_remotePeer;
         private readonly Lock m_remoteAuthoringGate = new();
-        private bool m_remoteAuthoringEnabled;
+        private string? m_remoteDestination;
+        private ArrayOf<string> m_remoteNamespaces;
+        private bool m_remoteActive;
 
         private async Task ReadRemoteComponentAsync(ComponentInfo component, CancellationToken ct)
         {
@@ -177,10 +179,12 @@ namespace Opc.Ua.OpenUsd.Client
                 remote = null;
                 m_logger.CrossServerFederated(component.ComponentEndpointUrl);
             }
-            catch (ServiceResultException ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                if (ex.StatusCode == StatusCodes.BadConfigurationError ||
-                    ex.StatusCode == StatusCodes.BadTooManyMatches)
+                ct.ThrowIfCancellationRequested();
+                if (ex is ServiceResultException serviceError &&
+                    (serviceError.StatusCode == StatusCodes.BadConfigurationError ||
+                     serviceError.StatusCode == StatusCodes.BadTooManyMatches))
                 {
                     m_logger.RemoteConfigurationInvalid(component.NodeId, ex);
                 }
@@ -197,8 +201,20 @@ namespace Opc.Ua.OpenUsd.Client
                 }
                 else if (candidate != null)
                 {
-                    await candidate.DisposeAsync().ConfigureAwait(false);
+                    await DisposeRemoteSessionAsync(candidate).ConfigureAwait(false);
                 }
+            }
+        }
+
+        private async ValueTask DisposeRemoteSessionAsync(ISession session)
+        {
+            try
+            {
+                await session.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                m_logger.RemoteSessionCloseFailed(ex);
             }
         }
 
@@ -207,12 +223,61 @@ namespace Opc.Ua.OpenUsd.Client
             lock (m_remoteAuthoringGate)
             {
                 peer.RequireCurrent();
+                m_remoteNamespaces = m_session.NamespaceUris.ToArrayOf();
                 m_sink.ComposePrim(destination, OpenUsdCompositionArc.Child, null, active: true);
-                m_remoteAuthoringEnabled = true;
-                // Publishing can queue the initial values before the placement is committed.
-                foreach (MonitoredItem item in subscription.MonitoredItems)
+                try
                 {
+                    // Initial values still belong to the exact generation used for selection.
+                    foreach (MonitoredItem item in subscription.MonitoredItems)
+                    {
+                        ApplyLiveValues(item);
+                    }
+                    peer.RequireCurrent();
+                    m_remoteDestination = destination;
+                    m_remoteActive = true;
+                }
+                catch
+                {
+                    m_sink.ComposePrim(destination, OpenUsdCompositionArc.Child, null, active: false);
+                    throw;
+                }
+            }
+        }
+
+        private void ApplyRemoteNotification(MonitoredItem item)
+        {
+            lock (m_remoteAuthoringGate)
+            {
+                if (m_remoteDestination is not string destination || m_remotePeer is not RemotePeer peer)
+                {
+                    return;
+                }
+                try
+                {
+                    // Re-admit only at a notification boundary, never partway through selection or a batch.
+                    if (!m_remoteActive || !peer.IsCurrent)
+                    {
+                        peer = peer.Readmit(m_remoteNamespaces);
+                    }
+                    peer.RequireSource(item.Subscription?.Session);
+                    m_remotePeer = peer;
+                    if (!m_remoteActive)
+                    {
+                        m_sink.ComposePrim(destination, OpenUsdCompositionArc.Child, null, active: true);
+                        m_remoteActive = true;
+                    }
                     ApplyLiveValues(item);
+                }
+                catch (Exception ex)
+                {
+                    // Rejected samples must not be replayed when a subsequent channel is admitted.
+                    _ = item.DequeueValues();
+                    if (m_remoteActive)
+                    {
+                        m_remoteActive = false;
+                        m_logger.RemoteComponentInactive(destination, ex);
+                        m_sink.ComposePrim(destination, OpenUsdCompositionArc.Child, null, active: false);
+                    }
                 }
             }
         }
@@ -565,7 +630,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// Retains the exact stack Session and channel checked before component access.
         /// </summary>
         private sealed class RemotePeer(
-            ISession session, ITransportChannel channel, NodeId sessionId, byte[] thumbprint)
+            ISession session, ITransportChannel channel, NodeId sessionId, byte[] thumbprint, string expectedUri)
         {
             public bool IsCurrent => session.Connected && session.SessionId == sessionId &&
                 ReferenceEquals(session.TransportChannel, channel) &&
@@ -597,9 +662,31 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     throw Unresolved("The authenticated remote certificate does not identify the specified Server.");
                 }
-                var peer = new RemotePeer(session, channel, sessionId, thumbprint);
+                var peer = new RemotePeer(session, channel, sessionId, thumbprint, expectedUri);
                 peer.RequireCurrent();
                 return peer;
+            }
+
+            public RemotePeer Readmit(ArrayOf<string> namespaces)
+            {
+                RemotePeer replacement = Admit(session, expectedUri);
+                // The existing monitored NodeIds still use the indexes resolved during selection.
+                if (!session.NamespaceUris.ToArrayOf().Span.StartsWith(namespaces.Span))
+                {
+                    throw Unresolved("Remote namespace indexes changed after component selection.");
+                }
+                replacement.RequireCurrent();
+                return replacement;
+            }
+
+            public void RequireSource(ISession? source)
+            {
+                // A ManagedSession can replace its inner Session while old callbacks are still queued.
+                if (source == null || source.Reconnecting || source.SessionId != sessionId ||
+                    !ReferenceEquals(source.TransportChannel, channel))
+                {
+                    throw Unresolved("The notification does not belong to the admitted remote Session.");
+                }
             }
 
             public void RequireCurrent()
