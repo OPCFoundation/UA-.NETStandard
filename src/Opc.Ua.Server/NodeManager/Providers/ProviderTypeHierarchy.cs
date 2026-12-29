@@ -29,7 +29,12 @@ namespace Opc.Ua.Server
             {
                 return snapshot.HasProviders;
             }
-            foreach (IAsyncNodeManager nodeManager in server.NodeManager.AsyncNodeManagers)
+            // the server has no node managers yet while it creates them.
+            if (server.NodeManager is not { AsyncNodeManagers: { } nodeManagers })
+            {
+                return false;
+            }
+            foreach (IAsyncNodeManager nodeManager in nodeManagers)
             {
                 if (nodeManager is NodeProviderNodeManager)
                 {
