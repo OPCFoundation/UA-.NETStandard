@@ -75,6 +75,22 @@ namespace Opc.Ua.Server
         public ServiceResult? Error => m_batch.Errors[m_index];
 
         /// <summary>
+        /// Reserves the maximum size of an optional result waiting for an earlier provider.
+        /// </summary>
+        internal bool TryReserveReadAhead(long bytes, long limit)
+        {
+            return m_batch.TryReserveReadAhead(bytes, limit);
+        }
+
+        /// <summary>
+        /// Releases the reservation as this read reaches the front of the completion queue.
+        /// </summary>
+        internal void ReleaseReadAhead(long bytes)
+        {
+            m_batch.ReleaseReadAhead(bytes);
+        }
+
+        /// <summary>
         /// Sets the value read and the operation result.
         /// </summary>
         /// <param name="result">The value read.</param>

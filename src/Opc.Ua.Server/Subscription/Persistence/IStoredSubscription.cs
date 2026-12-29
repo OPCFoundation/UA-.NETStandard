@@ -115,17 +115,4 @@ namespace Opc.Ua.Server
         /// <value>The owner application's URI, or <c>null</c> when it was not persisted.</value>
         string? OwnerClientApplicationUri { get; set; }
     }
-
-    /// <summary>
-    /// Extends a subscription snapshot with the values that may be omitted on first Publish.
-    /// </summary>
-    public interface IStoredSubscriptionOmissions : IStoredSubscription
-    {
-        /// <summary>
-        /// Gets or sets the zero-based indices in each unsent message's
-        /// <see cref="DataChangeNotification.MonitoredItems"/>, keyed by message sequence number.
-        /// A missing entry or a legacy snapshot without this map permits no omissions.
-        /// </summary>
-        IReadOnlyDictionary<uint, ArrayOf<int>>? OptionalNotificationIndices { get; set; }
-    }
 }

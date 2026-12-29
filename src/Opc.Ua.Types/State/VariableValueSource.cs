@@ -344,8 +344,9 @@ namespace Opc.Ua
     /// The value is read from and written to a batched value I/O (<see cref="IValueIo"/>).
     /// </summary>
     /// <remarks>
-    /// A node manager reads all variables of one value I/O that a request routes to it with
-    /// one call of <see cref="IValueIo.ReadAsync"/>, and writes them with one call of
+    /// A node manager normally reads all variables of one value I/O that a request routes to it
+    /// with one call of <see cref="IValueIo.ReadAsync"/> (subject to the read-ahead limits
+    /// described by <see cref="IValueIo"/>), and writes them with one call of
     /// <see cref="IValueIo.WriteAsync"/>. A single read or write through the attribute API
     /// of the variable calls the value I/O with one operation.
     /// </remarks>
@@ -437,9 +438,9 @@ namespace Opc.Ua
     /// A node manager calls <see cref="ReadAsync"/> once per Read request (and once per
     /// sampling pass of its shared sampler) and <see cref="WriteAsync"/> once per Write
     /// request with all operations of that request that target this value I/O, in request
-    /// order. For budgeted Reads, a variable with
-    /// <see cref="BaseVariableState.OmitValueOnResponseOverflow"/> after an intervening
-    /// provider may start a new batch so its payload is not retained across provider calls.
+    /// order. For budgeted Reads, an optional value after an intervening provider
+    /// starts a new batch if its maximum size is unknown or exceeds the remaining
+    /// read-ahead allowance. The server completes the reads in request order.
     /// Calls can run concurrently (other requests, the sampler, single attribute
     /// accesses); an implementation that needs to order the accesses of a device
     /// serializes them itself. A value I/O that can report changes implements

@@ -269,13 +269,35 @@ namespace Opc.Ua.Server
                 RecordInlineCost(index, -1);
                 return;
             }
+            GetReadRetention().Add(this, values, index, cost, limit);
+        }
+
+        /// <summary>
+        /// Reserves space for an optional raw result until its turn to run middleware.
+        /// All owners of the request share the same read-ahead allowance.
+        /// </summary>
+        internal bool TryReserveReadAhead(long bytes, long limit)
+        {
+            return bytes <= limit && GetReadRetention().TryReserve(bytes, limit);
+        }
+
+        /// <summary>
+        /// Returns a reservation before fitting the completed value.
+        /// </summary>
+        internal void ReleaseReadAhead(long bytes)
+        {
+            m_retainedReads!.Release(bytes);
+        }
+
+        private ReadRetention GetReadRetention()
+        {
             ReadRetention? retention = Volatile.Read(ref m_retainedReads);
             if (retention == null)
             {
                 retention = new ReadRetention();
                 retention = Interlocked.CompareExchange(ref m_retainedReads, retention, null) ?? retention;
             }
-            retention.Add(this, values, index, cost, limit);
+            return retention;
         }
 
         /// <summary>
@@ -283,6 +305,27 @@ namespace Opc.Ua.Server
         /// </summary>
         private sealed class ReadRetention
         {
+            public bool TryReserve(long bytes, long limit)
+            {
+                lock (m_gate)
+                {
+                    if (bytes > limit - m_total - m_pending)
+                    {
+                        return false;
+                    }
+                    m_pending += bytes;
+                    return true;
+                }
+            }
+
+            public void Release(long bytes)
+            {
+                lock (m_gate)
+                {
+                    m_pending -= bytes;
+                }
+            }
+
             public void Add(
                 OperationBatch<TRequest, TResult> batch, DataValue[] values, int index, long cost, long limit)
             {
@@ -305,6 +348,7 @@ namespace Opc.Ua.Server
             private readonly Lock m_gate = new();
             private readonly SortedSet<(long Cost, int Index)> m_costs = [];
             private long m_total;
+            private long m_pending;
         }
 
         /// <summary>
