@@ -743,6 +743,62 @@ namespace Opc.Ua.Server.Tests
             Assert.That(sweep.NextListenerCuts, Is.EqualTo([replaced.Thumbprint]));
         }
 
+        /// <summary>
+        /// The cuts of an apply are left to a later one and are dropped by a shutdown while
+        /// the apply still runs its TrustList effects. A drain waits for those effects.
+        /// </summary>
+        [Test]
+        public async Task DrainWaitsForAnApplyWhoseLeftCutsWereDroppedAsync()
+        {
+            using Certificate replaced = CertificateBuilder.Create("CN=Rotation Replaced").CreateForRSA();
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var handler = new Mock<IPushConfigurationTrustListEffectHandler>();
+            handler.Setup(h => h.ApplyAsync(
+                    It.IsAny<PushConfigurationTrustListEffectContext>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    entered.TrySetResult(true);
+                    return new ValueTask(release.Task);
+                });
+            var limit = TimeSpan.FromSeconds(30);
+            await using var sweep = new PausedSweep(this);
+            IPushConfigurationTrustListEffectHandler original = ReplaceEffectHandler(m_configManager, handler.Object);
+            var committing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fail = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<ServiceResult> failing = Task.FromResult(ServiceResult.Good);
+            try
+            {
+                await ApplyRotationAsync(
+                    ObjectTypeIds.RsaSha256ApplicationCertificateType,
+                    replaced,
+                    ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup_TrustList)
+                    .ConfigureAwait(false);
+                await sweep.Entered.WaitAsync(limit).ConfigureAwait(false);
+                Task drain = m_configManager.DrainPendingApplyChangesAsync();
+                failing = StartFailingApplyAsync(committing, fail.Task);
+                await committing.Task.WaitAsync(limit).ConfigureAwait(false);
+                sweep.Release();
+                await entered.Task.WaitAsync(limit).ConfigureAwait(false);
+
+                m_configManager.PushConfiguration.ApplyChanges.ReleaseDeferredWork();
+
+                Assert.That(
+                    async () => await drain.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false),
+                    Throws.InstanceOf<TimeoutException>());
+                release.TrySetResult(true);
+                await drain.WaitAsync(limit).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+                fail.TrySetResult(true);
+                await failing.WaitAsync(limit).ConfigureAwait(false);
+                await m_configManager.DrainPendingApplyChangesAsync().WaitAsync(limit).ConfigureAwait(false);
+                ReplaceEffectHandler(m_configManager, original);
+            }
+        }
+
         private Task<ServiceResult> StartFailingApplyAsync(TaskCompletionSource<bool> committing, Task fail)
         {
             var sessionId = new NodeId(Guid.NewGuid(), 1);
@@ -758,13 +814,17 @@ namespace Opc.Ua.Server.Tests
             return InvokeApplyChangesAsync(sessionId);
         }
 
-        private async Task ApplyRotationAsync(NodeId certificateType, Certificate oldCertificate)
+        private async Task ApplyRotationAsync(
+            NodeId certificateType,
+            Certificate oldCertificate,
+            NodeId affectedTrustList = default)
         {
             var sessionId = new NodeId(Guid.NewGuid(), 1);
             GetCoordinator(m_configManager).Stage(sessionId, new PushConfigurationOperation
             {
                 AffectedCertificateGroup =
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
+                AffectedTrustList = affectedTrustList,
                 CommitAsync = _ =>
                 {
                     m_configManager.PushConfiguration.RegisterPendingRotation(certificateType, oldCertificate);

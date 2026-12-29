@@ -554,13 +554,15 @@ namespace Opc.Ua.Server
             {
                 previous = m_pendingApplyChangesTask;
                 m_pendingApplyChangesTask = completion.Task;
-                m_pendingEffectsTask = effects.Completion.Task;
+                // The effects can complete first, when a shutdown drops the cuts
+                // this apply left to a later one while it still runs itself.
+                m_pendingEffectsTask = Task.WhenAll(completion.Task, effects.Completion.Task);
                 // In the same step, so that an earlier cut always sees this
                 // apply either as running or as scheduled.
                 m_runningApplies--;
             }
 
-            m_context.RunBackground("DeferredApplyChanges", async _ =>
+            bool accepted = m_context.RunBackground("DeferredApplyChanges", async _ =>
             {
                 Exception? failure = null;
                 try
@@ -698,6 +700,39 @@ namespace Opc.Ua.Server
                     CompleteEffects(owned, failure);
                 }
             });
+            if (!accepted)
+            {
+                // Disposed since the token was read.
+                _ = ReleaseRejectedApplyAsync(previous, completion, rotations, owned);
+            }
+        }
+
+        /// <summary>
+        /// Completes a scheduled apply that never runs because the push surface was disposed.
+        /// Like a worker it waits for the earlier applies, which can still leave cuts to it.
+        /// </summary>
+        private async Task ReleaseRejectedApplyAsync(
+            Task previous,
+            TaskCompletionSource<object?> completion,
+            List<PendingCertificateRotation> rotations,
+            List<PendingEffects> owned)
+        {
+            try
+            {
+                await previous.ConfigureAwait(false);
+            }
+            catch
+            {
+                // The earlier apply logged and reported its error.
+            }
+
+            lock (m_context.PendingApplyChangesLock)
+            {
+                TakeDeferredRotations(rotations, owned);
+            }
+            DisposeRotations(rotations);
+            completion.TrySetResult(null);
+            CompleteEffects(owned, null);
         }
 
         /// <summary>

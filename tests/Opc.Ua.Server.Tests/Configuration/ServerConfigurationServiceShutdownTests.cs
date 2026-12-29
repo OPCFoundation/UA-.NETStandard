@@ -205,6 +205,86 @@ namespace Opc.Ua.Server.Tests
             await serverConfiguration.DrainPendingApplyChangesAsync().WaitAsync(limit).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// The push surface is disposed after a failing apply reserved an empty successor, but
+        /// before that is accepted as background work. It still completes, after the cut that
+        /// runs in the earlier apply and that is left to it.
+        /// </summary>
+        [Test]
+        public async Task ApplyRejectedByTheDisposedBackgroundScopeCompletesAsync()
+        {
+            var serverInternal = (ServerInternalData)m_server.CurrentInstance;
+            var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
+            using var manager = new ServerNodeManager(
+                serverInternal.AsNodeProviderContext(),
+                m_fixture.Config,
+                serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
+                timeProvider: null,
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies { Coordinator = coordinator });
+            ServerConfigurationService serverConfiguration = manager.ServerConfiguration!;
+            serverConfiguration.ApplyChangesGracePeriod = TimeSpan.Zero;
+            var certificateType = new NodeId(Guid.NewGuid(), 1);
+            using Certificate rotated = CertificateBuilder.Create("CN=ShutdownRejectedApply").CreateForRSA();
+
+            var cutting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseCut = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var listener = new Mock<ITransportListener>();
+            listener.As<ITransportListenerCertificateRotation>()
+                .Setup(l => l.CloseChannelsForCertificateAsync(
+                    It.IsAny<Certificate>(), It.IsAny<CancellationToken>()))
+                .Returns(async () =>
+                {
+                    cutting.TrySetResult(true);
+                    await releaseCut.Task.ConfigureAwait(false);
+                    return [];
+                });
+            IReadOnlyList<ITransportListener> originalListeners = serverInternal.TransportListeners;
+            serverInternal.SetTransportListenerRegistry([listener.Object]);
+            var limit = TimeSpan.FromSeconds(30);
+            try
+            {
+                var first = new NodeId(Guid.NewGuid(), 1);
+                coordinator.Stage(first, new PushConfigurationOperation
+                {
+                    AffectedCertificateType = certificateType,
+                    CommitAsync = _ =>
+                    {
+                        InvokeRegisterPendingRotation(serverConfiguration, certificateType, rotated);
+                        return Task.CompletedTask;
+                    }
+                });
+                ServiceResult result = await InvokeApplyChangesAsync(serverConfiguration, first).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsGood(result), Is.True);
+                Task firstDrain = serverConfiguration.DrainPendingApplyChangesAsync();
+                await cutting.Task.WaitAsync(limit).ConfigureAwait(false);
+
+                // The state between the check of the shutdown token and the submission.
+                ((BackgroundTaskScope)typeof(ServerPushConfiguration)
+                    .GetField("m_backgroundWork", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(serverConfiguration.PushConfiguration)!).Dispose();
+                var second = new NodeId(Guid.NewGuid(), 1);
+                coordinator.Stage(second, new PushConfigurationOperation
+                {
+                    CommitAsync = _ => throw new ServiceResultException(StatusCodes.BadCertificateInvalid)
+                });
+                result = await InvokeApplyChangesAsync(serverConfiguration, second).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsBad(result), Is.True);
+                Task secondDrain = serverConfiguration.DrainPendingApplyChangesAsync();
+                Assert.That(secondDrain.IsCompleted, Is.False, "The earlier cut is still running.");
+
+                releaseCut.TrySetResult(true);
+                await GetPendingApplyChangesTask(serverConfiguration).WaitAsync(limit).ConfigureAwait(false);
+                await secondDrain.WaitAsync(limit).ConfigureAwait(false);
+                await firstDrain.WaitAsync(limit).ConfigureAwait(false);
+            }
+            finally
+            {
+                releaseCut.TrySetResult(true);
+                serverInternal.SetTransportListenerRegistry(originalListeners);
+            }
+        }
+
         [Test]
         public async Task DisposeSignalsCancellationOfPendingDeferredApplyAsync()
         {
