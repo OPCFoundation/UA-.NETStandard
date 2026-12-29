@@ -4225,6 +4225,9 @@ namespace Opc.Ua.Client
 
                 if (recreateSubscriptions && (!networkRecovery || !reused))
                 {
+                    // The time limit of an earlier recovery that was replaced before it
+                    // restored the subscriptions does not apply to this one.
+                    Volatile.Write(ref m_deferredRecoveryDeadline, null);
                     m_pendingSubscriptionRecovery = new PendingSubscriptionRecovery(previousSessionId, reused);
                     if (recoveryClient == null)
                     {

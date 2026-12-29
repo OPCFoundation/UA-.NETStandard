@@ -10,6 +10,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions;
@@ -1199,6 +1200,47 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// A reconnect that a failover replaces has already created a new session and left its
+        /// subscriptions to be restored within the time limit of that recovery. The limit does
+        /// not apply to the restoration on the Server the failover connects to.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncIgnoresDeadlineOfReplacedRecoveryAsync()
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            // The clock does not run, so the recovery must not wait before it starts.
+            var noDelay = new Mock<IChannelReconnectPolicy> { CallBase = true };
+            noDelay.Setup(p => p.GetDelay(It.IsAny<int>())).Returns(TimeSpan.Zero);
+            await using var channels = new ClientChannelManager(
+                set.Client.Config, set.Telemetry, reconnectPolicy: noDelay.Object, timeProvider: time);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            NodeId previousSessionId = inner.SessionId;
+            using (inner.DeferSubscriptionRecovery())
+            {
+                // The Server no longer knows the session, so the recovery creates another one.
+                await set.Primary.CloseSessionAsync(previousSessionId, timeout.Token).ConfigureAwait(false);
+                await channels.ReconnectAsync(inner.ManagedChannel!, timeout.Token).AsTask()
+                    .WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(inner.SessionId, Is.Not.EqualTo(previousSessionId));
+            }
+            time.Advance(TimeSpan.FromHours(1));
+
+            await session.FailoverAsync(set.Backup.Endpoint, timeout.Token).ConfigureAwait(false);
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+        }
+
+        /// <summary>
         /// Sessions that share one channel fail over while the channel manager recovers it:
         /// all at once from a lost Server, or one of them from a Server that still runs, which
         /// leaves the other sessions where they are.
@@ -1934,6 +1976,14 @@ namespace Opc.Ua.Client.Tests
             public void SetServiceLevel(byte level)
             {
                 m_setServiceLevel(level);
+            }
+
+            /// <summary>
+            /// Closes a session without the client asking for it.
+            /// </summary>
+            public ValueTask CloseSessionAsync(NodeId sessionId, CancellationToken ct)
+            {
+                return m_server.CurrentInstance.CloseSessionAsync(null!, sessionId, true, ct);
             }
 
             /// <summary>
