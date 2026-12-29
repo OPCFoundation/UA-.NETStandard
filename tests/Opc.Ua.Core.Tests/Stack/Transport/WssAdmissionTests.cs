@@ -699,6 +699,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 }
             };
             SetField(listener, "m_descriptions", descriptions);
+            typeof(HttpsTransportListener).GetProperty(nameof(HttpsTransportListener.EndpointUrl))!
+                .SetValue(listener, new Uri(endpointUrl));
             SetField(listener, "m_serverCertProvider", CreateRegistry(() => replaced));
             using var request = new UpgradeRequest();
             var peer = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
@@ -929,7 +931,6 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             listener.StartupContributors = [new FailFirstBuildContributor()];
             SharedHostKey key = await JoinSharedHostAsync(
                 listener, previous, previous.Thumbprint).ConfigureAwait(false);
-
 
             Assert.That(
                 async () => await listener.CloseChannelsForCertificateAsync(previous).ConfigureAwait(false),
