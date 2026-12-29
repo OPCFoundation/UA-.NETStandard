@@ -946,15 +946,14 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The response byte budget of Browse, BrowseNext, Call, Read and HistoryRead: the
-        /// message size limit
-        /// for a binary encoded request, whose results it bounds from below. Other encodings
-        /// can be smaller than that bound (JSON numbers), so they have no budget.
+        /// message size limit, which applies to every encoding. The results are charged with
+        /// a lower bound of their size in the encoding of the request
+        /// (<see cref="OperationContext.ResponseEncoding"/>). An in-process call without a
+        /// channel sends no response, so it has no budget.
         /// </summary>
         private int GetResponseByteBudget(SecureChannelContext secureChannelContext)
         {
-            return secureChannelContext?.MessageEncoding == RequestEncoding.Binary
-                ? MessageContext.MaxMessageSize
-                : 0;
+            return secureChannelContext != null ? MessageContext.MaxMessageSize : 0;
         }
 
         /// <inheritdoc/>
@@ -1475,7 +1474,8 @@ namespace Opc.Ua.Server
                         request.nodesToRead.Count,
                         (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0,
                         request.historyReadDetails.TryGetValue(out ReadRawModifiedDetails? rawModified) &&
-                            rawModified is { IsReadModified: true });
+                            rawModified is { IsReadModified: true },
+                        context.ResponseEncoding);
                     if (responseBudget < 0)
                     {
                         context.Execution.StartExhaustedResponseBudget();

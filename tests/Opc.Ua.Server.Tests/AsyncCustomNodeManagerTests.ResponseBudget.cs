@@ -23,8 +23,11 @@ namespace Opc.Ua.Server.Tests
         /// BadResponseTooLarge once the limit is passed, without running the
         /// remaining operations or keeping their outputs.
         /// </summary>
-        [Test]
-        public async Task CallStopsOnceTheOutputsExceedTheResponseSizeLimitAsync()
+        [TestCase(RequestEncoding.Binary, 4)]
+        [TestCase(RequestEncoding.Json, 8)]
+        [TestCase(RequestEncoding.Xml, 8)]
+        public async Task CallStopsOnceTheOutputsExceedTheResponseSizeLimitAsync(
+            RequestEncoding encoding, int expectedCalls)
         {
             const int maxMessageSize = 16 * 1024;
             (MasterNodeManager dispatcher, BaseObjectState owner, MethodState method, Counter calls) =
@@ -36,15 +39,16 @@ namespace Opc.Ua.Server.Tests
                 {
                     requests[ii] = new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId };
                 }
-                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                using OperationContext context = CreateContext(encoding);
                 context.Execution.StartResponseBudget(maxMessageSize);
 
                 ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
                     async () => await dispatcher.CallAsync(context, requests).ConfigureAwait(false));
 
                 Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
-                // each output is 4 KiB: the fourth passes the 16 KiB limit.
-                Assert.That(calls.Value, Is.EqualTo(4));
+                // each output is 4 KiB in the binary encoding: the fourth passes the 16 KiB
+                // limit. The JSON encoding of its 1024 zeros is at least 2 KiB.
+                Assert.That(calls.Value, Is.EqualTo(expectedCalls));
             }
         }
 
@@ -84,15 +88,17 @@ namespace Opc.Ua.Server.Tests
         /// A Browse that asks for every reference of a node fails with
         /// BadResponseTooLarge when the references exceed the message size limit.
         /// </summary>
-        [Test]
-        public async Task BrowseOfMoreReferencesThanTheResponseSizeLimitHoldsFailsAsync()
+        [TestCase(RequestEncoding.Binary)]
+        [TestCase(RequestEncoding.Json)]
+        [TestCase(RequestEncoding.Xml)]
+        public async Task BrowseOfMoreReferencesThanTheResponseSizeLimitHoldsFailsAsync(RequestEncoding encoding)
         {
             const int maxMessageSize = 2048;
             (MasterNodeManager dispatcher, BaseObjectState parent) =
                 await CreateBrowseDispatcherAsync(childCount: 300).ConfigureAwait(false);
             await using (dispatcher.ConfigureAwait(false))
             {
-                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                using OperationContext context = CreateContext(encoding);
                 context.Execution.StartResponseBudget(maxMessageSize);
 
                 ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
@@ -134,16 +140,18 @@ namespace Opc.Ua.Server.Tests
         /// the ones it saved for the pages it had already built, so their session slots
         /// can be used again.
         /// </summary>
-        [Test]
-        public async Task BrowseNextOfALaterPagePastTheResponseSizeLimitFailsAndReleasesItsPointsAsync()
+        [TestCase(RequestEncoding.Binary)]
+        [TestCase(RequestEncoding.Json)]
+        public async Task BrowseNextOfALaterPagePastTheResponseSizeLimitFailsAndReleasesItsPointsAsync(
+            RequestEncoding encoding)
         {
             (MasterNodeManager dispatcher, BaseObjectState parent) =
                 await CreateBrowseDispatcherAsync(childCount: 300, maxBrowseContinuationPoints: 3).ConfigureAwait(false);
             await using (dispatcher.ConfigureAwait(false))
             {
                 (ArrayOf<ByteString> points, long pageSize) =
-                    await BrowseFirstPagesAsync(dispatcher, parent).ConfigureAwait(false);
-                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                    await BrowseFirstPagesAsync(dispatcher, parent, encoding).ConfigureAwait(false);
+                using OperationContext context = CreateContext(encoding);
                 // the first two pages fit, the third does not.
                 context.Execution.StartResponseBudget((int)((2 * pageSize) + (pageSize / 2)));
 
@@ -161,16 +169,17 @@ namespace Opc.Ua.Server.Tests
         /// A BrowseNext whose pages fit the message size limit returns each of them with
         /// a continuation point for the rest of the references.
         /// </summary>
-        [Test]
-        public async Task BrowseNextWithinTheResponseSizeLimitReturnsEveryPageAsync()
+        [TestCase(RequestEncoding.Binary)]
+        [TestCase(RequestEncoding.Json)]
+        public async Task BrowseNextWithinTheResponseSizeLimitReturnsEveryPageAsync(RequestEncoding encoding)
         {
             (MasterNodeManager dispatcher, BaseObjectState parent) =
                 await CreateBrowseDispatcherAsync(childCount: 300, maxBrowseContinuationPoints: 3).ConfigureAwait(false);
             await using (dispatcher.ConfigureAwait(false))
             {
                 (ArrayOf<ByteString> points, long pageSize) =
-                    await BrowseFirstPagesAsync(dispatcher, parent).ConfigureAwait(false);
-                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                    await BrowseFirstPagesAsync(dispatcher, parent, encoding).ConfigureAwait(false);
+                using OperationContext context = CreateContext(encoding);
                 context.Execution.StartResponseBudget((int)((3 * pageSize) + (pageSize / 2)));
 
                 (ArrayOf<BrowseResult> results, _) =
@@ -202,6 +211,11 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 NodeManagerServiceDispatcher.LimitReferencesPerNode(requested, remaining),
                 Is.EqualTo(expected));
+            // the smallest reference is 16 bytes as JSON and 18 bytes in the binary encoding.
+            Assert.That(
+                NodeManagerServiceDispatcher.LimitReferencesPerNode(
+                    requested, remaining < 0 ? remaining : remaining / 18 * 16, RequestEncoding.Json),
+                Is.EqualTo(expected));
         }
 
         /// <summary>
@@ -231,8 +245,11 @@ namespace Opc.Ua.Server.Tests
         /// BadResponseTooLarge once the values pass the message size limit. A node
         /// manager that charges its values itself stops reading at that point.
         /// </summary>
-        [Test]
-        public async Task ReadOfMoreValuesThanTheResponseSizeLimitHoldsFailsAsync()
+        [TestCase(RequestEncoding.Binary, 128)]
+        [TestCase(RequestEncoding.Json, 507)]
+        [TestCase(RequestEncoding.Xml, 507)]
+        public async Task ReadOfMoreValuesThanTheResponseSizeLimitHoldsFailsAsync(
+            RequestEncoding encoding, int expectedReads)
         {
             const int maxMessageSize = 1024 * 1024;
             const int nodeCount = 2500;
@@ -240,7 +257,7 @@ namespace Opc.Ua.Server.Tests
                 await CreateReadDispatcherAsync(nodeCount, arrayLength: 1024).ConfigureAwait(false);
             await using (dispatcher.ConfigureAwait(false))
             {
-                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                using OperationContext context = CreateContext(encoding);
                 context.Execution.StartResponseBudget(maxMessageSize);
 
                 ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
@@ -248,8 +265,9 @@ namespace Opc.Ua.Server.Tests
                         context, 0, TimestampsToReturn.Both, nodesToRead).ConfigureAwait(false));
 
                 Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
-                // each value is 1 + (1 + 4 + 8192) bytes: the 128th passes 1 MiB.
-                Assert.That(reads.Value, Is.EqualTo(128));
+                // each value is 1 + (1 + 4 + 8192) bytes: the 128th passes 1 MiB. As JSON its
+                // 1024 zeros and their separators are 2070 bytes: the 507th passes it.
+                Assert.That(reads.Value, Is.EqualTo(expectedReads));
             }
         }
 
@@ -365,7 +383,9 @@ namespace Opc.Ua.Server.Tests
         /// budget, and returns the three continuation points and the largest page estimate.
         /// </summary>
         private async Task<(ArrayOf<ByteString>, long)> BrowseFirstPagesAsync(
-            MasterNodeManager dispatcher, BaseObjectState parent)
+            MasterNodeManager dispatcher,
+            BaseObjectState parent,
+            RequestEncoding encoding = RequestEncoding.Binary)
         {
             using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
             BrowseDescription node = CreateBrowseDescription(parent.NodeId);
@@ -378,9 +398,23 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(results[ii].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(results[ii].ContinuationPoint.IsEmpty, Is.False);
                 points[ii] = results[ii].ContinuationPoint;
-                pageSize = System.Math.Max(pageSize, ResponseSizeEstimator.Estimate(results[ii].References));
+                pageSize = System.Math.Max(pageSize, ResponseSizeEstimator.Estimate(results[ii].References, encoding));
             }
             return (points, pageSize);
+        }
+
+        /// <summary>
+        /// Creates the context of a request that arrived in the encoding.
+        /// </summary>
+        private OperationContext CreateContext(RequestEncoding encoding)
+        {
+            m_mockSession.Setup(s => s.PreferredLocales).Returns([]);
+            return new OperationContext(
+                new RequestHeader(),
+                new SecureChannelContext("budget", new EndpointDescription(), encoding),
+                RequestType.Unknown,
+                RequestLifetime.None,
+                m_mockSession.Object);
         }
 
         private static BrowseDescription CreateBrowseDescription(NodeId nodeId)

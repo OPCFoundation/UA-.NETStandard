@@ -36,15 +36,18 @@ namespace Opc.Ua.Server.Tests.Historian
         /// modification of every node once, in order and with its own info. The infos are
         /// larger than the values, so pages sized by the values alone would not fit.
         /// </summary>
-        [TestCase(1, 0u)]
-        [TestCase(1, uint.MaxValue)]
-        [TestCase(40, 0u)]
-        [TestCase(40, 70u)]
+        [TestCase(1, 0u, RequestEncoding.Binary)]
+        [TestCase(1, uint.MaxValue, RequestEncoding.Binary)]
+        [TestCase(40, 0u, RequestEncoding.Binary)]
+        [TestCase(40, 70u, RequestEncoding.Binary)]
+        [TestCase(1, 0u, RequestEncoding.Json)]
+        [TestCase(1, uint.MaxValue, RequestEncoding.Json)]
+        [TestCase(10, 70u, RequestEncoding.Json)]
         public async Task ModifiedReadPagesEveryModificationWithinTheMessageSizeLimitAsync(
-            int nodeCount, uint numValuesPerNode)
+            int nodeCount, uint numValuesPerNode, RequestEncoding encoding)
         {
             const int valueCount = 300;
-            var h = new Harness(userName: new string((char)0x00FC, 50));
+            var h = new Harness(userName: new string((char)0x00FC, 50), encoding);
             NodeId[] nodeIds = [.. Enumerable.Range(0, nodeCount).Select(_ => h.Seed(valueCount, ii => new Variant(ii)))];
             ReadRawModifiedDetails details = CreateModifiedDetails(numValuesPerNode);
 
@@ -195,15 +198,18 @@ namespace Opc.Ua.Server.Tests.Historian
         /// interval once and in order, whether the provider computes the aggregate or the
         /// server buffers the values it calculated.
         /// </summary>
-        [TestCase(1, true)]
-        [TestCase(1, false)]
-        [TestCase(20, true)]
-        [TestCase(20, false)]
+        [TestCase(1, true, RequestEncoding.Binary)]
+        [TestCase(1, false, RequestEncoding.Binary)]
+        [TestCase(20, true, RequestEncoding.Binary)]
+        [TestCase(20, false, RequestEncoding.Binary)]
+        [TestCase(1, true, RequestEncoding.Json)]
+        [TestCase(1, false, RequestEncoding.Json)]
+        [TestCase(10, true, RequestEncoding.Json)]
         public async Task ProcessedReadPagesEveryIntervalWithinTheMessageSizeLimitAsync(
-            int nodeCount, bool isNative)
+            int nodeCount, bool isNative, RequestEncoding encoding)
         {
             const int valueCount = 1200;
-            var h = new Harness(userName: "user");
+            var h = new Harness(userName: "user", encoding);
             IHistorianProvider provider = isNative ? CreateProcessedProvider(valueCount) : h.Provider;
             NodeId[] nodeIds = [.. Enumerable.Range(0, nodeCount).Select(_ => h.Seed(valueCount, ii => new Variant((double)ii)))];
             var details = new ReadProcessedDetails
@@ -240,6 +246,54 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
+        /// A raw read of a JSON encoded request returns pages that encode within the limit
+        /// and every value once and in order, also of values that JSON encodes in fewer
+        /// bytes than the binary encoding.
+        /// </summary>
+        [TestCase(0u)]
+        [TestCase(uint.MaxValue)]
+        public async Task JsonRawReadPagesEveryValueWithinTheMessageSizeLimitAsync(uint numValuesPerNode)
+        {
+            const int valueCount = 1000;
+            var h = new Harness(userName: "user", RequestEncoding.Json);
+            NodeId[] nodeIds = [.. Enumerable.Range(0, 3).Select(_ => h.Seed(valueCount, ii => new Variant((double)ii)))];
+            ReadRawModifiedDetails details = CreateModifiedDetails(numValuesPerNode);
+            details.IsReadModified = false;
+
+            List<int>[] seen = await ReadAllAsync(
+                h,
+                nodeIds,
+                returnsModifiedValues: false,
+                (nodeToRead, result) => ReadModifiedAsync(h, nodeToRead, details, result));
+
+            foreach (List<int> values in seen)
+            {
+                Assert.That(values, Is.EqualTo(Enumerable.Range(0, valueCount)));
+            }
+        }
+
+        /// <summary>
+        /// A value that alone exceeds the message size limit of a JSON encoded request fails
+        /// the read with BadResponseTooLarge.
+        /// </summary>
+        [Test]
+        public async Task JsonRawReadOfAValueLargerThanTheResponseSizeLimitFailsAsync()
+        {
+            var h = new Harness(userName: "user", RequestEncoding.Json);
+            // 3200 bytes fit 4096 bytes in the binary encoding, but not as base64.
+            NodeId nodeId = h.Seed(3, _ => new Variant(ByteString.From(new byte[3200])));
+            ReadRawModifiedDetails details = CreateModifiedDetails(0);
+            details.IsReadModified = false;
+            h.Execution.StartResponseBudget(4096);
+
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ReadModifiedAsync(
+                    h, new HistoryReadValueId { NodeId = nodeId }, details, new HistoryReadResult())))!;
+
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+        }
+
+        /// <summary>
         /// The budget of a modified HistoryRead also reserves the length of the modification
         /// infos array of each result.
         /// </summary>
@@ -270,7 +324,10 @@ namespace Opc.Ua.Server.Tests.Historian
             {
                 Assert.That(++requests, Is.LessThan(1000), "the read makes no progress");
                 h.Execution.StartResponseBudget(ResponseSizeEstimator.GetHistoryReadResponseBudget(
-                    kMaxMessageSize, pending.Count, returnsModifiedValues: returnsModifiedValues));
+                    kMaxMessageSize,
+                    pending.Count,
+                    returnsModifiedValues: returnsModifiedValues,
+                    encoding: h.Encoding));
                 var results = new List<HistoryReadResult>();
                 var next = new List<(int Node, ByteString ContinuationPoint)>();
                 int count = 0;
@@ -292,14 +349,14 @@ namespace Opc.Ua.Server.Tests.Historian
                     }
                 }
                 Assert.That(count, Is.GreaterThan(0), "each response carries values");
-                AssertEncodesWithinTheLimit(results);
+                AssertEncodesWithinTheLimit(results, h.Encoding);
                 pending = next;
             }
             Assert.That(requests, Is.GreaterThan(1), "the values exceed one response");
             return seen;
         }
 
-        private static void AssertEncodesWithinTheLimit(List<HistoryReadResult> results)
+        private static void AssertEncodesWithinTheLimit(List<HistoryReadResult> results, RequestEncoding encoding)
         {
             var response = new HistoryReadResponse
             {
@@ -314,6 +371,14 @@ namespace Opc.Ua.Server.Tests.Historian
             };
             var messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             messageContext.MaxMessageSize = kMaxMessageSize;
+            if (encoding == RequestEncoding.Json)
+            {
+                using var compact = new JsonEncoder(messageContext, JsonEncoderOptions.Compact);
+                Assert.DoesNotThrow(() => compact.EncodeMessage(response));
+                using var verbose = new JsonEncoder(messageContext, JsonEncoderOptions.Verbose);
+                Assert.DoesNotThrow(() => verbose.EncodeMessage(response));
+                return;
+            }
             using var encoder = new BinaryEncoder(messageContext);
             Assert.DoesNotThrow(() => encoder.EncodeMessage(response));
         }
@@ -467,8 +532,9 @@ namespace Opc.Ua.Server.Tests.Historian
         {
             public static readonly DateTime BaseTime = new(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            public Harness(string userName)
+            public Harness(string userName, RequestEncoding encoding = RequestEncoding.Binary)
             {
+                Encoding = encoding;
                 m_userName = userName;
                 Provider = new InMemoryHistorianProvider(
                     new InMemoryHistorianOptions(),
@@ -495,12 +561,14 @@ namespace Opc.Ua.Server.Tests.Historian
                 server.Setup(s => s.AggregateManager).Returns(AggregateManager);
                 var operation = new OperationContext(
                     new RequestHeader(),
-                    null!,
+                    new SecureChannelContext("history", new EndpointDescription(), encoding),
                     RequestType.HistoryRead,
                     RequestLifetime.None,
                     session.Object);
                 SystemContext = new ServerSystemContext(server.Object, operation);
             }
+
+            public RequestEncoding Encoding { get; }
 
             public InMemoryHistorianProvider Provider { get; }
 

@@ -128,6 +128,11 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public IServiceMessageContext Context { get; }
 
+        /// <summary>
+        /// The bytes written so far, including those not yet flushed to the stream.
+        /// </summary>
+        internal long BytesWritten => m_writer.BytesCommitted + m_writer.BytesPending;
+
         /// <inheritdoc/>
         public void Dispose()
         {

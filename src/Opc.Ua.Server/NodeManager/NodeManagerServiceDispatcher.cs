@@ -959,7 +959,10 @@ namespace Opc.Ua.Server
                     error = await BrowseAsync(
                         context,
                         view,
-                        LimitReferencesPerNode(maxReferencesPerNode, context.Execution.ResponseBytesRemaining),
+                        LimitReferencesPerNode(
+                            maxReferencesPerNode,
+                            context.Execution.ResponseBytesRemaining,
+                            context.ResponseEncoding),
                         m_maxContinuationPointsPerBrowse == 0 ||
                         continuationPointsAssigned < m_maxContinuationPointsPerBrowse,
                         nodeToBrowse,
@@ -982,7 +985,8 @@ namespace Opc.Ua.Server
 
                 // a response that exceeds the message size limit cannot be sent.
                 if (hasResponseBudget &&
-                    !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
+                    !context.Execution.TryChargeResponse(
+                        ResponseSizeEstimator.Estimate(result.References, context.ResponseEncoding)))
                 {
                     throw ReleaseContinuationPoints(
                         context,
@@ -1025,13 +1029,19 @@ namespace Opc.Ua.Server
         /// <param name="requested">The limit of the client; zero means no limit.</param>
         /// <param name="remaining">The bytes left in the response byte budget; negative
         /// when the call has no budget.</param>
-        internal static uint LimitReferencesPerNode(uint requested, long remaining)
+        /// <param name="encoding">The encoding of the response.</param>
+        internal static uint LimitReferencesPerNode(
+            uint requested,
+            long remaining,
+            RequestEncoding encoding = RequestEncoding.Binary)
         {
             if (remaining < 0)
             {
                 return requested;
             }
-            long limit = Math.Min(uint.MaxValue, (remaining / ResponseSizeEstimator.MinReferenceDescriptionSize) + 1);
+            long limit = Math.Min(
+                uint.MaxValue,
+                (remaining / ResponseSizeEstimator.GetMinReferenceDescriptionSize(encoding)) + 1);
             return requested == 0 || requested > limit ? (uint)limit : requested;
         }
 
@@ -1189,7 +1199,9 @@ namespace Opc.Ua.Server
                             // the restored page keeps the limit of its Browse: an earlier page of
                             // this response can have used most of the budget.
                             cp.MaxResultsToReturn = LimitReferencesPerNode(
-                                cp.MaxResultsToReturn, context.Execution.ResponseBytesRemaining);
+                                cp.MaxResultsToReturn,
+                                context.Execution.ResponseBytesRemaining,
+                                context.ResponseEncoding);
                             ContinuationPoint fetching = cp;
                             cp = null;
                             try
@@ -1229,7 +1241,8 @@ namespace Opc.Ua.Server
 
                     // a response that exceeds the message size limit cannot be sent.
                     if (hasResponseBudget &&
-                        !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
+                        !context.Execution.TryChargeResponse(
+                            ResponseSizeEstimator.Estimate(result.References, context.ResponseEncoding)))
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadResponseTooLarge,
@@ -2133,12 +2146,13 @@ namespace Opc.Ua.Server
             long remaining = context.Execution.ResponseBytesRemaining;
             if (remaining >= 0)
             {
+                RequestEncoding encoding = context.ResponseEncoding;
                 long responseBytes = 0;
                 for (int ii = 0; ii < count && responseBytes <= remaining; ii++)
                 {
                     if (partition.IsRouted(ii) && !ReferenceEquals(errors[ii], s_nodeIdUnknown))
                     {
-                        responseBytes += ResponseSizeEstimator.EstimateValue(values[ii]);
+                        responseBytes += ResponseSizeEstimator.EstimateValue(values[ii], encoding);
                     }
                 }
                 context.Execution.TryChargeResponse(responseBytes);

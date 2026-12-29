@@ -5961,6 +5961,7 @@ namespace Opc.Ua.Server
             // a read whose values exceed the response byte budget fails as a whole, so the
             // remaining nodes are not read.
             long responseBytesLeft = context.Execution.ResponseBytesRemaining;
+            RequestEncoding responseEncoding = context.ResponseEncoding;
             long responseBytes = 0;
 
             for (int ii = 0; ii < operations.Length; ii++)
@@ -6082,7 +6083,7 @@ namespace Opc.Ua.Server
 
                 if (responseBytesLeft >= 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    responseBytes += ResponseSizeEstimator.EstimateValue(value, responseEncoding);
                     if (responseBytes > responseBytesLeft)
                     {
                         return;
@@ -6098,6 +6099,7 @@ namespace Opc.Ua.Server
                     operations,
                     externalReads,
                     responseBytesLeft >= 0 ? responseBytesLeft - responseBytes : -1,
+                    responseEncoding,
                     cancellationToken).ConfigureAwait(false);
             }
         }
@@ -6242,6 +6244,7 @@ namespace Opc.Ua.Server
             ReadOnlyMemory<ReadOperation> operations,
             List<ExternalReadOperation> externalReads,
             long responseBytesLeft,
+            RequestEncoding responseEncoding,
             CancellationToken cancellationToken)
         {
             var callbackContext = new NodeCallbackContext(systemContext, cancellationToken);
@@ -6310,7 +6313,7 @@ namespace Opc.Ua.Server
 
                 if (responseBytesLeft >= 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    responseBytes += ResponseSizeEstimator.EstimateValue(value, responseEncoding);
                     if (responseBytes > responseBytesLeft)
                     {
                         return;

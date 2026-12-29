@@ -67,7 +67,8 @@ namespace Opc.Ua.Server
                 // results exceed the response byte budget keeps none of them.
                 if (context != null &&
                     context.Execution.ResponseBytesRemaining >= 0 &&
-                    !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(outputs)))
+                    !context.Execution.TryChargeResponse(
+                        ResponseSizeEstimator.Estimate(outputs, context.ResponseEncoding)))
                 {
                     return StatusCodes.BadResponseTooLarge;
                 }
