@@ -478,10 +478,16 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Removes the references of a type that <see cref="Refer"/> added to a node.</summary>
         public void ForgetReferences(string source, NodeId referenceTypeId)
         {
+            ForgetReferences(source, typeId => typeId == referenceTypeId);
+        }
+
+        /// <summary>Removes the references of some types that <see cref="Refer"/> added to a node.</summary>
+        public void ForgetReferences(string source, Predicate<NodeId> referenceTypes)
+        {
             List<ProviderReference> references = m_nodes[source].References;
             lock (references)
             {
-                references.RemoveAll(reference => reference.ReferenceTypeId == referenceTypeId);
+                references.RemoveAll(reference => referenceTypes(reference.ReferenceTypeId));
             }
         }
 

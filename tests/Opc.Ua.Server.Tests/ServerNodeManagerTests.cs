@@ -438,6 +438,16 @@ namespace Opc.Ua.Server.Tests
             // the server decides for what the historian adds already.
             registry.RegisterForNode(nodeId, historian.Object);
             await PublishAsync().ConfigureAwait(false);
+
+            // a status is no decision for the value the node shows.
+            capabilities.AccessHistoryDataCapability.StatusCode = StatusCodes.UncertainInitialValue;
+            capabilities.MaxReturnDataValues.StatusCode = StatusCodes.UncertainInitialValue;
+            await PublishAsync().ConfigureAwait(false);
+            Assert.That(registry.UnregisterForNode(nodeId), Is.True);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: false, replace: true, limit: 60);
+            registry.RegisterForNode(nodeId, historian.Object);
+            await PublishAsync().ConfigureAwait(false);
             capabilities.AccessHistoryDataCapability.Value = true;
             capabilities.MaxReturnDataValues.Value = 50;
             await PublishAsync().ConfigureAwait(false);

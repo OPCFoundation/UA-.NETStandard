@@ -417,12 +417,15 @@ namespace Opc.Ua.Server.Fluent
         /// The builder that captures variables into a historian the node manager selected for them. The
         /// variables share it, so their samples are written together. It is not the builder of
         /// <see cref="UseHistorian"/>, whose provider is the default for the variables the node manager
-        /// selects no historian for.
+        /// selects no historian for. Historians that are equal are still different ones.
         /// </summary>
         private static HistorianBuilder GetOrCreateBuilder(INodeManagerBuilder builder, IHistorianProvider historian)
         {
             return s_managerHistorianBuilders
-                .GetValue(builder, static _ => new ConcurrentDictionary<IHistorianProvider, HistorianBuilder>())
+                .GetValue(
+                    builder,
+                    static _ => new ConcurrentDictionary<IHistorianProvider, HistorianBuilder>(
+                        RefEqualityComparer.Default))
                 .GetOrAdd(historian, selected => new HistorianBuilder(GetServer(builder)).UseProvider(selected));
         }
 

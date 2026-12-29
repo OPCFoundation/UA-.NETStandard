@@ -1311,7 +1311,10 @@ namespace Opc.Ua.Server
             catch (ServiceResultException exception)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return new ServiceResult(exception);
+                // the provider does not have the type; other failures do not tell that it is invalid.
+                return exception.StatusCode == StatusCodes.BadNodeIdUnknown
+                    ? new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid)
+                    : new ServiceResult(exception);
             }
         }
 

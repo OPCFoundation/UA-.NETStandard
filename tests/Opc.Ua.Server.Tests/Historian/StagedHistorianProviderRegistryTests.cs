@@ -426,6 +426,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var known = new NodeId("known", 1);
             var added = new NodeId("added", 1);
             var changed = new NodeId("changed", 1);
+            var confirmed = new NodeId("confirmed", 1);
             var before = new HistorianNodeCapabilities { Definition = "before" };
             var staged = new HistorianNodeCapabilities { Definition = "staged" };
             var newest = new HistorianNodeCapabilities { Definition = "newest" };
@@ -434,12 +435,16 @@ namespace Opc.Ua.Server.Tests.Historian
             using var serving = new HistorianProviderRegistry(namespaceTable);
             using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
             historian.Register(known, before);
+            historian.Register(confirmed, before);
 
             candidate.RegisterWhenPublished(historian, known, newest);
             candidate.RegisterWhenPublished(historian, known, staged);
             candidate.RegisterWhenPublished(historian, added, null);
             candidate.RegisterWhenPublished(historian, changed, staged);
+            candidate.RegisterWhenPublished(historian, confirmed, staged);
             historian.SetCapabilities(changed, newest);
+            // the application decides for the capabilities the node has already.
+            historian.SetCapabilities(confirmed, before);
 
             Assert.That(
                 () => candidate.RegisterWhenPublished(historian, NodeId.Null, staged), Throws.ArgumentException);
@@ -466,6 +471,8 @@ namespace Opc.Ua.Server.Tests.Historian
                     await historian.GetCapabilitiesAsync(known, default).ConfigureAwait(false), Is.SameAs(expected));
                 Assert.That(
                     await historian.GetCapabilitiesAsync(changed, default).ConfigureAwait(false), Is.SameAs(newest));
+                Assert.That(
+                    await historian.GetCapabilitiesAsync(confirmed, default).ConfigureAwait(false), Is.SameAs(before));
                 Assert.That(
                     await historian.IsHistorizingAsync(added, default).ConfigureAwait(false), Is.EqualTo(isAdded));
             }

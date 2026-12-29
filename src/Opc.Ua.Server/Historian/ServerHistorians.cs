@@ -43,7 +43,8 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
-        /// Returns the historians of the registry and of the definitions of the node managers.
+        /// Returns the historians of the registry and of the definitions of the node managers, each
+        /// one once. Historians that are equal are still different ones, as in the registry.
         /// </summary>
         public static ArrayOf<IHistorianProvider> GetAll(IServerInternal server)
         {
@@ -60,7 +61,7 @@ namespace Opc.Ua.Server.Historian
                 foreach (IAsyncNodeManager owner in nodeManagers)
                 {
                     if (owner is AsyncCustomNodeManager { DefinedHistorian: { } provider } &&
-                        !providers.Contains(provider))
+                        !providers.Exists(known => ReferenceEquals(known, provider)))
                     {
                         providers.Add(provider);
                     }

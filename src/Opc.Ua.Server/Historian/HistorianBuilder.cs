@@ -247,9 +247,11 @@ namespace Opc.Ua.Server.Historian
             if (systemContext != null)
             {
                 EnsureAnnotationsProperty(systemContext, variable, capabilities, historyAccessLevel);
-                if (capabilities != null)
+                HistorianNodeCapabilities? registered =
+                    capabilities ?? (Provider as InMemoryHistorianProvider)?.DefaultCapabilities;
+                if (registered != null)
                 {
-                    AdjustWhenPublished(systemContext, variable, variable.NodeId, capabilities, current =>
+                    AdjustWhenPublished(systemContext, variable, variable.NodeId, registered, current =>
                         EnsureAnnotationsProperty(systemContext, variable, current, historyAccessLevel));
                 }
             }

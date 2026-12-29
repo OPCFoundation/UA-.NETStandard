@@ -252,9 +252,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The first status in place of a value has to reach the client, whichever way the source
-        /// reported the value. One that found no room in the queue follows as soon as there is some.
-        /// After any status the sampling starts anew, so the value of a subscriber who regains the
-        /// access is neither delayed nor taken for the same sample.
+        /// reported the value; see <see cref="QueueDroppedDenial"/> for one that finds no room in the
+        /// queue. After any status the sampling starts anew, so the value of a subscriber who regains
+        /// the access is neither delayed nor taken for the same sample.
         /// </remarks>
         private ReportSelection SelectOutcome(ReportBatch batch, in DeliveryAccess access)
         {
@@ -272,9 +272,7 @@ namespace Opc.Ua.Server
             // the filter does not apply: neither how often the source reports nor whether it asks
             // to report every value may show while the subscriber has no access.
             DataValue status = ToReportedValue(default, access.Status);
-            if (!m_lastValue.WrappedValue.IsNull ||
-                m_lastValue.StatusCode != status.StatusCode ||
-                m_dataChangeQueueHandler is { HasDroppedLastValue: true, DropsIncomingValue: false })
+            if (!m_lastValue.WrappedValue.IsNull || m_lastValue.StatusCode != status.StatusCode)
             {
                 Report denial = first ??
                     CreateReportLocked(status, access.Status, ignoreFilters: false, initialValue: true);
@@ -484,9 +482,26 @@ namespace Opc.Ua.Server
                 {
                     QueueOverflowHandler();
                 }
+                QueueDroppedDenial();
                 staged.Complete(selection);
                 // the next batch needs the state after the last report only.
                 selection.Reports.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Queues the status of a denied access that found no room in the queue, because the entry
+        /// before it is never discarded, as soon as there is some. The source need not report again:
+        /// it does not know that the client was not told. The caller holds the lock.
+        /// </summary>
+        private void QueueDroppedDenial()
+        {
+            if (m_staged is { IsDenied: true } &&
+                m_dataChangeQueueHandler is { HasDroppedLastValue: true, DropsIncomingValue: false } queue &&
+                m_lastValue.WrappedValue.IsNull &&
+                StatusCode.IsBad(m_lastValue.StatusCode))
+            {
+                queue.QueueUnsampledValue(m_lastValue, m_lastError!);
             }
         }
 

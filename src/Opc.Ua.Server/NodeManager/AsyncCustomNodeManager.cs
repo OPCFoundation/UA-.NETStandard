@@ -4017,9 +4017,52 @@ namespace Opc.Ua.Server
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
-            IndexPredefinedNode(activeNode, registration.ReservedNodeId);
+            NodeId borrowedTypeId = await BorrowSuperTypeAsync(activeNode, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
+                IndexPredefinedNode(activeNode, registration.ReservedNodeId);
+            }
+            finally
+            {
+                if (!borrowedTypeId.IsNull)
+                {
+                    // leaves the type tree again when the node is not registered.
+                    Server.TypeTree.ReleaseBorrowedType(borrowedTypeId);
+                }
+            }
             return activeNode;
+        }
+
+        /// <summary>
+        /// Adds the supertype of a type to the type tree when a raw provider has it: the type tree
+        /// accepts only a type whose supertype it knows.
+        /// </summary>
+        /// <returns>
+        /// The supertype for <see cref="TypeTable.ReleaseBorrowedType"/>, or a null NodeId when the type
+        /// tree knows it already.
+        /// </returns>
+        private async ValueTask<NodeId> BorrowSuperTypeAsync(NodeState node, CancellationToken cancellationToken)
+        {
+            if (node is not BaseTypeState type)
+            {
+                return NodeId.Null;
+            }
+            // the supertypes of this node manager are registered with the type.
+            for (int depth = 0;
+                depth < ProviderTypeHierarchy.MaxDepth && FindUnknownSuperType(type) is { } superType;
+                depth++)
+            {
+                type = superType;
+            }
+            if (type.SuperTypeId.IsNull || Server.TypeTree.IsKnown(type.SuperTypeId))
+            {
+                return NodeId.Null;
+            }
+            await ProviderTypeHierarchy
+                .AddToTypeTreeAsync(Server, type.SuperTypeId, cancellationToken)
+                .ConfigureAwait(false);
+            return type.SuperTypeId;
         }
 
         /// <summary>
@@ -5567,8 +5610,10 @@ namespace Opc.Ua.Server
             if (continuationPoint.Data is not BrowserContext browserContext)
             {
                 // create a new browser. The node guards the browser build itself.
+                ServerSystemContext? providerTypes = ReferenceTypeFilter.CreateBrowserContext(
+                    systemContext, context, continuationPoint.ReferenceTypeId, continuationPoint.IncludeSubtypes);
                 INodeBrowser browser = OverrideNodeBrowser.Wrap(source.CreateBrowser(
-                    systemContext,
+                    providerTypes ?? systemContext,
                     continuationPoint.View,
                     continuationPoint.ReferenceTypeId,
                     continuationPoint.IncludeSubtypes,
@@ -5577,7 +5622,8 @@ namespace Opc.Ua.Server
                     null,
                     false), context.Execution.RoutingSnapshot);
 
-                continuationPoint.Data = browserContext = new BrowserContext(browser, membership);
+                continuationPoint.Data = browserContext = new BrowserContext(
+                    browser, membership, hasProviderTypes: providerTypes != null);
             }
 
             // prevent multiple access the browser object.
@@ -5588,6 +5634,15 @@ namespace Opc.Ua.Server
                 membership = browserContext.ViewMembership;
                 ReserveReferences(references, browser, continuationPoint.MaxResultsToReturn);
                 bool defaultPermissionCheck = HasDefaultMember(DefaultMembers.RolePermissionCheck);
+                ReferenceTypeFilter? referenceTypes = browserContext.HasProviderTypes
+                    ? new ReferenceTypeFilter(
+                        Server.TypeTree,
+                        () => Server,
+                        context,
+                        continuationPoint.ReferenceTypeId,
+                        continuationPoint.IncludeSubtypes,
+                        m_logger)
+                    : null;
 
                 // apply filters to references.
                 // Iterate through the async seam so a browser that fetches its references
@@ -5596,6 +5651,12 @@ namespace Opc.Ua.Server
                     reference != null;
                     reference = await browser.NextAsync(cancellationToken).ConfigureAwait(false))
                 {
+                    if (referenceTypes != null &&
+                        !await referenceTypes.MatchesAsync(reference.ReferenceTypeId, cancellationToken)
+                            .ConfigureAwait(false))
+                    {
+                        continue;
+                    }
                     if (context.Execution.RoutingSnapshot is { } snapshot && continuationPoint.OverrideOwners is not null)
                     {
                         continuationPoint.ValidateOverrideTarget(snapshot, reference.TargetId);
@@ -5925,8 +5986,19 @@ namespace Opc.Ua.Server
             using IDisposable? activity = BeginBrowseActivity(systemContext, source);
 
             // get list of references that relative path. The node guards the browser build itself.
+            ServerSystemContext? providerTypes = ReferenceTypeFilter.CreateBrowserContext(
+                systemContext, context, relativePath.ReferenceTypeId, relativePath.IncludeSubtypes);
+            ReferenceTypeFilter? referenceTypes = providerTypes == null
+                ? null
+                : new ReferenceTypeFilter(
+                    Server.TypeTree,
+                    () => Server,
+                    context,
+                    relativePath.ReferenceTypeId,
+                    relativePath.IncludeSubtypes,
+                    m_logger);
             INodeBrowser browser = OverrideNodeBrowser.Wrap(source.CreateBrowser(
-                systemContext,
+                providerTypes ?? systemContext,
                 null,
                 relativePath.ReferenceTypeId,
                 relativePath.IncludeSubtypes,
@@ -5944,6 +6016,13 @@ namespace Opc.Ua.Server
                 {
                     // ignore unknown external references.
                     if (reference.TargetId.IsAbsolute)
+                    {
+                        continue;
+                    }
+
+                    if (referenceTypes != null &&
+                        !await referenceTypes.MatchesAsync(reference.ReferenceTypeId, cancellationToken)
+                            .ConfigureAwait(false))
                     {
                         continue;
                     }
@@ -14179,6 +14258,12 @@ namespace Opc.Ua.Server
             public ViewMembership? ViewMembership { get; }
 
             /// <summary>
+            /// Gets whether the browser also returns references whose type the type tree does not know,
+            /// so a <see cref="ReferenceTypeFilter"/> has to check them.
+            /// </summary>
+            public bool HasProviderTypes { get; }
+
+            /// <summary>
             /// Gets the semaphore that serializes access to this browser's continuation state.
             /// </summary>
             public SemaphoreSlim Semaphore { get; } = new(1, 1);
@@ -14186,10 +14271,11 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Takes ownership of a browser and its continuation-state synchronization lifetime.
             /// </summary>
-            public BrowserContext(INodeBrowser browser, ViewMembership? viewMembership)
+            public BrowserContext(INodeBrowser browser, ViewMembership? viewMembership, bool hasProviderTypes)
             {
                 Browser = browser;
                 ViewMembership = viewMembership;
+                HasProviderTypes = hasProviderTypes;
             }
 
             /// <summary>

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -19,10 +21,71 @@ namespace Opc.Ua.Server
         public const int MaxDepth = 100;
 
         /// <summary>
-        /// Finds the supertype of a type with the routes of the operation.
+        /// Whether a raw provider serves the operation, which can have types the type tree does not know.
+        /// </summary>
+        public static bool HasProviders(IServerInternal server, OperationContext? context)
+        {
+            if (context?.Execution.RoutingSnapshot is { } snapshot)
+            {
+                return snapshot.HasProviders;
+            }
+            foreach (IAsyncNodeManager nodeManager in server.NodeManager.AsyncNodeManagers)
+            {
+                if (nodeManager is NodeProviderNodeManager)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Adds a type of a raw provider and its supertypes to the type tree, for a type in memory that
+        /// derives from it. They leave the type tree with the last type that needs them, and with
+        /// <see cref="TypeTable.ReleaseBorrowedType"/> when that is not registered after all. A type that
+        /// no provider has is left out.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The provider of a type cannot tell its supertype.</exception>
+        public static async ValueTask AddToTypeTreeAsync(
+            IServerInternal server,
+            NodeId typeId,
+            CancellationToken cancellationToken)
+        {
+            var types = new Stack<(NodeId TypeId, QualifiedName ReferenceTypeName)>();
+            while (!server.TypeTree.IsKnown(typeId))
+            {
+                if (typeId.IsNull || types.Count == MaxDepth)
+                {
+                    return;
+                }
+                (NodeHandle? handle, IAsyncNodeManager? owner) = await server.NodeManager
+                    .ResolveManagerHandleAsync(null, typeId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (handle == null || owner is not NodeProviderNodeManager host)
+                {
+                    return;
+                }
+                types.Push((
+                    typeId,
+                    await host.FindReferenceTypeNameAsync(handle, cancellationToken).ConfigureAwait(false)));
+                typeId = await host.FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false);
+            }
+            while (types.Count > 0)
+            {
+                (NodeId next, QualifiedName referenceTypeName) = types.Pop();
+                server.TypeTree.AddBorrowedType(next, typeId, referenceTypeName);
+                typeId = next;
+            }
+        }
+
+        /// <summary>
+        /// Finds the supertype of a type with the routes of the operation. A provider that is asked
+        /// for it does the work of a lookup, which is charged to the budget of the operation.
         /// </summary>
         /// <returns>The supertype, or a null NodeId when there is none.</returns>
-        /// <exception cref="ServiceResultException">The provider of the type cannot tell it.</exception>
+        /// <exception cref="ServiceResultException">
+        /// The provider of the type cannot tell it, or the request looks up more than it may.
+        /// </exception>
         public static async ValueTask<NodeId> FindSuperTypeAsync(
             IServerInternal server,
             OperationContext? context,
@@ -32,6 +95,10 @@ namespace Opc.Ua.Server
             if (server.TypeTree.IsKnown(typeId))
             {
                 return server.TypeTree.FindSuperType(typeId);
+            }
+            if (context?.Execution.TranslateBudget?.TryCharge(1) == false)
+            {
+                throw new ServiceResultException(StatusCodes.BadQueryTooComplex);
             }
             (NodeHandle? handle, IAsyncNodeManager? owner) = await server.NodeManager
                 .ResolveManagerHandleAsync(context, typeId, cancellationToken)

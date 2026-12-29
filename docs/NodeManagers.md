@@ -600,8 +600,9 @@ the methods of the condition find the branch by the EventId.
   `RolePermissions` and `AccessRestrictions` in the metadata of nodes that are not
   visible to everybody.
 - To translate a path, the host reads the metadata of every target of the matching
-  reference type. A path that needs more than 100,000 of them, or a request that
-  needs more than 1,000,000, answers `Bad_QueryTooComplex`.
+  reference type, and looks up the supertypes of the reference types a provider owns.
+  A path that needs more than 100,000 of these lookups, or a request that needs more
+  than 1,000,000, answers `Bad_QueryTooComplex`.
 - A Browse of a raw provider's node with a View answers `Bad_ViewIdUnknown`.
 - `ReadAsync` answers the Value attribute. The host reads the attributes the
   metadata holds from the metadata when the provider leaves the operation alone,
@@ -703,7 +704,14 @@ the methods of the condition find the branch by the EventId.
   the value the provider passed on.
 - A provider can own types. Return their supertype as an inverse `HasSubtype`
   reference: the type tree of the server does not have them, so the host asks the
-  provider when a Browse, a path translation or a call depends on a subtype.
+  provider when a Browse, a path translation or a call depends on a subtype. This
+  also holds for the nodes of in-memory node managers with references of such a type.
+- A type of an in-memory node manager can derive from a type of a provider. The type
+  tree then takes over the type of the provider and its supertypes, as they are at that
+  time, until the last type that needs them is deleted. As with all types, they stay
+  when the node manager is removed at runtime. The registration asks the provider, so
+  register the provider before that node manager, and add such a type at runtime with
+  an asynchronous method.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
   of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
   removal of the provider fails with a `NotSupportedException` while clients
