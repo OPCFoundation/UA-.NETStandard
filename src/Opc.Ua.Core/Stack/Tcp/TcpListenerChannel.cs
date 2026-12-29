@@ -740,6 +740,10 @@ namespace Opc.Ua.Bindings
                     return false;
                 }
 
+                // A channel that stays open, for example one still waiting for
+                // Hello, opens or renews with the certificates of this registry.
+                UseServerCertificates(serverCertificates);
+
                 string? currentThumbprint = ServerCertificate?.Thumbprint;
                 if (string.IsNullOrEmpty(currentThumbprint) ||
                     !string.Equals(currentThumbprint, oldThumbprint, StringComparison.OrdinalIgnoreCase))

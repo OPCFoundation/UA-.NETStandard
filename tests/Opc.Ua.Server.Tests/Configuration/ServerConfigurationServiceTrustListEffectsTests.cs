@@ -688,29 +688,74 @@ namespace Opc.Ua.Server.Tests
                 ObjectTypeIds.RsaSha256ApplicationCertificateType, replaced).ConfigureAwait(false);
             await sweep.Entered.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
 
+            // Captured before the cut is left to the failing apply.
+            Task drain = m_configManager.DrainPendingApplyChangesAsync();
             var committing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var fail = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<ServiceResult> failing = StartFailingApplyAsync(committing, fail.Task);
+            try
+            {
+                await committing.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+                sweep.Release();
+                await m_configManager.PushConfiguration.ApplyChanges.PendingApplyChangesTask
+                    .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Assert.That(sweep.NextListenerCuts, Is.Empty, "The apply is still running.");
+                Assert.That(drain.IsCompleted, Is.False, "The cut has not run yet.");
+                Assert.That(m_configManager.DrainPendingApplyChangesAsync().IsCompleted, Is.False);
+            }
+            finally
+            {
+                fail.TrySetResult(true);
+                await failing.ConfigureAwait(false);
+            }
+            Assert.That(ServiceResult.IsBad(await failing.ConfigureAwait(false)), Is.True);
+            await drain.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Assert.That(sweep.NextListenerCuts, Is.EqualTo([replaced.Thumbprint]));
+        }
+
+        /// <summary>
+        /// An apply that fails while an earlier cut is inside a listener gets a grace
+        /// period for its response: the remaining cuts wait for it.
+        /// </summary>
+        [Test]
+        public async Task ApplyThatFailsDuringAnEarlierCutKeepsItsGracePeriodAsync()
+        {
+            using Certificate replaced = CertificateBuilder.Create("CN=Rotation Replaced").CreateForRSA();
+            await using var sweep = new PausedSweep(this);
+            await ApplyRotationAsync(
+                ObjectTypeIds.RsaSha256ApplicationCertificateType, replaced).ConfigureAwait(false);
+            await sweep.Entered.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            PushConfigurationApplyChanges applyChanges = m_configManager.PushConfiguration.ApplyChanges;
+            Task cut = applyChanges.PendingApplyChangesTask;
+
+            ServiceResult result = await StartFailingApplyAsync(
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
+                Task.CompletedTask).ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsBad(result), Is.True);
+            Assert.That(applyChanges.PendingApplyChangesTask, Is.Not.SameAs(cut), "A successor is reserved.");
+            sweep.Release();
+            await m_configManager.DrainPendingApplyChangesAsync().WaitAsync(TimeSpan.FromSeconds(30))
+                .ConfigureAwait(false);
+            // The first cut stopped after the paused listener; the successor ran in full.
+            Assert.That(sweep.PausedListenerCuts, Is.EqualTo([replaced.Thumbprint, replaced.Thumbprint]));
+            Assert.That(sweep.NextListenerCuts, Is.EqualTo([replaced.Thumbprint]));
+        }
+
+        private Task<ServiceResult> StartFailingApplyAsync(TaskCompletionSource<bool> committing, Task fail)
+        {
             var sessionId = new NodeId(Guid.NewGuid(), 1);
             GetCoordinator(m_configManager).Stage(sessionId, new PushConfigurationOperation
             {
                 CommitAsync = async _ =>
                 {
                     committing.TrySetResult(true);
-                    await fail.Task.ConfigureAwait(false);
+                    await fail.ConfigureAwait(false);
                     throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
                 }
             });
-            Task<ServiceResult> failing = InvokeApplyChangesAsync(sessionId);
-            await committing.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-
-            sweep.Release();
-            await m_configManager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
-            Assert.That(sweep.NextListenerCuts, Is.Empty, "The apply is still running.");
-
-            fail.TrySetResult(true);
-            Assert.That(ServiceResult.IsBad(await failing.ConfigureAwait(false)), Is.True);
-            await m_configManager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
-            Assert.That(sweep.NextListenerCuts, Is.EqualTo([replaced.Thumbprint]));
+            return InvokeApplyChangesAsync(sessionId);
         }
 
         private async Task ApplyRotationAsync(NodeId certificateType, Certificate oldCertificate)

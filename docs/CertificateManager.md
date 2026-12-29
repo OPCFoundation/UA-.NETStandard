@@ -361,7 +361,7 @@ certificate.
 
 While a later `ApplyChanges` is running or waits for its grace period, the pending
 channel cuts are left to it. They run after its grace period, also when it fails
-and is rolled back.
+and is rolled back. `DrainPendingApplyChangesAsync` waits for these cuts too.
 
 The commit installs the key-bearing certificate in the live registry before
 that deferred reload. Signing and token decryption can use the new key during

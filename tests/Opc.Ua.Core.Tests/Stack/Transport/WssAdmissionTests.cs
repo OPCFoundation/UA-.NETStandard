@@ -676,6 +676,67 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             body.VerifyNoOtherCalls();
         }
 
+#if HAS_KESTREL_TCP_LISTENER
+        /// <summary>
+        /// A shared host may already serve a certificate that this listener has not
+        /// followed to yet: requests report the certificate of their TLS connection.
+        /// </summary>
+        [TestCase(Profiles.OpcUaWsSubProtocolUaJson)]
+        [TestCase(Profiles.OpcUaWsSubProtocolOpenApi)]
+        public async Task JsonWebSocketReportsTheCertificateOfItsTlsConnectionAsync(string subProtocol)
+        {
+            byte[] previous = [1];
+            byte[] served = [2];
+            await using HttpsTransportListener listener = CreateListener();
+            listener.ServerChannelCertificate = previous;
+            var reported = new TaskCompletionSource<ByteString>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var callback = new Mock<ITransportListenerCallback>();
+            callback.Setup(value => value.ProcessRequestAsync(
+                It.IsAny<SecureChannelContext>(), It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((SecureChannelContext channel, IServiceRequest _, CancellationToken _) =>
+                {
+                    reported.TrySetResult(channel.ServerChannelCertificate);
+                    return new ValueTask<IServiceResponse>(new FindServersResponse());
+                });
+            SetField(listener, "m_callback", callback.Object);
+            using var stream = new MemoryStream();
+            using (var encoder = new JsonEncoder(
+                stream, ServiceMessageContext.Create(NUnitTelemetryContext.Create()), JsonEncoderOptions.Compact))
+            {
+                var discovery = new FindServersRequest();
+                encoder.EncodeMessage(discovery, discovery.TypeId);
+            }
+            using var request = new UpgradeRequest(stream.ToArray());
+            request.Context.Request.Protocol = "HTTP/1.1";
+            request.Context.Request.Headers["Sec-WebSocket-Protocol"] = subProtocol;
+            await using var connection = new KestrelAdmissionTests.TestConnectionContext();
+
+            await HttpsTransportListener.RunHttpsConnectionAsync(
+                connection,
+                async physical =>
+                {
+                    foreach (KeyValuePair<Type, object> feature in physical.Features)
+                    {
+                        request.Context.Features[feature.Key] = feature.Value;
+                    }
+                    Task handler = listener.AcceptWebSocketAsync(request.Context);
+                    try
+                    {
+                        Assert.That(
+                            await reported.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false),
+                            Is.EqualTo(ByteString.From(served)));
+                    }
+                    finally
+                    {
+                        request.Context.Abort();
+                        await handler.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    }
+                },
+                new UaScConnectionAdmission(1, null),
+                serverCertificate: served).ConfigureAwait(false);
+        }
+#endif
+
 #if NET6_0_OR_GREATER
         /// <summary>
         /// Rotating an application certificate that is not the TLS certificate

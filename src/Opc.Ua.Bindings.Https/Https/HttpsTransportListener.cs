@@ -679,6 +679,7 @@ namespace Opc.Ua.Bindings
                 uint channelId = (uint)Interlocked.Increment(ref m_nextChannelId);
                 channel.StatusChanged += OnReverseConnectChannelStatusChanged;
                 m_reverseConnectChannels.TryAdd(channel, 0);
+                channel.UseServerCertificates(m_serverCertProvider);
                 channel.BeginReverseConnect(
                     channelId,
                     url,
@@ -986,7 +987,7 @@ namespace Opc.Ua.Bindings
                     endpoint,
                     RequestEncoding.Binary,
                     context.Connection.ClientCertificate?.RawData,
-                    ServerChannelCertificate,
+                    GetTlsServerCertificate(context),
                     peerAddress: context.Connection.RemoteIpAddress);
 
                 IServiceResponse output =
@@ -1154,7 +1155,7 @@ namespace Opc.Ua.Bindings
                     endpoint,
                     RequestEncoding.Json,
                     context.Connection.ClientCertificate?.RawData,
-                    ServerChannelCertificate,
+                    GetTlsServerCertificate(context),
                     peerAddress: context.Connection.RemoteIpAddress);
 
                 IServiceResponse output = await m_callback
@@ -1628,6 +1629,17 @@ namespace Opc.Ua.Bindings
         internal byte[] ServerChannelCertificate { get; set; } = [];
 
         /// <summary>
+        /// The certificate the TLS connection of the request was accepted with. On a
+        /// shared host that another listener rotated, it can be newer than
+        /// <see cref="ServerChannelCertificate"/>, which follows at the next cut.
+        /// </summary>
+        private byte[] GetTlsServerCertificate(HttpContext context)
+        {
+            return context.Features.Get<IHttpsTransportAdmissionFeature>()?.ServerCertificate ??
+                ServerChannelCertificate;
+        }
+
+        /// <summary>
         /// Per-listener collection of startup contributors propagated from
         /// the originating <see cref="HttpsServiceHost"/>. Invoked by
         /// <see cref="Startup.Configure(IApplicationBuilder, HttpsTransportListener)"/>
@@ -1721,7 +1733,8 @@ namespace Opc.Ua.Bindings
             UaScConnectionAdmission? admission,
             Func<bool>? tryReclaimCapacity = null,
             Func<bool>? sharedReclaimCapacity = null,
-            HttpConnectionActivityRegistry? httpConnections = null)
+            HttpConnectionActivityRegistry? httpConnections = null,
+            byte[]? serverCertificate = null)
         {
             if (connection == null)
             {
@@ -1763,7 +1776,8 @@ namespace Opc.Ua.Bindings
                 // keep-alive time between requests.
                 activity = httpConnections?.Register(lease);
                 connection.Features.Set<IHttpsTransportAdmissionFeature>(
-                    new HttpsTransportAdmissionFeature(lease, sharedReclaimCapacity, activity, httpConnections));
+                    new HttpsTransportAdmissionFeature(
+                        lease, sharedReclaimCapacity, activity, httpConnections, serverCertificate));
                 await next(connection).ConfigureAwait(false);
             }
             finally
@@ -2313,6 +2327,7 @@ namespace Opc.Ua.Bindings
             UaScConnectionAdmission? admission = physicalAdmission ?? m_admission;
             HttpConnectionActivityRegistry? connections =
                 m_reverseConnectListener ? null : httpConnections ?? m_httpConnections;
+            byte[]? serverCertificate = httpsOptions.ServerCertificate?.RawData;
             options.Use(next => connection =>
                 RunHttpsConnectionAsync(
                     connection,
@@ -2320,7 +2335,8 @@ namespace Opc.Ua.Bindings
                     admission,
                     sharedReclaimCapacity ?? GetReclaimCallback(),
                     sharedReclaimCapacity,
-                    connections));
+                    connections,
+                    serverCertificate));
             options.UseHttps(httpsOptions);
         }
 
@@ -2681,6 +2697,8 @@ namespace Opc.Ua.Bindings
                     }
 
                     perWsListener.AttachChannel(channelId, channel);
+                    // The registry may have been replaced before the channel was registered.
+                    channel.UseServerCertificates(m_serverCertProvider);
                     channel.Attach(channelId, lease);
 
                     await WaitForCloseOrInactivityAsync(lease, channel, context.RequestAborted)
@@ -3195,7 +3213,7 @@ namespace Opc.Ua.Bindings
                 endpoint,
                 RequestEncoding.Json,
                 context.Connection.ClientCertificate?.RawData,
-                ServerChannelCertificate,
+                GetTlsServerCertificate(context),
                 peerAddress: context.Connection.RemoteIpAddress);
 
             byte[]? receiveBuffer = null;
@@ -3555,7 +3573,7 @@ namespace Opc.Ua.Bindings
                 endpoint,
                 RequestEncoding.Json,
                 context.Connection.ClientCertificate?.RawData,
-                ServerChannelCertificate,
+                GetTlsServerCertificate(context),
                 peerAddress: context.Connection.RemoteIpAddress)
             {
                 // Publish the principal authenticated on the upgrade like
@@ -4484,6 +4502,11 @@ namespace Opc.Ua.Bindings
             /// counts this connection, or null when they are not tracked.
             /// </summary>
             HttpConnectionActivityRegistry? Connections { get; }
+
+            /// <summary>
+            /// Gets the TLS certificate the host presents on this connection.
+            /// </summary>
+            byte[]? ServerCertificate { get; }
         }
 
         /// <summary>
@@ -4493,11 +4516,13 @@ namespace Opc.Ua.Bindings
         /// <param name="sharedReclaimCapacity">Reclaim callback of a shared host.</param>
         /// <param name="activity">Request activity of the connection.</param>
         /// <param name="connections">Tracked HTTP connections of the admission scope.</param>
+        /// <param name="serverCertificate">TLS certificate the host presents on the connection.</param>
         private sealed class HttpsTransportAdmissionFeature(
             UaScConnectionAdmission.Lease lease,
             Func<bool>? sharedReclaimCapacity,
             HttpConnectionActivity? activity,
-            HttpConnectionActivityRegistry? connections)
+            HttpConnectionActivityRegistry? connections,
+            byte[]? serverCertificate)
             : IHttpsTransportAdmissionFeature
         {
             /// <inheritdoc/>
@@ -4508,6 +4533,9 @@ namespace Opc.Ua.Bindings
 
             /// <inheritdoc/>
             public HttpConnectionActivityRegistry? Connections { get; } = connections;
+
+            /// <inheritdoc/>
+            public byte[]? ServerCertificate { get; } = serverCertificate;
 
             /// <summary>
             /// Gets the physical reservation rather than a separate per-request admission.

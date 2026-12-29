@@ -732,6 +732,8 @@ namespace Opc.Ua.Bindings
                 {
                     throw new ServiceResultException(StatusCodes.BadInternalError);
                 }
+                // The registry may have been replaced during the handshake.
+                channel.UseServerCertificates(m_serverCertificates);
 
                 if (m_callback != null)
                 {
@@ -1412,6 +1414,8 @@ namespace Opc.Ua.Bindings
                         m_pendingAccepts--;
                         reserved = false;
                     }
+                    // The registry may have been replaced before the channel was registered.
+                    channel.UseServerCertificates(m_serverCertificates);
                     channel.AttachCore(channelId, socket, lease);
                     ownedSocket = null;
                     lease = null;

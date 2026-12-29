@@ -859,6 +859,8 @@ namespace Opc.Ua.Bindings
                     channel,
                     new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)));
             }
+            // The registry may have been replaced before the channel was registered.
+            channel.UseServerCertificates(m_serverCertificates);
         }
 
         internal void UnregisterChannel(uint channelId)

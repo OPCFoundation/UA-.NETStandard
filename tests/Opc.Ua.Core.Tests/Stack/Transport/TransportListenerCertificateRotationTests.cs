@@ -177,6 +177,45 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// The registry is replaced while an accepted channel still waits for Hello:
+        /// the channel stays open and then opens with the new registry.
+        /// </summary>
+        [Test]
+        public async Task PendingWssChannelOpensWithTheReplacedRegistryAsync()
+        {
+            using Certificate tls = CreateSelfSigned("CN=Tls");
+            using Certificate replaced = CreateSelfSigned("CN=Replaced");
+            using Certificate current = CreateSelfSigned("CN=Current");
+            using RotationTestChannel pending = CreateChannel(
+                1,
+                SecurityPolicies.Basic256Sha256,
+                CreateRegistry(new Dictionary<string, Certificate>
+                {
+                    [SecurityPolicies.Https] = tls,
+                    [SecurityPolicies.Basic256Sha256] = replaced
+                }),
+                pending: true);
+            await using var listener = new HttpsTransportListener(Utils.UriSchemeWss, m_telemetry);
+            GetHttpsField("m_descriptions").SetValue(listener, new List<EndpointDescription>());
+            GetHttpsField("m_pinnedServerCert").SetValue(listener, tls.AddRef());
+            GetHttpsField("m_serverCertProvider").SetValue(listener, CreateRegistry(
+                new Dictionary<string, Certificate>
+                {
+                    [SecurityPolicies.Https] = tls,
+                    [SecurityPolicies.Basic256Sha256] = current
+                }));
+            ((ConcurrentDictionary<uint, TcpListenerChannel>)
+                GetHttpsField("m_wssChannels").GetValue(listener)!)[1] = pending;
+
+            Assert.That(
+                await CallCloseChannelsForCertificateAsync(listener, replaced).ConfigureAwait(false),
+                Is.Empty);
+
+            pending.ReceiveHello();
+            Assert.That(pending.ServerThumbprint, Is.EqualTo(current.Thumbprint));
+        }
+
+        /// <summary>
         /// While the TLS certificate is unchanged, the HTTPS listener closes only
         /// the WSS channels that use the replaced certificate, accepted and
         /// outbound, and does not restart its host.
@@ -246,11 +285,12 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         private RotationTestChannel CreateChannel(
             uint channelId,
             string securityPolicyUri,
-            ICertificateRegistry registry)
+            ICertificateRegistry registry,
+            bool pending = false)
         {
             var owner = new Mock<ITcpChannelListener>();
             owner.SetupGet(l => l.EndpointUrl).Returns(new Uri(RotationTestChannel.EndpointUrl));
-            return new RotationTestChannel(channelId, securityPolicyUri, registry, owner.Object, m_telemetry);
+            return new RotationTestChannel(channelId, securityPolicyUri, registry, owner.Object, m_telemetry, pending);
         }
 
         /// <summary>
@@ -266,7 +306,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 string securityPolicyUri,
                 ICertificateRegistry registry,
                 ITcpChannelListener owner,
-                ITelemetryContext telemetry)
+                ITelemetryContext telemetry,
+                bool pending)
                 : base(
                     "rotation",
                     owner,
@@ -284,11 +325,26 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     telemetry)
             {
                 ChannelId = channelId;
-                Assert.That(SetEndpointUrl(EndpointUrl), Is.True);
+                if (pending)
+                {
+                    State = TcpChannelState.Connecting;
+                    return;
+                }
+                ReceiveHello();
                 State = TcpChannelState.Open;
             }
 
             public TcpChannelState CurrentState => State;
+
+            public string? ServerThumbprint => ServerCertificate?.Thumbprint;
+
+            /// <summary>
+            /// Selects the endpoint as the Hello message does.
+            /// </summary>
+            public void ReceiveHello()
+            {
+                Assert.That(SetEndpointUrl(EndpointUrl), Is.True);
+            }
         }
 
         private static async Task<IReadOnlyList<string>> CallCloseChannelsForCertificateAsync(
