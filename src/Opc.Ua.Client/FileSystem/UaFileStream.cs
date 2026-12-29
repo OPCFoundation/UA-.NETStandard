@@ -316,7 +316,6 @@ namespace Opc.Ua.Client.FileSystem
             finally
             {
                 m_lock.Release();
-                m_lock.Dispose();
             }
         }
 
@@ -565,7 +564,9 @@ namespace Opc.Ua.Client.FileSystem
 
         private readonly FileTypeClient m_proxy;
         private readonly int m_chunkSize;
+#pragma warning disable CA2213
         private readonly SemaphoreSlim m_lock = new(1, 1);
+#pragma warning restore CA2213
 
         private long m_length;
         private long m_position;
