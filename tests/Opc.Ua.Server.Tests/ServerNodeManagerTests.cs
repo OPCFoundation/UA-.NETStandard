@@ -517,6 +517,8 @@ namespace Opc.Ua.Server.Tests
             await Assert.ThrowsAsync<InvalidOperationException>(UpdateAsync).ConfigureAwait(false);
             Assert.That(capabilities.MaxReturnEventValues.Value, Is.EqualTo(before));
             Assert.That(server.EventNotifier & EventNotifiers.HistoryRead, Is.Zero);
+            Assert.That(notifiers, Has.Count.EqualTo(2));
+            Assert.That(notifiers[1] & EventNotifiers.HistoryRead, Is.Zero);
 
             Task UpdateAsync()
             {

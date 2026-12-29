@@ -621,7 +621,9 @@ the methods of the condition find the branch by the EventId.
   `AccessLevel` of a Variable, `Bad_NotWritable` for any other attribute whose
   `WriteMask` bit is not set, and `Bad_NotExecutable` from `Executable`. A write
   that sets a StatusCode or SourceTimestamp without the `StatusWrite` or
-  `TimestampWrite` bit answers `Bad_WriteNotSupported`.
+  `TimestampWrite` bit answers `Bad_WriteNotSupported`. So does a write of any
+  attribute other than the Value whose StatusCode is not exactly `Good` or that has a
+  timestamp.
 - `AccessLevel`, `WriteMask` and `Executable` can depend on the user. With a
   context, return what its user may do (UserAccessLevel, UserWriteMask,
   UserExecutable); with a null context, what the node allows. The host asks for
@@ -699,7 +701,9 @@ the methods of the condition find the branch by the EventId.
   `Bad_DeadbandFilterInvalid`. A range with a bad status is no range.
 - Nothing tells the host that a provider changed a permission, so the host asks for the
   metadata of a sampled node after every read, the first one included, and checks the
-  permissions and the `AccessLevel` before it reports a sample. It checks the permissions
+  permissions and the `AccessLevel` before it reports a sample. The last answer of
+  `GetMetadataAsync` counts, so an access that ends during the check hides the value, also for
+  the values of an `IMonitoringNodeProvider`. The host checks the permissions
   before a sample too, and does not read a value its subscriber may not see.
 - The host reads the `MinimumSamplingInterval`, the `EURange` and the first value of a
   durable item once the server runs, because the provider may not be ready before that. An

@@ -137,7 +137,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Charges the outputs of a result to the response byte budget of the charged request.
+        /// Charges the outputs of a result to the response byte budget of the charged request, which already
+        /// holds the framing of every result.
         /// </summary>
         /// <returns><c>false</c> when the outputs exceed the budget.</returns>
         private bool TryCharge(CallMethodResult? result)
@@ -145,7 +146,9 @@ namespace Opc.Ua.Server
             return m_chargedRequest == null ||
                 result == null ||
                 m_chargedRequest.Execution.ResponseBytesRemaining < 0 ||
-                m_chargedRequest.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(result.OutputArguments));
+                m_chargedRequest.Execution.TryChargeResponse(
+                    ResponseSizeEstimator.Estimate(result.OutputArguments) -
+                    ResponseSizeEstimator.MinCallMethodResultSize);
         }
 
         private readonly OperationBatch<CallMethodRequest, CallMethodResult> m_batch;

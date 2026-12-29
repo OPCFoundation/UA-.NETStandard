@@ -51,19 +51,26 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Reports what a refresh changed to the monitored items and the other observers of the nodes.
-        /// They can use the address space, so the caller must not hold the access to it.
+        /// They can use the address space, so the caller must not hold the access to it. An observer of the
+        /// capabilities that fails does not keep the change of the Server object from its observers.
         /// </summary>
         private async ValueTask ReportChangesAsync(
             HistoryServerCapabilitiesState capabilities,
             ServerObjectState? serverObject,
             CancellationToken cancellationToken)
         {
-            await capabilities.ClearChangeMasksAsync(m_host.SystemContext, true, cancellationToken)
-                .ConfigureAwait(false);
-            if (serverObject != null)
+            try
             {
-                await serverObject.ClearChangeMasksAsync(m_host.SystemContext, false, cancellationToken)
+                await capabilities.ClearChangeMasksAsync(m_host.SystemContext, true, cancellationToken)
                     .ConfigureAwait(false);
+            }
+            finally
+            {
+                if (serverObject != null)
+                {
+                    await serverObject.ClearChangeMasksAsync(m_host.SystemContext, false, cancellationToken)
+                        .ConfigureAwait(false);
+                }
             }
         }
 

@@ -2432,7 +2432,12 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             DataValue value = operation.Request.Value;
-            bool writesStatus = !value.StatusCode.Equals(StatusCodes.Good, StatusCodeComparison.CodeBitsOnly);
+            // the info bits of a Good value do not count, but no other attribute has any status.
+            bool writesStatus = !value.StatusCode.Equals(
+                StatusCodes.Good,
+                operation.Request.AttributeId == Attributes.Value
+                    ? StatusCodeComparison.CodeBitsOnly
+                    : StatusCodeComparison.AllBits);
             bool writesTimestamp = value.SourceTimestamp != DateTimeUtc.MinValue;
             if (value.ServerTimestamp != DateTimeUtc.MinValue ||
                 (operation.Request.AttributeId != Attributes.Value && (writesStatus || writesTimestamp)))
@@ -2477,56 +2482,89 @@ namespace Opc.Ua.Server
             byte writeDetails,
             CancellationToken cancellationToken)
         {
-            (ServiceResult error, NodeMetadata? node) = await GetProviderMetadataAsync(
-                null, handle, cancellationToken).ConfigureAwait(false);
-            if (node == null)
+            (ServiceResult result, NodeMetadata? node, NodeMetadata? user) = await GetAccessMetadataAsync(
+                context, handle, attributeId, cancellationToken).ConfigureAwait(false);
+            if (node == null || user == null)
             {
-                return error;
+                return result;
             }
-            if (node.NodeClass != NodeClass.Unspecified && !Attributes.IsValid(node.NodeClass, attributeId))
-            {
-                return StatusCodes.BadAttributeIdInvalid;
-            }
-            (error, NodeMetadata? user) = await GetProviderMetadataAsync(
-                context, handle, cancellationToken).ConfigureAwait(false);
-            if (user == null)
-            {
-                return error;
-            }
-            ServiceResult result = Validate(node, user, attributeId, access);
+            result = ValidateAccess(node, user, attributeId, access);
             return ServiceResult.IsBad(result) || writeDetails == 0
                 ? result
-                : Validate(node, user, attributeId, writeDetails);
-
-            static ServiceResult Validate(NodeMetadata node, NodeMetadata user, uint attributeId, byte access)
-            {
-                if (Allows(node, attributeId, access))
-                {
-                    return Allows(user, attributeId, access) ? ServiceResult.Good : StatusCodes.BadUserAccessDenied;
-                }
-                return access switch
-                {
-                    AccessLevels.CurrentRead => StatusCodes.BadNotReadable,
-                    AccessLevels.CurrentWrite => StatusCodes.BadNotWritable,
-                    _ => StatusCodes.BadWriteNotSupported
-                };
-            }
+                : ValidateAccess(node, user, attributeId, writeDetails);
         }
 
         /// <summary>
-        /// Whether the user may still read an attribute the provider has just read. The permissions
-        /// of the user are checked on their own; for the Value the AccessLevel counts too.
+        /// Whether the user may still read the Value the provider has just read. The caller checked the
+        /// permissions before, but the provider can change the access while it is asked for the
+        /// AccessLevel, so its last answer decides about both. For any other attribute the permissions
+        /// alone count.
         /// </summary>
-        internal ValueTask<ServiceResult> ValidateReadAccessAsync(
+        internal async ValueTask<ServiceResult> ValidateReadAccessAsync(
             OperationContext context,
             NodeHandle? handle,
             uint attributeId,
             CancellationToken cancellationToken)
         {
-            return attributeId == Attributes.Value
-                ? ValidateAccessAsync(
-                    context, handle, attributeId, AccessLevels.CurrentRead, writeDetails: 0, cancellationToken)
-                : new ValueTask<ServiceResult>(ServiceResult.Good);
+            if (attributeId != Attributes.Value)
+            {
+                return ServiceResult.Good;
+            }
+            (ServiceResult result, NodeMetadata? node, NodeMetadata? user) = await GetAccessMetadataAsync(
+                context, handle, attributeId, cancellationToken).ConfigureAwait(false);
+            if (node == null || user == null)
+            {
+                return result;
+            }
+            result = await ValidatePermissionsAsync(
+                context,
+                user,
+                MonitoredReadAuthorization.PermissionFor(attributeId),
+                checksRestrictions: true,
+                cancellationToken).ConfigureAwait(false);
+            return ServiceResult.IsBad(result)
+                ? result
+                : ValidateAccess(node, user, attributeId, AccessLevels.CurrentRead);
+        }
+
+        /// <summary>
+        /// What the provider currently tells about a node: what the node allows, and what the user of the
+        /// context may do.
+        /// </summary>
+        /// <returns>The metadata, or the error when one is missing or the node has no such attribute.</returns>
+        private async ValueTask<(ServiceResult Error, NodeMetadata? Node, NodeMetadata? User)> GetAccessMetadataAsync(
+            OperationContext context,
+            NodeHandle? handle,
+            uint attributeId,
+            CancellationToken cancellationToken)
+        {
+            (ServiceResult error, NodeMetadata? node) = await GetProviderMetadataAsync(
+                null, handle, cancellationToken).ConfigureAwait(false);
+            if (node == null)
+            {
+                return (error, null, null);
+            }
+            if (node.NodeClass != NodeClass.Unspecified && !Attributes.IsValid(node.NodeClass, attributeId))
+            {
+                return (StatusCodes.BadAttributeIdInvalid, null, null);
+            }
+            (error, NodeMetadata? user) = await GetProviderMetadataAsync(
+                context, handle, cancellationToken).ConfigureAwait(false);
+            return (error, node, user);
+        }
+
+        private static ServiceResult ValidateAccess(NodeMetadata node, NodeMetadata user, uint attributeId, byte access)
+        {
+            if (Allows(node, attributeId, access))
+            {
+                return Allows(user, attributeId, access) ? ServiceResult.Good : StatusCodes.BadUserAccessDenied;
+            }
+            return access switch
+            {
+                AccessLevels.CurrentRead => StatusCodes.BadNotReadable,
+                AccessLevels.CurrentWrite => StatusCodes.BadNotWritable,
+                _ => StatusCodes.BadWriteNotSupported
+            };
         }
 
         private static bool Allows(NodeMetadata metadata, uint attributeId, byte access)

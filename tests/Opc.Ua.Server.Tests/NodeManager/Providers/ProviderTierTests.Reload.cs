@@ -255,10 +255,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The same for the first value of a replacement, which it reads before it is published and
-        /// again when it takes the item over.
+        /// again when it takes the item over. It can also revoke the access when the host asks for the
+        /// metadata after that read.
         /// </summary>
         [Test]
-        public async Task AccessRevokedDuringTheTakeoverHidesTheValueAsync([Values] bool unreadable)
+        public async Task AccessRevokedDuringTheTakeoverHidesTheValueAsync(
+            [Values(0, 1, 2, 3)] int lookup, [Values] bool unreadable)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider provider = null!;
@@ -279,7 +281,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                         // each time the interval and the value: the fourth read is the last one.
                         if (Interlocked.Increment(ref reads) == 4)
                         {
-                            next.Overlays[SpeedPath] = Revoke(unreadable);
+                            if (lookup == 0)
+                            {
+                                next.Overlays[SpeedPath] = Revoke(unreadable);
+                            }
+                            else
+                            {
+                                RevokeAt(next, lookup, unreadable);
+                            }
                         }
                         return default;
                     };
@@ -288,7 +297,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 timeout.Token).ConfigureAwait(false);
 
             DataValue denied = await client.NextAsync().ConfigureAwait(false);
-            Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable)));
+            Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable, lookup)));
             Assert.That(denied.WrappedValue.IsNull, Is.True);
             provider.Overlays.Clear();
             Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));

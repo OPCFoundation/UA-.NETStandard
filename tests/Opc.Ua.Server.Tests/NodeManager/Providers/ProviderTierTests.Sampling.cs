@@ -75,6 +75,79 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The provider can also revoke the access whenever the host asks for it after the read of a
+        /// sample. The last answer counts, for the permissions as for the AccessLevel.
+        /// </summary>
+        [Test]
+        public async Task AccessRevokedAfterTheReadOfASampleHidesTheValueAsync(
+            [Values(1, 2, 3)] int lookup,
+            [Values] bool unreadable,
+            [Values] bool enabled)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            if (enabled)
+            {
+                await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
+                await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            }
+            try
+            {
+                raw.BeforeRead = () =>
+                {
+                    raw.BeforeRead = null;
+                    raw.SetValue(SpeedPath, Variant.From(100.0));
+                    RevokeAt(raw, lookup, unreadable);
+                    return default;
+                };
+                if (enabled)
+                {
+                    await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Reporting).ConfigureAwait(false);
+                }
+
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable, lookup)));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                raw.BeforeMetadata = null;
+                raw.ClearOverlays();
+                raw.SetValue(SpeedPath, Variant.From(42.0));
+            }
+        }
+
+        /// <summary>
+        /// Revokes the access to the variable when the host asks for metadata the given number of times
+        /// from now on.
+        /// </summary>
+        private static void RevokeAt(DictionaryNodeProvider provider, int lookup, bool unreadable)
+        {
+            int lookups = 0;
+            provider.BeforeMetadata = () =>
+            {
+                if (Interlocked.Increment(ref lookups) == lookup)
+                {
+                    provider.Overlays[SpeedPath] = Revoke(unreadable);
+                }
+                return default;
+            };
+        }
+
+        /// <summary>
+        /// What the subscriber gets. The third lookup asks for the user only: the node was still readable
+        /// before it.
+        /// </summary>
+        private static StatusCode RevokedStatus(bool unreadable, int lookup)
+        {
+            return lookup == 3 ? StatusCodes.BadUserAccessDenied : RevokedStatus(unreadable);
+        }
+
+        /// <summary>
         /// A provider can put a node into its handles for itself. The host asks the provider for the
         /// access and for the values nevertheless, also when an item is enabled again.
         /// </summary>

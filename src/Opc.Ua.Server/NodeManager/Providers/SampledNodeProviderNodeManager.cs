@@ -1101,6 +1101,11 @@ namespace Opc.Ua.Server
                 return (refusal, null);
             }
 
+            DataValue value = ServiceResult.IsBad(errors[0])
+                ? values[0].WithWrappedValue(default).WithStatus(errors[0].StatusCode)
+                : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    this, context, handle.NodeId, item.AttributeId, values[0], cancellationToken).ConfigureAwait(false);
+
             // the provider can change the access to a node while it reads the value.
             (error, metadata) = await GetMonitoredNodeAsync(
                 context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
@@ -1119,10 +1124,6 @@ namespace Opc.Ua.Server
             {
                 return Deny();
             }
-            DataValue value = ServiceResult.IsBad(errors[0])
-                ? values[0].WithWrappedValue(default).WithStatus(errors[0].StatusCode)
-                : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                    this, context, handle.NodeId, item.AttributeId, values[0], cancellationToken).ConfigureAwait(false);
             return (ServiceResult.Good, new AdoptedSource(
                 context,
                 handle,

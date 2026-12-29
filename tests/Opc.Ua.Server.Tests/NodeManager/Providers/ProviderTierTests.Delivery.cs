@@ -64,6 +64,85 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The provider can revoke the permission of a user, or the AccessLevel, whenever the host asks it
+        /// during the check of a value. The last answer counts, so the value is not delivered.
+        /// </summary>
+        [Test]
+        public async Task AccessRevokedDuringTheCheckHidesTheValueAsync(
+            [Values(1, 2, 3)] int lookup, [Values] bool revokesPermission)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+            await client.PublishAsync(1).ConfigureAwait(false);
+            int lookups = 0;
+            provider.BeforeMetadata = () =>
+            {
+                if (Interlocked.Increment(ref lookups) == lookup)
+                {
+                    provider.Overlay = revokesPermission
+                        ? RevokePermissions
+                        : metadata => metadata.AccessLevel = AccessLevels.CurrentWrite;
+                }
+            };
+            try
+            {
+                provider.Push(7.0);
+
+                DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+                // the last lookup asks for the user only: the node was still readable before it.
+                Assert.That(denied.StatusCode, Is.EqualTo(
+                    revokesPermission || lookup == 3
+                        ? StatusCodes.BadUserAccessDenied
+                        : StatusCodes.BadNotReadable));
+            }
+            finally
+            {
+                provider.BeforeMetadata = null;
+                provider.Overlay = null;
+            }
+        }
+
+        /// <summary>
+        /// The same for an attribute that the host reads for the user during the check.
+        /// </summary>
+        [Test]
+        public async Task PermissionRevokedWhileAnAttributeOfTheUserIsReadHidesItAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            provider.UserValue = _ => Variant.From(AccessLevels.CurrentRead);
+            try
+            {
+                await client.MonitorAsync(provider.Sensor, attributeId: Attributes.UserAccessLevel)
+                    .ConfigureAwait(false);
+                await client.PublishAsync(1).ConfigureAwait(false);
+                provider.UserValue = _ =>
+                {
+                    provider.Overlay = RevokePermissions;
+                    return Variant.From(AccessLevels.CurrentReadOrWrite);
+                };
+                provider.Push(Variant.From(AccessLevels.CurrentReadOrWrite));
+
+                DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            }
+            finally
+            {
+                provider.UserValue = null;
+                provider.Overlay = null;
+            }
+        }
+
+        private static void RevokePermissions(NodeMetadata metadata)
+        {
+            metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+            metadata.UserRolePermissions = DictionaryNodeProvider.SecretPermissions;
+        }
+
+        /// <summary>
         /// An item on a node that is not readable is created and reports why (OPC 10000-4 5.13.2.1).
         /// </summary>
         [Test]

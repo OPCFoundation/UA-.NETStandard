@@ -454,6 +454,43 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A write of another attribute than the Value has no StatusCode, not even info bits of a Good one,
+        /// as in the in-memory tier.
+        /// </summary>
+        [Test]
+        public async Task WritesOfOtherAttributesHaveNoStatusAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id("Plant.Line.Station.Speed");
+            StatusCode overflow = StatusCodes.Good.SetOverflow(true);
+            raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
+                metadata.WriteMask = AttributeWriteMask.DisplayName;
+            raw.ForgetReceived();
+            try
+            {
+                foreach (NodeId nodeId in new[] { speed, InMemoryId("Plant.Line.Station.Speed") })
+                {
+                    Assert.That(
+                        await WriteDataValueAsync(
+                            nodeId,
+                            new DataValue(Variant.From(new LocalizedText("Speed")), overflow),
+                            Attributes.DisplayName).ConfigureAwait(false),
+                        Is.EqualTo(StatusCodes.BadWriteNotSupported));
+                }
+                Assert.That(raw.Received, Is.Empty);
+
+                // the Value of a variable can have them without the AccessLevel to write a StatusCode.
+                Assert.That(
+                    await WriteDataValueAsync(speed, new DataValue(Variant.From(42.0), overflow)).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
         /// The outputs of a provider count towards the size limit of the response.
         /// </summary>
         [Test]
@@ -468,6 +505,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             };
             Assert.That(await CallTwiceAsync(100_000).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
             Assert.That(await CallTwiceAsync(6_000).ConfigureAwait(false), Is.EqualTo(StatusCodes.BadResponseTooLarge));
+
+            // the smallest limit the response fits into: the results have no framing besides the one that
+            // the server reserves for each of them.
+            long size = ResponseSizeEstimator.ResponseFramingSize +
+                (2 * ResponseSizeEstimator.Estimate(request.InputArguments));
+            Assert.That(await CallTwiceAsync((int)size).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+            Assert.That(
+                await CallTwiceAsync((int)size - 1).ConfigureAwait(false), Is.EqualTo(StatusCodes.BadResponseTooLarge));
 
             async Task<StatusCode> CallTwiceAsync(int maxResponseBytes)
             {
@@ -1485,13 +1530,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 m_requestHeader, m_secureChannelContext, requestType, RequestLifetime.None, session);
         }
 
-        private async Task<StatusCode> WriteDataValueAsync(NodeId nodeId, DataValue value)
+        private async Task<StatusCode> WriteDataValueAsync(
+            NodeId nodeId, DataValue value, uint attributeId = Attributes.Value)
         {
             m_requestHeader.Timestamp = DateTimeUtc.Now;
             WriteResponse response = await m_server.WriteAsync(
                 m_secureChannelContext,
                 m_requestHeader,
-                [new WriteValue { NodeId = nodeId, AttributeId = Attributes.Value, Value = value }],
+                [new WriteValue { NodeId = nodeId, AttributeId = attributeId, Value = value }],
                 RequestLifetime.None).ConfigureAwait(false);
             return response.Results[0];
         }
