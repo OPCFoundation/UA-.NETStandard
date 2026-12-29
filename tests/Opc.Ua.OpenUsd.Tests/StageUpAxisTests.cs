@@ -17,6 +17,23 @@ namespace Opc.Ua.OpenUsd.Tests
     public sealed class StageUpAxisTests
     {
         /// <summary>
+        /// Asset and comment delimiters are literal text inside a triple-quoted layer document.
+        /// </summary>
+        [TestCase("contact @studio")]
+        [TestCase("assembly #42")]
+        public void LayerDocumentDelimitersDoNotHideAuthoredMetadata(string doc)
+        {
+            UsdStage stage = UsdaReader.Parse(
+                "#usda 1.0\n(\n doc = \"\"\"" + doc + "\"\"\"\n # ignored )\n" +
+                " subLayers = [@sample)layer.usda@]\n upAxis = \"Z\"\n defaultPrim = \"Cell\"\n)\n" +
+                "def Xform \"Cell\" {}\n", "Source");
+
+            Assert.That(stage.Documentation, Is.EqualTo(doc));
+            Assert.That(stage.UpAxis.AuthoredToken, Is.EqualTo("Z"));
+            Assert.That(stage.DefaultPrim, Is.EqualTo("Cell"));
+        }
+
+        /// <summary>
         /// Distinguishes a source-site fallback from an identical authored opinion.
         /// </summary>
         [TestCase("", null, "Y")]
