@@ -40,8 +40,9 @@ namespace Opc.Ua.Client
         /// channel manager recovers the channel of a session that is still reported connected.
         /// When the failover fails the session transitions to
         /// <see cref="ConnectionState.Reconnecting"/> and the reconnect policy
-        /// restores it. Cancelling <paramref name="ct"/> stops waiting; a
-        /// failover in progress completes.
+        /// restores it: on the previous Server, or on the target when the failover failed
+        /// after the certificate of the target was accepted. Cancelling
+        /// <paramref name="ct"/> stops waiting; a failover in progress completes.
         /// </remarks>
         /// <param name="target">
         /// The endpoint of a known redundancy member, or <see langword="null"/> to fail over

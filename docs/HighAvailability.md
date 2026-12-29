@@ -357,8 +357,13 @@ sealed class ApplicationHandler(
   is exhausted, and falling back to "the other server" would then move it to a
   standby. `FailoverAsync` reports `null` as `BadNothingToDo` and leaves a
   reconnect in progress running.
-- When the failover fails, `FailoverAsync` throws and the session goes back to
-  reconnecting to the previous server. With `DefaultServerRedundancyHandler` the
+- When the failover fails, `FailoverAsync` throws and the session is
+  `Reconnecting`. It reconnects to the previous server if the target could not be
+  reached or its certificate was rejected. If the failure came later, for example
+  because the target refused the session, it keeps reconnecting to the target,
+  also when the previous server still runs. To return, call `FailoverAsync` with
+  the endpoint of the previous server.
+- After a failed failover with `DefaultServerRedundancyHandler`, the
   next `FailoverAsync` to that target resolves the members again first, in case
   the address changed. The session cannot do that for a handler of your own, and
   it only accepts an endpoint instance that the handler listed in

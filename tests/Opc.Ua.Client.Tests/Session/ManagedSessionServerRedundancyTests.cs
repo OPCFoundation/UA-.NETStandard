@@ -1200,6 +1200,51 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// The target is reached but refuses the session: the session keeps reconnecting to the
+        /// target until that accepts it or the application fails over to the previous Server.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncRefusedByTargetStaysOnTargetAsync(
+            [Values] bool useChannelManager,
+            [Values] bool returnToPrevious)
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using ClientChannelManager? channels = useChannelManager
+                ? new ClientChannelManager(set.Client.Config, set.Telemetry)
+                : null;
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)).ConfigureAwait(false);
+            set.Backup.RefuseSessions = true;
+
+            await Assert.ThatAsync(
+                () => session.FailoverAsync(set.Backup.Endpoint, timeout.Token),
+                Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
+
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Reconnecting));
+            Assert.That(session.InnerSession.RedundantPeerUri, Is.EqualTo(set.Backup.ApplicationUri));
+            RedundantMember expected = returnToPrevious ? set.Primary : set.Backup;
+            if (returnToPrevious)
+            {
+                await session.FailoverAsync(set.Primary.Endpoint, timeout.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                set.Backup.RefuseSessions = false;
+                await session.StateMachine.WaitForConnectedAsync(timeout.Token).ConfigureAwait(false);
+            }
+            Assert.That(ServerUriOf(session), Is.EqualTo(expected.ApplicationUri));
+            DataValue state = await session.ReadValueAsync(
+                VariableIds.Server_ServerStatus_State, timeout.Token).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(state.StatusCode), Is.True);
+        }
+
+        /// <summary>
         /// A recreate without a channel manager is cancelled while the Server of the previous
         /// session does not answer the request that closes it: the cancelled recreate, which a
         /// failover waits for, does not wait until that request times out.
@@ -1987,7 +2032,14 @@ namespace Opc.Ua.Client.Tests
                 Url = $"{Utils.UriSchemeOpcTcp}://localhost:{fixture.Port}";
                 m_setServiceLevel = ((IServerServiceLevelControl)server.CurrentInstance).ClaimServiceLevelControl();
                 server.CurrentInstance.SessionManager.SessionCreated +=
-                    (_, _) => Interlocked.Increment(ref m_createdSessions);
+                    (session, _) =>
+                    {
+                        Interlocked.Increment(ref m_createdSessions);
+                        if (RefuseSessions)
+                        {
+                            CloseBeforeActivation(session.Id);
+                        }
+                    };
                 server.CurrentInstance.SessionManager.SessionActivated +=
                     (session, _) =>
                     {
@@ -2001,6 +2053,11 @@ namespace Opc.Ua.Client.Tests
             public string Url { get; }
 
             public ConfiguredEndpoint Endpoint { get; set; } = null!;
+
+            /// <summary>
+            /// Whether the server closes every new session before it is activated.
+            /// </summary>
+            public volatile bool RefuseSessions;
 
             /// <summary>
             /// The sessions currently allocated on the server.
@@ -2036,6 +2093,14 @@ namespace Opc.Ua.Client.Tests
             public void SetServiceLevel(byte level)
             {
                 m_setServiceLevel(level);
+            }
+
+            private void CloseBeforeActivation(NodeId sessionId)
+            {
+                _ = Task.Run(() => CloseSessionAsync(sessionId, CancellationToken.None).AsTask());
+                SpinWait.SpinUntil(
+                    () => !m_server.CurrentInstance.SessionManager.GetSessions().Any(s => s.Id == sessionId),
+                    TimeSpan.FromSeconds(10));
             }
 
             /// <summary>
