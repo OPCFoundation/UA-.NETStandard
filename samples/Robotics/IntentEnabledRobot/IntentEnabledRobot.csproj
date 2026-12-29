@@ -36,6 +36,7 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Console" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\OpenUsd\Shared\SampleOpenUsdStage.cs" Link="SampleOpenUsdStage.cs" />
     <EmbeddedResource Include="Assets\arm.usda"><LogicalName>arm.usda</LogicalName></EmbeddedResource>
     <EmbeddedResource Include="Assets\gripper.usda"><LogicalName>gripper.usda</LogicalName></EmbeddedResource>
     <EmbeddedResource Include="Assets\Bench.usda"><LogicalName>Bench.usda</LogicalName></EmbeddedResource>

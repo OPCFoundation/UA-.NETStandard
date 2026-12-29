@@ -15,7 +15,6 @@ using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Gpos;
 using Opc.Ua.OpenUsd.Client;
-using Opc.Ua.OpenUsd.Tests;
 using Opc.Ua.Positioning;
 using Opc.Ua.Positioning.Client;
 using Opc.Ua.Positioning.Server.Hosting;
@@ -47,7 +46,6 @@ namespace Opc.Ua.Di.Tests
     {
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_host;
-        private StagedOpenUsdHost? m_mount;
         private ISession? m_session;
         private ISession? m_viewerSession;
         private string? m_pkiRoot;
@@ -85,7 +83,6 @@ namespace Opc.Ua.Di.Tests
             hostBuilder.Services.AddOptions<global::Robotics.MobileRobotPositionOptions>();
             hostBuilder.Services.AddSingleton<global::Robotics.RobotPositioningScenario>();
             hostBuilder.Services.AddSingleton<global::Robotics.CellChoreographer>();
-            m_mount = await DiOpenUsdMounts.CreateRobotAsync().ConfigureAwait(false);
             IPositioningServerBuilder positioning = hostBuilder.Services
                 .AddOpcUa()
                 .AddServer(o =>
@@ -105,7 +102,7 @@ namespace Opc.Ua.Di.Tests
                         TokenType = UserTokenType.UserName
                     });
                 })
-                .AddDiOpenUsdMount(m_mount)
+                .AddRobotOpenUsd()
                 .AddIdentityAuthenticator<PumpOpenUsdE2eTests.TestUserAuthenticator>()
                 .AddRobotics()
                 .AddRoboticsModel<global::Robotics.OpenUsdModelProvider>()
@@ -235,10 +232,6 @@ namespace Opc.Ua.Di.Tests
                 await m_host.StopAsync().ConfigureAwait(false);
                 m_host.Dispose();
                 m_host = null;
-            }
-            if (m_mount != null)
-            {
-                await m_mount.DisposeAsync().ConfigureAwait(false);
             }
             if (m_pkiRoot != null && System.IO.Directory.Exists(m_pkiRoot))
             {
@@ -1661,7 +1654,7 @@ namespace Opc.Ua.Di.Tests
             // §5.15 asset content delivery: the server serves its USD layer closure
             // (Cell.usda RootLayer + robot.usda + tool.usda) via Part 5 FileType; the
             // connector streams, verifies each digest, and caches them locally.
-            var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
+            await using var connector = new OpenUsdConnector(m_viewerSession!, new MockUsdSink());
             string cacheDir = System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(), "RobotAssetCache", System.IO.Path.GetRandomFileName());
             try

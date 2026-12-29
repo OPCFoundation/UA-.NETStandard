@@ -114,7 +114,7 @@ namespace Opc.Ua.OpenUsd.Server
             closure = new(StringComparer.Ordinal);
             foreach (OpenUsdStageClosureMember member in members)
             {
-                if (member?.Asset is not { Identifier: { Length: > 0 } identifier, Bytes: { } bytes } asset ||
+                if (member?.Asset is not { Identifier: { Length: > 0 } identifier, Bytes.IsNull: false } asset ||
                     member.Collection is null || member.Dependencies.IsNull ||
                     AnchorDependency(string.Empty, identifier) != identifier)
                 {
@@ -131,7 +131,7 @@ namespace Opc.Ua.OpenUsd.Server
                     dependencies[i] = path;
                 }
                 if (!closure.TryAdd(identifier, new ClosureMember(member.Collection,
-                    new ServedAsset(identifier, asset.Kind, (byte[])bytes.Clone(), asset.MediaType), dependencies)))
+                    new ServedAsset(identifier, asset.Kind, asset.Bytes.Copy(), asset.MediaType), dependencies)))
                 {
                     return StatusCodes.BadInvalidArgument;
                 }

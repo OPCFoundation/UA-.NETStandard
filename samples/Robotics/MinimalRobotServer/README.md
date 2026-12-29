@@ -231,6 +231,8 @@ end-to-end run below is the authoritative check.
 
 The server uses the stock `Opc.Ua.Robotics.Server` hosting pipeline:
 
+- `AddRobotOpenUsd()` registers the [shared sample stage provider](../../OpenUsd/README.md#host-an-embedded-stage)
+  for `Cell.usda`, `robot.usda` and `tool.usda` before the robotics manager.
 - `AddRobotics()` registers the sealed stock `RoboticsNodeManager`, DI/IA/Robotics
   model provider, and the shared Robotics configurator pipeline.
 - `AddRoboticsModel<OpenUsdModelProvider>()`,
@@ -245,9 +247,9 @@ The server uses the stock `Opc.Ua.Robotics.Server` hosting pipeline:
   objects, frames, attach point, zone, and live global-location bindings after
   the Robotics topology exists.
 
-The OpenUSD facility still lives under the standard `Server/OpenUSD` entry point,
-but it is now authored by the `RobotCell` configurator against the stock manager
-instead of by subclassing a custom node manager.
+The Registry owner hosts the facility under `Server/OpenUSD`. The `RobotCell`
+configurator publishes the layers through that owner and registers the live
+representations on the stock robotics manager.
 
 ## Run it
 

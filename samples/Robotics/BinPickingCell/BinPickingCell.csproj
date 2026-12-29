@@ -54,6 +54,7 @@
          per-user directory at startup by BinPickingCellStage. The palletizer
          belongs only to this demo; the generic IntentEnabledRobot keeps the UR
          asset. The gripper remains shared. -->
+    <Compile Include="..\..\OpenUsd\Shared\SampleOpenUsdStage.cs" Link="SampleOpenUsdStage.cs" />
     <None Remove="Assets\Cell.usda" />
     <EmbeddedResource Include="Assets\Cell.usda"><LogicalName>Cell.usda</LogicalName></EmbeddedResource>
     <None Remove="Assets\palletizer-arm.usda" />

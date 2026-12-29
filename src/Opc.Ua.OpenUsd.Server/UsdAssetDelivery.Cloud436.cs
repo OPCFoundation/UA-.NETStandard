@@ -94,7 +94,7 @@ namespace Opc.Ua.OpenUsd.Server
             {
                 identifier = identifier[2..];
             }
-            if (string.IsNullOrEmpty(identifier) || asset.Bytes is null ||
+            if (string.IsNullOrEmpty(identifier) || asset.Bytes.IsNull ||
                 string.IsNullOrEmpty(asset.MediaType) || !Enum.IsDefined(typeof(OpenUsdAssetKindEnum), asset.Kind))
             {
                 return new(StatusCodes.BadInvalidArgument);
@@ -119,7 +119,7 @@ namespace Opc.Ua.OpenUsd.Server
             }
 
             var request = new XRegistryLocalPayloadRequest(resourceCollection, identifier, asset.MediaType,
-                ByteString.From(asset.Bytes.AsSpan())) { DomainKind = (int)asset.Kind };
+                asset.Bytes.Copy()) { DomainKind = (int)asset.Kind };
             NodeId groupCollectionId = await owner.FindGroupCollectionIdAsync(family, cancellationToken)
                 .ConfigureAwait(false);
             ServerSystemContext context = owner.SystemContext;

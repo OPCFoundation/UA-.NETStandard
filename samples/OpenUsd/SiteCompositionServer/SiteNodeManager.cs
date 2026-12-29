@@ -2,22 +2,39 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Samples;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.Hosting;
 using Opc.Ua.Server.NodeManager;
 using Opc.Ua.XRegistry;
 
 namespace SiteComposition
 {
+    /// <summary>
+    /// Registers the hosted stage for the site composition sample.
+    /// </summary>
+    public static class SiteOpenUsdHosting
+    {
+        /// <summary>
+        /// The site serves only the shell. Each subordinate server serves its own geometry.
+        /// </summary>
+        internal static SampleOpenUsdStage Stage { get; } = new("site", "SiteStage", [("Site.usda", [])]);
+
+        /// <summary>
+        /// Adds the sample's Registry and hosted stage.
+        /// </summary>
+        public static IOpcUaServerBuilder AddSiteOpenUsd(this IOpcUaServerBuilder builder) =>
+            Stage.Register(builder);
+    }
+
     /// <summary>
     /// Runtime options for the site composition sample.
     /// </summary>
@@ -74,7 +91,6 @@ namespace SiteComposition
     /// </remarks>
     public sealed partial class SiteNodeManager : FluentNodeManagerBase
     {
-        private const string SiteRootLayerIdentifier = "Site.usda";
         private const string SitePrimPath = "/Site";
         private const string PumpHallPrimPath = "/Site/PumpHall";
         private const string PowerhousePrimPath = "/Site/Powerhouse";
@@ -281,54 +297,9 @@ namespace SiteComposition
         /// <param name="cancellationToken">Cancellation token.</param>
         private async ValueTask MaterialiseOpenUsdFacilityAsync(CancellationToken cancellationToken)
         {
-            try
-            {
-                (m_openUsdRoot, m_siteStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
-                    OpenUsdMounts, "site", SiteRootLayerIdentifier, LoadServedAssets(), [], cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                m_siteStage = null;
-                m_openUsdRoot = null;
-                m_log.OpenUsdFacilityFailed(ex);
-            }
+            (m_openUsdRoot, m_siteStage) = await SiteOpenUsdHosting.Stage
+                .PublishAsync(OpenUsdMounts, cancellationToken).ConfigureAwait(false);
         }
-
-        /// <summary>
-        /// Loads the site shell layer this server serves.
-        /// </summary>
-        /// <returns>The served asset closure.</returns>
-        /// <remarks>
-        /// Only the site shell. The machine geometry belongs to the subordinate
-        /// servers, which serve their own component assets to the same connector.
-        /// </remarks>
-        private static List<ServedAsset> LoadServedAssets()
-        {
-            return
-            [
-                new ServedAsset("Site.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Site.usda")),
-            ];
-        }
-
-        /// <summary>
-        /// Reads one embedded USD layer.
-        /// </summary>
-        /// <param name="resourceName">Logical resource name.</param>
-        /// <returns>The layer bytes, or an empty array when absent.</returns>
-        private static byte[] ReadEmbeddedAsset(string resourceName)
-        {
-            using Stream? s = typeof(SiteNodeManager).Assembly.GetManifestResourceStream(resourceName);
-            if (s == null)
-            {
-                return [];
-            }
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
-            return ms.ToArray();
-        }
-
-
     }
 
 
@@ -421,11 +392,5 @@ namespace SiteComposition
             Message = "Site composition ready. Pump server: {PumpServer}. Generator server: {GeneratorServer}.")]
         public static partial void SiteAddressSpaceReady(
             this ILogger logger, string pumpServer, string generatorServer);
-
-        [LoggerMessage(
-            EventId = SiteCompositionServerEventIds.SiteNodeManager + 1,
-            Level = LogLevel.Error,
-            Message = "Failed to materialise the OpenUSD facility.")]
-        public static partial void OpenUsdFacilityFailed(this ILogger logger, Exception exception);
     }
 }

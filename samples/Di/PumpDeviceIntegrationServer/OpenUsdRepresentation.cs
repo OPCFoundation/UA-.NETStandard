@@ -4,18 +4,37 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Samples;
 using Opc.Ua.OpenUsd.Server;
-using Opc.Ua.Server;
 using Opc.Ua.Pumps;
+using Opc.Ua.Server;
+using Opc.Ua.Server.Hosting;
 
 namespace Pumps
 {
+    /// <summary>
+    /// Registers the hosted plant stage for the pump sample.
+    /// </summary>
+    public static class PumpOpenUsdHosting
+    {
+        /// <summary>
+        /// The plant and the component composed for each pump.
+        /// </summary>
+        internal static SampleOpenUsdStage Stage { get; } = new("pumps", "PlantStage",
+            [("Plant.usda", ["pump.usda"]), ("pump.usda", [])]);
+
+        /// <summary>
+        /// Adds the sample's Registry and hosted stage.
+        /// </summary>
+        public static IOpcUaServerBuilder AddPumpOpenUsd(this IOpcUaServerBuilder builder) =>
+            Stage.Register(builder);
+    }
+
     /// <summary>
     /// Wires the draft OPC UA — OpenUSD Bindings companion model onto the Pumps
     /// server: the well-known OpenUSD facility (stage + representation registries),
@@ -151,8 +170,6 @@ namespace Pumps
             }
         }
 
-        private const string PlantRootLayerIdentifier = "Plant.usda";
-
         /// <summary>
         /// Prim scope the configured pumps are composed into. Each pump owns
         /// <c>&lt;PumpsScopePrimPath&gt;/&lt;encoded BrowseName&gt;</c>, which the plant
@@ -183,43 +200,14 @@ namespace Pumps
         private async ValueTask MaterialiseOpenUsdFacilityAsync(
             CancellationToken cancellationToken)
         {
-            try
+            // Standalone DI hosts can use the pump model without the sample's OpenUSD extension.
+            if (OpenUsdMounts is not null)
             {
-                (m_openUsdRoot, m_plantStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
-                    OpenUsdMounts, "pumps", PlantRootLayerIdentifier, LoadServedAssets(),
-                    [(PlantRootLayerIdentifier, ["pump.usda"])], cancellationToken).ConfigureAwait(false);
+                (m_openUsdRoot, m_plantStage) = await PumpOpenUsdHosting.Stage
+                    .PublishAsync(OpenUsdMounts, cancellationToken).ConfigureAwait(false);
                 m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_plantStage.NodeId);
             }
-            catch (Exception ex)
-            {
-                m_plantStage = null;
-                m_openUsdRoot = null;
-                m_logger.LogError(ex, "Failed to materialise the OpenUSD facility.");
-            }
         }
-
-        // Loads the embedded artist-authored USD layers this server serves (spec §5.15).
-        private static List<ServedAsset> LoadServedAssets()
-        {
-            return new List<ServedAsset>
-            {
-                new ServedAsset("Plant.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Plant.usda")),
-                new ServedAsset("pump.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("pump.usda")),
-            };
-        }
-
-        private static byte[] ReadEmbeddedAsset(string resourceName)
-        {
-            using Stream? s = typeof(PumpNodeManager).Assembly.GetManifestResourceStream(resourceName);
-            if (s == null)
-            {
-                return Array.Empty<byte>();
-            }
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
-            return ms.ToArray();
-        }
-
 
         /// <summary>
         /// Gets the sample's explicitly configured native Registry mount provider.
