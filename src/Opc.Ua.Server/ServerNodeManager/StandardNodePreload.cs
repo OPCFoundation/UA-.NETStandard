@@ -37,8 +37,23 @@ namespace Opc.Ua.Server
             {
                 return null;
             }
-            _ = Task.Run(LoadEncodeableTypes);
-            return new StandardNodePreload(includeNodes ? Task.Run(() => CreateNodes(telemetry)) : null);
+            _ = RunOnOwnThread(LoadEncodeableTypes);
+            return new StandardNodePreload(
+                includeNodes ? RunOnOwnThread(() => CreateNodes(telemetry)) : null);
+        }
+
+        /// <summary>
+        /// Runs the work on a thread of its own. With two processors the thread pool starts with two
+        /// threads. Work that occupies both of them would stop the start of the server until it is done.
+        /// </summary>
+        /// <typeparam name="T">The type of the result.</typeparam>
+        private static Task<T> RunOnOwnThread<T>(Func<T> work)
+        {
+            return Task.Factory.StartNew(
+                work,
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
+                TaskScheduler.Default);
         }
 
         /// <summary>
@@ -88,15 +103,17 @@ namespace Opc.Ua.Server
             Interlocked.Exchange(ref m_nodes, null);
         }
 
-        private static void LoadEncodeableTypes()
+        private static bool LoadEncodeableTypes()
         {
             try
             {
                 _ = EncodeableFactory.Create();
+                return true;
             }
             catch (Exception)
             {
                 // the next caller loads the types again and gets the failure.
+                return false;
             }
         }
 

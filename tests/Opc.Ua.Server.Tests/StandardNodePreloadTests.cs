@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -52,6 +57,22 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(first, Is.Not.Null.And.Not.Empty);
             Assert.That(second, Is.Null);
+        }
+
+        /// <summary>
+        /// With two processors the thread pool starts with two threads, and the start of the server
+        /// needs them.
+        /// </summary>
+        [Test]
+        public async Task NodesAreNotCreatedOnThreadPoolThreadsAsync()
+        {
+            Assume.That(Environment.ProcessorCount, Is.GreaterThan(1));
+            var telemetry = new ThreadRecordingTelemetry(NUnitTelemetryContext.Create(isServer: true));
+            StandardNodePreload? preload = StandardNodePreload.Start(telemetry);
+
+            _ = await preload!.TakeAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(telemetry.UsedOnThreadPoolThread, Is.Not.Empty.And.All.False);
         }
 
         /// <summary>
@@ -167,6 +188,47 @@ namespace Opc.Ua.Server.Tests
             using var stream = new MemoryStream();
             nodes.SaveAsBinary(context, stream);
             return stream.ToArray();
+        }
+
+        /// <summary>
+        /// Records the kind of the threads that create loggers.
+        /// </summary>
+        private sealed class ThreadRecordingTelemetry : ITelemetryContext
+        {
+            public ThreadRecordingTelemetry(ITelemetryContext inner)
+            {
+                m_inner = inner;
+            }
+
+            public ConcurrentQueue<bool> UsedOnThreadPoolThread { get; } = new();
+
+            public ILoggerFactory LoggerFactory
+            {
+                get
+                {
+                    UsedOnThreadPoolThread.Enqueue(Thread.CurrentThread.IsThreadPoolThread);
+                    return m_inner.LoggerFactory;
+                }
+            }
+
+            public ActivitySource ActivitySource => m_inner.ActivitySource;
+
+            public Meter CreateMeter()
+            {
+                return m_inner.CreateMeter();
+            }
+
+            public Meter CreateMeter(Assembly assembly)
+            {
+                return m_inner.CreateMeter(assembly);
+            }
+
+            public ActivitySource GetActivitySource(Assembly assembly)
+            {
+                return m_inner.GetActivitySource(assembly);
+            }
+
+            private readonly ITelemetryContext m_inner;
         }
 
         /// <summary>
