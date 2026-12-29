@@ -495,6 +495,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     raw.MinimumSamplingIntervals[SpeedPath] = interval;
                     MonitoredItemCreateResult fast = await client.MonitorAsync(speed).ConfigureAwait(false);
                     Assert.That(fast.RevisedSamplingInterval, Is.EqualTo(item.RevisedSamplingInterval));
+                    modified = await client.ModifyItemAsync(slow.MonitoredItemId, null).ConfigureAwait(false);
+                    Assert.That(modified.RevisedSamplingInterval, Is.EqualTo(item.RevisedSamplingInterval));
                 }
             }
             finally
@@ -1128,14 +1130,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 return (await ModifyItemAsync(itemId, filter).ConfigureAwait(false)).StatusCode;
             }
 
-            public async Task<MonitoredItemModifyResult> ModifyItemAsync(uint itemId, MonitoringFilter? filter)
+            public async Task<MonitoredItemModifyResult> ModifyItemAsync(
+                uint itemId, MonitoringFilter? filter, double samplingInterval = 50)
             {
                 ModifyMonitoredItemsResponse response = await m_server.ModifyMonitoredItemsAsync(
                     m_channel,
                     Header(),
                     m_subscriptionId,
                     TimestampsToReturn.Both,
-                    [new MonitoredItemModifyRequest { MonitoredItemId = itemId, RequestedParameters = Parameters(filter) }],
+                    [
+                        new MonitoredItemModifyRequest
+                        {
+                            MonitoredItemId = itemId,
+                            RequestedParameters = Parameters(filter, samplingInterval)
+                        }
+                    ],
                     RequestLifetime.None).ConfigureAwait(false);
                 return response.Results[0];
             }
@@ -1204,11 +1213,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await m_server.CloseSessionAsync(m_channel, Header(), true, RequestLifetime.None).ConfigureAwait(false);
             }
 
-            private static MonitoringParameters Parameters(MonitoringFilter? filter)
+            private static MonitoringParameters Parameters(MonitoringFilter? filter, double samplingInterval = 50)
             {
                 return new MonitoringParameters
                 {
-                    SamplingInterval = 50,
+                    SamplingInterval = samplingInterval,
                     QueueSize = 10,
                     DiscardOldest = true,
                     Filter = filter == null ? default : new ExtensionObject(filter)

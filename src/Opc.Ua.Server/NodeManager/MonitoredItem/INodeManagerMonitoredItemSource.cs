@@ -82,6 +82,12 @@ namespace Opc.Ua.Server
         internal long SourceRevision { get; set; }
 
         /// <summary>
+        /// Gets or sets the revision of the settings the source was prepared for. The item is not bound when
+        /// a client has modified it since.
+        /// </summary>
+        internal long? SettingsRevision { get; set; }
+
+        /// <summary>
         /// Gets or sets the generation committed by this attempt until the source manager takes ownership.
         /// </summary>
         internal NodeManagerGeneration? Generation { get; set; }

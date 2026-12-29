@@ -357,6 +357,7 @@ namespace Opc.Ua.Server
                 }
                 AggregationFilterHandler.Modification? aggregateChange = aggregateFilter?.PrepareChange(filterToUse);
 
+                m_settingsRevision++;
                 DiagnosticsMasks = diagnosticsMasks;
                 m_timestampsToReturn = timestampsToReturn;
                 ClientHandle = clientHandle;
@@ -719,22 +720,49 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The <see cref="MinimumSamplingInterval"/> of an item whose source is polled at the interval of
-        /// the item; 0 stands for a source that reports the changes itself.
+        /// The <see cref="MinimumSamplingInterval"/> of an item whose source is polled and does not tell how
+        /// fast it may be; 0 stands for a source that reports the changes itself.
         /// </summary>
         internal const int PolledSourceInterval = 1;
 
         /// <summary>
         /// Continues with a source that is polled at the given interval, whatever the previous one did.
         /// </summary>
-        internal void SetPolling(double samplingInterval)
+        /// <param name="samplingInterval">The interval at which the source is polled.</param>
+        /// <param name="minimumInterval">The shortest interval the source supports, if it tells one.</param>
+        internal void SetPolling(double samplingInterval, double minimumInterval)
         {
             lock (m_lock)
             {
-                m_sourceSamplingInterval = PolledSourceInterval;
+                m_sourceSamplingInterval = ToPolledSourceInterval(minimumInterval);
                 SetSamplingInterval(samplingInterval);
                 m_dataChangeQueueHandler?.SetSamplingInterval(m_samplingInterval);
             }
+        }
+
+        /// <summary>
+        /// Changes the shortest interval the source supports, unless the source reports its changes itself.
+        /// </summary>
+        internal void SetMinimumSamplingInterval(double minimumInterval)
+        {
+            lock (m_lock)
+            {
+                if (m_sourceSamplingInterval != 0)
+                {
+                    m_sourceSamplingInterval = ToPolledSourceInterval(minimumInterval);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The <see cref="MinimumSamplingInterval"/> of an item whose source is polled.
+        /// </summary>
+        /// <param name="minimumInterval">The shortest interval the source supports, if it tells one.</param>
+        internal static int ToPolledSourceInterval(double minimumInterval)
+        {
+            return minimumInterval > PolledSourceInterval
+                ? (int)Math.Min(Math.Ceiling(minimumInterval), int.MaxValue)
+                : PolledSourceInterval;
         }
 
         /// <summary>

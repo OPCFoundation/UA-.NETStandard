@@ -85,6 +85,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Moves the next sample to <paramref name="earliest"/> if it is due before.
+        /// </summary>
+        public void PutOff(long earliest)
+        {
+            Deadline = Math.Max(Deadline, earliest);
+        }
+
+        /// <summary>
         /// Moves to the deadline after the sample just taken.
         /// </summary>
         /// <returns><c>true</c> when the schedule had fallen too far behind and restarted.</returns>

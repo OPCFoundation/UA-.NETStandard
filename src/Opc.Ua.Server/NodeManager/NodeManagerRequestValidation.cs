@@ -623,17 +623,21 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Limits the permissions a provider reports for the roles of a user to what
+        /// Limits the permissions a provider reports for a user to the roles the user has, and to what
         /// <c>ValidateRolePermissions</c> grants them.
         /// </summary>
         /// <param name="server">The server, whose defaults apply to a node without any permissions.</param>
+        /// <param name="identity">The user, or null when the operation has none and so no roles.</param>
         /// <param name="metadata">The metadata the user gets, with the defaults of the namespace.</param>
         /// <param name="reported">The permissions to limit.</param>
         internal static ArrayOf<RolePermissionType> LimitUserRolePermissions(
             IServerInternal? server,
+            IUserIdentity? identity,
             NodeMetadata metadata,
             ArrayOf<RolePermissionType> reported)
         {
+            ArrayOf<NodeId> roleIds = identity?.GrantedRoleIds ?? default;
+            reported = reported.Filter(entry => roleIds.Contains(entry.RoleId));
             ArrayOf<RolePermissionType> rolePermissions = metadata.RolePermissions.IsEmpty
                 ? metadata.DefaultRolePermissions
                 : metadata.RolePermissions;

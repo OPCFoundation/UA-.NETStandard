@@ -156,23 +156,79 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(items[0].DataChangeItem!.SamplingInterval, Is.GreaterThanOrEqualTo(2000));
             await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
 
-            async Task ModifyAsync()
+            Task ModifyAsync()
             {
-                using var context = new OperationContext(items[0]);
-                (_, ServiceResult[] errors) = await NodeManagerOperations.ModifyMonitoredItemsAsync(
-                    host,
-                    context,
-                    TimestampsToReturn.Both,
-                    [items[0]],
-                    [
-                        new MonitoredItemModifyRequest
-                        {
-                            MonitoredItemId = items[0].Id,
-                            RequestedParameters = new MonitoringParameters { SamplingInterval = 2000, QueueSize = 1 }
-                        }
-                    ]).ConfigureAwait(false);
-                Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+                return ModifyRestoredAsync(host, items[0], 2000);
             }
+        }
+
+        /// <summary>
+        /// The filter of a restored item does not fit the node any more. When the client removes it while
+        /// the host finds that out, the item is sampled nevertheless.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemIsKeptWhenItsFilterIsRemovedDuringTheCheckAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            raw.Statuses[LevelRangePath] = StatusCodes.BadNoData;
+            raw.BeforeReadOf[LevelRangePath] = async () =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+            };
+            var items = new IMonitoredItem[1];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StorePercentItem()], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await ModifyRestoredAsync(host, items[0], 100).WaitAsync(TimeSpan.FromSeconds(30))
+                    .ConfigureAwait(false);
+                release.SetResult(true);
+
+                await ContinuedAsync(items[0]).ConfigureAwait(false);
+                Assert.That(MonitoredItemBinding.Get(items[0]).IsSourceUnavailable, Is.False);
+                await SampledAsync(raw).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+                raw.BeforeReadOf.Clear();
+                raw.Statuses.Clear();
+            }
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Modifies an item as its client does, without a filter.
+        /// </summary>
+        private static async Task ModifyRestoredAsync(
+            IAsyncNodeManager host,
+            IMonitoredItem item,
+            double samplingInterval)
+        {
+            using var context = new OperationContext(item);
+            (_, ServiceResult[] errors) = await NodeManagerOperations.ModifyMonitoredItemsAsync(
+                host,
+                context,
+                TimestampsToReturn.Both,
+                [item],
+                [
+                    new MonitoredItemModifyRequest
+                    {
+                        MonitoredItemId = item.Id,
+                        RequestedParameters = new MonitoringParameters
+                        {
+                            SamplingInterval = samplingInterval,
+                            QueueSize = 1
+                        }
+                    }
+                ]).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
         }
 
         /// <summary>

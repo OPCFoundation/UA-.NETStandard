@@ -426,7 +426,10 @@ namespace Opc.Ua.Server
                     {
                         m_firstSamples[monitoredItem.Id] = isSampledNow
                             ? firstSample
-                            : initialValue ??= new FirstSample { NextSample = GetNextSample() };
+                            : initialValue ??= new FirstSample
+                            {
+                                NextSample = GetNextSample(m_timeProvider.GetTimestamp())
+                            };
                     }
                 }
 
@@ -445,7 +448,7 @@ namespace Opc.Ua.Server
                         nameof(DoSampleAsync),
                         async ct =>
                         {
-                            long nextSample = GetNextSample();
+                            long started = m_timeProvider.GetTimestamp();
                             try
                             {
                                 await DoSampleAsync(itemsToSample, loopCts: null, ct).ConfigureAwait(false);
@@ -454,7 +457,8 @@ namespace Opc.Ua.Server
                             {
                                 lock (m_lock)
                                 {
-                                    firstSample?.NextSample = nextSample;
+                                    firstSample?.NextSample = GetNextSample(
+                                        Math.Max(started, Volatile.Read(ref m_lastProviderRead)));
                                 }
                             }
                         });
@@ -509,13 +513,39 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// When the loop may sample an item whose first value is read now: an interval later. An earlier
-        /// cycle leaves the item out.
+        /// When the loop may sample an item whose first value is read at the timestamp: an interval later.
+        /// An earlier cycle leaves the item out.
         /// </summary>
-        private long GetNextSample()
+        private long GetNextSample(long read)
         {
-            return m_timeProvider.GetTimestamp() +
-                (long)Math.Ceiling(m_samplingInterval * m_timeProvider.TimestampFrequency / 1000.0);
+            return read + ToTicks(m_samplingInterval);
+        }
+
+        /// <summary>
+        /// The shortest time between two reads of the items, in ticks, or <c>null</c> when a cycle that is
+        /// late is made up for. A raw provider can tell how fast a node may be sampled: its host then never
+        /// reads the node sooner, however late the last cycle was.
+        /// </summary>
+        private long? GetMinimumReadInterval(ISampledDataChangeMonitoredItem[] items)
+        {
+            if (m_providerHost == null)
+            {
+                return null;
+            }
+            double minimumInterval = 0;
+            foreach (ISampledDataChangeMonitoredItem item in items)
+            {
+                minimumInterval = Math.Max(minimumInterval, item.MinimumSamplingInterval);
+            }
+            // the delay counts in whole milliseconds, so it can end up to one early.
+            return minimumInterval > DataChangeMonitoredItem.PolledSourceInterval
+                ? ToTicks(minimumInterval + 1)
+                : null;
+        }
+
+        private long ToTicks(double milliseconds)
+        {
+            return (long)Math.Ceiling(milliseconds * m_timeProvider.TimestampFrequency / 1000.0);
         }
 
         /// <summary>
@@ -738,6 +768,7 @@ namespace Opc.Ua.Server
                     }
 
                     // sample the values.
+                    long? minimumReadInterval = GetMinimumReadInterval(items);
                     if (items.Length > 0)
                     {
                         await loop.SampleAsync(items, cancellationToken).ConfigureAwait(false);
@@ -753,6 +784,10 @@ namespace Opc.Ua.Server
                         // the samples take longer than the interval, or the process stalled
                         int delay = (int)m_timeProvider.GetElapsedTime(startTimestamp).TotalMilliseconds;
                         m_logger.WARNINGSamplingGroupCannotSampleFastEnoughTimeToSample(delay, sleepCycle);
+                    }
+                    if (minimumReadInterval is { } interval)
+                    {
+                        schedule.PutOff(Volatile.Read(ref m_lastProviderRead) + interval);
                     }
                 }
 
@@ -893,6 +928,7 @@ namespace Opc.Ua.Server
             }
 
             // read values.
+            Volatile.Write(ref m_lastProviderRead, m_timeProvider.GetTimestamp());
             await m_nodeManager.ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
             for (int ii = 0; ii < count; ii++)
             {
@@ -1746,6 +1782,7 @@ namespace Opc.Ua.Server
                     {
                         return;
                     }
+                    Volatile.Write(ref m_group.m_lastProviderRead, m_group.m_timeProvider.GetTimestamp());
                 }
 
                 await m_group.m_nodeManager.ReadAsync(
@@ -2016,6 +2053,11 @@ namespace Opc.Ua.Server
         /// raw provider: nothing tells the server that it changed the access to a node.
         /// </summary>
         private readonly NodeProviderNodeManager? m_providerHost;
+
+        /// <summary>
+        /// The timestamp at which the last read of a raw provider began.
+        /// </summary>
+        private long m_lastProviderRead;
 
         /// <summary>Stable fallback template for provider-specific sampling managers.</summary>
         private readonly ServerSystemContext m_systemContextTemplate;

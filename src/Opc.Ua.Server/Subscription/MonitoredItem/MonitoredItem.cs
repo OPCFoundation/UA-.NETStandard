@@ -947,6 +947,18 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        long IMonitoredItemGenerationBinding.SettingsRevision
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_settingsRevision;
+                }
+            }
+        }
+
+        /// <inheritdoc/>
         long IMonitoredItemGenerationBinding.SourceRevision
         {
             get
@@ -1007,7 +1019,8 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 boundRevision = m_sourceRevision;
-                if (sourceRevision != m_sourceRevision)
+                if (sourceRevision != m_sourceRevision ||
+                    (adoption?.SettingsRevision is { } settingsRevision && settingsRevision != m_settingsRevision))
                 {
                     return false;
                 }
@@ -2199,6 +2212,7 @@ namespace Opc.Ua.Server
 
         /// <summary>Changes only when a native source binding is installed, never when sampling or queuing.</summary>
         private protected long m_sourceRevision;
+        private protected long m_settingsRevision;
 
         /// <summary>Weakly identifies the last released source for retrying its unfinished cleanup.</summary>
         private protected NodeManagerGenerationReference? m_releasedGeneration;

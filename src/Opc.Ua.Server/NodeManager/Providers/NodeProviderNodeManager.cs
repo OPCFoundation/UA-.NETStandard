@@ -365,9 +365,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Limits what the provider says the user may do to what the metadata of the node allows, so
-        /// a client is not told about an access the host refuses. The metadata the user gets decides
-        /// about the permissions.
+        /// Limits what the provider says the user may do to what the metadata of the node allows, both
+        /// that of the node itself and that the user gets, so a client is not told about an access the
+        /// host refuses. The metadata the user gets decides about the permissions.
         /// </summary>
         private async ValueTask LimitToNodeAsync(
             OperationContext context,
@@ -375,11 +375,15 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             uint attributeId = operation.Request.AttributeId;
-            (ServiceResult error, NodeMetadata? node) = await GetProviderMetadataAsync(
-                attributeId == Attributes.UserRolePermissions ? context : null,
-                operation.Handle,
-                cancellationToken).ConfigureAwait(false);
-            if (node == null)
+            (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
+                context, operation.Handle, cancellationToken).ConfigureAwait(false);
+            NodeMetadata? node = metadata;
+            if (metadata != null && attributeId != Attributes.UserRolePermissions)
+            {
+                (error, node) = await GetProviderMetadataAsync(
+                    null, operation.Handle, cancellationToken).ConfigureAwait(false);
+            }
+            if (metadata == null || node == null)
             {
                 operation.SetError(error);
                 return;
@@ -389,7 +393,7 @@ namespace Opc.Ua.Server
             if (attributeId == Attributes.UserRolePermissions)
             {
                 (error, value) = await LimitRolePermissionsAsync(
-                    context, node, value, cancellationToken).ConfigureAwait(false);
+                    context, metadata, value, cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(error))
                 {
                     operation.SetError(error);
@@ -399,11 +403,11 @@ namespace Opc.Ua.Server
             Variant limited = attributeId switch
             {
                 Attributes.UserAccessLevel when value.TryGetValue(out byte access) =>
-                    Variant.From((byte)(access & node.AccessLevel)),
+                    Variant.From((byte)(access & metadata.AccessLevel & node.AccessLevel)),
                 Attributes.UserWriteMask when value.TryGetValue(out uint mask) =>
-                    Variant.From(mask & (uint)node.WriteMask),
+                    Variant.From(mask & (uint)(metadata.WriteMask & node.WriteMask)),
                 Attributes.UserExecutable when value.TryGetValue(out bool executable) =>
-                    Variant.From(executable && node.Executable),
+                    Variant.From(executable && metadata.Executable && node.Executable),
                 _ => value
             };
             operation.SetResult(
@@ -418,8 +422,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Limits the UserRolePermissions of a node to the permissions the host enforces: those in the
-        /// metadata the user gets, and the defaults of the namespace for the ones it does not have.
+        /// Limits the UserRolePermissions of a node to the roles of the user and to the permissions the
+        /// host enforces: those in the metadata the user gets, and the defaults of the namespace for the
+        /// ones it does not have.
         /// </summary>
         private async ValueTask<(ServiceResult Error, Variant Value)> LimitRolePermissionsAsync(
             OperationContext context,
@@ -444,7 +449,8 @@ namespace Opc.Ua.Server
             return (
                 ServiceResult.Good,
                 Variant.FromStructure(
-                    NodeManagerRequestValidation.LimitUserRolePermissions(Server, metadata, reported)));
+                    NodeManagerRequestValidation.LimitUserRolePermissions(
+                        Server, context.UserIdentity, metadata, reported)));
         }
 
         /// <inheritdoc/>

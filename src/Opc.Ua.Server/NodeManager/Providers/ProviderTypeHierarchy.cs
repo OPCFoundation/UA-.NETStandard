@@ -115,7 +115,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The type itself when the type tree knows it, or else its first supertype that it knows. The type
-        /// tree tells the supertypes of that one.
+        /// tree tells the supertypes of that one. It is not asked for a type of the unrouted provider: it
+        /// can know the type from the provider that is replaced, which can have another supertype for it.
         /// </summary>
         /// <param name="server">The server.</param>
         /// <param name="context">The operation whose routes find the types.</param>
@@ -133,11 +134,15 @@ namespace Opc.Ua.Server
             NodeProviderNodeManager? unrouted,
             CancellationToken cancellationToken)
         {
-            for (int depth = 0; depth < MaxDepth && !typeId.IsNull && !server.TypeTree.IsKnown(typeId); depth++)
+            for (int depth = 0; depth < MaxDepth && !typeId.IsNull; depth++)
             {
                 NodeId? own = unrouted == null
                     ? null
                     : await unrouted.FindOwnSuperTypeAsync(typeId, cancellationToken).ConfigureAwait(false);
+                if (own == null && server.TypeTree.IsKnown(typeId))
+                {
+                    return typeId;
+                }
                 typeId = own ??
                     await FindSuperTypeAsync(server, context, typeId, cancellationToken).ConfigureAwait(false);
             }

@@ -155,6 +155,7 @@ namespace Opc.Ua.Server
         /// <param name="euRange">The range a deadband in percent refers to.</param>
         /// <param name="filterToUse">The revised filter.</param>
         /// <param name="samplingInterval">The revised sampling interval.</param>
+        /// <param name="minimumInterval">The shortest interval the node supports, if the provider tells it.</param>
         /// <param name="createDurable">Whether the queue of the item is durable.</param>
         /// <param name="monitoredItemIdFactory">Creates the id of the item.</param>
         internal ISampledDataChangeMonitoredItem CreateUnsampledItem(
@@ -167,6 +168,7 @@ namespace Opc.Ua.Server
             Range euRange,
             MonitoringFilter filterToUse,
             double samplingInterval,
+            double minimumInterval,
             bool createDurable,
             MonitoredItemIdFactory monitoredItemIdFactory)
         {
@@ -184,7 +186,7 @@ namespace Opc.Ua.Server
                 // 0 asks for the fastest rate.
                 samplingInterval > 0 ? samplingInterval : DataChangeMonitoredItem.PolledSourceInterval,
                 createDurable,
-                DataChangeMonitoredItem.PolledSourceInterval);
+                DataChangeMonitoredItem.ToPolledSourceInterval(minimumInterval));
             MonitoredItems[monitoredItemId] = monitoredItem;
             return monitoredItem;
         }

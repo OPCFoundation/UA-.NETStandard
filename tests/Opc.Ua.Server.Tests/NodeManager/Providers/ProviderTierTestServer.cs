@@ -419,6 +419,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The name of a numeric DataType that only this provider has.</summary>
         public string? OwnDataType { get; init; }
 
+        /// <summary>The supertype of <see cref="OwnDataType"/>.</summary>
+        public NodeId OwnSuperType { get; init; } = DataTypeIds.Double;
+
         /// <summary>Whether the node Level has the own EURange besides the one of another node manager.</summary>
         public bool HasBothRanges { get; init; }
 
@@ -570,7 +573,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             if (OwnDataType != null)
             {
                 Add(OwnDataType, NodeClass.DataType, NodeId.Null, default);
-                Derive(OwnDataType, DataTypeIds.Double);
+                Derive(OwnDataType, OwnSuperType);
             }
 
             // the root hangs below the Objects folder of the server node manager.

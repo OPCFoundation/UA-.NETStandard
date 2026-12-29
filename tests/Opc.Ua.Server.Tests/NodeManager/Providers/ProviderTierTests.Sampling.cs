@@ -497,6 +497,16 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
                 Answer(AccessLevels.CurrentReadOrWrite, names, true);
                 await ExpectAsync(AccessLevels.CurrentReadOrWrite, names, true).ConfigureAwait(false);
+
+                // the host refuses what the metadata of this user does not allow.
+                raw.UserOverlays[SpeedPath] = metadata =>
+                {
+                    metadata.AccessLevel = AccessLevels.CurrentRead;
+                    metadata.WriteMask = AttributeWriteMask.DisplayName;
+                };
+                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = false;
+                await ExpectAsync(AccessLevels.CurrentRead, AttributeWriteMask.DisplayName, false)
+                    .ConfigureAwait(false);
             }
             finally
             {
@@ -539,7 +549,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>
         /// A user has no permission that the node, or else its namespace, does not grant, whether the
         /// provider describes the permissions of the user or answers the attribute itself. The host
-        /// also applies the permissions the provider describes for the user, and their defaults.
+        /// also applies the permissions the provider describes for the user, and their defaults. A role the
+        /// user does not have is left out, also when the node grants it what the provider answers.
         /// </summary>
         [TestCase(false, false, false)]
         [TestCase(false, true, false)]
@@ -560,7 +571,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Allow(ObjectIds.WellKnownRole_Anonymous, granted | PermissionType.Write),
                 Allow(ObjectIds.WellKnownRole_Operator, PermissionType.Call)
             ];
-            ArrayOf<RolePermissionType> nodeRoles = [Allow(ObjectIds.WellKnownRole_Anonymous, granted)];
+            ArrayOf<RolePermissionType> nodeRoles =
+            [
+                Allow(ObjectIds.WellKnownRole_Anonymous, granted),
+                Allow(ObjectIds.WellKnownRole_Operator, PermissionType.Call)
+            ];
             DictionaryNodeProvider provider = null!;
             NodeManagerSlot slot = await AddProviderAsync(
                 () =>
@@ -589,10 +604,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(result.WrappedValue, Is.EqualTo(Variant.FromStructure<RolePermissionType>(
-                    [
-                        Allow(ObjectIds.WellKnownRole_Anonymous, granted),
-                        Allow(ObjectIds.WellKnownRole_Operator, PermissionType.None)
-                    ])));
+                    [Allow(ObjectIds.WellKnownRole_Anonymous, granted)])));
             }
             finally
             {
@@ -862,6 +874,54 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 long[] samples = [.. times];
                 double interval = (samples[2] - samples[1]) * 1000.0 / Stopwatch.Frequency;
                 Assert.That(interval, Is.GreaterThanOrEqualTo(1000));
+            }
+            finally
+            {
+                raw.BeforeReadOf.Clear();
+                raw.MinimumSamplingIntervals.Clear();
+            }
+        }
+
+        /// <summary>
+        /// The host does not make up for the samples it missed during a slow read when the variable tells
+        /// how fast it may be sampled: that would read it several times in a row.
+        /// </summary>
+        [Test]
+        public async Task LateSampleIsNotFollowedBySamplesInARowAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            const double minimumInterval = 500;
+            var times = new ConcurrentQueue<long>();
+            raw.MinimumSamplingIntervals[SpeedPath] = minimumInterval;
+            raw.BeforeReadOf[SpeedPath] = async () =>
+            {
+                times.Enqueue(Stopwatch.GetTimestamp());
+                // the first two reads are the ones of the interval and of the first value.
+                if (times.Count == 3)
+                {
+                    await Task.Delay(1300).ConfigureAwait(false);
+                }
+            };
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+                var elapsed = Stopwatch.StartNew();
+                while (times.Count < 6)
+                {
+                    Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The provider is not sampled.");
+                    await Task.Delay(20).ConfigureAwait(false);
+                }
+
+                long[] samples = [.. times.Skip(1)];
+                for (int ii = 1; ii < samples.Length; ii++)
+                {
+                    Assert.That(
+                        (samples[ii] - samples[ii - 1]) * 1000.0 / Stopwatch.Frequency,
+                        Is.GreaterThanOrEqualTo(minimumInterval),
+                        "sample " + ii);
+                }
             }
             finally
             {

@@ -589,10 +589,10 @@ the methods of the condition find the branch by the EventId.
   UserExecutable); with a null context, what the node allows. The host asks for
   both and requires both; it answers `Bad_UserAccessDenied` when only the user is
   denied. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that `ReadAsync`
-  answers itself is limited to what the node allows. `UserRolePermissions` show no
-  permission that the host denies: it combines the `RolePermissions` and the
-  `UserRolePermissions` that `GetMetadataAsync` returns for the user, or else the
-  defaults of the namespace.
+  answers itself is limited to what both allow. `UserRolePermissions` that `ReadAsync`
+  answers show no role that the user does not have, and no permission that the host
+  denies: it combines the `RolePermissions` and the `UserRolePermissions` that
+  `GetMetadataAsync` returns for the user, or else the defaults of the namespace.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -644,6 +644,8 @@ the methods of the condition find the branch by the EventId.
   `MinimumSamplingInterval` attribute in `ReadAsync`. The host reads it when an item is
   created, modified or restored, and when a replacement of the provider takes it over.
   Without an answer, or with one that is not positive, only the limits of the server apply.
+  The host then makes up for the samples it missed during a slow read. With an answer it does
+  not: the next sample starts no sooner than that interval after the last one.
   The host reads it for itself, with a context that has no Session and no user
   (`IsServerInitiated`), so the limit applies to a client that may not read the attribute too.
 - An item on an attribute that the `NodeClass` of the metadata does not have answers

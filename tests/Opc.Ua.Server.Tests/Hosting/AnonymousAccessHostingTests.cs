@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
         /// <summary>
         /// The permissions a provider reports for a user are limited to those of the server default
-        /// where that one decides about the access.
+        /// where that one decides about the access. The roles are limited to those of the user everywhere.
         /// </summary>
         [Test]
         public void ReportedUserRolePermissionsAreLimitedToTheServerDefault([Values(0, 2)] int namespaceIndex)
@@ -196,28 +196,35 @@ namespace Opc.Ua.Server.Tests.Hosting
                 }
             ]);
             const uint reported = (uint)(PermissionType.Read | PermissionType.Write);
-
-            ArrayOf<RolePermissionType> limited = NodeManagerRequestValidation.LimitUserRolePermissions(
-                server,
-                new NodeMetadata(null!, new NodeId(42u, (ushort)namespaceIndex)),
-                [
-                    new RolePermissionType
-                    {
-                        RoleId = ObjectIds.WellKnownRole_Anonymous,
-                        Permissions = reported
-                    },
-                    new RolePermissionType
-                    {
-                        RoleId = ObjectIds.WellKnownRole_Operator,
-                        Permissions = reported
-                    }
-                ]);
+            using OperationContext user = CreateContext(
+                ObjectIds.WellKnownRole_Anonymous, ObjectIds.WellKnownRole_Operator);
 
             Assert.That(
-                limited.ToList().Select(entry => entry.Permissions),
-                Is.EqualTo(namespaceIndex == 0
-                    ? new[] { reported, reported }
-                    : [(uint)PermissionType.Read, 0u]));
+                Limit(user.UserIdentity).ToList().Select(entry => (entry.RoleId, entry.Permissions)),
+                Is.EqualTo(new[]
+                {
+                    (ObjectIds.WellKnownRole_Anonymous, namespaceIndex == 0 ? reported : (uint)PermissionType.Read),
+                    (ObjectIds.WellKnownRole_Operator, namespaceIndex == 0 ? reported : 0u)
+                }));
+            Assert.That(Limit(null).IsEmpty, Is.True);
+
+            ArrayOf<RolePermissionType> Limit(IUserIdentity? identity)
+            {
+                return NodeManagerRequestValidation.LimitUserRolePermissions(
+                    server,
+                    identity,
+                    new NodeMetadata(null!, new NodeId(42u, (ushort)namespaceIndex)),
+                    [
+                        Report(ObjectIds.WellKnownRole_Engineer),
+                        Report(ObjectIds.WellKnownRole_Anonymous),
+                        Report(ObjectIds.WellKnownRole_Operator)
+                    ]);
+            }
+
+            static RolePermissionType Report(NodeId roleId)
+            {
+                return new RolePermissionType { RoleId = roleId, Permissions = reported };
+            }
         }
 
         /// <summary>

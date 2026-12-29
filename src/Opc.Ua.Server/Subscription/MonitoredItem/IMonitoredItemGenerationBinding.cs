@@ -113,6 +113,12 @@ namespace Opc.Ua.Server
         long SourceRevision { get; }
 
         /// <summary>
+        /// Gets the revision of the settings a client modifies. A source that is prepared for the settings
+        /// of the item compares it, see <see cref="MonitoredItemAdoption.SettingsRevision"/>.
+        /// </summary>
+        long SettingsRevision { get; }
+
+        /// <summary>
         /// Captures the current native source identity under the item's existing lock.
         /// </summary>
         /// <returns>The source generation, handle and incarnation observed together.</returns>
