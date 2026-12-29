@@ -1856,9 +1856,13 @@ running. Stopping a robot is `CancelIntent`, `CancelMission` or `CancelAll`.
 A server **may refuse** a cancel and says so in the `Accepted` output. Some motions cannot be abandoned
 part-way without leaving the cell worse than completing them would — a tool change mid-exchange, a
 placement mid-release.
-When the server accepts mission cancellation, it does not publish a terminal result until that
-mission's unfinished operations are terminal. `CancelAll` counts accepted missions and accepted
-intent operations separately; the count does not mean cleanup has finished.
+
+`CancelMission` and `CancelAll` check every active operation in a mission, including operations
+that start while the executor is answering `CanCancel`. If any unfinished operation refuses, the
+request leaves that mission and its operations alone. When the server accepts mission cancellation,
+it waits for all unfinished operations to reach a terminal state before publishing the mission result.
+`CancelAll` counts accepted missions and accepted intent operations separately; the count does not
+mean cleanup has finished.
 
 ### Missions
 
@@ -1957,9 +1961,16 @@ A sequential mission skips dedicated recovery steps unless the owning step fails
 A pending recovery keeps its selected step identifier across horizon revisions, even if its position
 changes. An update cannot reclassify a released step as ordinary or recovery-only.
 
+When a parallel branch fails with `Abort` or `Compensate`, the host requests cancellation of the
+other unfinished operations and waits for them to stop. A branch that fails while stopping can
+still select its own compensation. The host runs the selected compensations one at a time in
+failure order, even if an earlier recovery fails or another branch chooses `Abort`. A cancelled
+step does not select recovery, and accepted mission cancellation stops further dispatch.
+
 Terminal missions publish the same `MissionResultDataType` at `Result` and `FinalResultData.Result`.
-The result counts completed steps, not attempts. A compensation outcome is recorded separately
-and does not replace the original mission failure. The client exposes the typed result in
+The result counts completed steps, not attempts. The first failure that stops the mission remains
+the cause. The result's compensation fields describe only the recovery selected by that failure.
+Each additional recovery has its own step `Status` and `Operation`. The client exposes the typed result in
 `MissionSnapshot.Result` and rejects a terminal mission without a valid structured result.
 
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with

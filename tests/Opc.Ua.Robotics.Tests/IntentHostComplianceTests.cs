@@ -168,6 +168,147 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(selected.EvaluationError, Is.Null);
         }
 
+        [TestCase(ErrorPolicyEnum.Compensate, ErrorPolicyEnum.Compensate, false)]
+        [TestCase(ErrorPolicyEnum.Compensate, ErrorPolicyEnum.Abort, false)]
+        [TestCase(ErrorPolicyEnum.Abort, ErrorPolicyEnum.Compensate, false)]
+        [TestCase(ErrorPolicyEnum.Compensate, ErrorPolicyEnum.Compensate, true)]
+        public async Task ParallelFailuresDrainCompensationsWithoutReplacingTheFirstFailure(
+            ErrorPolicyEnum leftPolicy, ErrorPolicyEnum rightPolicy, bool cancelRecovery)
+        {
+            IntentControllerHostOptions options = DefaultOptions();
+            options.RetainedTerminalOperations = 1;
+            HostHarness harness = CreateHost(options);
+            harness.Executor.MaxConcurrentIntents = 2;
+            harness.Executor.CanCancelHandler = execution => execution.IntentId == "undo-left";
+            harness.Executor.OutcomeFor = execution => execution.IntentId switch
+            {
+                "left" => IntentOutcome.Fail(IntentFailureEnum.SafetyLimitExceeded, "left fault"),
+                "right" => IntentOutcome.Fail(IntentFailureEnum.Other, "right fault"),
+                "undo-left" => IntentOutcome.Fail(IntentFailureEnum.Timeout, "recovery fault"),
+                _ => IntentOutcome.Success
+            };
+            using var left = new SemaphoreSlim(0);
+            using var right = new SemaphoreSlim(0);
+            using var undo = new SemaphoreSlim(0);
+            harness.Host.BeforeExecuteAsync = (id, ct) => id switch
+            {
+                "left" => new ValueTask(left.WaitAsync(ct)),
+                "right" => new ValueTask(right.WaitAsync(ct)),
+                "undo-left" => new ValueTask(undo.WaitAsync(ct)),
+                _ => default
+            };
+            MissionDataType mission = ParallelMission(Step("undo-left", 4), Step("undo-right", 5));
+            mission.Steps[1].ErrorPolicy = leftPolicy;
+            mission.Steps[1].FallbackStepId = "undo-left";
+            mission.Steps[2].ErrorPolicy = rightPolicy;
+            mission.Steps[2].FallbackStepId = "undo-right";
+            MissionAdmission admission = harness.Host.SubmitMission(m_context, null, mission);
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            MissionObjectState node = FindMission(harness, admission.Operation)!;
+            await WaitAsync(() => node.ActiveStepIds!.Value.Count == 2).ConfigureAwait(false);
+            left.Release();
+            await WaitAsync(() => node.CurrentStepId!.Value == "right").ConfigureAwait(false);
+            Assert.That(node.Mission!.Value!.Steps[3].Operation.IsNull, Is.True);
+
+            right.Release();
+            bool undoLeft = leftPolicy == ErrorPolicyEnum.Compensate;
+            bool undoRight = rightPolicy == ErrorPolicyEnum.Compensate && !cancelRecovery;
+            if (undoLeft)
+            {
+                await WaitAsync(() => node.CurrentStepId!.Value == "undo-left").ConfigureAwait(false);
+                Assert.That(node.Mission.Value.Steps[4].Operation.IsNull, Is.True);
+                if (cancelRecovery)
+                {
+                    Assert.That(harness.Host.CancelMission(m_context, null, admission.MissionId), Is.True);
+                }
+                else
+                {
+                    undo.Release();
+                }
+            }
+            await WaitAsync(() => node.ExecutionState!.Value == ExecutionStateEnum.Failed).ConfigureAwait(false);
+            MissionResultDataType result = node.Result!.Value!;
+            CompensationOutcomeEnum expectedOutcome = !undoLeft
+                ? CompensationOutcomeEnum.NotRequested
+                : cancelRecovery ? CompensationOutcomeEnum.Cancelled : CompensationOutcomeEnum.Failed;
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.FailedStepId, Is.EqualTo("left"));
+                Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
+                Assert.That(result.FailedOperation, Is.EqualTo(node.Mission.Value.Steps[1].Operation));
+                Assert.That(result.CompletedSteps, Is.EqualTo(undoLeft && undoRight ? 5u : 4u));
+                Assert.That(result.CompensationStepId, Is.EqualTo(undoLeft ? "undo-left" : string.Empty));
+                Assert.That(result.CompensationOutcome, Is.EqualTo(expectedOutcome));
+                Assert.That(node.Mission.Value.Steps[3].Operation.IsNull, Is.EqualTo(!undoLeft));
+                Assert.That(node.Mission.Value.Steps[4].Operation.IsNull, Is.EqualTo(!undoRight));
+                if (undoRight)
+                {
+                    Assert.That(node.Mission.Value.Steps[4].Status, Is.EqualTo(ExecutionStateEnum.Succeeded));
+                }
+            });
+        }
+
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        public async Task CancellationConfirmsParallelStepStartedDuringExecutorCallback(
+            bool cancelAll, bool allowRight)
+        {
+            HostHarness harness = CreateHost(DefaultOptions());
+            harness.Executor.MaxConcurrentIntents = 2;
+            harness.Executor.Gate = new SemaphoreSlim(1);
+            harness.Executor.HonourCancellation = true;
+            using var resume = new ManualResetEventSlim();
+            var checkingLeft = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var checkedSteps = new List<string>();
+            harness.Executor.CanCancelHandler = execution =>
+            {
+                checkedSteps.Add(execution.IntentId);
+                if (execution.IntentId == "left")
+                {
+                    checkingLeft.TrySetResult(true);
+                    return resume.Wait(TimeSpan.FromSeconds(10));
+                }
+                return allowRight;
+            };
+            MissionDataType mission = ParallelMission();
+            mission.Steps[2].Released = false;
+            MissionAdmission admission = harness.Host.SubmitMission(m_context, null, mission);
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            MissionObjectState node = FindMission(harness, admission.Operation)!;
+            await WaitAsync(() => harness.Executor.StartedContains("left")).ConfigureAwait(false);
+
+            Task<uint> cancellation = Task.Run(() => cancelAll
+                ? harness.Host.CancelAll(m_context, null)
+                : harness.Host.CancelMission(m_context, null, admission.MissionId) ? 1u : 0u);
+            try
+            {
+                await checkingLeft.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                mission.Steps[2].Released = true;
+                MissionUpdateOutcome update = harness.Host.UpdateMission(
+                    m_context, null, admission.MissionId, 1, mission.Steps, mission.Transitions);
+                Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), update.Message);
+                await WaitAsync(() => harness.Executor.StartedContains("right")).ConfigureAwait(false);
+            }
+            finally
+            {
+                resume.Set();
+            }
+            uint accepted = await cancellation.ConfigureAwait(false);
+            harness.Executor.Gate.Release(2);
+            await WaitAsync(() => IntentOutcome.IsTerminal(node.ExecutionState!.Value)).ConfigureAwait(false);
+            ExecutionStateEnum expected = allowRight ? ExecutionStateEnum.Cancelled : ExecutionStateEnum.Succeeded;
+            Assert.Multiple(() =>
+            {
+                Assert.That(checkedSteps, Is.EqualTo<string[]>(["left", "right"]));
+                Assert.That(accepted, Is.EqualTo(allowRight ? cancelAll ? 3u : 1u : 0u));
+                Assert.That(node.ExecutionState!.Value, Is.EqualTo(expected));
+                Assert.That(node.Mission!.Value!.Steps[1].Status, Is.EqualTo(expected));
+                Assert.That(node.Mission.Value.Steps[2].Status, Is.EqualTo(expected));
+            });
+        }
+
         [Test]
         public void ParallelMissionConditionErrorDiscardsPreviouslySelectedEdges()
         {
@@ -470,6 +611,22 @@ namespace Opc.Ua.Robotics.Tests
             };
         }
 
+        private static MissionDataType ParallelMission(params MissionStepDataType[] recovery)
+        {
+            MissionDataType mission = Mission([Step("entry", 1), Step("left", 2), Step("right", 3), .. recovery]);
+            mission.Transitions =
+            [
+                Transition("entry", "left", DivergenceKindEnum.Parallel, new ContentFilter()),
+                Transition("entry", "right", DivergenceKindEnum.Parallel, new ContentFilter())
+            ];
+            foreach (MissionStepDataType step in mission.Steps)
+            {
+                step.Intent.BufferMode = BufferModeEnum.Buffered;
+                step.Intent.BlockingMode = BlockingModeEnum.None;
+            }
+            return mission;
+        }
+
         private static MissionStepDataType Step(string id, uint sequence)
         {
             return Step(id, sequence, Move(0));
@@ -593,8 +750,11 @@ namespace Opc.Ua.Robotics.Tests
             }
         }
 
-        private sealed class ScriptedExecutor : IIntentExecutor
+        private sealed class ScriptedExecutor : IParallelIntentExecutor
         {
+            public uint MaxConcurrentIntents { get; set; } = 1;
+            public Func<IntentExecution, bool>? CanCancelHandler { get; set; }
+            public Func<IntentExecution, IntentOutcome>? OutcomeFor { get; set; }
             public List<string> Started { get; } = [];
             public SemaphoreSlim? Gate { get; set; }
             public bool HonourCancellation { get; set; }
@@ -639,12 +799,17 @@ namespace Opc.Ua.Robotics.Tests
                     }
                 }
 
-                return Outcome;
+                return OutcomeFor?.Invoke(execution) ?? Outcome;
             }
 
             public bool CanCancel(IntentExecution execution)
             {
-                return true;
+                return CanCancelHandler?.Invoke(execution) ?? true;
+            }
+
+            public ArrayOf<string> GetParallelResourceClaims(IntentDataType intent)
+            {
+                return [intent.IntentId!];
             }
 
             private int m_cancellationObservedCount;

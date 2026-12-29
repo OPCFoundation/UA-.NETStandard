@@ -25,55 +25,50 @@ namespace Opc.Ua.RobotIntent.Server
             ISystemContext context, MissionEntry mission, NodeId? sessionId)
         {
             ParallelMission parallel = mission.Parallel!;
-            if (IntentOutcome.IsTerminal(mission.State) || mission.CancellationRequested || parallel.End is not null)
+            if (IntentOutcome.IsTerminal(mission.State) || mission.CancellationRequested || parallel.Stopping)
             {
                 return MissionAdvanceResult.Refused;
             }
 
             bool waitingForRelease = false;
-            foreach (int index in parallel.ReadySteps(mission))
+            if (parallel.End is null)
             {
-                MissionStepDataType step = mission.Mission.Steps[index];
-                string stepId = step.StepId!;
-                if (!step.Released || m_paused)
+                foreach (int index in parallel.ReadySteps(mission))
                 {
-                    waitingForRelease = true;
-                    continue;
+                    if (!mission.Mission.Steps[index].Released || m_paused)
+                    {
+                        waitingForRelease = true;
+                        continue;
+                    }
+                    if (StartParallelStepLocked(context, mission, sessionId, index) is { } failure)
+                    {
+                        StopParallelMissionLocked(context, mission, failure);
+                        return MissionAdvanceResult.Refused;
+                    }
                 }
-
-                IntentDataType intent = CloneIntent(step.Intent!);
-                string baseId = mission.GetBaseIntentId(step, index);
-                int attempt = mission.IncrementAttempt(stepId);
-                string intentId = attempt == 1 ? baseId : FormattableString.Invariant($"{baseId}#attempt-{attempt}");
-                intent.IntentId = intentId;
-                parallel.RetryLimits.TryAdd(stepId, m_options.MaxStepRetries);
-                ArrayOf<string> resources;
-#pragma warning disable CA1031 // application resource discovery must fail the step rather than start unclaimed work
-                try
+            }
+            else if (parallel.Operations.Count == 0)
+            {
+                // Drain one recovery at a time. A refusal must not skip the next recovery.
+                while (parallel.PendingCompensations.Count != 0)
                 {
-                    resources = GetParallelResources(intent);
+                    string stepId = parallel.PendingCompensations.Peek();
+                    int index = MissionRules.IndexOfStep(mission.Mission.Steps, stepId);
+                    if (!mission.Mission.Steps[index].Released || m_paused)
+                    {
+                        waitingForRelease = true;
+                        break;
+                    }
+                    parallel.PendingCompensations.Dequeue();
+                    if (StartParallelStepLocked(context, mission, sessionId, index) is not { } refusal)
+                    {
+                        break;
+                    }
+                    if (mission.Compensation is { } compensation && compensation.StepId == stepId)
+                    {
+                        compensation.Result = IntentOutcome.Fail(refusal.Failure, refusal.Message);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    m_logger?.IntentExecutorFault(ex, intentId);
-                    StopParallelMissionLocked(context, mission, new ParallelEnd(
-                        ExecutionStateEnum.Failed, IntentFailureEnum.Other, ex.Message, stepId, intentId));
-                    return MissionAdvanceResult.Refused;
-                }
-#pragma warning restore CA1031
-                IntentAdmission admission = SubmitCore(context, sessionId, ClientNameOf(context),
-                    intent, mission.MissionId, intentId, baseId, resources);
-                if (!admission.Accepted)
-                {
-                    StopParallelMissionLocked(context, mission, new ParallelEnd(
-                        ExecutionStateEnum.Failed, admission.Failure,
-                        admission.Message ?? "A mission step was refused.", stepId, intentId));
-                    return MissionAdvanceResult.Refused;
-                }
-                parallel.Operations.Add(admission.IntentId, stepId);
-                step.Intent!.IntentId = admission.IntentId;
-                IntentEntry operation = m_intents[admission.IntentId];
-                MissionRules.SetStatus(mission.Mission.Steps, index, operation.State, operation.Node?.NodeId);
             }
 
             if (parallel.Operations.Count > 0)
@@ -93,8 +88,55 @@ namespace Opc.Ua.RobotIntent.Server
                 PublishMissionLocked(context, mission);
                 return MissionAdvanceResult.Deferred;
             }
-            FinishMissionLocked(context, mission, ExecutionStateEnum.Succeeded);
+            if (parallel.End is { } end)
+            {
+                mission.CurrentStepId = end.StepId;
+                FinishMissionLocked(context, mission, end.State, end.Failure, end.Message,
+                    causedByStep: end.StepId.Length != 0);
+            }
+            else
+            {
+                FinishMissionLocked(context, mission, ExecutionStateEnum.Succeeded);
+            }
             return MissionAdvanceResult.Exhausted;
+        }
+
+        private ParallelEnd? StartParallelStepLocked(
+            ISystemContext context, MissionEntry mission, NodeId? sessionId, int index)
+        {
+            ParallelMission parallel = mission.Parallel!;
+            MissionStepDataType step = mission.Mission.Steps[index];
+            string stepId = step.StepId!;
+            IntentDataType intent = CloneIntent(step.Intent!);
+            string baseId = mission.GetBaseIntentId(step, index);
+            int attempt = mission.IncrementAttempt(stepId);
+            string intentId = attempt == 1 ? baseId : FormattableString.Invariant($"{baseId}#attempt-{attempt}");
+            intent.IntentId = intentId;
+            parallel.RetryLimits.TryAdd(stepId, m_options.MaxStepRetries);
+            ArrayOf<string> resources;
+#pragma warning disable CA1031 // application resource discovery must fail the step rather than start unclaimed work
+            try
+            {
+                resources = GetParallelResources(intent);
+            }
+            catch (Exception ex)
+            {
+                m_logger?.IntentExecutorFault(ex, intentId);
+                return new ParallelEnd(ExecutionStateEnum.Failed, IntentFailureEnum.Other, ex.Message, stepId);
+            }
+#pragma warning restore CA1031
+            IntentAdmission admission = SubmitCore(context, sessionId, ClientNameOf(context),
+                intent, mission.MissionId, intentId, baseId, resources);
+            if (!admission.Accepted)
+            {
+                return new ParallelEnd(ExecutionStateEnum.Failed, admission.Failure,
+                    admission.Message ?? "A mission step was refused.", stepId);
+            }
+            parallel.Operations.Add(admission.IntentId, stepId);
+            step.Intent!.IntentId = admission.IntentId;
+            IntentEntry operation = m_intents[admission.IntentId];
+            MissionRules.SetStatus(mission.Mission.Steps, index, operation.State, operation.Node?.NodeId);
+            return null;
         }
 
         private ArrayOf<string> GetParallelResources(IntentDataType intent)
@@ -125,27 +167,36 @@ namespace Opc.Ua.RobotIntent.Server
             }
             int index = MissionRules.IndexOfStep(mission.Mission.Steps, stepId);
             MissionRules.SetStatus(mission.Mission.Steps, index, outcome.State, source.Node?.NodeId);
-            if (mission.CancellationRequested || parallel.End is not null)
-            {
-                parallel.Operations.Remove(source.IntentId);
-                if (mission.CancellationRequested)
-                {
-                    FinishCancelledMissionLocked(context, mission);
-                }
-                else
-                {
-                    TryFinishParallelMissionLocked(context, mission);
-                }
-                return;
-            }
             if (mission.Compensation is { } compensation && compensation.StepId == stepId)
             {
                 compensation.Operation = source.Node?.NodeId ?? NodeId.Null;
                 compensation.Result = outcome;
+            }
+            if (mission.CancellationRequested)
+            {
                 parallel.Operations.Remove(source.IntentId);
-                StopParallelMissionLocked(context, mission,
-                    new ParallelEnd(ExecutionStateEnum.Failed, IntentFailureEnum.None, string.Empty, stepId,
-                        source.IntentId));
+                FinishCancelledMissionLocked(context, mission);
+                return;
+            }
+
+            MissionStepDataType step = mission.Mission.Steps[index];
+            if (step.ErrorPolicy == ErrorPolicyEnum.Compensate &&
+                outcome.State is ExecutionStateEnum.Failed or ExecutionStateEnum.Retriable &&
+                parallel.End?.State != ExecutionStateEnum.Cancelled)
+            {
+                // The result describes only the controlling failure, but a sibling
+                // that fails while stopping can still require its own recovery.
+                parallel.PendingCompensations.Enqueue(step.FallbackStepId!);
+                if (parallel.End is null)
+                {
+                    mission.Compensation = new MissionCompensation(
+                        step.FallbackStepId!, stepId, source.Node?.NodeId ?? NodeId.Null, outcome);
+                }
+            }
+            if (parallel.End is not null)
+            {
+                parallel.Operations.Remove(source.IntentId);
+                StartParallelStepsLocked(context, mission, ControlOwner);
                 return;
             }
             if (outcome.State == ExecutionStateEnum.Cancelled)
@@ -153,11 +204,10 @@ namespace Opc.Ua.RobotIntent.Server
                 parallel.Operations.Remove(source.IntentId);
                 StopParallelMissionLocked(context, mission, new ParallelEnd(
                     ExecutionStateEnum.Cancelled, outcome.Failure, outcome.Message ?? string.Empty,
-                    stepId, source.IntentId));
+                    stepId, source.Node?.NodeId ?? NodeId.Null));
                 return;
             }
 
-            MissionStepDataType step = mission.Mission.Steps[index];
             if (outcome.State != ExecutionStateEnum.Succeeded)
             {
                 switch (step.ErrorPolicy)
@@ -168,14 +218,7 @@ namespace Opc.Ua.RobotIntent.Server
                         StartParallelStepsLocked(context, mission, ControlOwner);
                         return;
                     case ErrorPolicyEnum.Fallback:
-                    case ErrorPolicyEnum.Compensate:
-                        string recovery = step.FallbackStepId!;
-                        if (step.ErrorPolicy == ErrorPolicyEnum.Compensate)
-                        {
-                            mission.Compensation = new MissionCompensation(
-                                recovery, stepId, source.Node?.NodeId ?? NodeId.Null, outcome);
-                        }
-                        parallel.Decisions.Add(stepId, [recovery]);
+                        parallel.Decisions.Add(stepId, [step.FallbackStepId!]);
                         parallel.Operations.Remove(source.IntentId);
                         StartParallelStepsLocked(context, mission, ControlOwner);
                         return;
@@ -185,7 +228,7 @@ namespace Opc.Ua.RobotIntent.Server
                         parallel.Operations.Remove(source.IntentId);
                         StopParallelMissionLocked(context, mission, new ParallelEnd(
                             ExecutionStateEnum.Failed, outcome.Failure, outcome.Message ?? "The mission step failed.",
-                            stepId, source.IntentId));
+                            stepId, source.Node?.NodeId ?? NodeId.Null));
                         return;
                 }
             }
@@ -201,7 +244,7 @@ namespace Opc.Ua.RobotIntent.Server
             }
             else if (parallel.End is not null)
             {
-                TryFinishParallelMissionLocked(context, mission);
+                StartParallelStepsLocked(context, mission, ControlOwner);
             }
             else if (selected.EvaluationError is { } error)
             {
@@ -224,57 +267,48 @@ namespace Opc.Ua.RobotIntent.Server
         {
             ParallelMission parallel = mission.Parallel!;
             parallel.End ??= end;
-            foreach (IntentEntry queued in m_queue.Where(intent => intent.MissionId == mission.MissionId).ToArray())
+            // Cancelling queued work completes it inline, and CanCancel releases the
+            // lock. Neither may start a recovery that this stop would then cancel.
+            parallel.Stopping = true;
+            try
             {
-                CancelLocked(context, queued, IntentFailureEnum.None, StopModeEnum.OnPath);
-            }
-            HashSet<IntentEntry> confirmed = ConfirmCancellationLocked(mission.MissionId);
-            foreach (IntentEntry executing in confirmed)
-            {
-                if (m_active.Contains(executing) && executing.State == ExecutionStateEnum.Executing &&
-                    CapabilityPermitsCancelLocked(executing.Intent))
+                foreach (IntentEntry queued in m_queue.Where(intent => intent.MissionId == mission.MissionId).ToArray())
                 {
-                    CancelLocked(context, executing, IntentFailureEnum.None, StopModeEnum.OnPath);
+                    CancelLocked(context, queued, IntentFailureEnum.None, StopModeEnum.OnPath);
+                }
+                HashSet<IntentEntry> confirmed = ConfirmCancellationLocked(mission.MissionId);
+                foreach (IntentEntry executing in confirmed)
+                {
+                    if (m_active.Contains(executing) && executing.State == ExecutionStateEnum.Executing &&
+                        CapabilityPermitsCancelLocked(executing.Intent))
+                    {
+                        CancelLocked(context, executing, IntentFailureEnum.None, StopModeEnum.OnPath);
+                    }
                 }
             }
-            TryFinishParallelMissionLocked(context, mission);
-        }
-
-        private void TryFinishParallelMissionLocked(ISystemContext context, MissionEntry mission)
-        {
-            ParallelMission parallel = mission.Parallel!;
-            if (parallel.End is { } end && parallel.Operations.Count == 0)
+            finally
             {
-                mission.CurrentStepId = end.StepId;
-                mission.CurrentIntentId = end.IntentId;
-                FinishMissionLocked(context, mission, end.State, end.Failure, end.Message,
-                    causedByStep: end.StepId.Length != 0);
+                parallel.Stopping = false;
             }
-            else
-            {
-                PublishMissionLocked(context, mission);
-            }
+            StartParallelStepsLocked(context, mission, ControlOwner);
         }
 
         private sealed record ParallelEnd(
-            ExecutionStateEnum State, IntentFailureEnum Failure, string Message, string StepId = "", string IntentId = "");
+            ExecutionStateEnum State, IntentFailureEnum Failure, string Message, string StepId = "",
+            NodeId Operation = default);
 
         private sealed class ParallelMission
         {
             public Dictionary<string, string> Operations { get; } = new(StringComparer.Ordinal);
             public Dictionary<string, ArrayOf<string>> Decisions { get; } = new(StringComparer.Ordinal);
             public Dictionary<string, uint> RetryLimits { get; } = new(StringComparer.Ordinal);
+            public Queue<string> PendingCompensations { get; } = new();
+            public bool Stopping { get; set; }
             public ParallelEnd? End { get; set; }
 
             public ArrayOf<int> ReadySteps(MissionEntry mission)
             {
                 ArrayOf<MissionStepDataType> steps = mission.Mission.Steps;
-                if (mission.Compensation is { } compensation)
-                {
-                    return Operations.Count == 0
-                        ? [MissionRules.IndexOfStep(steps, compensation.StepId)]
-                        : [];
-                }
                 var indices = new Dictionary<string, int>(steps.Count, StringComparer.Ordinal);
                 for (int i = 0; i < steps.Count; i++)
                 {
