@@ -6577,6 +6577,23 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Stores a child of a new node in the generated slot with the browse
+        /// name, or in the child collection if there is no such slot.
+        /// </summary>
+        internal void SetExplicitlyDefinedChild(
+            ISystemContext context,
+            string slotName,
+            BaseInstanceState child)
+        {
+            FindChild(
+                context,
+                new QualifiedName(slotName),
+                createOrReplace: true,
+                child,
+                assignInstanceNodeIds: false);
+        }
+
+        /// <summary>
         /// Adds a child to the node.
         /// </summary>
         public void AddChild(BaseInstanceState child)

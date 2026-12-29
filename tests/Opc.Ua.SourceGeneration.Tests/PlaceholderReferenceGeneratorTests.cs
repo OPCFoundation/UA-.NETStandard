@@ -101,6 +101,8 @@ namespace Opc.Ua.SourceGeneration
                 .AddCode(new Dictionary<string, string>().WithOpcUaGeneratedStack(), LanguageVersion.CSharp11);
             var options = new AnalyzerOptionsProvider(new Dictionary<string, string>
             {
+                // The tests read the calls that create the references.
+                ["build_property.ModelSourceGeneratorNodeStateFormat"] = "Code",
                 ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
                 ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
             });

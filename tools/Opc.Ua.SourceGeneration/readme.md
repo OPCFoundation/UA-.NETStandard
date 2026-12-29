@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Source generation for OPC UA .NET Standard Library
 
 This project uses C# source generators to create parts of the OPC UA .NET Standard Library at compile time.
@@ -236,6 +239,7 @@ the consuming project:
 | `ModelSourceGeneratorObjectTypeProxyNamespace` | Optional. Overrides the C# namespace used for the emitted proxy classes. Defaults to the model's own namespace. |
 | `ModelSourceGeneratorUseTypeDefinitionModellingRules` | Set to `true` to make instance code generation use the modelling rules from the referenced type definition unconditionally, rather than the overridden rules on the instance. Off by default; enabled by default for stack generation. **Note:** regardless of this setting, the generator always enforces OPC UA modelling rule promotion semantics — instances may only *promote* the type definition's rule (`Optional→Mandatory`, `OptionalPlaceholder→Mandatory\|MandatoryPlaceholder`, `MandatoryPlaceholder→Mandatory`); demotions are silently rejected. |
 | `ModelSourceGeneratorEmitNodeSetNodesOnly` | Set to `true` to make the predefined nodes generated for a NodeSet2 input exactly the nodes of the NodeSet2. A subtype then does not get copies of the Mandatory InstanceDeclarations of its supertypes (with NodeIds the NodeSet2 never assigned), and an instance does not get children its NodeSet2 does not declare, or references to them. Typed state classes and the `CreateInstanceOf*` factories are not affected: an instance created at run time still gets every Mandatory descendant of its type. Off by default; ModelDesign inputs are not affected. |
+| `ModelSourceGeneratorNodeStateFormat` | How the nodes of the model are written. `Table` (the default) writes a compact table that a shared loader in `Opc.Ua.Types` reads: a server compiles almost no code to create its address space, so it starts faster. `Code` writes one method for each node that assigns every attribute, which is easier to read and debug. Both create the same nodes, and the public API of the generated code is the same. |
 
 Example (suppress proxy emission for a model that does not need them):
 

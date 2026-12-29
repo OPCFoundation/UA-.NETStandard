@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<opc:ModelDesign
+  xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"
+  xmlns:ua="http://opcfoundation.org/UA/"
+  xmlns="http://example.com/Access/"
+  TargetNamespace="http://example.com/Access/"
+  TargetXmlNamespace="http://example.com/Access/Types.xsd"
+  TargetVersion="1.0.0"
+  TargetPublicationDate="2026-01-01T00:00:00Z">
+  <opc:Namespaces>
+    <opc:Namespace Name="Access" Prefix="Access"
+      XmlNamespace="http://example.com/Access/Types.xsd"
+      XmlPrefix="Access">http://example.com/Access/</opc:Namespace>
+    <opc:Namespace Name="OpcUa" Prefix="Opc.Ua"
+      XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd"
+      XmlPrefix="OpcUa">http://opcfoundation.org/UA/</opc:Namespace>
+  </opc:Namespaces>
+  <opc:Object SymbolicName="Levels" TypeDefinition="ua:BaseObjectType">
+    <opc:Children>
+      <opc:Variable SymbolicName="LevelNone" TypeDefinition="ua:BaseDataVariableType" DataType="ua:Int32" AccessLevel="None" />
+      <opc:Variable SymbolicName="LevelRead" TypeDefinition="ua:BaseDataVariableType" DataType="ua:Int32" AccessLevel="Read" />
+      <opc:Variable SymbolicName="LevelWrite" TypeDefinition="ua:BaseDataVariableType" DataType="ua:Int32" AccessLevel="Write" />
+      <opc:Variable SymbolicName="LevelReadWrite" TypeDefinition="ua:BaseDataVariableType" DataType="ua:Int32" AccessLevel="ReadWrite" />
+      <opc:Variable SymbolicName="LevelHistoryRead" TypeDefinition="ua:BaseDataVariableType" DataType="ua:Int32" AccessLevel="HistoryRead" />
+      <opc:Variable SymbolicName="LevelHistoryWrite" TypeDefinition="ua:BaseDataVariableType" DataType="ua:Int32" AccessLevel="HistoryWrite" />
+      <opc:Variable SymbolicName="LevelHistoryReadWrite" TypeDefinition="ua:BaseDataVariableType" DataType="ua:Int32" AccessLevel="HistoryReadWrite" />
+    </opc:Children>
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionSigningRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>SigningRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionEncryptionRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>EncryptionRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionSessionRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>SessionRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionSessionWithSigningRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>SessionWithSigningRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionSessionWithEncryptionRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>SessionWithEncryptionRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionSigningAndApplyToBrowseRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>SigningAndApplyToBrowseRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionEncryptionAndApplyToBrowseRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>EncryptionAndApplyToBrowseRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionSessionAndApplyToBrowseRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>SessionAndApplyToBrowseRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionSessionWithSigningAndApplyToBrowseRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>SessionWithSigningAndApplyToBrowseRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionSessionWithEncryptionAndApplyToBrowseRequired" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>SessionWithEncryptionAndApplyToBrowseRequired</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionNone" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>None</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:Object SymbolicName="RestrictionApplyToBrowse" TypeDefinition="ua:BaseObjectType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+    <opc:AccessRestrictions>ApplyToBrowse</opc:AccessRestrictions>
+  </opc:Object>
+  <opc:View SymbolicName="PlainView">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ViewsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+  </opc:View>
+  <opc:View SymbolicName="EventView" SupportsEvents="true">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ViewsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+  </opc:View>
+  <opc:View SymbolicName="TreeView" ContainsNoLoops="true">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ViewsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+  </opc:View>
+</opc:ModelDesign>

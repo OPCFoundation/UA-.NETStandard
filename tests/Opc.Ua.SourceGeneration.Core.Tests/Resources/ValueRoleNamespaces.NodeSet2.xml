@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<!--
+  The value of a node and its role permissions add namespaces to the namespace
+  table. The value comes first, so the namespace OtherRoles gets the lower index.
+-->
+<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+  <NamespaceUris>
+    <Uri>http://test.org/UA/ValueRoleNamespaces/</Uri>
+    <Uri>http://test.org/UA/OtherRoles/</Uri>
+    <Uri>http://test.org/UA/Roles/</Uri>
+  </NamespaceUris>
+  <Models>
+    <Model ModelUri="http://test.org/UA/ValueRoleNamespaces/"
+           PublicationDate="2026-01-01T00:00:00Z"
+           Version="1.0.0">
+      <RequiredModel ModelUri="http://opcfoundation.org/UA/"
+                     PublicationDate="2023-01-01T00:00:00Z"
+                     Version="1.05.03"/>
+    </Model>
+  </Models>
+  <Aliases>
+    <Alias Alias="LocalizedText">i=21</Alias>
+    <Alias Alias="Organizes">i=35</Alias>
+    <Alias Alias="HasTypeDefinition">i=40</Alias>
+    <Alias Alias="HasSubtype">i=45</Alias>
+  </Aliases>
+
+  <UAVariableType NodeId="ns=1;i=1" BrowseName="1:ModeType" DataType="LocalizedText" ValueRank="1" ArrayDimensions="0">
+    <DisplayName>ModeType</DisplayName>
+    <RolePermissions>
+      <RolePermission Permissions="3">ns=3;i=1</RolePermission>
+    </RolePermissions>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=63</Reference>
+    </References>
+    <Value>
+      <ListOfLocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">
+        <LocalizedText>
+          <Text>Off</Text>
+        </LocalizedText>
+      </ListOfLocalizedText>
+    </Value>
+  </UAVariableType>
+
+  <UAVariable NodeId="ns=1;i=2" BrowseName="1:Modes" DataType="LocalizedText" ValueRank="1" ArrayDimensions="0">
+    <DisplayName>Modes</DisplayName>
+    <RolePermissions>
+      <RolePermission Permissions="3">ns=3;i=1</RolePermission>
+    </RolePermissions>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">i=85</Reference>
+    </References>
+    <Value>
+      <ListOfLocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">
+        <LocalizedText>
+          <Text>Off</Text>
+        </LocalizedText>
+        <LocalizedText>
+          <Text>On</Text>
+        </LocalizedText>
+      </ListOfLocalizedText>
+    </Value>
+  </UAVariable>
+
+  <UAObject NodeId="ns=1;i=3" BrowseName="1:Other">
+    <DisplayName>Other</DisplayName>
+    <RolePermissions>
+      <RolePermission Permissions="3">ns=2;i=1</RolePermission>
+    </RolePermissions>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=58</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">i=85</Reference>
+    </References>
+  </UAObject>
+</UANodeSet>

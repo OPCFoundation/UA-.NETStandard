@@ -414,7 +414,11 @@ namespace Opc.Ua.Schema.Model.Tests
                 fileSystem,
                 string.Empty,
                 telemetry,
-                new GeneratorOptions { OmitFluentApi = true });
+                new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                });
             return fileSystem.CreatedFiles
                 .Where(c => Path.GetExtension(c) == ".cs")
                 .ToDictionary(c => c, c => Encoding.UTF8.GetString(fileSystem.Get(c)));
