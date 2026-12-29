@@ -1776,7 +1776,11 @@ namespace Opc.Ua.Bindings
         /// </remarks>
         private IServiceRequest DecodeRequest(BufferCollection chunks)
         {
-            return DecodeMessage<IServiceRequest>(chunks, Quotas.MessageContext, m_tokenCache);
+            return BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceRequest>(
+                chunks,
+                Quotas.MessageContext,
+                SessionlessInvokeRequest.Create,
+                m_tokenCache);
         }
 
         /// <summary>

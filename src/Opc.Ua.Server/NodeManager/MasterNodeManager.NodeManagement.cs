@@ -121,7 +121,7 @@ namespace Opc.Ua.Server
             ValueTask<(ArrayOf<AddNodesResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos)> response =
                 AddNodesCoreAsync(context, nodesToAdd, cancellationToken);
             m_hostBoundary?.AddNodesDispatched();
-            return response;
+            return RefuseReadableUrisVersion(context, response, cancellationToken);
         }
 
         /// <summary>
@@ -186,6 +186,64 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Captures the routing of a service that waited for its admission, and checks the
+        /// urisVersion of a SessionlessInvoke envelope against it again: a namespace may have
+        /// been published during the wait. The service passes its response through
+        /// <see cref="RefuseReadableUrisVersion"/>.
+        /// </summary>
+        /// <param name="context">The operation context.</param>
+        /// <exception cref="ServiceResultException">The version is not that of the Server.</exception>
+        private RequestExecutionState.RoutingScope CaptureRoutingAfterAdmission(OperationContext context)
+        {
+            RequestExecutionState.RoutingScope routing = m_serviceDispatch.CaptureRouting(context);
+            if (context.ChannelContext is { SessionlessInvokeUrisVersion: uint urisVersion })
+            {
+                try
+                {
+                    ServerUrisVersion.Validate(Server, urisVersion);
+                }
+                catch
+                {
+                    routing.Dispose();
+                    throw;
+                }
+            }
+            return routing;
+        }
+
+        /// <summary>
+        /// Delays the fault of <see cref="CaptureRoutingAfterAdmission"/> until the new
+        /// version can be read, which is what the Client does next. The service has released
+        /// its routing and its admission by then.
+        /// </summary>
+        /// <typeparam name="T">The type of the response.</typeparam>
+        /// <param name="context">The operation context.</param>
+        /// <param name="response">The response of the service.</param>
+        /// <param name="cancellationToken">Cancels the request.</param>
+        private ValueTask<T> RefuseReadableUrisVersion<T>(
+            OperationContext context,
+            ValueTask<T> response,
+            CancellationToken cancellationToken)
+        {
+            return context?.ChannelContext is { SessionlessInvokeUrisVersion: uint }
+                ? WaitOnFaultAsync()
+                : response;
+
+            async ValueTask<T> WaitOnFaultAsync()
+            {
+                try
+                {
+                    return await response.ConfigureAwait(false);
+                }
+                catch (ServiceResultException)
+                {
+                    await ServerUrisVersion.WhenSavedAsync(Server, cancellationToken).ConfigureAwait(false);
+                    throw;
+                }
+            }
+        }
+
+        /// <summary>
         /// Dispatches AddNodes while its caller retains address-space mutation admission.
         /// </summary>
         /// <param name="context">The operation context.</param>
@@ -203,7 +261,7 @@ namespace Opc.Ua.Server
             bool invalidatePermissionCache = false;
             try
             {
-                using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+                using RequestExecutionState.RoutingScope requestRouting = CaptureRoutingAfterAdmission(context);
 
                 var results = new AddNodesResult[nodesToAdd.Count];
                 var diagnosticInfos = new DiagnosticInfo[nodesToAdd.Count];
@@ -281,11 +339,27 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public virtual async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
+        public virtual ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
             DeleteNodesAsync(
                 OperationContext context,
                 ArrayOf<DeleteNodesItem> nodesToDelete,
                 CancellationToken cancellationToken = default)
+        {
+            return RefuseReadableUrisVersion(
+                context,
+                DeleteNodesCoreAsync(context, nodesToDelete, cancellationToken),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Dispatches DeleteNodes under address-space mutation admission.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        private async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
+            DeleteNodesCoreAsync(
+                OperationContext context,
+                ArrayOf<DeleteNodesItem> nodesToDelete,
+                CancellationToken cancellationToken)
         {
             if (context is null)
             {
@@ -299,7 +373,7 @@ namespace Opc.Ua.Server
             bool invalidatePermissionCache = false;
             try
             {
-                using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+                using RequestExecutionState.RoutingScope requestRouting = CaptureRoutingAfterAdmission(context);
 
                 var results = new StatusCode[nodesToDelete.Count];
                 var diagnosticInfos = new DiagnosticInfo[nodesToDelete.Count];
@@ -366,11 +440,27 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public virtual async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
+        public virtual ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
             AddReferencesAsync(
                 OperationContext context,
                 ArrayOf<AddReferencesItem> referencesToAdd,
                 CancellationToken cancellationToken = default)
+        {
+            return RefuseReadableUrisVersion(
+                context,
+                AddReferencesCoreAsync(context, referencesToAdd, cancellationToken),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Dispatches AddReferences once no lifecycle decision is pending.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        private async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
+            AddReferencesCoreAsync(
+                OperationContext context,
+                ArrayOf<AddReferencesItem> referencesToAdd,
+                CancellationToken cancellationToken)
         {
             if (context is null)
             {
@@ -378,7 +468,7 @@ namespace Opc.Ua.Server
             }
             ThrowIfDecisionReservesAddressSpace(context.Execution.PublicationDecision);
             await WaitForLifecycleDecisionAsync(cancellationToken).ConfigureAwait(false);
-            using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRoutingAfterAdmission(context);
 
             var results = new StatusCode[referencesToAdd.Count];
             var diagnosticInfos = new DiagnosticInfo[referencesToAdd.Count];
@@ -421,11 +511,27 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public virtual async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
+        public virtual ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
             DeleteReferencesAsync(
                 OperationContext context,
                 ArrayOf<DeleteReferencesItem> referencesToDelete,
                 CancellationToken cancellationToken = default)
+        {
+            return RefuseReadableUrisVersion(
+                context,
+                DeleteReferencesCoreAsync(context, referencesToDelete, cancellationToken),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Dispatches DeleteReferences once no lifecycle decision is pending.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        private async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
+            DeleteReferencesCoreAsync(
+                OperationContext context,
+                ArrayOf<DeleteReferencesItem> referencesToDelete,
+                CancellationToken cancellationToken)
         {
             if (context is null)
             {
@@ -433,7 +539,7 @@ namespace Opc.Ua.Server
             }
             ThrowIfDecisionReservesAddressSpace(context.Execution.PublicationDecision);
             await WaitForLifecycleDecisionAsync(cancellationToken).ConfigureAwait(false);
-            using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRoutingAfterAdmission(context);
 
             var results = new StatusCode[referencesToDelete.Count];
             var diagnosticInfos = new DiagnosticInfo[referencesToDelete.Count];

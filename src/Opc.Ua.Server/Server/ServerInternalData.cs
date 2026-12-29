@@ -126,11 +126,16 @@ namespace Opc.Ua.Server
             NamespaceUris = MessageContext.NamespaceUris;
             Factory = MessageContext.Factory;
 
-            ServerUris = new StringTable();
+            // the transports decode and encode the messages with the same table
+            ServerUris = MessageContext.ServerUris;
             TypeTree = new TypeTable(NamespaceUris);
             HistorianRegistry = new Historian.HistorianProviderRegistry(NamespaceUris);
 
-            // add the server uri to the server table.
+            // the server uri is the first one in the server table.
+            if (ServerUris.Count > 0)
+            {
+                ServerUris.Update([]);
+            }
             ServerUris.Append(m_configuration.ApplicationUri!);
 
             // create the default system context.
@@ -855,6 +860,29 @@ namespace Opc.Ua.Server
         /// <see cref="Auditing"/> is enabled. The default publishes the event in the address space.
         /// </summary>
         public IAuditEventSink AuditEventSink => m_auditEventSink ??= new AddressSpaceAuditEventSink(this);
+
+        /// <summary>
+        /// Keeps the UrisVersion while the server is not running, or <see langword="null"/>.
+        /// </summary>
+        internal IUrisVersionStore? UrisVersionStore { get; private set; }
+
+        /// <summary>
+        /// The least UrisVersion the server may start with: greater than any it had in a
+        /// previous run, or 0 if none is known.
+        /// </summary>
+        internal uint FirstUrisVersion { get; private set; }
+
+        /// <summary>
+        /// Sets the store for the UrisVersion, before the Server object is created.
+        /// </summary>
+        /// <param name="urisVersionStore">The store.</param>
+        /// <param name="firstUrisVersion">The least value to start with, or 0.</param>
+        internal void SetUrisVersionStore(IUrisVersionStore urisVersionStore, uint firstUrisVersion)
+        {
+            ThrowIfBindPhaseComplete();
+            UrisVersionStore = urisVersionStore;
+            FirstUrisVersion = firstUrisVersion;
+        }
 
         /// <summary>
         /// Sets the sink that receives the audit events of the server.

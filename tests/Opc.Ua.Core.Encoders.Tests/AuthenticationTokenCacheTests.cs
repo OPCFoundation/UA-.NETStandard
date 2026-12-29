@@ -47,6 +47,31 @@ namespace Opc.Ua.Core.Encoders.Tests
         }
 
         [Test]
+        public void MessageFactoryAndTokenCacheWorkTogether([Values(48, 4096)] int chunkSize)
+        {
+            ServiceMessageContext context = CreateContext();
+            var cache = new AuthenticationTokenCache();
+            NodeId token = CreateToken(1, 32);
+            byte[] message = Encode(context, token);
+            int created = 0;
+            IEncodeable? CreateMessage(NodeId typeId)
+            {
+                created++;
+                return new ReadRequest();
+            }
+
+            NodeId first = DecodeRequest(message, context, cache, chunkSize, CreateMessage)
+                .RequestHeader.AuthenticationToken;
+            NodeId second = DecodeRequest(message, context, cache, chunkSize, CreateMessage)
+                .RequestHeader.AuthenticationToken;
+
+            Assert.That(created, Is.EqualTo(2));
+            Assert.That(first, Is.EqualTo(token));
+            Assert.That(second, Is.EqualTo(token));
+            Assert.That(GetArray(second), Is.SameAs(GetArray(first)));
+        }
+
+        [Test]
         public void TokenThatSpansChunksIsDecodedWithoutTheCache([Values(1, 7, 20)] int chunkSize)
         {
             ServiceMessageContext context = CreateContext();
@@ -371,7 +396,8 @@ namespace Opc.Ua.Core.Encoders.Tests
             byte[] message,
             ServiceMessageContext context,
             AuthenticationTokenCache? cache,
-            int chunkSize = int.MaxValue)
+            int chunkSize = int.MaxValue,
+            Func<NodeId, IEncodeable?>? createMessage = null)
         {
             var chunks = new List<ArraySegment<byte>>();
             int offset = 0;
@@ -381,7 +407,7 @@ namespace Opc.Ua.Core.Encoders.Tests
                 chunks.Add(new ArraySegment<byte>(message, offset, count));
                 offset += count;
             }
-            return BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(chunks, context, cache);
+            return BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(chunks, context, createMessage, cache);
         }
 
         private static byte[] Encode(ServiceMessageContext context, NodeId token, params NodeId[] nodes)

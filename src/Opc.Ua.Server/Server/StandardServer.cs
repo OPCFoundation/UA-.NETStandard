@@ -32,7 +32,7 @@ namespace Opc.Ua.Server
     /// </remarks>
     public partial class StandardServer : SessionServerBase, IStandardServer, IAsyncDisposable, IServerSessionBindingProvider,
         IRequestParkingPolicySource, IServerApplicationCertificateActivator, INodeManagerLifecycleHost,
-        ISessionEstablishmentHost, IServerBootstrapHost
+        ISessionEstablishmentHost, IServerBootstrapHost, ISessionlessInvokeServer
     {
         /// <inheritdoc/>
         public StandardServer(ITelemetryContext telemetry)
@@ -2412,6 +2412,39 @@ namespace Opc.Ua.Server
                 secureChannelContext, requestHeader, requestType, requestLifetime, null);
         }
 
+        /// <inheritdoc/>
+        IServiceRequest ISessionlessInvokeServer.ValidateSessionlessInvoke(
+            SessionlessInvokeRequest envelope,
+            SecureChannelContext secureChannelContext)
+        {
+            ServerInternalData serverInternal = m_serverInternal ??
+                throw new ServiceResultException(StatusCodes.BadServerHalted);
+            try
+            {
+                // the body is only decoded for a Service that does not need a Session
+                IServiceRequest request = envelope.Request ??
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadServiceUnsupported,
+                        "The Service {0} cannot be invoked without a Session.",
+                        envelope.ServiceId);
+                SessionManager.Require(serverInternal.SessionManager)
+                    .ValidateSessionlessInvoke(secureChannelContext);
+                return request;
+            }
+            catch (ServiceResultException e)
+            {
+                CountRejectedRequest(serverInternal, RequestType.Unknown, e.StatusCode);
+                throw;
+            }
+        }
+
+        /// <inheritdoc/>
+        bool ISessionlessInvokeServer.IsCurrentUrisVersion(uint urisVersion)
+        {
+            return m_serverInternal is { } serverInternal &&
+                ServerUrisVersion.IsCurrent(serverInternal, urisVersion);
+        }
+
         /// <summary>
         /// Validates the session and pins its request independently of initializer admission.
         /// </summary>
@@ -2517,6 +2550,13 @@ namespace Opc.Ua.Server
                 if (requestType != RequestType.Publish && serverInternal.TryGetNodeManager() is IRequestRouting routing)
                 {
                     routing.PinRequest(context);
+                }
+                if (secureChannelContext is { SessionlessInvokeUrisVersion: uint urisVersion })
+                {
+                    await ServerUrisVersion.ValidateAsync(
+                        serverInternal,
+                        urisVersion,
+                        requestLifetime.CancellationToken).ConfigureAwait(false);
                 }
                 await OnRequestValidatedAsync(context).ConfigureAwait(false);
             }
@@ -2653,14 +2693,12 @@ namespace Opc.Ua.Server
             OperationContext context,
             ServiceResultException e)
         {
-            ArrayOf<string> preferredLocales = default;
+            // without a Session, the locales are those of a SessionlessInvoke envelope
+            ArrayOf<string> preferredLocales = context.Session != null
+                ? context.Session.PreferredLocales
+                : context.PreferredLocales;
 
-            if (context != null && context.Session != null)
-            {
-                preferredLocales = context.Session.PreferredLocales;
-            }
-
-            return TranslateException(context!.DiagnosticsMask, preferredLocales, e);
+            return TranslateException(context.DiagnosticsMask, preferredLocales, e);
         }
 
         /// <summary>
