@@ -265,11 +265,10 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         /// <remarks>
-        /// The provider describes the object. The method can be a declaration on the type of the
-        /// object that another node manager owns, so it is resolved with the routes of the
-        /// operation. A declaration stands for the method of the object with the same name, whose
-        /// permissions the dispatcher then checks. The provider validates that the method belongs
-        /// to the object.
+        /// OPC 10000-4 5.12.2.2: the method is a component of the object, or of its type or a
+        /// supertype. Such a declaration stands for the component of the object with the same name,
+        /// whose permissions the dispatcher then checks. The type, the declaration and the component
+        /// can be nodes of other node managers, so they are resolved with the routes of the operation.
         /// </remarks>
         /// <exception cref="ServiceResultException">The object or the method cannot be called.</exception>
         public async ValueTask<MethodState?> FindMethodStateAsync(
@@ -298,18 +297,56 @@ namespace Opc.Ua.Server
                 return null;
             }
 
-            (MethodState? method, NodeId modellingRule, IAsyncNodeManager? owner) = await ResolveMethodAsync(
-                context, methodToCall.MethodId, cancellationToken).ConfigureAwait(false);
-            // OPC 10000-4 Table 59: an instance declaration cannot be called on its ObjectType.
+            bool isType = target.NodeClass == NodeClass.ObjectType;
+            ArrayOf<ProviderReference> references = await m_provider
+                .GetReferencesAsync(context, objectHandle!, cancellationToken)
+                .ConfigureAwait(false);
+            var components = new List<NodeId>();
+            ExpandedNodeId typeDefinition = target.TypeDefinition;
+            for (int ii = 0; ii < references.Count; ii++)
+            {
+                ProviderReference reference = ToLocal(references[ii]);
+                if (reference.TargetId.IsAbsolute || reference.IsInverse)
+                {
+                    continue;
+                }
+                if (Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true))
+                {
+                    components.Add((NodeId)reference.TargetId);
+                }
+                else if (typeDefinition.IsNull && reference.ReferenceTypeId == ReferenceTypeIds.HasTypeDefinition)
+                {
+                    typeDefinition = reference.TargetId;
+                }
+            }
+
             // The dispatcher checks no permissions for a method it does not know, so this throws.
-            if (method == null || (target.NodeClass == NodeClass.ObjectType && !modellingRule.IsNull))
+            (MethodState? method, NodeId modellingRule) = await ResolveMethodAsync(
+                context, methodToCall.MethodId, cancellationToken).ConfigureAwait(false);
+            if (method == null)
             {
                 throw new ServiceResultException(StatusCodes.BadMethodInvalid);
             }
-            if (target.NodeClass == NodeClass.Object && (!ReferenceEquals(owner, this) || !modellingRule.IsNull))
+            if (components.Contains(methodToCall.MethodId))
             {
-                method = await FindInstanceMethodAsync(context, objectHandle!, method, cancellationToken)
-                    .ConfigureAwait(false) ?? method;
+                // OPC 10000-4 Table 59: an instance declaration cannot be called on its ObjectType.
+                return isType && !modellingRule.IsNull
+                    ? throw new ServiceResultException(StatusCodes.BadMethodInvalid)
+                    : method;
+            }
+            if (isType ||
+                !await IsDeclaredAsync(context, typeDefinition, method, cancellationToken).ConfigureAwait(false))
+            {
+                throw new ServiceResultException(StatusCodes.BadMethodInvalid);
+            }
+            foreach (NodeId componentId in components)
+            {
+                (MethodState? component, _) = await ResolveMethodAsync(context, componentId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (component != null && component.BrowseName == method.BrowseName)
+                {
+                    return component;
+                }
             }
             return method;
         }
@@ -1125,25 +1162,38 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         /// <remarks>
-        /// The server passes the references of all node managers at startup and after a reload. One
-        /// that the provider cannot keep must not fail those, so it is logged only. The dispatcher
-        /// refuses a reference that is added to a single node.
+        /// The server passes the references of all node managers at startup and after a reload, so
+        /// the provider gets only those on its own nodes. One that the provider cannot keep must not
+        /// fail those, so it is logged only. The dispatcher refuses a reference that is added to a
+        /// single node.
         /// </remarks>
         public async ValueTask AddReferencesAsync(
             ExternalReferences references,
             CancellationToken cancellationToken = default)
         {
-            if (m_provider is IExternalReferenceTarget target)
-            {
-                await target.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
-                return;
-            }
+            var target = m_provider as IExternalReferenceTarget;
+            var owned = new ExternalReferences(references.Publisher);
+            bool ownsAny = false;
             foreach (NodeId sourceId in references.Sources)
             {
-                if (await m_provider.ResolveAsync(sourceId, cancellationToken).ConfigureAwait(false) != null)
+                if (await m_provider.ResolveAsync(sourceId, cancellationToken).ConfigureAwait(false) == null)
+                {
+                    continue;
+                }
+                if (target == null)
                 {
                     m_logger.ExternalReferencesNotKept(sourceId);
+                    continue;
                 }
+                ownsAny = true;
+                foreach (IReference reference in references.GetReferences(sourceId))
+                {
+                    owned.Add(sourceId, reference);
+                }
+            }
+            if (ownsAny)
+            {
+                await target!.AddReferencesAsync(owned, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -1434,54 +1484,60 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The method of an object that a method declaration of its type stands for, or null when
-        /// the object has none or refers to the declaration itself. Another node manager can own
-        /// or replace the method, so it is resolved with the routes of the operation.
+        /// Whether a type or one of its supertypes has the method as a component. Other node managers
+        /// can own the types, so they are resolved with the routes of the operation.
         /// </summary>
-        private async ValueTask<MethodState?> FindInstanceMethodAsync(
+        private async ValueTask<bool> IsDeclaredAsync(
             OperationContext context,
-            NodeHandle objectHandle,
-            MethodState declaration,
+            ExpandedNodeId typeDefinition,
+            MethodState method,
             CancellationToken cancellationToken)
         {
-            ArrayOf<ProviderReference> references = await GetReferencesAsync(
-                context, objectHandle, cancellationToken).ConfigureAwait(false);
-            for (int ii = 0; ii < references.Count; ii++)
+            // a malformed address space can have a circular type hierarchy.
+            const int maxDepth = 100;
+            var element = new RelativePathElement
             {
-                ProviderReference reference = ToLocal(references[ii]);
-                if (reference.TargetId.IsAbsolute ||
-                    !Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true))
-                {
-                    continue;
-                }
-                var targetId = (NodeId)reference.TargetId;
-                if (targetId == declaration.NodeId)
-                {
-                    return null;
-                }
-                (MethodState? method, _, _) = await ResolveMethodAsync(context, targetId, cancellationToken)
+                ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                IncludeSubtypes = true,
+                TargetName = method.BrowseName
+            };
+            var typeId = ExpandedNodeId.ToNodeId(typeDefinition, m_context.NamespaceUris);
+            for (int depth = 0; depth < maxDepth && !typeId.IsNull; depth++)
+            {
+                (NodeHandle? handle, IAsyncNodeManager? owner) = await m_context.GetServer().NodeManager
+                    .ResolveManagerHandleAsync(context, typeId, cancellationToken)
                     .ConfigureAwait(false);
-                if (method != null && method.BrowseName == declaration.BrowseName)
+                if (handle != null && owner != null)
                 {
-                    return method;
+                    var targetIds = new List<ExpandedNodeId>();
+                    var foreignIds = new List<NodeId>();
+                    await owner
+                        .TranslateBrowsePathAsync(
+                            context, handle, element, targetIds, foreignIds, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (foreignIds.Contains(method.NodeId) || targetIds.Contains(method.NodeId))
+                    {
+                        return true;
+                    }
                 }
+                typeId = m_context.TypeTree.FindSuperType(typeId);
             }
-            return null;
+            return false;
         }
 
         /// <summary>
         /// Finds a method with the routes of the operation: the <see cref="MethodState"/> of its
         /// owner, or a proxy made of the metadata when the owner has none.
         /// </summary>
-        private async ValueTask<(MethodState? Method, NodeId ModellingRule, IAsyncNodeManager? Owner)>
-            ResolveMethodAsync(OperationContext context, NodeId methodId, CancellationToken cancellationToken)
+        private async ValueTask<(MethodState? Method, NodeId ModellingRule)> ResolveMethodAsync(
+            OperationContext context, NodeId methodId, CancellationToken cancellationToken)
         {
             (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await m_context.GetServer().NodeManager
                 .ResolveNodeAsync(context, methodId, cancellationToken)
                 .ConfigureAwait(false);
             if ((node ?? handle?.Node) is MethodState method)
             {
-                return (method, method.ModellingRuleId, owner);
+                return (method, method.ModellingRuleId);
             }
             NodeMetadata? metadata = handle == null || owner == null
                 ? null
@@ -1490,7 +1546,7 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             if (metadata?.NodeClass != NodeClass.Method)
             {
-                return (null, default, owner);
+                return (null, default);
             }
             bool executable = metadata.Executable;
             if (owner is NodeProviderNodeManager host)
@@ -1509,7 +1565,7 @@ namespace Opc.Ua.Server
                 Executable = executable,
                 UserExecutable = metadata.Executable
             };
-            return (proxy, metadata.ModellingRule, owner);
+            return (proxy, metadata.ModellingRule);
         }
 
         /// <summary>

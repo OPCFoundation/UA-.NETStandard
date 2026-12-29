@@ -150,7 +150,8 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         /// <param name="provider">The provider to use for capture and configuration.</param>
         /// <param name="provisionNodes">
-        /// Whether historization registers in-memory nodes and applies the supplied capabilities.
+        /// Whether historization registers in-memory nodes and applies the supplied capabilities. The
+        /// nodes of a node manager that is being activated are registered when it is published.
         /// When false, the caller must provision nodes beforehand; capture setup leaves their
         /// provider capabilities unchanged.
         /// </param>
@@ -173,7 +174,8 @@ namespace Opc.Ua.Server.Historian
 
         /// <summary>
         /// Marks <paramref name="variable"/> as historizing and registers
-        /// it with the in-memory provider when one is bound. Optionally
+        /// it with the in-memory provider when one is bound; while the
+        /// node manager is being activated, once it is published. Optionally
         /// sets the <c>HistoryRead</c> / <c>HistoryWrite</c> access level
         /// bits and the <see cref="BaseVariableState.Historizing"/> flag.
         /// <paramref name="historyAccessLevel"/> defaults to
@@ -239,7 +241,7 @@ namespace Opc.Ua.Server.Historian
 
             if (m_provisionNodes && Provider is InMemoryHistorianProvider inMemory)
             {
-                inMemory.Register(variable.NodeId, capabilities);
+                Provision(inMemory, variable.NodeId, capabilities);
             }
 
             if (systemContext != null)
@@ -282,11 +284,13 @@ namespace Opc.Ua.Server.Historian
                 autoCapture: autoCapture,
                 captureOptions: captureOptions);
             EnsureProvider();
-            await HistoricalDataConfigurationInstaller.EnsureInstalledAsync(
+            HistoricalDataConfigurationInstaller.EnsureInstalled(
                 systemContext,
                 variable,
-                Provider!,
-                cancellationToken).ConfigureAwait(false);
+                await GetProvisionedCapabilitiesAsync(
+                    variable.NodeId,
+                    capabilities,
+                    cancellationToken).ConfigureAwait(false));
             return this;
         }
 
@@ -323,10 +327,8 @@ namespace Opc.Ua.Server.Historian
             }
             if (m_provisionNodes && Provider is InMemoryHistorianProvider inMemory)
             {
-                inMemory.Register(
-                    notifier.NodeId,
-                    capabilities ??
-                    HistorianNodeCapabilities.EventReadWrite);
+                capabilities ??= HistorianNodeCapabilities.EventReadWrite;
+                Provision(inMemory, notifier.NodeId, capabilities);
             }
             HistorianNodeCapabilities effectiveCapabilities = capabilities ??
                 await Provider!.GetCapabilitiesAsync(
@@ -358,13 +360,46 @@ namespace Opc.Ua.Server.Historian
             {
                 return null;
             }
-            return await HistoricalEventConfigurationInstaller
-                .EnsureInstalledAsync(
-                    systemContext,
-                    notifier,
-                    Provider!,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            return HistoricalEventConfigurationInstaller.EnsureInstalled(
+                systemContext,
+                notifier,
+                await GetProvisionedCapabilitiesAsync(
+                    notifier.NodeId,
+                    capabilities,
+                    cancellationToken).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Registers a node with the in-memory historian. The nodes of a node manager that is not
+        /// published yet are registered when it is, so a manager that fails to activate does not
+        /// change a historian that is in use.
+        /// </summary>
+        private void Provision(
+            InMemoryHistorianProvider historian,
+            NodeId nodeId,
+            HistorianNodeCapabilities? capabilities)
+        {
+            if (Registry is StagedHistorianProviderRegistry candidate)
+            {
+                candidate.RegisterWhenPublished(historian, nodeId, capabilities);
+            }
+            else
+            {
+                historian.Register(nodeId, capabilities);
+            }
+        }
+
+        /// <summary>
+        /// The capabilities the provider reports for a node once its registration has taken effect.
+        /// </summary>
+        private async ValueTask<HistorianNodeCapabilities> GetProvisionedCapabilitiesAsync(
+            NodeId nodeId,
+            HistorianNodeCapabilities? capabilities,
+            CancellationToken cancellationToken)
+        {
+            return m_provisionNodes && Provider is InMemoryHistorianProvider inMemory
+                ? capabilities ?? inMemory.DefaultCapabilities
+                : await Provider!.GetCapabilitiesAsync(nodeId, cancellationToken).ConfigureAwait(false);
         }
 
         private void AttachEventCapture(

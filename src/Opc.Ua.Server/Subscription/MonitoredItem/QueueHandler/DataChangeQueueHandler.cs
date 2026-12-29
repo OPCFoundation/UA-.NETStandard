@@ -222,7 +222,7 @@ namespace Opc.Ua.Server
             m_required = default;
             m_requiredError = null;
             m_requiredIndex = -1;
-            Schedule = Schedule with { NextSampleTime = 0 };
+            Schedule = Schedule.Restart();
         }
 
         /// <summary>
@@ -313,7 +313,7 @@ namespace Opc.Ua.Server
         internal bool QueueUnsampledValue(in DataValue value, ServiceResult error)
         {
             // the next sample must not replace this value.
-            Schedule = Schedule with { NextSampleTime = 0 };
+            Schedule = Schedule.Restart();
             return Enqueue(value, error);
         }
 

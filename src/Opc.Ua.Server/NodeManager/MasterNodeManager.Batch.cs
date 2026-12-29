@@ -647,6 +647,7 @@ namespace Opc.Ua.Server
                                 foreach (PreparedNodeManager candidate in candidates)
                                 {
                                     candidate.Publish();
+                                    ChangePreparer.PublishHistorianNodes(candidate.NodeManager);
                                     m_namespaces.SetPreparing(candidate.NodeManager, preparing: false);
                                 }
                             },

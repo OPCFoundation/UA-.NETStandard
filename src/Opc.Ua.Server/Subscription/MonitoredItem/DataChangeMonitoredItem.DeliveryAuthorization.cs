@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -142,24 +143,16 @@ namespace Opc.Ua.Server
         /// </summary>
         private ReportBatch CreateBatchLocked(StagedDeliveries staged)
         {
-            ReportSelection? previous = staged.Covered?.Expected;
-            SampleSchedule schedule = previous?.Schedule ?? m_dataChangeQueueHandler?.Schedule ?? default;
-            ReportSelection? continued = null;
-            if (previous != null)
-            {
-                continued = new ReportSelection(previous.LastValue, previous.LastError, schedule);
-            }
-            else if (staged.Covered == null)
-            {
-                continued = new ReportSelection(m_lastValue, m_lastError, schedule);
-            }
-            return new ReportBatch(staged, continued, schedule);
+            SampleSchedule schedule = m_dataChangeQueueHandler?.Schedule ?? default;
+            return staged.Covered is { } previous
+                ? new ReportBatch(previous, schedule)
+                : new ReportBatch(new ReportSelection(m_lastValue, m_lastError, schedule));
         }
 
         /// <summary>
         /// Adds a report to those that wait for the next check, in the steps in which the item
-        /// would queue it now. The filter compares it with the value the subscriber saw last, so it
-        /// is applied for both cases a batch distinguishes.
+        /// would queue it now. The steps depend on what the subscriber saw last and on when the last
+        /// sample was, so they are applied for every case a batch distinguishes.
         /// </summary>
         private void AddReportLocked(StagedDeliveries staged, in Report report)
         {
@@ -182,8 +175,11 @@ namespace Opc.Ua.Server
                 }
                 return;
             }
-            bool selected = batch.Continued is not { } continued || TrySelect(continued, report);
-            _ = TrySelect(batch.Reported, report);
+            bool selected = TrySelect(batch.Expected, report);
+            foreach (ReportSelection alternative in batch.Alternatives)
+            {
+                _ = TrySelect(alternative, report);
+            }
             if (!selected)
             {
                 ServerUtils.ReportFilteredValue(NodeId, Id, report.Value);
@@ -254,6 +250,11 @@ namespace Opc.Ua.Server
         /// Selects the one report that stands for all of a batch, after the value the item queued
         /// last: the status of a denied access, or the value the check read for the subscriber.
         /// </summary>
+        /// <remarks>
+        /// The first status in place of a value has to reach the client, whichever way the source
+        /// reported the value. After any status the sampling starts anew, so the value of a
+        /// subscriber who regains the access is neither delayed nor taken for the same sample.
+        /// </remarks>
         private ReportSelection SelectOutcome(ReportBatch batch, in DeliveryAccess access)
         {
             var selection = new ReportSelection(m_lastValue, m_lastError, batch.Schedule);
@@ -274,8 +275,15 @@ namespace Opc.Ua.Server
             {
                 Report denial = first ??
                     CreateReportLocked(status, access.Status, ignoreFilters: false, initialValue: true);
-                Select(selection, denial with { Value = status, Error = access.Status, Overflow = false });
+                Select(selection, denial with
+                {
+                    Value = status,
+                    Error = access.Status,
+                    InitialValue = denial.InitialValue || m_lastValue.IsNull,
+                    Overflow = false
+                });
             }
+            selection.Schedule = selection.Schedule.Restart();
             return selection;
         }
 
@@ -530,44 +538,71 @@ namespace Opc.Ua.Server
             /// The number of values the discard policy dropped.
             /// </summary>
             public int Lost { get; set; }
+
+            /// <summary>
+            /// Starts a selection for the reports that follow.
+            /// </summary>
+            public ReportSelection Continue()
+            {
+                return new ReportSelection(LastValue, LastError, Schedule);
+            }
         }
 
         /// <summary>
         /// The reports one check covers.
         /// </summary>
         /// <remarks>
-        /// The filter compares a value with the last one the subscriber saw. Whether that is the
-        /// last value of the batch before is not known until the check of that batch completes, so
-        /// the batch is ready for both outcomes.
+        /// The filter compares a value with the last one the subscriber saw, and the sampling
+        /// interval starts at the last sample. Whether that is the last value of the batch before is
+        /// not known until the check of that batch completes, so the batch is ready for each outcome.
         /// </remarks>
         private sealed class ReportBatch
         {
             /// <summary>
-            /// Starts a batch.
+            /// Starts a batch while no other one is being checked.
             /// </summary>
-            /// <param name="staged">The deliveries it is part of.</param>
-            /// <param name="continued">
-            /// Continues what the subscriber saw last if nothing changes until the check, or null when
-            /// that is not known.
-            /// </param>
-            /// <param name="schedule">When the next sample is due.</param>
-            public ReportBatch(StagedDeliveries staged, ReportSelection? continued, SampleSchedule schedule)
+            /// <param name="continued">Continues what the item queued last.</param>
+            public ReportBatch(ReportSelection continued)
             {
-                m_follows = staged.Covered != null;
-                m_previous = staged.Covered?.Expected;
-                Continued = continued;
-                Reported = new ReportSelection(default, null, schedule);
-                Schedule = schedule;
+                Schedule = continued.Schedule;
+                Reported = new ReportSelection(default, null, Schedule.Restart());
+                Expected = continued;
+                Alternatives = [Reported];
             }
 
             /// <summary>
-            /// What remains when the subscriber saw the values before the batch; null when it did not.
+            /// Starts a batch while the one before it is being checked.
             /// </summary>
-            public ReportSelection? Continued { get; private set; }
+            /// <param name="previous">The batch being checked.</param>
+            /// <param name="schedule">When the next sample is due without that batch.</param>
+            public ReportBatch(ReportBatch previous, SampleSchedule schedule)
+            {
+                Schedule = schedule.Restart();
+                Reported = new ReportSelection(default, null, Schedule);
+                Expected = previous.Expected.Continue();
+                m_outcomes.Add((previous.Expected, Expected));
+                if (!ReferenceEquals(previous.Expected, previous.Reported))
+                {
+                    m_outcomes.Add((previous.Reported, previous.Reported.Continue()));
+                }
+                Alternatives = [Reported, .. m_outcomes.Skip(1).Select(outcome => outcome.Next)];
+            }
+
+            /// <summary>
+            /// The selection the batch delivers if the subscriber has access and nothing changes
+            /// until the check.
+            /// </summary>
+            public ReportSelection Expected { get; private set; }
+
+            /// <summary>
+            /// The selections the batch could deliver instead.
+            /// </summary>
+            public IReadOnlyList<ReportSelection> Alternatives { get; private set; }
 
             /// <summary>
             /// What remains when the subscriber did not see the values before the batch, so the first
-            /// one is news. When the check reads the value, it is one report without a selection.
+            /// one is news and a sample. When the check reads the value, it is one report without a
+            /// selection.
             /// </summary>
             public ReportSelection Reported { get; }
 
@@ -577,24 +612,17 @@ namespace Opc.Ua.Server
             public SampleSchedule Schedule { get; private set; }
 
             /// <summary>
-            /// The selection the batch delivers if the subscriber has access.
-            /// </summary>
-            public ReportSelection Expected => Continued ?? Reported;
-
-            /// <summary>
             /// Takes over what the check of the batch before delivered.
             /// </summary>
             public void Follow(ReportSelection? delivered)
             {
-                if (!m_follows)
+                if (m_outcomes.Count == 0)
                 {
                     return;
                 }
-                Schedule = delivered?.Schedule ?? Schedule;
-                if (m_previous == null || !ReferenceEquals(m_previous, delivered))
-                {
-                    Restart();
-                }
+                ReportSelection? next = m_outcomes
+                    .Find(outcome => ReferenceEquals(outcome.Previous, delivered)).Next;
+                Settle(next ?? Reported, delivered?.Schedule ?? Schedule);
             }
 
             /// <summary>
@@ -602,11 +630,21 @@ namespace Opc.Ua.Server
             /// </summary>
             public void Restart()
             {
-                Continued = null;
+                Settle(Reported, Schedule.Restart());
             }
 
-            private readonly bool m_follows;
-            private readonly ReportSelection? m_previous;
+            private void Settle(ReportSelection expected, SampleSchedule schedule)
+            {
+                Schedule = schedule;
+                Expected = expected;
+                Alternatives = ReferenceEquals(expected, Reported) ? [] : [Reported];
+                m_outcomes.Clear();
+            }
+
+            /// <summary>
+            /// What the check of the batch before can deliver, with the selection that continues it.
+            /// </summary>
+            private readonly List<(ReportSelection Previous, ReportSelection Next)> m_outcomes = [];
         }
 
         /// <summary>
@@ -719,8 +757,8 @@ namespace Opc.Ua.Server
             public void Forget()
             {
                 Delivered = null;
-                Covered?.Restart();
-                Waiting?.Restart();
+                // the waiting reports still follow those the check covers.
+                (Covered ?? Waiting)?.Restart();
             }
 
             /// <summary>

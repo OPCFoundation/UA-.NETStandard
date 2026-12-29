@@ -144,6 +144,36 @@ namespace Opc.Ua.Server.Historian.InMemory
         }
 
         /// <summary>
+        /// Prepares what <see cref="Register"/> does for the time the returned action runs. The action
+        /// leaves a node alone whose capabilities were set in the meantime, because those are newer.
+        /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="nodeId"/> is null.</exception>
+        internal Action PrepareRegistration(NodeId nodeId, HistorianNodeCapabilities? capabilities)
+        {
+            if (nodeId.IsNull)
+            {
+                throw new ArgumentException("NodeId must not be null.", nameof(nodeId));
+            }
+            _ = m_capabilities.TryGetValue(nodeId, out HistorianNodeCapabilities? before);
+            return () =>
+            {
+                lock (m_lock)
+                {
+                    _ = m_capabilities.TryGetValue(nodeId, out HistorianNodeCapabilities? current);
+                    if (ReferenceEquals(before, current))
+                    {
+                        Register(nodeId, capabilities);
+                    }
+                }
+            };
+        }
+
+        /// <summary>
+        /// The capabilities of a node that is registered without any of its own.
+        /// </summary>
+        internal HistorianNodeCapabilities DefaultCapabilities => m_options.DefaultCapabilities;
+
+        /// <summary>
         /// Provisions an unregistered node without replacing existing capabilities or archives.
         /// The check and registration are performed together under the provider's synchronization.
         /// </summary>

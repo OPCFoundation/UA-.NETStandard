@@ -42,6 +42,18 @@ namespace Opc.Ua.Server.Historian
             HistorianNodeCapabilities capabilities = await provider
                 .GetCapabilitiesAsync(notifier.NodeId, cancellationToken)
                 .ConfigureAwait(false);
+            return EnsureInstalled(context, notifier, capabilities);
+        }
+
+        /// <summary>
+        /// Ensures that <paramref name="notifier"/> has a configuration populated from the
+        /// capabilities.
+        /// </summary>
+        internal static HistoricalEventConfigurationState EnsureInstalled(
+            ISystemContext context,
+            BaseObjectState notifier,
+            HistorianNodeCapabilities capabilities)
+        {
             HistoricalEventConfigurationState? configuration =
                 FindExistingConfiguration(context, notifier);
             if (configuration == null)

@@ -254,6 +254,15 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Registers the nodes a candidate historized with their historians once it is routed.
+        /// </summary>
+        /// <param name="manager">The published NodeManager.</param>
+        internal static void PublishHistorianNodes(IAsyncNodeManager manager)
+        {
+            GetServer(manager)?.PublishHistorianNodes();
+        }
+
+        /// <summary>
         /// Publishes candidate historian registrations after its readiness callback succeeds.
         /// </summary>
         /// <param name="manager">The ready NodeManager.</param>
@@ -629,6 +638,14 @@ namespace Opc.Ua.Server
             /// </summary>
             internal bool CanPublishHistorianRegistrations =>
                 m_historianRegistry?.SupportsOwnedRegistrations == true;
+
+            /// <summary>
+            /// Registers the historized nodes of this candidate with their historians.
+            /// </summary>
+            internal void PublishHistorianNodes()
+            {
+                m_historianRegistry?.PublishNodes();
+            }
 
             /// <summary>
             /// Publishes candidate historian bindings and transfers builder tracking to the server.

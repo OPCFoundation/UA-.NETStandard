@@ -176,11 +176,12 @@ namespace Opc.Ua.Server
     /// The host checks that the object of each call is an Object or ObjectType and that the
     /// method is an executable Method, checks the Call permission on both, and passes the
     /// calls to <see cref="CallAsync"/>. A client can name the method of the object or its
-    /// declaration on the type, which can be a node of another provider;
+    /// declaration on the type or a supertype, which can be nodes of other providers;
     /// <see cref="CallOperation.Method"/> is the component of the object with the name of the
-    /// declaration, or the declaration when the object has no such component. The provider
-    /// validates that the method belongs to the object, answers <c>Bad_MethodInvalid</c>
-    /// when it does not, and sets a result or an error on every operation. The outputs count
+    /// declaration, or the declaration when the object has no such component. The host finds the
+    /// methods with <see cref="INodeProvider.GetReferencesAsync"/> and answers
+    /// <c>Bad_MethodInvalid</c> when neither the object nor its type has the method as a component.
+    /// The provider sets a result or an error on every operation. The outputs count
     /// towards the size limit of the response: <see cref="CallOperation.Error"/> is
     /// <c>Bad_ResponseTooLarge</c> after a result that exceeds it. The whole Call then fails, so
     /// the provider should not run the remaining methods. The host reports the audit event of a
@@ -368,7 +369,8 @@ namespace Opc.Ua.Server
     public interface IExternalReferenceTarget
     {
         /// <summary>
-        /// Adds the declared references whose source the provider owns.
+        /// Adds references other providers declare on nodes of this provider. The host leaves out
+        /// every source for which <see cref="INodeProvider.ResolveAsync"/> returns no handle.
         /// </summary>
         ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken);
 

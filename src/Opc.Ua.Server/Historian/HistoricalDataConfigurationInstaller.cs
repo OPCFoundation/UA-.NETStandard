@@ -60,7 +60,18 @@ namespace Opc.Ua.Server.Historian
             HistorianNodeCapabilities capabilities = await provider
                 .GetCapabilitiesAsync(variable.NodeId, cancellationToken)
                 .ConfigureAwait(false);
+            return EnsureInstalled(context, variable, capabilities);
+        }
 
+        /// <summary>
+        /// Ensures that <paramref name="variable"/> has a configuration populated from the
+        /// capabilities.
+        /// </summary>
+        internal static HistoricalDataConfigurationState EnsureInstalled(
+            ISystemContext context,
+            BaseVariableState variable,
+            HistorianNodeCapabilities capabilities)
+        {
             HistoricalDataConfigurationState? config = FindExistingConfiguration(context, variable);
             if (config == null)
             {

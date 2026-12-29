@@ -424,13 +424,14 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [TestCase(true)]
         [TestCase(false)]
-        public void InitialDenialDoesNotDelayTheFirstValue(bool reported)
+        [TestCase(null)]
+        public void InitialDenialDoesNotDelayTheFirstValue(bool? isInitialValue)
         {
             using var source = new Source(samplingInterval: 1000);
             source.DuringNextCheck(() => { }, StatusCodes.BadUserAccessDenied);
-            if (reported)
+            if (isInitialValue is { } initialValue)
             {
-                source.Report(1.0, initialValue: true);
+                source.Report(1.0, initialValue);
             }
             else
             {
@@ -440,6 +441,64 @@ namespace Opc.Ua.Server.Tests
             source.Report(2.0);
 
             Assert.That(source.Publish().Select(value => value.StatusCode), Is.EqualTo(s_deniedThenGood));
+        }
+
+        /// <summary>
+        /// The values that wait for a check that denies the access are sampled as if they were the
+        /// first ones. The sampling and the filter go on from what the client then gets.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ValuesThatWaitForADenialAreDelivered(bool isFirst)
+        {
+            using var source = new Source(samplingInterval: 1000);
+            if (!isFirst)
+            {
+                source.Report(0.0);
+                source.Publish();
+            }
+            source.DuringNextCheck(
+                () =>
+                {
+                    source.Advance(100);
+                    source.Report(2.0);
+                    source.Advance(1000);
+                    source.Report(3.0);
+                },
+                StatusCodes.BadUserAccessDenied);
+
+            source.Report(1.0);
+            source.Advance(500);
+            source.Report(3.5);
+            source.Report(3.0);
+            source.Advance(500);
+            source.Report(3.0);
+            source.Report(4.0);
+
+            List<DataValue> values = source.Publish();
+            Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(values.Skip(1).Select(Number), Is.EqualTo(s_changes));
+        }
+
+        /// <summary>
+        /// A change of the identity during a check restarts the reports it covers. Those that wait
+        /// still follow them.
+        /// </summary>
+        [Test]
+        public void ValuesThatWaitFollowTheRestartedOnes()
+        {
+            using var source = new Source();
+            source.Report(5.0);
+            source.Publish();
+            source.DuringNextCheck(() =>
+            {
+                source.Report(5.0);
+                source.Item.ClearQueuedNotifications();
+            });
+
+            source.Report(5.0);
+
+            Assert.That(source.Publish().Select(Number), Is.EqualTo(s_repeated));
         }
 
         /// <summary>
