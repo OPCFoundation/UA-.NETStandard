@@ -32,11 +32,14 @@ namespace Opc.Ua.Server.Historian
                 (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await nodeManager
                     .ResolveNodeAsync(context, nodeId, cancellationToken)
                     .ConfigureAwait(false);
-                if (owner is AsyncCustomNodeManager manager && handle != null)
+                if (owner is AsyncCustomNodeManager manager)
                 {
-                    // the manager can leave it to the operation to look up the node of its handle.
-                    node ??= (await manager.ResolveHandleAsync(context, handle, cancellationToken)
-                        .ConfigureAwait(false)).Node;
+                    if (node == null && handle != null)
+                    {
+                        // the manager can leave it to the operation to look up the node of its handle.
+                        (node, _) = await manager.ResolveHandleAsync(context, handle, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
                     return node == null ? null : manager.ResolveHistorianProvider(node);
                 }
             }
