@@ -787,8 +787,8 @@ namespace Opc.Ua.Server.Tests.Alarms
 
             if (normalFirst)
             {
-                await reporter.ApplyAsync(
-                    Normal with { Severity = (EventSeverity)alarm.Severity!.Value, Quality = alarm.Quality!.Value });
+                alarm.Severity!.Value = (ushort)Normal.Severity;
+                await reporter.ApplyAsync(Normal with { Quality = alarm.Quality!.Value });
                 Assert.That(alarm.AckedState.Id.Value, Is.True);
                 Assert.That(manager.Events, Is.Empty);
             }
@@ -796,6 +796,116 @@ namespace Opc.Ua.Server.Tests.Alarms
             await reporter.ApplyAsync(Normal);
 
             Assert.That(manager.ReportedStates, Is.EqualTo("trunk TTTT, trunk FTTF"));
+        }
+
+        [Test]
+        public async Task DirectChangeOfTheAlarmIsNoticedAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+
+            alarm.SetActiveState(manager.SystemContext, false);
+            await reporter.ApplyAsync(High);
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+
+            alarm.SetSeverity(manager.SystemContext, EventSeverity.Max);
+            alarm.Quality!.Value = StatusCodes.Bad;
+            await reporter.ApplyAsync(High);
+            Assert.That(alarm.Severity!.Value, Is.EqualTo((ushort)High.Severity));
+            Assert.That(alarm.Quality.Value, Is.EqualTo(Good));
+            Assert.That(manager.Events, Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public async Task StateAnAlarmCannotShowIsNoChangeAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            AlarmConditionState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new AlarmConditionState(parent))
+                .Alarm;
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            AlarmTransition low = High with { State = LimitAlarmStates.Low };
+
+            await reporter.ApplyAsync(low);
+            await reporter.ApplyAsync(low);
+
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task FailedFirstEvaluationReleasesTheAlarmAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            alarm.SetAcknowledgedState(manager.SystemContext, false);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { RequireAcknowledgement = false });
+            alarm.RetainStateProvider = _ => throw new InvalidOperationException("retain");
+            Assert.That(async () => await reporter.ApplyAsync(High), Throws.InvalidOperationException);
+
+            alarm.RetainStateProvider = null;
+            var other = Task.Run(() => alarm.SetSeverity(manager.SystemContext, EventSeverity.Min));
+            Assert.That(await Task.WhenAny(other, Task.Delay(10_000)), Is.SameAs(other), "the alarm is locked");
+            await other;
+            await reporter.ApplyAsync(High);
+
+            Assert.That(manager.ReportedStates, Is.EqualTo("trunk TTTT"));
+        }
+
+        [TestCase(0)]
+        [TestCase(1001)]
+        public async Task SeverityOutOfRangeIsRejectedAsync(int severity)
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            AlarmTransition transition = High with { Severity = (EventSeverity)severity };
+
+            Assert.That(
+                async () => await reporter.ApplyAsync(transition), Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(
+                async () => await reporter.EvaluateAsync(_ => transition),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+            Assert.That(manager.Events, Is.Empty);
+
+            await reporter.ApplyAsync(High);
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task EventIdOfAReplacedStateDoesNotAcknowledgeALaterBranchAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext,
+                alarm,
+                new AlarmReporterOptions
+                {
+                    BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates,
+                    MaxBranches = 1
+                });
+            await reporter.ApplyAsync(High);
+            ByteString first = alarm.EventId!.Value;
+            await reporter.ApplyAsync(Normal);
+            await reporter.ApplyAsync(High);
+            ByteString replaced = alarm.EventId.Value;
+            await reporter.ApplyAsync(HighHigh);
+            ByteString last = alarm.EventId.Value;
+
+            Assert.That(await AcknowledgeAsync(manager, alarm, first), Is.EqualTo(Good));
+            Assert.That(await ConfirmAsync(manager, alarm, first), Is.EqualTo(Good));
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+            await reporter.ApplyAsync(Normal);
+            Assert.That(alarm.GetBranchCount(), Is.EqualTo(1));
+
+            // The branch stands for the last state only, and the alarm itself has nothing to acknowledge.
+            Assert.That(
+                await AcknowledgeAsync(manager, alarm, replaced),
+                Is.EqualTo((StatusCode)StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(await AcknowledgeAsync(manager, alarm, last), Is.EqualTo(Good));
         }
 
         [Test]

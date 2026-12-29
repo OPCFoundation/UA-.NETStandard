@@ -1371,6 +1371,21 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public void EvaluatedAlarmKeepsItsVariable()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            IAlarmBuilder<ExclusiveLimitAlarmState> builder = CreateLimitAlarm(manager)
+                .MonitorVariable(manager.Reference)
+                .MonitorVariable(manager.Input)
+                .EvaluateLimits();
+
+            AssertFails(() => builder.MonitorVariable(manager.Reference), StatusCodes.BadInvalidState);
+            Assert.That(() => builder.MonitorVariable(manager.Input), Throws.Nothing);
+            Assert.That(builder.Alarm.SourceNode!.Value, Is.EqualTo(manager.Input.NodeId));
+            Assert.That(builder.Alarm.InputNode!.Value, Is.EqualTo(manager.Input.NodeId));
+        }
+
+        [Test]
         public void InvalidOptionsAreRejected()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
@@ -1378,6 +1393,14 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             Assert.Multiple(() =>
             {
+                AssertFails(() => builder.EvaluateLimits(o => o.Severity = 0), StatusCodes.BadConfigurationError);
+                AssertFails(
+                    () => builder.EvaluateLimits(o => o.NormalSeverity = (EventSeverity)1001),
+                    StatusCodes.BadConfigurationError);
+                AssertFails(
+                    () => builder.WithSeverities(high: EventSeverity.High, low: 0),
+                    StatusCodes.BadConfigurationError);
+                Assert.That(builder.Alarm.SeverityHigh, Is.Null, "nothing is added");
                 AssertFails(
                     () => builder.EvaluateLimits(o => o.OnDelay = TimeSpan.FromSeconds(-1)),
                     StatusCodes.BadConfigurationError);

@@ -192,7 +192,8 @@ namespace Opc.Ua.Server.Alarms
                 : (evaluation.State & LimitAlarmStates.LowLow) != 0 ? limits?.SeverityLowLow
                 : (evaluation.State & LimitAlarmStates.High) != 0 ? limits?.SeverityHigh
                 : limits?.SeverityLow;
-            return severity != null
+            // An alarm of a NodeSet can have a severity property without a value.
+            return severity is { Value: > 0 }
                 ? (EventSeverity)severity.Value
                 : m_severitySelector?.Invoke(evaluation) ?? m_severity;
         }

@@ -481,6 +481,65 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(events, Has.Count.EqualTo(3), "the deviation alarm became active and normal again");
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(30000)]
+        public async Task HandlerMayWriteTheSignalItGetsAsync(bool fails)
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            var readings = new List<Variant>();
+            handle.Signal.StateChanged += (_, _, changes) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0 && handle.Value == 70.0)
+                {
+                    Assert.That(handle.SetValueAsync(45.0).AsTask().IsCompleted, Is.True);
+                    if (fails)
+                    {
+                        throw new InvalidOperationException("handler");
+                    }
+                }
+            };
+            handle.Signal.OnStateChangedAsync = async (_, _, changes, _) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    await Task.Yield();
+                    readings.Add(handle.Signal.WrappedValue);
+                }
+            };
+
+            if (fails)
+            {
+                Assert.That(async () => await handle.SetValueAsync(70.0), Throws.InvalidOperationException);
+            }
+            else
+            {
+                await handle.SetValueAsync(70.0);
+                Assert.That(readings, Is.EqualTo(new[] { new Variant(70.0), new Variant(45.0) }));
+                Assert.That(events, Has.Count.EqualTo(4), "each reading causes one event of each alarm");
+                Assert.That(limit.ActiveState!.Id!.Value, Is.False);
+            }
+
+            Assert.That(handle.Value, Is.EqualTo(45.0));
+            Assert.That(handle.Signal.WrappedValue, Is.EqualTo(new Variant(45.0)));
+        }
+
+        [Test]
+        public async Task ReadingThatIsNotANumberKeepsTheAlarmsAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            await handle.SetValueAsync(70.0);
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+
+            await handle.SetValueAsync(double.NaN);
+
+            Assert.That(((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value, Is.True);
+            Assert.That(((ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!).ActiveState!.Id!.Value, Is.True);
+            Assert.That(events, Is.Empty);
+        }
+
         [Test]
         public async Task EventsFollowTheReadingWhenAHandlerWritesTheSetpointAsync()
         {

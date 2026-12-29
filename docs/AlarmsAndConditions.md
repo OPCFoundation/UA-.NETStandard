@@ -223,6 +223,9 @@ the message and whether a state must be acknowledged:
   default.
 - The severity of an active alarm is the one the alarm publishes for its state
   (`WithSeverities`), then the result of `SeveritySelector`, then `Severity`.
+- Severities are between 1 and 1000. The builder rejects other values.
+- Call `MonitorVariable` before the `Evaluate` method. After it, another variable is
+  rejected, because the evaluation would keep the first one.
 - A bad, non-numeric or non-finite input updates `Quality` and keeps the state.
 - A non-exclusive alarm gets the state of each of its limits, such as `HighState`.
 - Only published values are evaluated, also by `EvaluateRateOfChange`: call
@@ -272,7 +275,12 @@ await reporter.ApplyAsync(new AlarmTransition
 }, cancellationToken);
 ```
 
-- Nothing is reported if state, quality and severity are unchanged.
+- `Severity` is required. A value outside 1 to 1000 throws an
+  `ArgumentOutOfRangeException` and leaves the alarm unchanged.
+- `AlarmLimitEvaluator.GetState` throws for a value that is not a number. Pass the
+  current state and a bad `Quality` for such a value.
+- Nothing is reported if state, quality and severity are unchanged. They are compared
+  with those the alarm has at the moment, also if your code changed them directly.
 - `Time` of the event is the source timestamp of the value that caused it, and
   `ReceiveTime` the current time. If the alarm reported a newer event before, for
   example for an acknowledgement, `Time` is the current time too.
@@ -282,8 +290,7 @@ await reporter.ApplyAsync(new AlarmTransition
 - Up to 100 events wait for a slow or failing sink. Then a new event of the alarm
   replaces its newest waiting one, and all but the last events of branches that ended are
   dropped. The last state of the alarm and of each branch is always reported.
-- Create one reporter per alarm. It continues from the state the alarm has at the
-  first transition.
+- Create one reporter per alarm. It continues from the state the alarm has.
 - The cancellation token cancels a call until its evaluation starts, and after that
   only the delivery of the event, which the next call repeats. If you already
   published the input, pass `CancellationToken.None`, or the alarm misses the value.
@@ -338,7 +345,8 @@ evaluations call the synchronous ones.
 
 By default a new state replaces an unacknowledged one. Then the events of the replaced
 state can no longer be acknowledged or confirmed: the methods return
-`Bad_EventIdUnknown`. With `BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates`, on
+`Bad_EventIdUnknown`, or that the condition is already acknowledged or confirmed once
+the newer state is. With `BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates`, on
 `AlarmEvaluationOptions` or `AlarmReporterOptions`, an active state that ends
 unacknowledged stays as a branch (Part 9 B.1.3):
 

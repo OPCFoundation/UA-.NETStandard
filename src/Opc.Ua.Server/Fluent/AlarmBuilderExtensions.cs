@@ -165,6 +165,9 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <param name="source">The source node monitored by the alarm.</param>
         /// <returns>This builder for further alarm configuration.</returns>
+        /// <exception cref="ServiceResultException">
+        /// The alarm is already evaluated with another Variable.
+        /// </exception>
         IAlarmBuilder<TState> MonitorVariable(NodeState source);
 
         /// <summary>
@@ -598,6 +601,16 @@ namespace Opc.Ua.Server.Fluent
             if (source == null)
             {
                 throw new ArgumentNullException(nameof(source));
+            }
+
+            if (Alarm.SourceNode!.Value != source.NodeId &&
+                FluentNodeManagerBase.TryResolveAttachedBuilder(Builder.Builder)?.FluentOwner is { } manager &&
+                manager.IsEvaluated(Alarm))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInvalidState,
+                    "Alarm '{0}' is already evaluated with another Variable.",
+                    Alarm.BrowseName);
             }
 
             if (source is BaseVariableState)

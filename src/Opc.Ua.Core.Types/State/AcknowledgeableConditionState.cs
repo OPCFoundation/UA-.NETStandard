@@ -74,12 +74,10 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            SetAcknowledgedState(context, acknowledged, clearChangeMasks: false, updateRetainState);
-            if (clearChangeMasks)
-            {
-                await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
+            await ChangeAsync(
+                context,
+                () => SetAcknowledgedState(context, acknowledged, clearChangeMasks, updateRetainState),
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -167,12 +165,14 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using (EnterTransition(context))
-            {
-                UpdateConfirmedState(context, confirmed);
-            }
-            await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                .ConfigureAwait(false);
+            await ChangeAsync(
+                context,
+                () =>
+                {
+                    UpdateConfirmedState(context, confirmed);
+                    NotifyStateChange(context);
+                },
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -269,7 +269,7 @@ namespace Opc.Ua
                         }
                         else if (SupportsConfirm())
                         {
-                            RekeyBranch(branch);
+                            RekeyBranchIfPresent(branch);
                         }
                         else
                         {

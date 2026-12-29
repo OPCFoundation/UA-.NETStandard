@@ -187,21 +187,23 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using (EnterTransition(context))
-            {
-                if (enabled)
+            await ChangeAsync(
+                context,
+                () =>
                 {
-                    UpdateStateAfterEnable(context);
-                }
-                else
-                {
-                    UpdateStateAfterDisable(context);
-                }
+                    if (enabled)
+                    {
+                        UpdateStateAfterEnable(context);
+                    }
+                    else
+                    {
+                        UpdateStateAfterDisable(context);
+                    }
 
-                EnabledState!.Timestamp = UtcNow;
-            }
-            await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                .ConfigureAwait(false);
+                    EnabledState!.Timestamp = UtcNow;
+                    NotifyStateChange(context);
+                },
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -286,12 +288,10 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            SetSeverity(context, severity, clearChangeMasks: false);
-            if (clearChangeMasks)
-            {
-                await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
+            await ChangeAsync(
+                context,
+                () => SetSeverity(context, severity, clearChangeMasks),
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -337,8 +337,9 @@ namespace Opc.Ua
         /// </summary>
         /// <remarks>
         /// The EventIds of the state that was not acknowledged yet identify the branch from now on, so a client
-        /// that received them can still acknowledge that state for as long as the branch exists. The trunk gets
-        /// a new EventId in the same step: a method never finds an EventId of the branch on the trunk.
+        /// that received them can still acknowledge that state for as long as the branch exists. EventIds of a
+        /// state that another one replaced without a branch stay unusable. The trunk gets a new EventId in the
+        /// same step: a method never finds an EventId of the branch on the trunk.
         /// </remarks>
         /// <param name="context">The system context.</param>
         /// <param name="branchId">The desired branch id.</param>
@@ -366,7 +367,7 @@ namespace Opc.Ua
                 foreach (ByteString eventId in m_reportedEventIdOrder ?? order)
                 {
                     ReportedConditionEvent entry = m_reportedEventIds![eventId];
-                    if (ReferenceEquals(entry.Owner, this) && !entry.AcknowledgedSince)
+                    if (ReferenceEquals(entry.Owner, this) && !entry.AcknowledgedSince && !entry.IsReplaced)
                     {
                         m_reportedEventIds.Remove(eventId);
                         m_branchEventIds[eventId] = reported;
@@ -1762,28 +1763,27 @@ namespace Opc.Ua
         /// <summary>
         /// Keys a branch by its current EventId, whatever EventId it was keyed by before.
         /// </summary>
-        private protected void RekeyBranch(ConditionState branch)
+        private void RekeyBranch(ConditionState branch)
         {
-            string newKey = branch.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
-
             lock (m_branchesLock)
             {
+                string newKey = branch.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
                 RemoveBranchEntry(branch);
                 (m_branches ??= [])[newKey] = branch;
             }
         }
 
         /// <summary>
-        /// Re-keys a branch by its current EventId if it is in the branch table.
+        /// Re-keys a branch by its current EventId if it is in the branch table. A branch that ended since its
+        /// event was delivered stays removed.
         /// </summary>
-        private void RekeyBranchIfPresent(ConditionState branch)
+        private protected void RekeyBranchIfPresent(ConditionState branch)
         {
-            string newKey = branch.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
-
             lock (m_branchesLock)
             {
                 if (RemoveBranchEntry(branch))
                 {
+                    string newKey = branch.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
                     m_branches![newKey] = branch;
                 }
             }

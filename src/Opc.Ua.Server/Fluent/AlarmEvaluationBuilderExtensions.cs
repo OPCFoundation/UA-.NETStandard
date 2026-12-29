@@ -421,6 +421,8 @@ namespace Opc.Ua.Server.Fluent
                     "branches need RequireAcknowledgement.",
                     builder.Alarm.BrowseName);
             }
+            AlarmOptionBuilderExtensions.CheckSeverity(builder.Alarm, options.Severity);
+            AlarmOptionBuilderExtensions.CheckSeverity(builder.Alarm, options.NormalSeverity);
 
             AlarmConditionState alarm = builder.Alarm;
             LimitAlarmState? limits = comparesLimits ? alarm as LimitAlarmState : null;

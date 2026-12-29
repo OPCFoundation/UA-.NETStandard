@@ -423,6 +423,68 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// A branch that is confirmed while the event of its acknowledgement is delivered stays removed.
+        /// </summary>
+        [Test]
+        public void BranchConfirmedBeforeItsAcknowledgementReturnsStaysRemoved()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            alarm.ConfirmedState = new TwoStateVariableState(alarm);
+            alarm.ConfirmedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
+            alarm.SetConfirmedState(m_context, true);
+            alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            MonitorEvents(alarm);
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
+            branch.SetAcknowledgedState(m_context, false);
+            branch.SetConfirmedState(m_context, false);
+            ServiceResult? confirm = null;
+            NodeStateReportEventHandler? onReport = (_, _, _) =>
+            {
+                if (confirm == null && branch.AckedState!.Id!.Value)
+                {
+                    confirm = ServiceResult.Good;
+                    confirm = alarm.CallConfirm(m_context, branch.EventId!.Value);
+                }
+            };
+            alarm.OnReportEvent = onReport;
+            branch.OnReportEvent = onReport;
+
+            ServiceResult acknowledge = alarm.CallAcknowledge(m_context, branch.EventId!.Value);
+
+            Assert.That(ServiceResult.IsGood(acknowledge), Is.True, acknowledge.ToString());
+            Assert.That(confirm, Is.Not.Null);
+            Assert.That(ServiceResult.IsGood(confirm), Is.True, confirm!.ToString());
+            Assert.That(branch.ConfirmedState!.Id!.Value, Is.True);
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+        }
+
+        /// <summary>
+        /// The timer that counts the UnshelveTime down publishes only that variable.
+        /// </summary>
+        [Test]
+        public void UnshelveTimeUpdateLeavesOtherChangesAlone()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+            alarm.SetSeverity(m_context, EventSeverity.High, clearChangeMasks: false);
+            int severities = 0;
+            int unshelveTimes = 0;
+            alarm.Severity!.StateChanged += (_, _, _) => severities++;
+            alarm.ShelvingState!.UnshelveTime!.StateChanged += (_, _, _) => unshelveTimes++;
+
+            time.Advance(TimeSpan.FromSeconds(30));
+
+            Assert.That(unshelveTimes, Is.GreaterThan(0));
+            Assert.That(severities, Is.Zero);
+            Assert.That(alarm.Severity.ChangeMasks, Is.Not.EqualTo(NodeStateChangeMasks.None));
+            alarm.SetShelvingState(m_context, false, false, 0);
+            Assert.That(severities, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// A4-4: replacing or removing a branch entry by EventId never leaves a second entry
         /// of the same branch behind.
         /// </summary>

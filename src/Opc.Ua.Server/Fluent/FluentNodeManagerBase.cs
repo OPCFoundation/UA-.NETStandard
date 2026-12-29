@@ -268,6 +268,17 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
+        /// Returns whether a builder of this manager registered an evaluation of an alarm.
+        /// </summary>
+        internal bool IsEvaluated(ConditionState alarm)
+        {
+            lock (m_evaluatedAlarmsLock)
+            {
+                return m_evaluatedAlarms.TryGetValue(alarm, out _);
+            }
+        }
+
+        /// <summary>
         /// Releases the reservation of an alarm that was removed or whose evaluation could not be registered.
         /// </summary>
         internal void ReleaseEvaluation(ConditionState alarm)

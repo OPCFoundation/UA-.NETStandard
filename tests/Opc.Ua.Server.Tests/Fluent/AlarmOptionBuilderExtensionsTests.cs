@@ -377,6 +377,23 @@ namespace Opc.Ua.Server.Tests.Fluent
                 Is.All.Null);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LatchFollowsTheStateOfAnExistingAlarm(bool active)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            IAlarmBuilder<ExclusiveLimitAlarmState> builder = CreateAlarm(manager);
+            ExclusiveLimitAlarmState alarm = builder.Alarm;
+            alarm.SetAcknowledgedState(manager.SystemContext, true);
+            alarm.SetActiveState(manager.SystemContext, active);
+
+            builder.WithLatching();
+            alarm.SetActiveState(manager.SystemContext, false);
+
+            Assert.That(alarm.LatchedState!.Id!.Value, Is.EqualTo(active));
+            Assert.That(alarm.Retain!.Value, Is.EqualTo(active));
+        }
+
         [Test]
         public async Task LatchedAlarmIsRetainedUntilResetAsync()
         {

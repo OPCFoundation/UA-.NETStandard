@@ -26,6 +26,7 @@ namespace Opc.Ua.Server.Fluent
         /// <param name="low">The severity beyond the LowLimit.</param>
         /// <param name="lowLow">The severity beyond the LowLowLimit.</param>
         /// <returns>The builder.</returns>
+        /// <exception cref="ServiceResultException">A severity is not between 1 and 1000.</exception>
         public static IAlarmBuilder<TState> WithSeverities<TState>(
             this IAlarmBuilder<TState> builder,
             EventSeverity? highHigh = null,
@@ -35,6 +36,10 @@ namespace Opc.Ua.Server.Fluent
             where TState : LimitAlarmState
         {
             TState alarm = GetAlarm(builder);
+            CheckSeverity(alarm, highHigh);
+            CheckSeverity(alarm, high);
+            CheckSeverity(alarm, low);
+            CheckSeverity(alarm, lowLow);
             if (highHigh is { } highHighSeverity)
             {
                 builder.Materialize(alarm.SeverityHighHigh, c => alarm.AddSeverityHighHigh(c).SeverityHighHigh)
@@ -255,7 +260,8 @@ namespace Opc.Ua.Server.Fluent
             builder.Materialize(alarm.Reset, c => alarm.AddReset(c).Reset);
             if (isNew)
             {
-                alarm.SetLatchedState(context, false);
+                // An alarm that is active already must not lose its latch when it returns to normal.
+                alarm.SetLatchedState(context, alarm.ActiveState?.Id?.Value == true);
             }
             alarm.BindAddedMethods(context);
             return builder;
@@ -303,6 +309,23 @@ namespace Opc.Ua.Server.Fluent
             TChild child = add(owner.Context)!; // the generated Add methods always create the child
             FluentNodeRegistration.RegisterCreatedNode(owner, child);
             return child;
+        }
+
+        /// <summary>
+        /// Rejects a severity events cannot have.
+        /// </summary>
+        /// <param name="alarm">The alarm.</param>
+        /// <param name="severity">The severity, or null for none.</param>
+        /// <exception cref="ServiceResultException">The severity is not between 1 and 1000.</exception>
+        internal static void CheckSeverity(ConditionState alarm, EventSeverity? severity)
+        {
+            if (severity is < EventSeverity.Min or > EventSeverity.Max)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The severities of alarm '{0}' must be between 1 and 1000.",
+                    alarm.BrowseName);
+            }
         }
 
         /// <summary>

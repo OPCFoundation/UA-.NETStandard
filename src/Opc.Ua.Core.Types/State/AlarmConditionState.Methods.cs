@@ -84,12 +84,10 @@ namespace Opc.Ua
             {
                 return;
             }
-            SetSilenceState(context, silenced, clearChangeMasks: false);
-            if (clearChangeMasks)
-            {
-                await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
+            await ChangeAsync(
+                context,
+                () => SetSilenceState(context, silenced, clearChangeMasks),
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -216,12 +214,10 @@ namespace Opc.Ua
             {
                 return;
             }
-            SetLatchedState(context, latched, clearChangeMasks: false);
-            if (clearChangeMasks)
-            {
-                await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
+            await ChangeAsync(
+                context,
+                () => SetLatchedState(context, latched, clearChangeMasks),
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>

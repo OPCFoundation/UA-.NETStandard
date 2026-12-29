@@ -82,6 +82,9 @@ namespace Opc.Ua.Server.Alarms
         /// <param name="cancellationToken">
         /// Cancels before the state is changed, or the delivery of the event, which the next call repeats.
         /// </param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The severity of the transition is not between 1 and 1000. The alarm is unchanged.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The reporter is disposed.</exception>
         public ValueTask ApplyAsync(AlarmTransition transition, CancellationToken cancellationToken = default)
         {
@@ -102,6 +105,9 @@ namespace Opc.Ua.Server.Alarms
         /// </param>
         /// <exception cref="OperationCanceledException">The call was canceled.</exception>
         /// <exception cref="ArgumentNullException"><paramref name="evaluate"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The severity of the transition is not between 1 and 1000. The alarm is unchanged.
+        /// </exception>
         /// <exception cref="ObjectDisposedException">The reporter is disposed.</exception>
         public async ValueTask EvaluateAsync(
             Func<LimitAlarmStates, AlarmTransition> evaluate,
@@ -208,11 +214,16 @@ namespace Opc.Ua.Server.Alarms
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!m_evaluated && !m_updatePending)
+                if (!m_updatePending)
                 {
                     await ReadAlarmAsync().ConfigureAwait(false);
                 }
                 AlarmTransition transition = evaluate(m_state);
+                if (transition.Severity is < EventSeverity.Min or > EventSeverity.Max)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        nameof(evaluate), transition.Severity, "The severity of an alarm must be between 1 and 1000.");
+                }
                 transition = transition with { State = Normalize(transition.State) };
                 if (m_updatePending || HasChanged(transition))
                 {
@@ -242,27 +253,50 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Continues from the state the alarm has at the first evaluation, which is not Inactive if it was
-        /// restored or driven otherwise before.
+        /// Continues from the state the alarm has: it can be restored, or the application can have changed it
+        /// since the last evaluation.
         /// </summary>
         private async ValueTask ReadAlarmAsync()
         {
-            m_quality = Alarm.Quality!.Value;
-            m_severity = (EventSeverity)Alarm.Severity!.Value;
-            m_state = GetState(Alarm);
-            if (m_options.RequireAcknowledgement)
-            {
-                return;
-            }
-
-            // Nobody has to acknowledge a new alarm that never was active. A restored one, which has the EventId of
-            // its last event, can wait for its acknowledgement.
             Alarm.EnterTransition(m_context);
-            if (m_state == LimitAlarmStates.Inactive && Alarm.EventId!.Value.IsEmpty && !Alarm.AckedState!.Id!.Value)
+            try
             {
-                SetAcknowledgement(true);
+                ReadState();
+
+                // Nobody has to acknowledge a new alarm that never was active. A restored one, which has the
+                // EventId of its last event, can wait for its acknowledgement.
+                if (!m_evaluated &&
+                    !m_options.RequireAcknowledgement &&
+                    m_state == LimitAlarmStates.Inactive &&
+                    Alarm.EventId!.Value.IsEmpty &&
+                    (!Alarm.AckedState!.Id!.Value || (Alarm.SupportsConfirm() && !Alarm.ConfirmedState!.Id!.Value)))
+                {
+                    SetAcknowledgement(true);
+                }
+            }
+            catch
+            {
+                Alarm.LeaveTransition(out _).Fail();
+                throw;
             }
             await Alarm.LeaveTransition(out _).NotifyAsync(m_context).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Reads what a transition is compared with. The caller holds the transition lock.
+        /// </summary>
+        private void ReadState()
+        {
+            m_quality = Alarm.Quality!.Value;
+            m_severity = (EventSeverity)Alarm.Severity!.Value;
+
+            // Not every alarm type shows the state it was set to: one without limit states is only active or not.
+            LimitAlarmStates shown = GetState(Alarm);
+            if (shown != m_shownState)
+            {
+                m_shownState = shown;
+                m_state = shown;
+            }
         }
 
         /// <summary>
@@ -359,6 +393,12 @@ namespace Opc.Ua.Server.Alarms
 
         private bool UpdateAlarmCore(in AlarmTransition transition, bool repeated)
         {
+            if (!repeated)
+            {
+                // The application can have changed the alarm during the evaluation.
+                ReadState();
+            }
+
             // A restored alarm has an EventId that clients got from the server before.
             Alarm.RecordEventId();
             bool stateChanged = transition.State != m_state;
@@ -424,8 +464,7 @@ namespace Opc.Ua.Server.Alarms
             }
 
             m_state = transition.State;
-            m_quality = transition.Quality;
-            m_severity = transition.Severity;
+            m_shownState = GetState(Alarm);
             m_newBranch = null;
             return report;
         }
@@ -488,6 +527,10 @@ namespace Opc.Ua.Server.Alarms
         private bool m_updatePending;
         private bool m_evaluated;
         private LimitAlarmStates m_state;
+
+        /// <summary>The state the alarm showed when <see cref="m_state"/> was read or set.</summary>
+        private LimitAlarmStates m_shownState;
+
         private StatusCode m_quality;
         private EventSeverity m_severity;
 

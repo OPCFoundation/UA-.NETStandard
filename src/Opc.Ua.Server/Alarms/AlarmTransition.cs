@@ -20,7 +20,8 @@ namespace Opc.Ua.Server.Alarms
         public StatusCode Quality { get; init; }
 
         /// <summary>
-        /// Gets the severity of the alarm in this state.
+        /// Gets the severity of the alarm in this state, between 1 and 1000. It has no default: the
+        /// <see cref="AlarmConditionReporter"/> rejects a transition without a severity.
         /// </summary>
         public EventSeverity Severity { get; init; }
 

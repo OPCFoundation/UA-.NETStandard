@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using NUnit.Framework;
 using Opc.Ua.Server.Alarms;
 
@@ -59,6 +60,16 @@ namespace Opc.Ua.Server.Tests.Alarms
             alarm.LowDeadband = Property(2);
 
             Assert.That(AlarmLimitEvaluator.GetState(alarm, value, current), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ValueThatIsNotANumberIsRejected()
+        {
+            LimitAlarmState alarm = CreateAlarm();
+
+            Assert.That(
+                () => AlarmLimitEvaluator.GetState(alarm, double.NaN, LimitAlarmStates.High),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
         }
 
         [Test]

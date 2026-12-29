@@ -472,12 +472,14 @@ namespace Opc.Ua
                 return;
             }
 
-            using (EnterTransition(context))
-            {
-                UpdateShelvingState(context, shelved, oneShot, shelvingTime);
-            }
-            await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                .ConfigureAwait(false);
+            await ChangeAsync(
+                context,
+                () =>
+                {
+                    UpdateShelvingState(context, shelved, oneShot, shelvingTime);
+                    NotifyStateChange(context);
+                },
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1113,7 +1115,9 @@ namespace Opc.Ua
                     }
                     shelvingUnshelveTime.Value = unshelveTime;
                 }
-                ClearChangeMasks(context, true);
+
+                // The other changes of the alarm belong to the notification of their own transition.
+                shelvingUnshelveTime.ClearChangeMasks(context, false);
             }
             catch (Exception e)
             {

@@ -28,6 +28,9 @@ namespace Opc.Ua.Server.Alarms
         /// </param>
         /// <returns>The most severe limit state of the value, or Inactive.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="alarm"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="value"/> is not a number. Keep the state of the alarm and report a bad quality instead.
+        /// </exception>
         public static LimitAlarmStates GetState(
             LimitAlarmState alarm,
             double value,
@@ -37,6 +40,11 @@ namespace Opc.Ua.Server.Alarms
             if (alarm == null)
             {
                 throw new ArgumentNullException(nameof(alarm));
+            }
+
+            if (double.IsNaN(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "A limit needs a number to compare.");
             }
 
             bool highHigh = (current & LimitAlarmStates.HighHigh) != 0;

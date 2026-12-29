@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Machinery.ProcessValues;
@@ -270,6 +271,11 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// Publishes a new reading and re-evaluates everything derived from
         /// it.
         /// </summary>
+        /// <remarks>
+        /// A state-change handler of the signal can write it, too: that reading
+        /// is published after all handlers got the current one, also if the
+        /// handler awaits the call.
+        /// </remarks>
         /// <param name="value">The reading.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask SetValueAsync(double value, CancellationToken cancellationToken = default);
@@ -927,7 +933,9 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// Changes values, notifies their handlers and evaluates the alarms with them. Another write waits until
         /// the handlers and the evaluation ran, so clients get every value. A handler can write too: the values it
         /// sets are notified at once, but the alarms are evaluated with them after the handlers of this write ran.
-        /// So the clients have a value before its event, and the events have the order of the writes.
+        /// So the clients have a value before its event, and the events have the order of the writes. Only a write
+        /// of the variable whose handlers run waits until all of them got its value. The handler that writes it does
+        /// not wait for that, and the caller of the first write gets the exceptions of its handlers.
         /// </summary>
         /// <remarks>
         /// The values are published, so nothing cancels their evaluation: the token only ends the wait for the
@@ -962,27 +970,17 @@ namespace Opc.Ua.Machinery.Server.Builders
             Task delivery;
             try
             {
-                change();
-                AddEvaluation(CaptureEvaluation(
-                    limit: changed == null || !ReferenceEquals(changed, State.ProcessValueSetpoint)));
-                if (changed != null)
+                // The gate keeps each outer publication from ending.
+                for (Publication? running = outer; running != null; running = running.Outer)
                 {
-                    var publication = new Publication(outer);
-                    m_publication.Value = publication;
-                    try
+                    if (ReferenceEquals(running.Changed, changed))
                     {
-                        await changed.ClearChangeMasksAsync(
-                            m_scope.Context, includeChildren: ReferenceEquals(changed, Signal), CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        // Waits for a write of a handler that did not wait for it.
-                        await publication.Gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                        publication.IsEnded = true;
-                        publication.Gate.Release();
+                        running.Deferred.Enqueue(change);
+                        return;
                     }
                 }
+
+                await PublishAsync(change, changed, outer).ConfigureAwait(false);
 
                 // The write whose handler wrote this value evaluates it: its own value has not reached the clients.
                 delivery = outer == null ? StartEvaluations() : Task.CompletedTask;
@@ -992,6 +990,50 @@ namespace Opc.Ua.Machinery.Server.Builders
                 gate.Release();
             }
             await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Changes values and notifies their handlers, and then does the same for each value these handlers wrote
+        /// to the same variable. The caller holds the gate.
+        /// </summary>
+        /// <param name="change">Changes the values without notifying anybody.</param>
+        /// <param name="changed">The variable to notify, or null.</param>
+        /// <param name="outer">The notification whose handler writes, or null.</param>
+        private async ValueTask PublishAsync(Action change, BaseVariableState? changed, Publication? outer)
+        {
+            var changes = new Queue<Action>();
+            changes.Enqueue(change);
+            ExceptionDispatchInfo? failure = null;
+            while (changes.Count > 0)
+            {
+                changes.Dequeue()();
+                AddEvaluation(CaptureEvaluation(
+                    limit: changed == null || !ReferenceEquals(changed, State.ProcessValueSetpoint)));
+                if (changed == null)
+                {
+                    break;
+                }
+
+                var publication = new Publication(outer, changed, changes);
+                m_publication.Value = publication;
+                try
+                {
+                    await changed.ClearChangeMasksAsync(
+                        m_scope.Context, includeChildren: ReferenceEquals(changed, Signal), CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // A handler already wrote the next value and relies on it.
+                    failure ??= ExceptionDispatchInfo.Capture(ex);
+                }
+
+                // Waits for a write of a handler that did not wait for it.
+                await publication.Gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                publication.IsEnded = true;
+                publication.Gate.Release();
+            }
+            failure?.Throw();
         }
 
         /// <summary>
@@ -1037,9 +1079,12 @@ namespace Opc.Ua.Machinery.Server.Builders
                 return null;
             }
             double reported = Reported;
+            double? deviation = reported - m_setpoint;
+
+            // A value that is not a number is not comparable: the alarms keep their state.
             return new Evaluation(
-                limit ? reported : null,
-                reported - m_setpoint,
+                limit && !double.IsNaN(reported) ? reported : null,
+                deviation is { } number && !double.IsNaN(number) ? deviation : null,
                 limit ? Signal.Timestamp : m_timeProvider.GetUtcNow().UtcDateTime);
         }
 
@@ -1058,7 +1103,11 @@ namespace Opc.Ua.Machinery.Server.Builders
             {
                 Evaluation replaced = m_evaluations[^1];
                 m_evaluations.RemoveAt(m_evaluations.Count - 1);
-                evaluation = evaluation with { Reading = evaluation.Reading ?? replaced.Reading };
+                evaluation = evaluation with
+                {
+                    Reading = evaluation.Reading ?? replaced.Reading,
+                    Deviation = evaluation.Deviation ?? replaced.Deviation
+                };
             }
             m_evaluations.Add(evaluation);
         }
@@ -1178,9 +1227,18 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// The notification of the handlers of one write.
         /// </summary>
         /// <param name="outer">The notification whose handler writes, or null.</param>
-        private sealed class Publication(Publication? outer)
+        /// <param name="changed">The variable whose handlers run.</param>
+        /// <param name="deferred">The changes of the same variable that wait for the end of the notification.</param>
+        private sealed class Publication(
+            Publication? outer, BaseVariableState changed, Queue<Action> deferred)
         {
             public Publication? Outer { get; } = outer;
+
+            /// <summary>The variable whose handlers run. Its value must not change before they got it.</summary>
+            public BaseVariableState Changed { get; } = changed;
+
+            /// <summary>The changes the handlers make to the same variable. Used while the gate is held.</summary>
+            public Queue<Action> Deferred { get; } = deferred;
 
             /// <summary>Serializes the writes of the handlers.</summary>
             public SemaphoreSlim Gate { get; } = new(1, 1);
