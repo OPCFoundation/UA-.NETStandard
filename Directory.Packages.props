@@ -104,7 +104,7 @@ SPDX-License-Identifier: MIT
     <PackageVersion Include="System.CommandLine" Version="3.0.1" />
     <PackageVersion Include="Microsoft.VisualStudio.DiagnosticsHub.BenchmarkDotNetDiagnosers" Version="18.13.37903.2" />
     <PackageVersion Include="Moq" Version="4.21.0" />
-    <PackageVersion Include="TUnit" Version="1.95.7" />
+    <PackageVersion Include="TUnit" Version="1.96.0" />
     <PackageVersion Include="Nerdbank.GitVersioning" Version="3.10.94" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <!--
@@ -129,8 +129,8 @@ SPDX-License-Identifier: MIT
     <PackageVersion Include="NUnit3TestAdapter" Version="6.4.0" />
     <PackageVersion Include="ObjectLayoutInspector" Version="0.2.0" />
     <PackageVersion Include="PolySharp" Version="1.17.1" />
-    <PackageVersion Include="Roslynator.Analyzers" Version="5.1.0" />
-    <PackageVersion Include="Roslynator.Formatting.Analyzers" Version="5.1.0" />
+    <PackageVersion Include="Roslynator.Analyzers" Version="5.1.1" />
+    <PackageVersion Include="Roslynator.Formatting.Analyzers" Version="5.1.1" />
     <PackageVersion Include="ScottPlot.Avalonia" Version="5.1.59" />
     <PackageVersion Include="SharpFuzz" Version="2.3.0" />
     <!-- Transitive vulnerability pin (consumed via Testcontainers.*):
