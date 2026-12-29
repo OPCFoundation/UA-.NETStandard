@@ -3108,6 +3108,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         private sealed class TrackingArrayPool : ArrayPool<byte>
         {
+            /// <summary>
+            /// Creates a pool that tracks rentals and can detect reads after return.
+            /// </summary>
             /// <param name="poisonOnReturn">
             /// Zeroes a returned array, so that anything still reading it
             /// afterwards sees different data from what was written instead of

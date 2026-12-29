@@ -573,6 +573,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// for example typed nodes reached through <c>With&lt;TState&gt;</c> -
         /// as one step no method call or other runtime member interleaves with.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="update"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// <para>
         /// The scale's own members, its type controllers and its modules take
@@ -697,6 +700,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         /// <param name="operation">The ordered acquisition publication.</param>
         /// <param name="cancellationToken">Cancels before admission.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal ValueTask<ServiceResult> ExecuteAcquisitionOperationAsync(
             Func<CancellationToken, ValueTask<ServiceResult>> operation,
             CancellationToken cancellationToken)

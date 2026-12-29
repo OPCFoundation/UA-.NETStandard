@@ -596,11 +596,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// Thing Model lands in a single closure), then each component is
         /// topologically ordered.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="snapshot">The WoT registry snapshot.</param>
         /// <param name="selected">The resources to build closures for.</param>
         /// <param name="maxJsonDepth">The max JSON depth.</param>
         /// <param name="readContent">The read content.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static ValueTask<ImmutableArray<WotDependencyClosure>> BuildClosuresAsync(
             WotRegistrySnapshot snapshot,
             IReadOnlyCollection<WotResource> selected,

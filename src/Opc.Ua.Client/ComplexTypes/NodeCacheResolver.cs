@@ -1266,7 +1266,9 @@ namespace Opc.Ua.Client.ComplexTypes
                 ct);
         }
 
-        // Allow the standard binary, XML and JSON encodings plus vendor alternatives.
+        /// <summary>
+        /// Allow the standard binary, XML and JSON encodings plus vendor alternatives.
+        /// </summary>
         private const int kMaxEncodingsPerType = 16;
 
         private static readonly string[] s_enumDefinitionPropertyNames =

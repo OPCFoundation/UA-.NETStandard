@@ -570,6 +570,9 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Adds a template while the device is built.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="template"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void AddTemplateNode(LadsProgramTemplate template)
         {
             if (template == null)

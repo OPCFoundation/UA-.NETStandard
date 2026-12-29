@@ -214,8 +214,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 roundTrip.StatusCode.Code, Is.EqualTo((uint)StatusCodes.BadTcpEndpointUrlInvalid));
         }
 
-        // Snapshots the process-wide Certificate counters, so no other
-        // certificate-allocating fixture may run alongside it.
+        /// <summary>
+        /// Snapshots the process-wide Certificate counters, so no other
+        /// certificate-allocating fixture may run alongside it.
+        /// </summary>
         [Test]
         [NonParallelizable]
         public void ReadAsymmetricMessageHeaderDisposesSenderChainWhenReceiverThumbprintMismatches()
@@ -253,8 +255,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 "header validation fails instead of being abandoned as a leaked handle.");
         }
 
-        // Snapshots the process-wide Certificate counters, so no other
-        // certificate-allocating fixture may run alongside it.
+        /// <summary>
+        /// Snapshots the process-wide Certificate counters, so no other
+        /// certificate-allocating fixture may run alongside it.
+        /// </summary>
         [Test]
         [NonParallelizable]
         public void ReadAsymmetricMessageHeaderDisposesSenderChainWhenReceiverCertificateMissing()
@@ -289,8 +293,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 "the parsed sender chain must be disposed when the receiver certificate is missing.");
         }
 
-        // Snapshots the process-wide Certificate counters, so no other
-        // certificate-allocating fixture may run alongside it.
+        /// <summary>
+        /// Snapshots the process-wide Certificate counters, so no other
+        /// certificate-allocating fixture may run alongside it.
+        /// </summary>
         [Test]
         [NonParallelizable]
         public void ReadAsymmetricMessageHeaderDisposesSenderChainWhenReceiverThumbprintMissing()

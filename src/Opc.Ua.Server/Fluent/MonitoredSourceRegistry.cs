@@ -35,6 +35,9 @@ namespace Opc.Ua.Server.Fluent
         /// Gets or creates the monitored-source registration for the specified node.
         /// </summary>
         /// <param name="node">The source node associated with the registration or view check.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public MonitoredSourceRegistration Register(NodeState node)
         {
             if (node == null)
@@ -64,6 +67,9 @@ namespace Opc.Ua.Server.Fluent
         /// Gets or creates the monitored-source registration template for the specified virtual-node family.
         /// </summary>
         /// <param name="virtualNodes">The virtual-node family whose source registration is required.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="virtualNodes"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public MonitoredSourceRegistration Register(
             VirtualNodeRegistration virtualNodes)
         {
@@ -478,6 +484,9 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <param name="handler">The monitored source lifecycle handler.</param>
         /// <param name="attributeId">The attribute ID.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="handler"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void SetFirstSubscriber(MonitoredSourceLifecycleHandler handler, uint? attributeId = null)
         {
             if (handler == null)
@@ -553,6 +562,9 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <param name="handler">The monitored source lifecycle handler.</param>
         /// <param name="attributeId">The attribute ID.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="handler"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void SetLastSubscriber(MonitoredSourceLifecycleHandler handler, uint? attributeId = null)
         {
             if (handler == null)
@@ -572,6 +584,9 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <param name="poller">The poller that samples the monitored source.</param>
         /// <param name="minimumPeriod">The positive lower bound on the polling period.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="poller"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void SetPoller(IMonitoredValuePoller poller, TimeSpan minimumPeriod)
         {
             if (poller == null)

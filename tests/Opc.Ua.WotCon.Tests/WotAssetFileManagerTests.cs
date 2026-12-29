@@ -682,6 +682,7 @@ namespace Opc.Ua.WotCon.Tests
             /// Returns the result of a file method handler that completes synchronously,
             /// as the Thing Description file handlers do.
             /// </summary>
+            /// <typeparam name="T">The file handler's result type.</typeparam>
             private static T Completed<T>(ValueTask<T> pending)
             {
                 Assert.That(pending.IsCompleted, Is.True, "The file method handler completes synchronously.");

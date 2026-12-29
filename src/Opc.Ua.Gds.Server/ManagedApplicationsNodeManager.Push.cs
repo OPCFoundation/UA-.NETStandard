@@ -29,6 +29,13 @@ namespace Opc.Ua.Gds.Server
         /// Call before publishing the device. This manager owns the child nodes and their push-engine lifetimes.
         /// The device's own runtime methods remain the host's responsibility.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="device"/> compares equal to <see langword="null"/>;
+        /// <paramref name="externalReferences"/> compares equal to <see langword="null"/>;
+        /// <paramref name="runtime"/> compares equal to <see langword="null"/>;
+        /// <paramref name="security"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask BindProvisionableDeviceApplicationsAsync(
             ProvisionableDeviceState device,
             IProvisionableDeviceRuntime runtime,

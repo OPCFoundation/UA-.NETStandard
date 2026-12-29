@@ -88,6 +88,9 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// References a building block from the organizer folder without
         /// duplicating it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="block"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// OPC 40001-1 §7.3 is explicit that the second path must reach the
         /// same node rather than a copy, so only references are added: the

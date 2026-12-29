@@ -205,6 +205,7 @@ namespace Opc.Ua.Aot.Tests
         /// <summary>
         /// Encodes and decodes a generated structure through its registered type identity.
         /// </summary>
+        /// <typeparam name="T">The generated structure type to round-trip.</typeparam>
         private static async Task<T> RoundTripAsync<T>(ServiceMessageContext context, T value)
             where T : class, IEncodeable, new()
         {

@@ -26,6 +26,7 @@ internal interface IWorkspaceDocument : IAsyncDisposable
 /// A prepared, non-secret document configuration. Configuration must not start a
 /// benchmark or other write workload. The workspace owns the factory result immediately.
 /// </summary>
+/// <typeparam name="TDocument">The type of document to restore.</typeparam>
 internal sealed record DocumentRestore<TDocument>(
     Func<TDocument> Create,
     Func<TDocument, CancellationToken, Task>? ConfigureAsync = null)

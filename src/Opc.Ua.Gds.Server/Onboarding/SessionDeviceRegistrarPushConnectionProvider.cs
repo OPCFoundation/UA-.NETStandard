@@ -36,6 +36,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// The supplied factory must create a fresh, exclusively owned session for every call, never a cached
         /// or borrowed session. Each returned session is permanently retired when its lease is disposed.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public SessionDeviceRegistrarPushConnectionProvider(
             ApplicationConfiguration configuration,
             ISessionFactory sessionFactory,

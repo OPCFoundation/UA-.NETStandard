@@ -31,8 +31,10 @@ namespace Opc.Ua.InformationModel.Tests
         private ISession m_user = null!;
         private NodeId m_targetRole;
 
-        // The dynamic role has no Applications / Endpoints properties, so the
-        // application and endpoint cases use a well-known role (and restore it).
+        /// <summary>
+        /// The dynamic role has no Applications / Endpoints properties, so the
+        /// application and endpoint cases use a well-known role (and restore it).
+        /// </summary>
         private readonly NodeId m_appRole = ObjectIds.WellKnownRole_Supervisor;
 
         [OneTimeSetUp]

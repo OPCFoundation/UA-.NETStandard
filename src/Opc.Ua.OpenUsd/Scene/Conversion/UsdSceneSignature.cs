@@ -57,6 +57,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         /// <param name="stage">The stage to sign.</param>
         /// <returns>The per-prim signature lines.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="stage"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IReadOnlyList<string> ComputeLines(UsdStage stage)
         {
             if (stage == null)

@@ -190,6 +190,9 @@ namespace Opc.Ua.MachineTool.Client
         /// <summary>
         /// Sends UTC time with an explicit TimeZoneDataType, not a machine-local DateTime.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="timeZone"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask SetDeviceTimeAsync(
             DateTimeUtc utcTime, TimeZoneDataType timeZone, CancellationToken cancellationToken = default)
         {

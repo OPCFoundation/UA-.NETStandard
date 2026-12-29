@@ -48,6 +48,9 @@ internal sealed partial class RegisterApplicationDialog : Window
     {
     }
 
+    /// <summary>
+    /// Creates the application registration dialog with optional prefilled values.
+    /// </summary>
     /// <param name="telemetry">Telemetry context used by the push endpoint picker.
     /// When <c>null</c> the <em>Pick…</em> button is disabled.</param>
     /// <param name="prefill">Optional context to pre-populate the form

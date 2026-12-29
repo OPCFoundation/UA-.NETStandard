@@ -333,6 +333,11 @@ namespace Opc.Ua.Client.Programs
         /// <summary>
         /// Validates the invocation, notifier and caller-owned subscription.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="proxy"/> is <see langword="null"/>;
+        /// <paramref name="streaming"/> is <see langword="null"/>.
+        /// </exception>
         private static void ValidateInputs(
             ProgramStateMachineTypeClient proxy,
             IStreamingSubscription streaming,

@@ -287,9 +287,12 @@ internal sealed class HistogramPump : IScottPlotPump
     private readonly Dictionary<int, DateTime> m_lastAt = new();
     private readonly Dictionary<int, int> m_sampleCount = new();
     private readonly Dictionary<int, string> m_displayName = new();
-    // Stable per-item BarPlot — created on items change, bars[] mutated in
-    // place on each Refresh.  This is what lets the user zoom in / pan
-    // without their axis-state being wiped each tick.
+
+    /// <summary>
+    /// Stable per-item BarPlot — created on items change, bars[] mutated in
+    /// place on each Refresh.  This is what lets the user zoom in / pan
+    /// without their axis-state being wiped each tick.
+    /// </summary>
     private readonly Dictionary<int, BarPlot> m_barPlots = new();
     private readonly Dictionary<int, List<Bar>> m_barLists = new();
     private bool m_dirty;

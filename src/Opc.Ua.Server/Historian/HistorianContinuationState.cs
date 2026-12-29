@@ -260,6 +260,11 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         /// <param name="owner">The session continuation points that now own the state.</param>
         /// <param name="releaseOwner">The callback invoked once when the state is disposed.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="owner"/> is <see langword="null"/>;
+        /// <paramref name="releaseOwner"/> is <see langword="null"/>.
+        /// </exception>
         internal void SetOwnerRelease(ISessionContinuationPoints owner, Action releaseOwner)
         {
             if (owner is null)

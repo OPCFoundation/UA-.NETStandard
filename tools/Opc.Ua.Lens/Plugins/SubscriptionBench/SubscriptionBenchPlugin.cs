@@ -50,9 +50,11 @@ internal sealed partial class SubscriptionBenchPlugin : ObservableObject, IPlugi
     private readonly List<string> m_poolNames = new();
     private readonly System.Threading.Lock m_poolLock = new();
 
-    // Serializes the coalescing converge loop. A slider move sets m_convergePending
-    // and (re)starts the loop if it is not already running; the loop re-reads the
-    // latest targets so rapid drags collapse into a single converge wave.
+    /// <summary>
+    /// Serializes the coalescing converge loop. A slider move sets m_convergePending
+    /// and (re)starts the loop if it is not already running; the loop re-reads the
+    /// latest targets so rapid drags collapse into a single converge wave.
+    /// </summary>
     private readonly System.Threading.Lock m_convergeSync = new();
     private Task m_convergeLoop = Task.CompletedTask;
     private bool m_loopRunning;

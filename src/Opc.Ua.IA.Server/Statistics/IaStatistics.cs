@@ -306,6 +306,9 @@ namespace Opc.Ua.IA.Server
         /// <summary>
         /// Authorizes and resets the complete collection, publishing only a successful committed snapshot.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="requestContext"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The reset and publication gates remain held until committed notifications complete. Notification
         /// sinks must not await or synchronously block on another refresh or reset through this binding.

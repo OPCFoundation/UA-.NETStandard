@@ -582,6 +582,9 @@ namespace Opc.Ua.Client.Subscriptions
         /// <param name="state">The saved subscription state, including server-revised settings.</param>
         /// <param name="ct">The cancellation token.</param>
         /// <returns><c>true</c> when the subscription was bound.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="state"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal ValueTask<bool> TryCompleteAdoptionAsync(
             SubscriptionStateSnapshot state,
             CancellationToken ct)

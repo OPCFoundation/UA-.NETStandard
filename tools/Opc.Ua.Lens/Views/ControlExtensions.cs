@@ -22,6 +22,7 @@ internal static class ControlExtensions
     /// between the <c>x:Name</c> in <c>.axaml</c> and the lookup in the
     /// code-behind at startup rather than silently NREing on first use.
     /// </summary>
+    /// <typeparam name="T">The expected child control type.</typeparam>
     /// <remarks>
     /// Equivalent to <c>FindControl&lt;T&gt;(name)!</c> with a clearer
     /// failure mode.  Use this from constructors of dialog/window

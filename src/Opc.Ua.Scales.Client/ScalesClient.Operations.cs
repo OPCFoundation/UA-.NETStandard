@@ -637,6 +637,9 @@ namespace Opc.Ua.Scales.Client
         /// </param>
         /// <param name="cancellationToken">Cancels the operation.</param>
         /// <exception cref="ArgumentException">The entry is a scale system.</exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="scale"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ScaleSnapshot> ReadSnapshotAsync(ScaleEntry scale, CancellationToken cancellationToken = default)
         {
             if (scale == null)

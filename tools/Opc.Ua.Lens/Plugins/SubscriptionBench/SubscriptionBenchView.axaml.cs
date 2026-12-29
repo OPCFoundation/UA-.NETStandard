@@ -30,17 +30,21 @@ internal sealed partial class SubscriptionBenchView : UserControl
     private DispatcherTimer? m_timer;
     private SubscriptionBenchPlugin? m_vm;
 
-    // Mirror the PerformanceView palette so both plug-ins look uniform
-    // against the DarkNavy theme.
+    /// <summary>
+    /// Mirror the PerformanceView palette so both plug-ins look uniform
+    /// against the DarkNavy theme.
+    /// </summary>
     private static readonly Color s_text = Color.FromHex("#E2E8F0");
     private static readonly Color s_dim = Color.FromHex("#94A3B8");
     private static readonly Color s_grid = Color.FromHex("#1E293B");
     private static readonly Color s_figBg = Color.FromHex("#0F172A");
     private static readonly Color s_dataBg = Color.FromHex("#0B1220");
 
-    // Throughput colours: bright primary, then progressively dimmer for
-    // longer windows. CPU = warm yellow, memory = green so the secondary
-    // axis pair stays visually distinct from the blue throughput stack.
+    /// <summary>
+    /// Throughput colours: bright primary, then progressively dimmer for
+    /// longer windows. CPU = warm yellow, memory = green so the secondary
+    /// axis pair stays visually distinct from the blue throughput stack.
+    /// </summary>
     private static readonly Color s_c1s = Color.FromHex("#0EA5E9");
     private static readonly Color s_c10s = Color.FromHex("#22C55E");
     private static readonly Color s_c30s = Color.FromHex("#F59E0B");

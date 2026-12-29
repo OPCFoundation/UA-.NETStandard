@@ -80,6 +80,9 @@ namespace Opc.Ua.Gds.Client
         /// Each dispatch checks the captured generation; callers must authenticate and validate the device first.
         /// Use DisposeAsync to release the local context, not DisconnectAsync.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<ServerPushConfigurationClient> CaptureAsync(
             ApplicationConfiguration configuration,
             ISession session,

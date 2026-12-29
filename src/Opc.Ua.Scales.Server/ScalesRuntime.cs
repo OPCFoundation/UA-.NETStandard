@@ -134,6 +134,9 @@ namespace Opc.Ua.Scales.Server
         /// <param name="configure">Shapes the scale.</param>
         /// <param name="parent">The parent, or null for the <c>DeviceSet</c>.</param>
         /// <param name="cancellationToken">Cancels the operation.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ScaleHandle> CreateScaleAsync(
             QualifiedName browseName,
             ScaleKind kind,
@@ -180,6 +183,9 @@ namespace Opc.Ua.Scales.Server
         /// </param>
         /// <param name="cancellationToken">Cancels the operation.</param>
         /// <returns>The runtime of the published system.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ScaleSystemHandle> CreateScaleSystemAsync(
             QualifiedName browseName,
             Action<IScaleSystemBuilder> configure,

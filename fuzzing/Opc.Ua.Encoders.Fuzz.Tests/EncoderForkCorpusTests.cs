@@ -710,8 +710,10 @@ namespace Opc.Ua.Fuzzing
         private static readonly string[] s_jsonModes =
             ["Verbose", "Compact", "RawData", "LegacyReversible", "LegacyNonReversible"];
 
-        // SHA-256 and lengths were captured from the fork's Testcases.{Binary,Json,Xml} files.
-        // Dates and GUIDs deliberately differ between encodings; no generator is consulted.
+        /// <summary>
+        /// SHA-256 and lengths were captured from the fork's Testcases.{Binary,Json,Xml} files.
+        /// Dates and GUIDs deliberately differ between encodings; no generator is consulted.
+        /// </summary>
         private static readonly (string Wire, string Message, int Length, string Sha256, string Timestamp)[]
             s_originals =
         [

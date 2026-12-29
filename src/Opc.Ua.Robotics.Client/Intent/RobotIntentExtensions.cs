@@ -40,6 +40,11 @@ namespace Opc.Ua.Robotics.Client
         /// <summary>
         /// Creates a Robot Intent discovery client over the supplied session.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> is <see langword="null"/>;
+        /// <paramref name="telemetry"/> is <see langword="null"/>.
+        /// </exception>
         public static RobotIntentClient RobotIntent(
             this ISession session,
             ITelemetryContext telemetry,

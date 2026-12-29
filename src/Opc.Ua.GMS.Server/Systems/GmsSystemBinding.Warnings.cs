@@ -17,6 +17,9 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Resolves the persistent native condition for advanced standard condition workflows.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="key"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal bool TryGetSensorWarning(string key, [NotNullWhen(true)] out SensorWarningAlarmState? state)
         {
             if (key == null)

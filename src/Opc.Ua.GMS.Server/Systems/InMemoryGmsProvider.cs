@@ -36,6 +36,9 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Replaces the immutable observation and assigns a strictly increasing inherited revision.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ValueTask SetSnapshotAsync(GmsSystemSnapshot snapshot, CancellationToken cancellationToken = default)
         {
             if (snapshot == null)

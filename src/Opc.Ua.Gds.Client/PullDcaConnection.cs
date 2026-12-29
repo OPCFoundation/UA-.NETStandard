@@ -898,6 +898,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Detaches channel and request evidence from its caller-owned buffers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static PullDcaSigningBinding SnapshotBinding(PullDcaSigningBinding binding)
         {
             if (binding == null)
@@ -979,6 +982,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Detaches all opaque identifiers and channel material in a recovery scope.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="scope"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static PullDcaNewKeyPairRecoveryScope SnapshotRecoveryScope(
             PullDcaNewKeyPairRecoveryScope scope)
         {
@@ -1006,6 +1012,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Detaches the binding returned by a recovery provider.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static PullDcaNewKeyPairRecoveryBinding SnapshotRecoveryBinding(
             PullDcaNewKeyPairRecoveryBinding binding)
         {

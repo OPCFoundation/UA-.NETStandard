@@ -258,6 +258,9 @@ namespace Opc.Ua.AutoID.Client
         /// <exception cref="ServiceResultException">
         /// The reader omits ScanActive or the server rejects the request.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="streaming"/> is <see langword="null"/>.
+        /// </exception>
         public IAsyncEnumerable<AutoIdScanActiveReadResult> ObserveScanActiveAsync(
             IStreamingSubscription streaming,
             AutoIdReaderEntry reader,

@@ -205,6 +205,9 @@ namespace Opc.Ua.Bindings
         /// this scope for the other scopes sharing the resource isolation
         /// provider. Registered while the scope is started.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="reclaim"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The callback closes a connection that holds connection capacity
         /// only. It must not acquire admission itself, and it is invoked
@@ -305,6 +308,9 @@ namespace Opc.Ua.Bindings
         /// such as its channel table, so that a connection of another listener
         /// is not closed for a connection this listener would refuse anyway.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="hasCapacity"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The check must not acquire admission; it is invoked without any
         /// admission lock held.
@@ -453,6 +459,9 @@ namespace Opc.Ua.Bindings
             /// <summary>
             /// Registers pre-attachment physical cleanup, invoking it immediately if the lease is already closed.
             /// </summary>
+            /// <exception cref="ArgumentNullException">
+            /// <paramref name="abort"/> compares equal to <see langword="null"/>.
+            /// </exception>
             public void SetAbortAction(Action abort)
             {
                 if (abort == null)
@@ -473,6 +482,9 @@ namespace Opc.Ua.Bindings
             /// <summary>
             /// Transfers physical-close responsibility to one transport without restarting the handshake deadline.
             /// </summary>
+            /// <exception cref="ArgumentNullException">
+            /// <paramref name="transport"/> compares equal to <see langword="null"/>.
+            /// </exception>
             public void Attach(IUaSCByteTransport transport)
             {
                 if (transport == null)

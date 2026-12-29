@@ -33,6 +33,9 @@ namespace Opc.Ua
         /// <summary>
         /// Create a new encoder over a <see cref="IBufferWriter{T}"/>
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="writer"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public JsonEncoder(
             IBufferWriter<byte> writer,
             IServiceMessageContext context,

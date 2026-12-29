@@ -76,6 +76,7 @@ namespace Opc.Ua.Fuzzing
         /// Runs a decode under the allocation oracle and checks the decoded value against the
         /// limits of <see cref="MessageContext"/>.
         /// </summary>
+        /// <typeparam name="T">The decoded value type.</typeparam>
         internal static T DecodeWithOracles<T>(string decoder, long inputLength, Func<T> decode)
         {
             T value = FuzzOracles.MeasureAllocation(decoder, inputLength, decode);

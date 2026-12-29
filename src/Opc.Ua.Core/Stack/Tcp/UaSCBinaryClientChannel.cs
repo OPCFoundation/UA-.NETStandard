@@ -2169,6 +2169,9 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Binds the response decoder to this use of the wire request id.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> compares equal to <see langword="null"/>.
+        /// </exception>
 #if NET6_0_OR_GREATER
         [System.Runtime.CompilerServices.AsyncMethodBuilder(
             typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
@@ -2514,8 +2517,11 @@ namespace Opc.Ua.Bindings
         private ITimer? m_timeoutTimer;
         private long m_nextTimeoutScan = long.MaxValue;
         private bool m_reconnecting;
-        // reconnects stay disabled before ConnectAsync, e.g. while a reverse
-        // channel already receives.
+
+        /// <summary>
+        /// reconnects stay disabled before ConnectAsync, e.g. while a reverse
+        /// channel already receives.
+        /// </summary>
         private int m_waitBetweenReconnects = Timeout.Infinite;
         private readonly IUaSCByteTransportFactory m_transportFactory;
         private int m_transportReceiveBufferSize;

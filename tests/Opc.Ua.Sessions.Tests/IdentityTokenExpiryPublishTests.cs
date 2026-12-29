@@ -25,8 +25,11 @@ namespace Opc.Ua.Sessions.Tests
     {
         private static readonly TimeSpan s_tokenLifetime = TimeSpan.FromSeconds(4);
         private const double kPublishingInterval = 200;
-        // the next keep-alive is due 30 x 200 ms = 6 s after the first message,
-        // well after the expiration
+
+        /// <summary>
+        /// the next keep-alive is due 30 x 200 ms = 6 s after the first message,
+        /// well after the expiration
+        /// </summary>
         private const uint kKeepAliveCount = 30;
 
         [Test]

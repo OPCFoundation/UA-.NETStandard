@@ -74,6 +74,12 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Sets a concrete analog instance's unit without changing its value or source timestamp.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="unit"/> compares equal to <see langword="null"/>;
+        /// <paramref name="variable"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void Configure(ISystemContext context, BaseAnalogState variable, EUInformation unit)
         {
             if (context == null)

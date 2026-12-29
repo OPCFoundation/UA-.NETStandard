@@ -691,7 +691,9 @@ namespace Opc.Ua.Client.ComplexTypes
             return TypeInfo.GetDataTypeId(type, namespaceTable);
         }
 
-        // Published as a whole: an ExpandedNodeId is not written atomically.
+        /// <summary>
+        /// Published as a whole: an ExpandedNodeId is not written atomically.
+        /// </summary>
         private volatile StrongBox<ExpandedNodeId>? m_declaredDataTypeId;
         private volatile bool m_dataTypeIdFromNamespaceTable;
     }

@@ -58,6 +58,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Initializes the manager with a decorator for the real session-monitor worker task.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal SessionManager(
             IServerInternal server,
             ApplicationConfiguration configuration,

@@ -17,6 +17,11 @@ namespace Opc.Ua.MachineTool.Server
         /// Registers the source and its existing provider facets with scoped lifetime. Use one scope per machine;
         /// the scope owns the source, while its TimeProvider and telemetry services remain borrowed.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="options"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddMachineToolJobSource(
             this IServiceCollection services,
             MachineToolJobSourceOptions options,

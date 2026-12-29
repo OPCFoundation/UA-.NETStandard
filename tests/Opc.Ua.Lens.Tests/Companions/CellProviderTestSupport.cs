@@ -207,6 +207,7 @@ internal sealed class CellProviderTestSession
 /// <summary>
 /// A deterministic enumerator that exposes whether the provider actually stops and disposes on failure.
 /// </summary>
+/// <typeparam name="T">The enumerated item type.</typeparam>
 internal sealed class CellProviderTestEntries<T> : IAsyncEnumerable<T>, IAsyncEnumerator<T>
 {
     public CellProviderTestEntries(ArrayOf<T> values)

@@ -386,6 +386,7 @@ namespace OnboardingDevice
         /// <summary>
         /// Preserves an operation failure when disposing its attempt also fails.
         /// </summary>
+        /// <typeparam name="T">The result of the attempt's operation.</typeparam>
         private static async ValueTask<T> UseAttemptAsync<T>(
             DevicePullSession.Attempt attempt,
             Func<ValueTask<T>> action,

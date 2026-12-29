@@ -85,6 +85,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Atomically publishes operating state and other values from the same authoritative commit.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ApplyAsync(
             ExtrusionOperatingSnapshot snapshot,
             ArrayOf<ExtrusionValue> additionalValues,

@@ -50,6 +50,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Stages an inventory without holding an admission gate during any callback.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<PreparedUpdate> PrepareAsync(
             MachineToolSnapshot snapshot, bool initialize,
             Func<Batch, CancellationToken, ValueTask> stage, CancellationToken cancellationToken)

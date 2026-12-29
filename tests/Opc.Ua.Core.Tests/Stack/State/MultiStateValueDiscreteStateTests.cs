@@ -19,7 +19,9 @@ namespace Opc.Ua.Core.Tests.Stack.State
     [Parallelizable]
     public partial class MultiStateValueDiscreteStateTests
     {
-        // Deliberately sparse / non-zero-based to exercise the EnumValues lookup.
+        /// <summary>
+        /// Deliberately sparse / non-zero-based to exercise the EnumValues lookup.
+        /// </summary>
         private static readonly (long Value, string Name)[] s_states =
             [(1, "one"), (2, "two"), (4, "four"), (8, "eight")];
 

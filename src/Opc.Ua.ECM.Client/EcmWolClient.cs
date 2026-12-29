@@ -18,6 +18,11 @@ namespace Opc.Ua.ECM.Client
         /// <summary>
         /// Creates a WOL-only client. Construction does not call a method or send wake traffic.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> compares equal to <see langword="null"/>;
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public EcmWolClient(ISessionClient session, NodeId powerOffId, ITelemetryContext telemetry)
         {
             if (session == null)
@@ -44,6 +49,11 @@ namespace Opc.Ua.ECM.Client
         /// <summary>
         /// Discovers direct WOL children, including vendor subtypes, without requiring a standby parent.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> compares equal to <see langword="null"/>;
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IAsyncEnumerable<EcmWolClient> DiscoverAsync(
             ISession session,
             NodeId parent,

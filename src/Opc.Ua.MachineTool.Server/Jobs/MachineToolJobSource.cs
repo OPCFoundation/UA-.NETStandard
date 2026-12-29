@@ -260,6 +260,9 @@ namespace Opc.Ua.MachineTool.Server
         /// No user callback runs under a source gate. Failure retains the head for an idempotent retry.
         /// A callback may read but cannot mutate, drain, or dispose this source recursively.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="publishAsync"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask DrainAsync(
             Func<CancellationToken, ValueTask> publishAsync,
             CancellationToken cancellationToken = default)
@@ -445,6 +448,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Resolves an accepted job without accepting observations for invented order identities.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="jobOrderId"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private MachineToolProductionJob GetLegacyJob(string jobOrderId)
         {
             if (jobOrderId == null)

@@ -42,6 +42,9 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Requests a client download from a single source using the standard read-request event.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask RequestReadAsync(
             ISystemContext context,
             ProductionDatasetReadOptionsType options,
@@ -70,6 +73,9 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Requests a client upload, preserving the destination mask and component list.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask RequestWriteAsync(
             ISystemContext context,
             ProductionDatasetWriteOptionsType options,

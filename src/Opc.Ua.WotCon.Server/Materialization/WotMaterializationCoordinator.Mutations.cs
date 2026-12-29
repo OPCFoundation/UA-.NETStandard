@@ -33,11 +33,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// Changes projection eligibility, coordinating required unloading with the registry decision.
         /// Enabling selects future work and retains the configured automatic-refresh behavior.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="groupId">The group ID.</param>
         /// <param name="resourceId">The resource ID.</param>
         /// <param name="enabled">The enabled flag supplied by the caller.</param>
         /// <param name="expectedEpoch">The expected epoch.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<WotRegistryMutationResult> SetEnabledAsync(
             string groupId,
             string resourceId,

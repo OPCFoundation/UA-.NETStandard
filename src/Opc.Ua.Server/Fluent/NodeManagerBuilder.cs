@@ -1293,6 +1293,9 @@ namespace Opc.Ua.Server.Fluent
         /// Records that the user's <c>Configure</c> pass wired a node, so a
         /// NodeSet import cannot silently discard that configuration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> is <see langword="null"/>.
+        /// </exception>
         internal void MarkConfigured(NodeState node)
         {
             if (node is null)
@@ -1306,6 +1309,12 @@ namespace Opc.Ua.Server.Fluent
         /// Links the import batch collected during <c>Configure</c> and
         /// registers the imported nodes with the owning node manager.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="addNodeAsync"/> is <see langword="null"/>;
+        /// <paramref name="existingNodes"/> is <see langword="null"/>;
+        /// <paramref name="removeNodeAsync"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Linking happens exactly once for the whole batch, so a child may
         /// declare a parent from another document or a node the manager

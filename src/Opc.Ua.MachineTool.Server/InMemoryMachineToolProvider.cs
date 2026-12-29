@@ -37,6 +37,9 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         /// <param name="snapshot">The observation to retain.</param>
         /// <param name="cancellationToken">Cancels before committing the observation.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ValueTask SetSnapshotAsync(
             MachineToolSnapshot snapshot,
             CancellationToken cancellationToken = default)

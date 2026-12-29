@@ -15,6 +15,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Submits an in-memory replacement for the exact registered device. The result is acceptance only.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="lifecycle"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Call from the management host, not from an OPC UA method handler exposed to clients.
         /// Retains the serving runtime and policies. The host lifecycle worker owns commit and reports failures
@@ -66,6 +69,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Submits an in-memory replacement for the exact registration handle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="lifecycle"/> compares equal to <see langword="null"/>;
+        /// <paramref name="predecessor"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal StatusCode QueueReplacement(
             INodeManagerLifecycle lifecycle, NodeManagerRegistration predecessor,
             CancellationToken cancellationToken = default)

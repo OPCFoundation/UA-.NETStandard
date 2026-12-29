@@ -312,6 +312,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Snapshots public credentials and serializes installation with reset.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="credentials"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private async ValueTask InstallAsync(
             ProvisionableDeviceCredentials credentials,
             Guid? attemptId,

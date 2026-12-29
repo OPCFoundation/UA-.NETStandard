@@ -284,9 +284,11 @@ namespace Opc.Ua.Types.Tests.Wot
                 !r.IsForward && r.ReferenceType == "ns=1;i=9000" && r.Value == "ns=1;i=1001"), Is.True);
         }
 
-        // OPC 10000-5 assigns these identifiers. They are neither adjacent nor
-        // in name order, which is exactly why they were transposed: 11509 is
-        // not a ModellingRule Object at all.
+        /// <summary>
+        /// OPC 10000-5 assigns these identifiers. They are neither adjacent nor
+        /// in name order, which is exactly why they were transposed: 11509 is
+        /// not a ModellingRule Object at all.
+        /// </summary>
         [TestCase("Mandatory", "i=78")]
         [TestCase("Optional", "i=80")]
         [TestCase("OptionalPlaceholder", "i=11508")]

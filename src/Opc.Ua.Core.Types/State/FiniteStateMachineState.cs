@@ -846,6 +846,11 @@ namespace Opc.Ua
         /// <see cref="NodeState.ReportEventAsync"/> and
         /// <see cref="NodeState.ClearChangeMasksAsync"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="outputArguments"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Uses the protected cause mapping and virtual <see cref="DoTransitionAsync"/>,
         /// not synchronous cause or transition overrides. Subclasses must customize the
@@ -1219,6 +1224,11 @@ namespace Opc.Ua
         /// publication of its transition event and live state changes with
         /// <see cref="NodeState.ReportEventAsync"/> and <see cref="NodeState.ClearChangeMasksAsync"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="outputArguments"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The state remains live and unchanged until notification delivery completes.
         /// Concurrent asynchronous invocations wait for admission; synchronous writes

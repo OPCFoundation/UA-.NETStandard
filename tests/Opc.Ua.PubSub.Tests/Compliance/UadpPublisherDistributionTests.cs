@@ -28,7 +28,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
     [Parallelizable(ParallelScope.All)]
     public sealed class UadpPublisherDistributionTests
     {
-        // DataSets whose DataSetMessage does not fit a 64 byte NetworkMessage.
+        /// <summary>
+        /// DataSets whose DataSetMessage does not fit a 64 byte NetworkMessage.
+        /// </summary>
         private static readonly string[] s_chunkedDataSets = ["Strings", "MixedDataTypes"];
 
         [Test]

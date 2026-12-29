@@ -156,6 +156,9 @@ namespace Opc.Ua.Gds.Server
         /// <summary>
         /// Binds one host's namespace table without permitting a later host to reinterpret receipt identifiers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="namespaceUris"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void BindNamespaceTable(NamespaceTable namespaceUris)
         {
             if (namespaceUris == null)

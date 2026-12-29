@@ -75,6 +75,9 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Uses the compiled declaration rather than a generic child factory that loses member-specific metadata.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private async ValueTask<BaseObjectState> AddDeclaredGroupAsync(
             BaseObjectState parent,
             string declarationName,

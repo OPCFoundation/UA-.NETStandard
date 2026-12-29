@@ -207,6 +207,9 @@ namespace Opc.Ua.Gds.Server
         /// <summary>
         /// Brings the GDS up and binds its handlers to the loaded model.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// <para>
         /// One pass. The certificate authorities are real I/O — opening
@@ -681,6 +684,9 @@ namespace Opc.Ua.Gds.Server
         /// further services to the folder at runtime calls it for each.
         /// </summary>
         /// <param name="authServiceNode">The service object to wire.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="authServiceNode"/> compares equal to <see langword="null"/>.
+        /// </exception>
         protected void ConfigureAuthorizationService(AuthorizationServiceState authServiceNode)
         {
             if (authServiceNode == null)
@@ -704,6 +710,9 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         /// <param name="service">The service object to wire.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="service"/> compares equal to <see langword="null"/>.
+        /// </exception>
         protected async ValueTask ConfigureKeyCredentialServiceAsync(
             KeyCredentialServiceState service,
             CancellationToken cancellationToken = default)
@@ -4030,14 +4039,18 @@ namespace Opc.Ua.Gds.Server
         private readonly ICertificateRequest m_request;
         private readonly ICertificateGroup m_certificateGroupFactory;
 
-        // The certificate authorities this manager brought up and therefore
-        // owns, in configuration order. Filled while the address space comes
-        // up; Dispose releases them from here.
+        /// <summary>
+        /// The certificate authorities this manager brought up and therefore
+        /// owns, in configuration order. Filled while the address space comes
+        /// up; Dispose releases them from here.
+        /// </summary>
         private readonly List<ICertificateGroup> m_ownedCertificateGroups;
 
-        // The same groups indexed by the NodeId of the certificate group node
-        // each is bound to. A group only learns that id in the Configure
-        // pass, so this index stays empty until then.
+        /// <summary>
+        /// The same groups indexed by the NodeId of the certificate group node
+        /// each is bound to. A group only learns that id in the Configure
+        /// pass, so this index stays empty until then.
+        /// </summary>
         private readonly Dictionary<NodeId, ICertificateGroup> m_certificateGroups;
         private Dictionary<NodeId, string> m_certTypeMap = [];
         private IKeyCredentialRequestStore? m_keyCredentialStore;

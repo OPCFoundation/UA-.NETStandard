@@ -25,6 +25,12 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// <param name="components">The exact existing descendant with a HasAddIn reference or subtype.</param>
         /// <param name="configure">Configures components through the shared Machinery builders.</param>
         /// <returns>The same machine builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="components"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IMachineBuilder<TState> WithComponents<TState>(
             this IMachineBuilder<TState> builder,
             MachineComponentsState components,
@@ -49,6 +55,12 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// <summary>
         /// Prepares Machinery bindings for a root whose registration belongs to another companion builder.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>;
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="machine"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Enlist the returned participant with the registration owner. The callback runs during preparation,
         /// before publication. Do not call the callback builder's BuildAsync: the owner registers the tree once.
@@ -120,6 +132,11 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// <summary>
         /// Enlists a binding after node publication and before this machine's successful commitment.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="bind"/> compares equal to <see langword="null"/>;
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// A returned resource is disposed on rollback and owned by the machine on success.
         /// A callback that throws before returning must release any resources it allocated itself.
@@ -147,6 +164,9 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// <summary>
         /// Abandons an unregistered machine after a configuration failure.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Only valid before BuildAsync starts. Releases staged resources and reservations,
         /// never deletes an indexed tree, and makes the abandoned builder unusable.
@@ -363,6 +383,11 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// <summary>
         /// Selects per-result event types from a bounded set of declared ResultReadyEventType subtypes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="createEvent"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Each declared base gets a concrete application subtype before publication. The factory must return
         /// one of the configured exact base types; the binder preserves that selection in the emitted EventType.
@@ -391,6 +416,11 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// <summary>
         /// Prepares companion-specific result fields and sample metadata before any result notification is emitted.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="prepareProjection"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Preparation runs once per publication, before storage. The returned synchronous projection must
         /// capture validated immutable data and only assign fields on its supplied result variable.

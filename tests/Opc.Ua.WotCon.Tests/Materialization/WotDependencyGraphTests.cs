@@ -289,8 +289,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// Verifies that cross document data type cycles distinguish fields from inheritance.
         /// </summary>
         /// <param name="namedFields">The named-fields flag for this test case.</param>
-        /// <param name="nativeFields">The native-fields flag for this test case.</param>
         /// <param name="inheritance">The inheritance flag for this test case.</param>
+        /// <param name="nativeFields">The native-fields flag for this test case.</param>
         [TestCase(false, false, false)]
         [TestCase(true, false, false)]
         [TestCase(false, true, false)]

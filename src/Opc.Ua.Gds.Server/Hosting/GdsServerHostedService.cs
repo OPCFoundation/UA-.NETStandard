@@ -166,6 +166,9 @@ namespace Opc.Ua.Gds.Server.Hosting
         /// </summary>
         /// <param name="requestStore">The optional registered binding-aware request store.</param>
         /// <param name="configure">The node-manager configuration action.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         internal static void ConfigureClientCertificateBoundRequestStore(
             IClientCertificateBoundCertificateRequestStore? requestStore,
             Action<IClientCertificateBoundCertificateRequestStore> configure)
@@ -186,6 +189,9 @@ namespace Opc.Ua.Gds.Server.Hosting
         /// <param name="registeredRequestStore">The optional separately registered binding-aware store.</param>
         /// <param name="requestStore">The request store configured through the legacy registration.</param>
         /// <returns>The selected binding-aware request store, or <c>null</c> when none is available.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="requestStore"/> is <see langword="null"/>.
+        /// </exception>
         internal static IClientCertificateBoundCertificateRequestStore? ResolveClientCertificateBoundRequestStore(
             IClientCertificateBoundCertificateRequestStore? registeredRequestStore,
             ICertificateRequest requestStore)
@@ -202,6 +208,9 @@ namespace Opc.Ua.Gds.Server.Hosting
         /// <see cref="ICertificateStoreResolver"/>, a registered manager that resolves stores, or else
         /// a resolver over the registered <see cref="ICertificateStoreProvider"/> services.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The certificate group and the node manager both use it, so an authority the group creates
         /// in a custom store is found where the node manager looks for it. Returns <c>null</c> when the
@@ -234,6 +243,9 @@ namespace Opc.Ua.Gds.Server.Hosting
         /// store resolver prefers them, then the registered <see cref="ICertificateStoreProvider"/>
         /// services.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// A registered resolver that is not a <see cref="CertificateManager"/> exposes no providers;
         /// register its <see cref="ICertificateStoreProvider"/> as well to use it for signing keys.

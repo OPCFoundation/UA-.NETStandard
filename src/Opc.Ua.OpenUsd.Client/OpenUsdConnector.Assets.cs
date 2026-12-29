@@ -142,8 +142,10 @@ namespace Opc.Ua.OpenUsd.Client
             return false;
         }
 
-        // Streams a served layer's bytes through the Part 5 FileType (Open read → Read
-        // loop → Close). The File's method NodeIds are its Open/Read/Close children.
+        /// <summary>
+        /// Streams a served layer's bytes through the Part 5 FileType (Open read → Read
+        /// loop → Close). The File's method NodeIds are its Open/Read/Close children.
+        /// </summary>
         private async Task<byte[]> ReadServedFileAsync(NodeId fileNodeId, CancellationToken ct)
         {
             Dictionary<string, NodeId> methods = await ChildrenByNameAsync(fileNodeId, ct).ConfigureAwait(false);
@@ -284,8 +286,10 @@ namespace Opc.Ua.OpenUsd.Client
             return diff == 0;
         }
 
-        // Writes a fetched layer to the cache at its (sanitised) relative identifier so
-        // that @...@ references resolve locally. Rejects path traversal / absolute paths.
+        /// <summary>
+        /// Writes a fetched layer to the cache at its (sanitised) relative identifier so
+        /// that @...@ references resolve locally. Rejects path traversal / absolute paths.
+        /// </summary>
         private static string WriteAssetToCache(string cacheDir, string identifier, byte[] bytes)
         {
             string root = Path.GetFullPath(cacheDir);

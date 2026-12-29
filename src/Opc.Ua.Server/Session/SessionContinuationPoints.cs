@@ -159,6 +159,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Persists a browse point before transferring ownership, retaining checked-out generation owners.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="continuationPoint"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void SaveBrowse(ContinuationPoint continuationPoint)
         {
             if (continuationPoint == null)
@@ -463,6 +466,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Invalidates saved and checked-out history sources, disposing only points not executing in a request.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="nodeManager"/> is <see langword="null"/>.
+        /// </exception>
         public void RemoveHistoryForManager(IAsyncNodeManager nodeManager)
         {
             if (nodeManager is null)

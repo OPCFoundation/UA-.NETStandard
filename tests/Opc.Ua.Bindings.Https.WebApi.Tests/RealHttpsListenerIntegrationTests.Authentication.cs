@@ -2214,7 +2214,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(socket.HttpResponseHeaders.ContainsKey("Sec-WebSocket-Accept"), Is.False);
         }
 
-        // 40 days exceeds a single timer wait, so the expiry wait re-arms.
+        /// <summary>
+        /// 40 days exceeds a single timer wait, so the expiry wait re-arms.
+        /// </summary>
         [TestCase(5.0, false, false)]
         [TestCase(40 * 24 * 60.0, false, false)]
         [TestCase(5.0, true, false)]

@@ -680,6 +680,11 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private sealed class HostFormSourceResolver(string source) : IWotThingResolver
         {
+            /// <summary>
+            /// Returns the supplied source document for the expected Thing reference.
+            /// </summary>
+            /// <param name="href">The Thing reference to resolve.</param>
+            /// <param name="context">The WoT resolution context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotResolverResult> ResolveThingAsync(
                 string href, WotResolutionContext context, CancellationToken cancellationToken = default)
@@ -694,6 +699,9 @@ namespace Opc.Ua.Types.Tests.Wot
             Func<WotProjectionFormContext, CancellationToken, ValueTask<ArrayOf<JsonElement>>> handler)
             : IWotProjectionFormProvider
         {
+            /// <summary>
+            /// Returns the projection forms selected by the test handler.
+            /// </summary>
             /// <param name="context">The WoT projection form context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<ArrayOf<JsonElement>> GetFormsAsync(

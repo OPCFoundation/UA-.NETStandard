@@ -955,7 +955,6 @@ namespace Opc.Ua.Tools.Tests
         /// <param name="PerProjectTimeout">The per project timeout.</param>
         /// <param name="TimeoutMinutes">The timeout minutes.</param>
         /// <param name="PackedMinutes">The packed minutes.</param>
-        /// <param name="HangTimeout">The hang timeout.</param>
         /// <param name="Id">The matrix entry identifier.</param>
         /// <param name="Name">The display name of the matrix entry.</param>
         /// <param name="Os">The operating system of the runner.</param>
@@ -966,6 +965,7 @@ namespace Opc.Ua.Tools.Tests
         /// <param name="Coverage">The coverage flag supplied by the caller.</param>
         /// <param name="Projects">The test projects run by the entry.</param>
         /// <param name="Shard">The workload shard name.</param>
+        /// <param name="HangTimeout">The hang timeout.</param>
         public sealed record MatrixEntry(
             string Id,
             string Name,

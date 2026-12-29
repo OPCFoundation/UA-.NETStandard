@@ -75,6 +75,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         /// </summary>
         /// <param name="request">The WoT read request.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<WotReadResult> ReadAsync(
             WotReadRequest request, CancellationToken cancellationToken = default)
         {
@@ -101,6 +104,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         /// </summary>
         /// <param name="request">The WoT write request.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<WotWriteResult> WriteAsync(
             WotWriteRequest request, CancellationToken cancellationToken = default)
         {
@@ -130,6 +136,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         /// </summary>
         /// <param name="request">The WoT invoke request.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<WotInvokeResult> InvokeAsync(
             WotInvokeRequest request, CancellationToken cancellationToken = default)
         {
@@ -145,6 +154,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         /// </summary>
         /// <param name="onNotification">The on notification.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="onNotification"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<IWotSubscription> ObserveAsync(
             Action<WotNotification> onNotification, CancellationToken cancellationToken = default)
         {

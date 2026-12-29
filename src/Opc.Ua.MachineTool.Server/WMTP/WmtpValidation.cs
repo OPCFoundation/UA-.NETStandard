@@ -14,6 +14,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Validates and snapshots mutable OPC UA metadata before staging a sensor.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="definition"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static WmtpMeasurementDefinition Definition(WmtpMeasurementDefinition definition)
         {
             if (definition == null)
@@ -96,6 +99,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Validates a measurement without changing its raw representation or quality.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="sample"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void Sample(WmtpMeasurementSample sample, BuiltInType type)
         {
             if (sample == null)
@@ -118,6 +124,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Validates the selected device observations, without fabricating optional good-zero values.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void Device(WmtpDeviceSnapshot snapshot, WmtpFeatures features)
         {
             if (snapshot == null)
@@ -167,6 +176,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Validates required record fields and permits the specified ancillary defaults.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="record"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void Record(WMTPOutputDataType record)
         {
             if (record == null)
@@ -190,6 +202,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Validates a complete query before count, copy or deletion.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="query"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void Query(WmtpRecordQuery query)
         {
             if (query == null)

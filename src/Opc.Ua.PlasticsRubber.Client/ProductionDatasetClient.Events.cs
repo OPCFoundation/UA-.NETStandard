@@ -91,6 +91,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// Uses generated decoders after validating the exact event type or its standard subtype relationship.
         /// </summary>
         /// <typeparam name="T">The generated request-event record.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private IAsyncEnumerable<T> ObserveRequestsAsync<T>(
             NodeId notifier,
             uint eventType,

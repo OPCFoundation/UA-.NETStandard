@@ -456,6 +456,11 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         /// <param name="owner">The stable candidate owner.</param>
         /// <param name="registrations">The complete registration snapshot for that owner.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="owner"/> compares equal to <see langword="null"/>;
+        /// <paramref name="registrations"/> compares equal to <see langword="null"/>.
+        /// </exception>
         void IHistorianOwnedProviderRegistry.ReplaceOwnedRegistrations(
             object owner,
             HistorianProviderRegistration[] registrations)
@@ -485,6 +490,9 @@ namespace Opc.Ua.Server.Historian
         /// Removes all active registrations contributed by one owner.
         /// </summary>
         /// <param name="owner">The stable candidate owner.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="owner"/> compares equal to <see langword="null"/>.
+        /// </exception>
         void IHistorianOwnedProviderRegistry.RemoveOwnedRegistrations(object owner)
         {
             if (owner == null)
@@ -712,6 +720,11 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         /// <param name="sharedRegistry">The serving registry that may retain candidate providers.</param>
         /// <param name="owner">The candidate owner releasing its staged provider claims.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="owner"/> is <see langword="null"/>;
+        /// <paramref name="sharedRegistry"/> is <see langword="null"/>.
+        /// </exception>
         internal void ExcludeSharedProviderOwnership(
             IHistorianProviderRegistry sharedRegistry,
             object owner)
@@ -810,6 +823,11 @@ namespace Opc.Ua.Server.Historian
         /// <param name="provider">The replacement provider.</param>
         /// <param name="ownsProvider">Whether this registry owns the replacement provider's disposal lifetime.</param>
         /// <returns>The reservation to commit or roll back.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="node"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal IHistorianNodeReplacement BeginNodeReplacement(
             BaseVariableState node,
             IHistorianProvider provider,

@@ -19,8 +19,10 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
     [TestFixture]
     public sealed class AnalyzerPackageTests
     {
-        // DiagnosticIds is linked into both the analyzer and the code-fix assembly, so the
-        // tests use the literal values instead of the ambiguous internal type.
+        /// <summary>
+        /// DiagnosticIds is linked into both the analyzer and the code-fix assembly, so the
+        /// tests use the literal values instead of the ambiguous internal type.
+        /// </summary>
         private const string kCategory = "Migration";
 
         private const string kHelpLinkBase =

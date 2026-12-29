@@ -231,6 +231,11 @@ namespace Opc.Ua.Server
         /// Shared connection capacity must support the advertised Session maximum plus one
         /// ordinary reconnect channel; reserved ingress capacity is not counted toward this guarantee.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>;
+        /// <paramref name="rateLimits"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ServerResourceIsolationPlan CreateRuntimePlan(
             ApplicationConfiguration configuration,
             ServerRateLimitOptions rateLimits,

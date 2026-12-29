@@ -38,6 +38,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Opens the actual extrusion-specific Machinery item state, including its execution submachine.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="device"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<ExtrusionMachineryItemState_StateMachineTypeClient> ItemStateAsync(
             this ExtrusionDeviceTypeClient device,
             CancellationToken cancellationToken = default)
@@ -60,6 +63,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Opens the independent Machinery operation-mode state machine.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="device"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<MachineryOperationModeStateMachineTypeClient> OperationModeAsync(
             this ExtrusionDeviceTypeClient device,
             CancellationToken cancellationToken = default)
@@ -82,6 +88,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Opens the complete OPC 40083 production-dataset protocol on this device's existing session.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="device"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<ProductionDatasetClient> ProductionDatasetsAsync(
             this ExtrusionDeviceTypeClient device,
             CancellationToken cancellationToken = default)
@@ -100,6 +109,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Resets selected common maintenance through the generated method proxy.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="device"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask ResetMaintenanceAsync(
             this ExtrusionDeviceTypeClient device,
             CancellationToken cancellationToken = default)

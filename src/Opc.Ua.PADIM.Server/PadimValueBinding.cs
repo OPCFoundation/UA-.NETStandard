@@ -271,6 +271,11 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Enables remote writes only with an explicit provider and session-aware authorization policy.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="authorizer"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public PadimValueBinding WithWrites(IPadimWriteProvider provider, IPadimAuthorizer authorizer)
         {
             if (provider == null)

@@ -136,6 +136,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The operation receiving the view.</param>
         /// <returns>The scope releasing borrowed service ownership.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         internal RequestExecutionState.RoutingScope CaptureRouting(OperationContext context)
         {
             if (context is null)

@@ -300,6 +300,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(connections, Is.EqualTo(1));
         }
 
+        /// <summary>
         /// Verifies that an event without a selection compiles the implicit default.
         /// </summary>
         [Test]

@@ -289,6 +289,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Returns a device snapshot, or null when the device is unknown.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="productInstanceUri"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ValueTask<DeviceRegistrarDevice?> FindDeviceAsync(
             string productInstanceUri,
             CancellationToken cancellationToken = default)

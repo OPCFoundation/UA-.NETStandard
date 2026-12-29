@@ -933,6 +933,9 @@ namespace Opc.Ua.WotCon.Server.Registry
         /// <inheritdoc/>
         /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="request">The WoT upsert resource request.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<WotRegistryMutationResult> UpsertResourceAsync(
             WotUpsertResourceRequest request,
             CancellationToken cancellationToken = default)

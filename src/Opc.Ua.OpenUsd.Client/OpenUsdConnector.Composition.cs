@@ -185,9 +185,11 @@ namespace Opc.Ua.OpenUsd.Client
             }
         }
 
-        // Resolve the component Objects (with their own OpenUsdRepresentation AddIn)
-        // reachable from the represented Object: its direct children plus one level of
-        // Folder children, filtered by ComponentTypeDefinition when supplied.
+        /// <summary>
+        /// Resolve the component Objects (with their own OpenUsdRepresentation AddIn)
+        /// reachable from the represented Object: its direct children plus one level of
+        /// Folder children, filtered by ComponentTypeDefinition when supplied.
+        /// </summary>
         private async Task<List<(NodeId, NodeId, string)>> ResolveComponentRepsAsync(
             NodeId parent, ComponentInfo c, CancellationToken ct)
         {
@@ -351,9 +353,11 @@ namespace Opc.Ua.OpenUsd.Client
             _ = RunRecomposeAsync();
         }
 
-        // Serializes model-change reconciliation and coalesces overlapping requests into a
-        // single trailing run, so two events can never run RecomposeAsync concurrently and
-        // no event is lost.
+        /// <summary>
+        /// Serializes model-change reconciliation and coalesces overlapping requests into a
+        /// single trailing run, so two events can never run RecomposeAsync concurrently and
+        /// no event is lost.
+        /// </summary>
         private async Task RunRecomposeAsync()
         {
             Interlocked.Exchange(ref m_recomposePending, 1);

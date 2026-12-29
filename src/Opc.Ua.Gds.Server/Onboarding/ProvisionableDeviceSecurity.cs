@@ -1276,6 +1276,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Reads server-owned channel evidence rather than accepting a caller-supplied certificate or fingerprint.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static ByteString GetPeer(ISystemContext context)
         {
             if (context == null)

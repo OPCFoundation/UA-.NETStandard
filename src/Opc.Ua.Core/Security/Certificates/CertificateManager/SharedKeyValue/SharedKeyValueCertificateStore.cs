@@ -400,6 +400,9 @@ namespace Opc.Ua
         /// <summary>
         /// Checks the backend and protector for both direct and provider-based construction.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="store"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static IRecordProtector RequireProtection(ISharedKeyValueStore store, IRecordProtector? protector)
         {
             if (store == null)

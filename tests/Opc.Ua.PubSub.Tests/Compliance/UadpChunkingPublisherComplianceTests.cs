@@ -26,7 +26,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         private const string Cu = "PubSub Publisher UADP chunking | ";
         private const uint ChunkingMaxNetworkMessageSize = 64;
 
-        // A secured chunk also carries the 14 byte SecurityHeader and the 32 byte signature.
+        /// <summary>
+        /// A secured chunk also carries the 14 byte SecurityHeader and the 32 byte signature.
+        /// </summary>
         private const uint SecuredChunkingMaxNetworkMessageSize = 128;
 
         [Test]

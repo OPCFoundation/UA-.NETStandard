@@ -82,6 +82,9 @@ namespace Opc.Ua.AutoID.Server
         /// <summary>
         /// Rejects invalid settings and unknown code indexes without calling the provider.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="parameters"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void ValidateParameters(AutoIdScanParameters parameters, ArrayOf<string> codes)
         {
             if (parameters == null)

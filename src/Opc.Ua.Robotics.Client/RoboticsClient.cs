@@ -235,6 +235,9 @@ namespace Opc.Ua.Robotics.Client
         /// <param name="name">
         /// Receives the friendly type name when the method returns <c>true</c>.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="namespaceUris"/> is <see langword="null"/>.
+        /// </exception>
         public static bool TryGetRoboticsTypeName(
             NodeId typeDefinition, NamespaceTable namespaceUris, out string? name)
         {

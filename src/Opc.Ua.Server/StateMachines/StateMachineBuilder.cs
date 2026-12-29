@@ -812,6 +812,9 @@ namespace Opc.Ua.Server.StateMachines
         /// Binds an already modelled child machine to a state of a generated or standard parent machine.
         /// </summary>
         /// <typeparam name="TChild">The generated or declarative child state-machine type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="child"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The information model must declare HasSubStateMachine on the parent state.
         /// This method attaches execution behavior without modifying shared type definitions.

@@ -24,6 +24,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// <param name="context">The server system context.</param>
         /// <param name="result">The materialization result to export.</param>
         /// <returns>The reconstructed composed scene.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="result"/> is <see langword="null"/>.
+        /// </exception>
         public static UsdStage ExportUsdStage(
             this ISystemContext context, UsdMaterializationResult result)
         {

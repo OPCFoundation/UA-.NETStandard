@@ -21,6 +21,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers a standalone Machinery owner and the GMS model without enabling any optional instance feature.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddGms(
             this IOpcUaServerBuilder builder, Action<GmsServerOptions>? configure = null)
         {
@@ -43,6 +46,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Adds the GMS and MachineTool/Result model closure to an existing owner, never another DI/Machinery manager.
         /// No result store or equipment provider is registered globally.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddGmsToMachinery(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -86,6 +92,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Configures native instances on an explicitly selected compatible existing namespace owner.
         /// </summary>
         /// <typeparam name="TNodeManager">The exact existing DI/Machinery owner.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureGmsFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<IMachineryBuildContext, CancellationToken, ValueTask> configure)

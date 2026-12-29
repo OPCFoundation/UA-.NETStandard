@@ -310,8 +310,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that known simple data type facets do not make prefix aliases incomparable.
         /// </summary>
-        /// <param name="sameMinimum">The same-minimum flag for this test case.</param>
         /// <param name="alias">The alias flag for this test case.</param>
+        /// <param name="sameMinimum">The same-minimum flag for this test case.</param>
         [Test]
         public async Task KnownSimpleDataTypeFacetsDoNotMakePrefixAliasesIncomparable(
             [Values] bool alias, [Values] bool sameMinimum)

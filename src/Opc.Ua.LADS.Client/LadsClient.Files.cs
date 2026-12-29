@@ -22,6 +22,9 @@ namespace Opc.Ua.LADS.Client
         /// <exception cref="ServiceResultException">
         /// <see cref="StatusCodes.BadNotSupported"/> when the result file has no <c>File</c> object.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<long> DownloadResultFileAsync(
             LadsResultFile file,
             Stream destination,

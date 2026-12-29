@@ -57,6 +57,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Opens an instance method that optionally returns companion-specific outputs after the handle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> is <see langword="null"/>.
+        /// </exception>
         public static ValueTask<uint> OpenOwnedAsync(
             this FileTypeClient file, byte mode, NodeId openId, NodeId closeId, bool allowAdditionalOutputs,
             CancellationToken ct = default)
@@ -268,6 +271,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// A received non-Bad terminal result is not a reason to issue a second Close.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="error"/> is <see langword="null"/>.
+        /// </exception>
         public static bool ShouldCloseAfterFailure(bool closing, Exception error)
         {
             if (error is null)
@@ -407,6 +413,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Releases the handle through a resolved instance method when the server rejected the declaration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> is <see langword="null"/>.
+        /// </exception>
         internal static async ValueTask CloseAfterFailureAsync(this FileTypeClient file, uint handle, NodeId closeId)
         {
             if (file is null)

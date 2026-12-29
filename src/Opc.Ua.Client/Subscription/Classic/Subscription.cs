@@ -5047,7 +5047,10 @@ namespace Opc.Ua.Client
             public AcknowledgementScope? AcknowledgementScope;
             public INotificationDelivery? Delivery;
             public bool Materializing;
-            // Once a transfer has supplied an inventory, a null owner means no copy was reserved.
+
+            /// <summary>
+            /// Once a transfer has supplied an inventory, a null owner means no copy was reserved.
+            /// </summary>
             public bool HasTransferResult;
             public volatile ISession? RepublishOwner;
             public bool NotifySession;

@@ -1361,7 +1361,10 @@ namespace Opc.Ua.Server
         private const int kRoutingPinReleased = 3;
         private const int kRoutingPinTemporary = 4;
         private const int kRoutingPinDisposedActive = 5;
-        // Once installed, a cohort never reuses states accepted by stale null-cohort bootstrap paths.
+
+        /// <summary>
+        /// Once installed, a cohort never reuses states accepted by stale null-cohort bootstrap paths.
+        /// </summary>
         private const int kRoutingPinCohortIdle = 6;
         private const int kRoutingPinCohortOwned = 7;
     }

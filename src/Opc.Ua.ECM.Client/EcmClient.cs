@@ -19,6 +19,11 @@ namespace Opc.Ua.ECM.Client
         /// <summary>
         /// Creates a client for a discovered standby object and optional WOL object.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> compares equal to <see langword="null"/>;
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public EcmClient(
             ISessionClient session,
             NodeId standbyId,
@@ -56,6 +61,11 @@ namespace Opc.Ua.ECM.Client
         /// Discovers direct standby children and conforming vendor subtypes using the current namespace table.
         /// Use the application's device/component parent or DI DeviceSet as the starting node.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> compares equal to <see langword="null"/>;
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IAsyncEnumerable<EcmClient> DiscoverAsync(
             ISession session,
             NodeId parent,

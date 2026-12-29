@@ -21,6 +21,11 @@ namespace Opc.Ua.GMS
         /// <param name="nodes">The destination predefined-node collection.</param>
         /// <param name="context">The context that owns the namespace table.</param>
         /// <returns>The original collection.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="nodes"/> is <see langword="null"/>.
+        /// </exception>
         public static NodeStateCollection AddGmsTypeSystem(this NodeStateCollection nodes, ISystemContext context)
         {
             if (nodes is null)
@@ -62,6 +67,9 @@ namespace Opc.Ua.GMS
         /// </summary>
         /// <param name="builder">The encodeable factory builder.</param>
         /// <returns>The builder for further registration or commit.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IEncodeableFactoryBuilder AddGmsTypeSystem(this IEncodeableFactoryBuilder builder)
         {
             if (builder is null)
@@ -78,6 +86,9 @@ namespace Opc.Ua.GMS
         /// </summary>
         /// <param name="builder">The node-state factory builder.</param>
         /// <returns>The builder for further registration.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static INodeStateFactoryBuilder AddGmsTypeSystem(this INodeStateFactoryBuilder builder)
         {
             if (builder is null)

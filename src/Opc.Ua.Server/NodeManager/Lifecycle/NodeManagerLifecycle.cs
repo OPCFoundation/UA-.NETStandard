@@ -462,6 +462,9 @@ namespace Opc.Ua.Server
         /// <exception cref="AggregateException">
         /// One or more generation shutdown preparations fail, optionally together with private cleanup.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="server"/> is <see langword="null"/>.
+        /// </exception>
         internal async ValueTask CompleteShutdownAsync(
             IServerInternal server,
             bool retireSystems,
@@ -1161,6 +1164,9 @@ namespace Opc.Ua.Server
         /// <param name="server">The owning server.</param>
         /// <param name="nodeManager">The manager whose ownership is tested.</param>
         /// <returns>Whether an active subscription retains manager-owned items.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="server"/> is <see langword="null"/>.
+        /// </exception>
         internal static bool HasActiveMonitoredItems(
             IServerInternal server,
             IAsyncNodeManager nodeManager)

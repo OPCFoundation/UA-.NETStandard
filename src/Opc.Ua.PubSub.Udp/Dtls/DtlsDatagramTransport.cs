@@ -25,6 +25,9 @@ namespace Opc.Ua.PubSub.Udp.Dtls
         /// <summary>
         /// Initializes a new <see cref="DtlsDatagramTransport"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="udpOptions"/> is <see langword="null"/>.
+        /// </exception>
         public DtlsDatagramTransport(
             PubSubConnectionDataType connection,
             UdpEndpoint endpoint,

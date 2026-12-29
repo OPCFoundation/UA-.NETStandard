@@ -41,6 +41,9 @@ namespace Opc.Ua.Server
         /// <param name="manager">The master node manager providing live owners.</param>
         /// <param name="context">The operation selecting the view, or null for live work.</param>
         /// <returns>The owners in the selected routing image, in dispatch order.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> is <see langword="null"/>.
+        /// </exception>
         public static ArrayOf<IAsyncNodeManager> GetNodeManagers(
             this IMasterNodeManager manager,
             OperationContext? context)
@@ -61,6 +64,11 @@ namespace Opc.Ua.Server
         /// <param name="context">The operation selecting the view, or null for live work.</param>
         /// <param name="owner">The exact NodeManager that owns the state.</param>
         /// <returns>The selected image, or null if that view has no image for the owner.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="owner"/> is <see langword="null"/>;
+        /// <paramref name="source"/> is <see langword="null"/>.
+        /// </exception>
         public static INodeManagerReadImage? GetReadImage(
             this INodeManagerReadImageSource source,
             OperationContext? context,

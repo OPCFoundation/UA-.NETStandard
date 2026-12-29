@@ -16,6 +16,9 @@ namespace Opc.Ua.Scales.Server
         /// <summary>
         /// Gets or creates the owner's shared Scales runtime after its models have loaded.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The first call selects the runtime options. Every DI owner releases the runtime
         /// automatically through <see cref="DiNodeManager.RegisterResource"/>.

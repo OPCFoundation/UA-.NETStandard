@@ -78,6 +78,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="eventId">The event ID.</param>
         /// <param name="source">The event identity source.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="source"/> is <see langword="null"/>.
+        /// </exception>
         public EventIdentityReservation ReserveEventIdentity(ByteString eventId, IEventIdentitySource source)
         {
             if (source is null)
@@ -150,6 +153,11 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="occurrence">The filter target.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="occurrence"/> is <see langword="null"/>.
+        /// </exception>
         public void AdmitEvent(ISystemContext context, IFilterTarget occurrence)
         {
             if (context is null)

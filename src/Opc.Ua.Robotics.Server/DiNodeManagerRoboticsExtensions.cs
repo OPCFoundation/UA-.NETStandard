@@ -16,6 +16,9 @@ namespace Opc.Ua.Robotics.Server
         /// Creates a Robotics build context after validating that the custom
         /// manager exposes the required DI and Robotics model nodes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IRoboticsBuildContext CreateRoboticsBuildContext(
             this DiNodeManager manager,
             RoboticsServerOptions options,

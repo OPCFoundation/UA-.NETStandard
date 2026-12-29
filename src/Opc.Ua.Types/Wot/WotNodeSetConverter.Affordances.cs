@@ -19,6 +19,11 @@ namespace Opc.Ua.Wot
         /// <param name="document">The WoT document.</param>
         /// <param name="nodeSet">The node set.</param>
         /// <param name="rootNodeId">The root node identifier.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="document"/> is <see langword="null"/>;
+        /// <paramref name="nodeSet"/> is <see langword="null"/>.
+        /// </exception>
         public static ArrayOf<WotConvertedAffordance> ResolveAffordanceNodes(
             WotDocument document,
             UANodeSet nodeSet,

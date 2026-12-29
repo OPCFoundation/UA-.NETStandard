@@ -2494,8 +2494,8 @@ namespace Opc.Ua.Wot
             /// <paramref name="nodeId"/>, if a Node with that NodeId exists.
             /// </summary>
             /// <param name="nodeId">The node ID.</param>
-            /// <param name="referenceType">The reference type.</param>
             /// <param name="owner">The NodeId of the Node that owns the Reference.</param>
+            /// <param name="referenceType">The reference type.</param>
             public void Add(string owner, string nodeId, string? referenceType)
             {
                 for (; m_indexed < m_items.Count; m_indexed++)

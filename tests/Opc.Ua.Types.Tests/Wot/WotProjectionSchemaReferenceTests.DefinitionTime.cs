@@ -18,8 +18,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that host prefix namespace is bound when defined.
         /// </summary>
-        /// <param name="objectForm">The object-form flag for this test case.</param>
         /// <param name="before">The before flag for this test case.</param>
+        /// <param name="objectForm">The object-form flag for this test case.</param>
         [Test]
         public async Task HostPrefixNamespaceIsBoundWhenDefined(
             [Values] bool before, [Values] bool objectForm,
@@ -52,8 +52,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that host term alias is bound when defined.
         /// </summary>
-        /// <param name="objectForm">The object-form flag for this test case.</param>
         /// <param name="before">The before flag for this test case.</param>
+        /// <param name="objectForm">The object-form flag for this test case.</param>
         [Test]
         public async Task HostTermAliasIsBoundWhenDefined([Values] bool before, [Values] bool objectForm)
         {

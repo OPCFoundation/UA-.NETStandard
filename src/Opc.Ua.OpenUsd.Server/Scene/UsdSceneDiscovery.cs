@@ -47,6 +47,11 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// When supplied it is used as-is, so one connector discovers both the external-stage
         /// bindings and the in-server materialized stages (§10).</param>
         /// <returns>The stages folder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="server"/> is <see langword="null"/>.
+        /// </exception>
         public static FolderState EnsureStagesFolder(
             this ISystemContext context,
             NodeState server,
@@ -73,6 +78,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// <summary>
         /// Resolves the materialized attribute Variable a Part 1 live binding targets (§10).
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="result"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Part 1 ≥ 0.3.0 carries the target two ways and a Server should author both, so
         /// path-resolving and NodeId-resolving connectors agree: the optional
@@ -145,6 +153,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// <param name="targetPropertyName">The attribute name.</param>
         /// <param name="attribute">The resolved attribute Variable.</param>
         /// <returns><c>true</c> when the binding names this stage and the target resolves.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="result"/> is <see langword="null"/>.
+        /// </exception>
         public static bool TryResolveBindingTarget(
             this UsdMaterializationResult result,
             NodeId targetStage,
@@ -178,6 +189,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// <param name="targetPropertyName">The attribute name.</param>
         /// <param name="attribute">The resolved attribute Variable.</param>
         /// <returns><c>true</c> when exactly the named stage resolves the target.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="results"/> is <see langword="null"/>.
+        /// </exception>
         public static bool TryResolveBindingTarget(
             this IEnumerable<UsdMaterializationResult> results,
             NodeId targetStage,
@@ -231,6 +245,12 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// same attribute to a NodeId and writes it as the optional <c>TargetNodeId</c> so
         /// NodeId-resolving and path-resolving connectors agree (§10).
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="binding"/> is <see langword="null"/>;
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="result"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The binding is typed only as a <see cref="NodeState"/> and the member is addressed by
         /// BrowseName, so Part 2 authors the Part 1 member without a compile-time dependency on
@@ -292,6 +312,12 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// <param name="part1NamespaceIndex">The namespace index of the Part 1 Bindings
         /// companion.</param>
         /// <returns><c>true</c> when the target resolved and <c>TargetNodeId</c> was authored.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="binding"/> is <see langword="null"/>;
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="results"/> is <see langword="null"/>.
+        /// </exception>
         public static bool TryAuthorBindingTargetNodeId(
             this IEnumerable<UsdMaterializationResult> results,
             ISystemContext context,

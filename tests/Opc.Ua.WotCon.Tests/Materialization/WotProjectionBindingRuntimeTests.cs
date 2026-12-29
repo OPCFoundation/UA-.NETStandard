@@ -119,8 +119,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// </summary>
         /// <param name="operationStatus">The operation status used by this test case.</param>
         /// <param name="valueStatus">The value status used by this test case.</param>
-        /// <param name="expectedStatus">The expected status asserted by the test.</param>
         /// <param name="structured">The structured flag for this test case.</param>
+        /// <param name="expectedStatus">The expected status asserted by the test.</param>
         [TestCaseSource(nameof(s_readQualityCases))]
         public async Task ReadCombinesOperationAndValueQuality(
             bool structured,

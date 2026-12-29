@@ -2210,6 +2210,7 @@ namespace Opc.Ua.ECM.Tests
         /// <summary>
         /// Starts a typed operation and records whether it returns while the sink remains blocked.
         /// </summary>
+        /// <typeparam name="T">The operation's result type.</typeparam>
         private static async Task<(bool ReturnedBeforeRelease, Task<T> Operation)>
             CompleteAfterGatedNotificationAsync<T>(
             Func<Task<T>> startOperation,

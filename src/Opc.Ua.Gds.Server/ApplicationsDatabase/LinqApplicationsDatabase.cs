@@ -34,8 +34,10 @@ namespace Opc.Ua.Gds.Server.Database.Linq
         public string? ProductUri { get; set; }
         public string? ServerCapabilities { get; set; }
 
-        // Settable for the JSON serializer: a get-only property is skipped on
-        // deserialization, which lost the certificates on every reload.
+        /// <summary>
+        /// Settable for the JSON serializer: a get-only property is skipped on
+        /// deserialization, which lost the certificates on every reload.
+        /// </summary>
         [JsonInclude]
         public Dictionary<string, byte[]> Certificate { get; internal set; }
 

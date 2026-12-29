@@ -93,8 +93,10 @@ namespace Pumps
             public bool AlarmActiveState => Simulation?.AlarmActive ?? false;
         }
 
-        // Written while the address space is built and while a pump is added at
-        // runtime; read by the 250 ms simulation tick.
+        /// <summary>
+        /// Written while the address space is built and while a pump is added at
+        /// runtime; read by the 250 ms simulation tick.
+        /// </summary>
         private readonly ConcurrentDictionary<NodeId, PumpTwin> m_twins = new();
 
         /// <summary>
@@ -252,7 +254,9 @@ namespace Pumps
             }
         }
 
-        // Loads the embedded artist-authored USD layers this server serves (spec §5.15).
+        /// <summary>
+        /// Loads the embedded artist-authored USD layers this server serves (spec §5.15).
+        /// </summary>
         private static List<ServedAsset> LoadServedAssets()
         {
             return new List<ServedAsset>
@@ -283,9 +287,11 @@ namespace Pumps
             definition.Configure(LinkOpenUsdRootToServerAsync);
         }
 
-        // Adds the Server -> OpenUSD forward reference through the address space
-        // editor, which publishes it on the core node manager, so the
-        // well-known facility is browsable from the Server Object (spec §4.2).
+        /// <summary>
+        /// Adds the Server -> OpenUSD forward reference through the address space
+        /// editor, which publishes it on the core node manager, so the
+        /// well-known facility is browsable from the Server Object (spec §4.2).
+        /// </summary>
         private async ValueTask LinkOpenUsdRootToServerAsync(
             AddressSpaceActivationContext activation,
             CancellationToken cancellationToken)
@@ -304,9 +310,11 @@ namespace Pumps
                 "Linked OpenUSD facility under the Server Object (i=2253).");
         }
 
-        // Call before AddressSpace.AddNodeAsync(pump), so the binding source
-        // NodeIds captured here are the per-instance ones the generated
-        // CreateOrReplace/AddXxx helpers assigned.
+        /// <summary>
+        /// Call before AddressSpace.AddNodeAsync(pump), so the binding source
+        /// NodeIds captured here are the per-instance ones the generated
+        /// CreateOrReplace/AddXxx helpers assigned.
+        /// </summary>
         private void AttachOpenUsdRepresentation(PumpState pump, int pumpNumber)
         {
             if (m_plantStage == null)
@@ -639,8 +647,10 @@ namespace Pumps
         /// </summary>
         private const double FluidSurfaceScale = 0.2;
 
-        // ECLASS-style IRDI for "volume flow rate" — a portable semantic id a
-        // connector can use to resolve the source across vendors (0.2 SemanticSource).
+        /// <summary>
+        /// ECLASS-style IRDI for "volume flow rate" — a portable semantic id a
+        /// connector can use to resolve the source across vendors (0.2 SemanticSource).
+        /// </summary>
         private const string MassFlowSemanticId = "0173-1#02-AAO677#002";
 
         /// <summary>
@@ -676,9 +686,11 @@ namespace Pumps
             return false;
         }
 
-        // Creates a simple Variable child on the pump (used for the 0.2 command
-        // setpoint and alarm-active demo signals), assigning a per-instance NodeId
-        // immediately: the node is hand-built, so no generated helper assigns one.
+        /// <summary>
+        /// Creates a simple Variable child on the pump (used for the 0.2 command
+        /// setpoint and alarm-active demo signals), assigning a per-instance NodeId
+        /// immediately: the node is hand-built, so no generated helper assigns one.
+        /// </summary>
         private BaseDataVariableState CreatePumpVariable(
             PumpState pump, string name, NodeId dataType, Variant initialValue, bool writable)
         {
@@ -728,9 +740,11 @@ namespace Pumps
             }
         }
 
-        // Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: binds the
-        // plant stage and forwards. The binding-authoring logic lives in the SDK
-        // (OpenUsdRepresentationAuthoring.AddLiveBinding), not in this sample.
+        /// <summary>
+        /// Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: binds the
+        /// plant stage and forwards. The binding-authoring logic lives in the SDK
+        /// (OpenUsdRepresentationAuthoring.AddLiveBinding), not in this sample.
+        /// </summary>
         private void CreateBinding(
             OpenUsdRepresentationState rep, ushort ns, string name,
             Guid bindingDefinitionId, NodeId sourceNodeId, string targetPrimPath,

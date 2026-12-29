@@ -104,10 +104,12 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.True);
         }
 
-        // The canonical schema-to-DataType table of WoT Binding §6.11.4. A bare
-        // integer and number infer the abstract Integer and Number; a string is
-        // refined by contentEncoding and format, which is the only way a
-        // ByteString, DateTime, Guid or UriString survives as JSON Schema.
+        /// <summary>
+        /// The canonical schema-to-DataType table of WoT Binding §6.11.4. A bare
+        /// integer and number infer the abstract Integer and Number; a string is
+        /// refined by contentEncoding and format, which is the only way a
+        /// ByteString, DateTime, Guid or UriString survives as JSON Schema.
+        /// </summary>
         [TestCase("\"type\":\"boolean\"", "i=1")]
         [TestCase("\"type\":\"integer\"", "i=27")]
         [TestCase("\"type\":\"number\"", "i=26")]
@@ -127,8 +129,10 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(variable.DataType, Is.EqualTo(expected));
         }
 
-        // §6.11.4: an explicit annotation selects a concrete or otherwise
-        // different built-in, and outranks whatever the json type would infer.
+        /// <summary>
+        /// §6.11.4: an explicit annotation selects a concrete or otherwise
+        /// different built-in, and outranks whatever the json type would infer.
+        /// </summary>
         [Test]
         public void ExplicitDataTypeAnnotationOutranksInference()
         {
@@ -139,10 +143,12 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(variable.DataType, Is.EqualTo("i=10"));
         }
 
-        // §6.11.4: inference fails rather than guesses. JSON member order
-        // carries no meaning, so beyond one property the order is mandatory;
-        // and a bare integer or number inside a Structure is ambiguous, because
-        // permitting subtype values would need a subtyped-value kind.
+        /// <summary>
+        /// §6.11.4: inference fails rather than guesses. JSON member order
+        /// carries no meaning, so beyond one property the order is mandatory;
+        /// and a bare integer or number inside a Structure is ambiguous, because
+        /// permitting subtype values would need a subtyped-value kind.
+        /// </summary>
         [TestCase(
             "\"uav:dataTypeName\":\"demo:NoOrder\",\"type\":\"object\"," +
             "\"properties\":{\"A\":{\"type\":\"boolean\"},\"B\":{\"type\":\"boolean\"}}",
@@ -175,8 +181,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 Has.Some.Contains(expected));
         }
 
-        // §6.11.5: a bare enum array states values but never names them, so it
-        // shall not infer an Enumeration.
+        /// <summary>
+        /// §6.11.5: a bare enum array states values but never names them, so it
+        /// shall not infer an Enumeration.
+        /// </summary>
         [Test]
         public void BareEnumArrayDoesNotInferAnEnumeration()
         {
@@ -189,8 +197,10 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(inferred.Definition, Is.Null);
         }
 
-        // §6.11.5: an integer oneOf whose branches each carry a const and a
-        // name does infer one, values intact.
+        /// <summary>
+        /// §6.11.5: an integer oneOf whose branches each carry a const and a
+        /// name does infer one, values intact.
+        /// </summary>
         [Test]
         public void NamedOneOfInfersAnEnumeration()
         {
@@ -209,8 +219,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.EqualTo(s_namedOneOfEnumValues));
         }
 
-        // §6.11.4: the required array decides optionality, and uav:fieldOrder
-        // decides encoding order rather than JSON member order.
+        /// <summary>
+        /// §6.11.4: the required array decides optionality, and uav:fieldOrder
+        /// decides encoding order rather than JSON member order.
+        /// </summary>
         [Test]
         public void RequiredDecidesOptionalityAndOrderIsTaken()
         {
@@ -230,10 +242,12 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.EqualTo(s_statedFieldOptionality));
         }
 
-        // The reference validator shipped with the specification enforces these
-        // as mutations of its own example: each breaks one rule and shall be
-        // caught. They matter to a converter as much as to a validator, because
-        // accepting them materializes a malformed OPC UA definition silently.
+        /// <summary>
+        /// The reference validator shipped with the specification enforces these
+        /// as mutations of its own example: each breaks one rule and shall be
+        /// caught. They matter to a converter as much as to a validator, because
+        /// accepting them materializes a malformed OPC UA definition silently.
+        /// </summary>
         [TestCase("optional field in a plain Structure", "\"uav:isOptional\":true", "no room")]
         [TestCase("subtyped value in a plain Structure", "\"uav:allowSubtypes\":true", "subtyped-value")]
         public void FacetContradictingItsStructureKindIsRejected(
@@ -256,8 +270,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 Has.Some.Contains(expected));
         }
 
-        // ArrayDimensions carries one bound per dimension, so a rank of two
-        // with a single dimension describes nothing coherent.
+        /// <summary>
+        /// ArrayDimensions carries one bound per dimension, so a rank of two
+        /// with a single dimension describes nothing coherent.
+        /// </summary>
         [Test]
         public void ArrayDimensionsDisagreeingWithValueRankIsRejected()
         {
@@ -273,8 +289,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 Has.Some.Contains("one bound per dimension"));
         }
 
-        // The same shape stated coherently is accepted, so the checks above
-        // reject the contradiction rather than the facet.
+        /// <summary>
+        /// The same shape stated coherently is accepted, so the checks above
+        /// reject the contradiction rather than the facet.
+        /// </summary>
         [Test]
         public void CoherentRankAndDimensionsAreAccepted()
         {
@@ -363,9 +381,11 @@ namespace Opc.Ua.Types.Tests.Wot
                 Has.Some.Contains(expected));
         }
 
-        // §6.11.3 states inherited fields first, and the encoding writes them
-        // before the subtype's own, so a renamed or dropped inherited field
-        // shifts everything after it and the value decodes as something else.
+        /// <summary>
+        /// §6.11.3 states inherited fields first, and the encoding writes them
+        /// before the subtype's own, so a renamed or dropped inherited field
+        /// shifts everything after it and the value decodes as something else.
+        /// </summary>
         [TestCase("\"Renamed\",\"State\",\"Extra\"", "where it inherits")]
         [TestCase("\"Value\",\"Extra\"", "where it inherits")]
         [TestCase("\"State\",\"Value\",\"Extra\"", "where it inherits")]
@@ -383,8 +403,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 Has.Some.Contains(expected));
         }
 
-        // The same subtype stating its inherited prefix faithfully is accepted,
-        // so the check rejects the change rather than the inheritance.
+        /// <summary>
+        /// The same subtype stating its inherited prefix faithfully is accepted,
+        /// so the check rejects the change rather than the inheritance.
+        /// </summary>
         [Test]
         public void SubtypeRepeatingItsInheritedFieldsIsAccepted()
         {
@@ -400,10 +422,12 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.Empty);
         }
 
-        // §6.11.5, narrowed by the spec PR: an OptionSet's base shall be the
-        // concrete Byte, UInt16, UInt32 or UInt64, and shall be wide enough for
-        // the highest authored bit. An abstract base says only that some bits
-        // exist, not how many.
+        /// <summary>
+        /// §6.11.5, narrowed by the spec PR: an OptionSet's base shall be the
+        /// concrete Byte, UInt16, UInt32 or UInt64, and shall be wide enough for
+        /// the highest authored bit. An abstract base says only that some bits
+        /// exist, not how many.
+        /// </summary>
         [TestCase("i=28", 0, "does not say how many bits")]
         [TestCase("i=27", 0, "does not say how many bits")]
         [TestCase("i=3", 8, "cannot represent")]
@@ -423,8 +447,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 Has.Some.Contains(expected));
         }
 
-        // The same OptionSet inside its base's width is accepted, so the check
-        // rejects the overflow rather than the OptionSet.
+        /// <summary>
+        /// The same OptionSet inside its base's width is accepted, so the check
+        /// rejects the overflow rather than the OptionSet.
+        /// </summary>
         [TestCase("i=3", 7)]
         [TestCase("i=5", 15)]
         [TestCase("i=7", 31)]
@@ -440,11 +466,13 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.Empty);
         }
 
-        // A NodeSet may write the encoding link from either end, and real
-        // companion models write it from the Object: the DI NodeSet carries no
-        // forward Reference on the DataType at all. Looking only one way marks
-        // an ordinary Structure as having no encodings, which the way back then
-        // believes.
+        /// <summary>
+        /// A NodeSet may write the encoding link from either end, and real
+        /// companion models write it from the Object: the DI NodeSet carries no
+        /// forward Reference on the DataType at all. Looking only one way marks
+        /// an ordinary Structure as having no encodings, which the way back then
+        /// believes.
+        /// </summary>
         [Test]
         public void EncodingDeclaredByTheObjectIsStillFound()
         {
@@ -497,9 +525,11 @@ namespace Opc.Ua.Types.Tests.Wot
                 "A type whose encoding is declared by the Object still has one.");
         }
 
-        // §6.11.2, tightened by the spec PR: the subtype graph is acyclic and
-        // kind-compatible. A cycle is the worst of these — resolving the
-        // inherited prefix or the terminal base would not terminate.
+        /// <summary>
+        /// §6.11.2, tightened by the spec PR: the subtype graph is acyclic and
+        /// kind-compatible. A cycle is the worst of these — resolving the
+        /// inherited prefix or the terminal base would not terminate.
+        /// </summary>
         [TestCase("cycle", "\"@id\":\"urn:t#B\"", "\"@id\":\"urn:t#A\"",
             "uav:StructureDefinition", "uav:StructureDefinition", "its own ancestor")]
         [TestCase("enumeration under a structure", "\"@id\":\"urn:t#B\"", "",

@@ -481,8 +481,8 @@ namespace Opc.Ua.Wot
             /// <summary>
             /// Normalizes NodeId text to a canonical form.
             /// </summary>
-            /// <param name="allowRemote">The allow-remote flag supplied by the caller.</param>
             /// <param name="text">The NodeId text to normalize, or <c>null</c>.</param>
+            /// <param name="allowRemote">The allow-remote flag supplied by the caller.</param>
             public string? NodeId(string? text, bool allowRemote = false)
             {
                 if (string.IsNullOrEmpty(text))

@@ -1008,8 +1008,8 @@ namespace Opc.Ua.Wot
         /// <summary>
         /// Normalizes a qualified element name by resolving its namespace prefix.
         /// </summary>
-        /// <param name="resolvePrefix">The resolve prefix.</param>
         /// <param name="element">The qualified element name to normalize.</param>
+        /// <param name="resolvePrefix">The resolve prefix.</param>
         internal static string NormalizeQualifiedElement(
             string element,
             Func<string, string?>? resolvePrefix = null)

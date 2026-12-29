@@ -610,8 +610,10 @@ namespace Opc.Ua.Encoders
         private List<Field>? m_propertyList;
         private Dictionary<string, Field>? m_propertyDict;
 
-        // The only field in use while m_propertyList is not created. It is
-        // kept afterwards and is then the field of the list at its position.
+        /// <summary>
+        /// The only field in use while m_propertyList is not created. It is
+        /// kept afterwards and is then the field of the list at its position.
+        /// </summary>
         private Field? m_single;
 
         /// <summary>

@@ -19,6 +19,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Selected requests reserve parked capacity before queuing even if they do not park.
         /// DecoupleHeldPublishRequests remains the global switch for worker decoupling.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="policy"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder WithRequestParking(
             this IOpcUaServerBuilder builder,
             IRequestParkingPolicy policy)
@@ -38,6 +43,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Configures server-wide resource isolation without replacing existing rate limiters.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureResourceIsolation(
             this IOpcUaServerBuilder builder,
             Action<ServerResourceIsolationOptions> configure)
@@ -59,6 +69,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Installs an explicit trusted ingress and verified-owner mapping.
         /// </summary>
         /// <typeparam name="TClassifier">The host's trusted classification implementation.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddResourceIsolationClassifier<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TClassifier>(
             this IOpcUaServerBuilder builder)

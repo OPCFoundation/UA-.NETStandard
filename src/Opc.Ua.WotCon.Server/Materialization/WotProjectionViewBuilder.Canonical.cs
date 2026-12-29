@@ -98,6 +98,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <param name="state">The WoT canonical view state.</param>
         /// <param name="previous">The node manager registration.</param>
         /// <param name="sources">The WoT prepared source image.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="state"/> is <see langword="null"/>.
+        /// </exception>
         internal static IAsyncNodeManagerFactory CreateCanonicalNodeManagerFactory(
             WotCanonicalViewState state, NodeManagerRegistration? previous, WotPreparedSourceImage? sources)
         {
@@ -125,6 +128,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <param name="expected">The WoT canonical view state.</param>
         /// <param name="updates">The view projection requests to add or replace.</param>
         /// <param name="removals">The identifiers of the views to remove.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         public static WotCanonicalViewPreparation PrepareCanonicalGraph(
             WotCanonicalViewGraphContext context,
             WotCanonicalViewState? expected,

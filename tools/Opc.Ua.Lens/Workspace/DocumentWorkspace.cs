@@ -20,6 +20,7 @@ namespace UaLens.Workspace;
 /// Every accepted operation is tracked; closing removes a document immediately,
 /// cancels its work, then awaits that work before disposing it exactly once.
 /// </summary>
+/// <typeparam name="TDocument">The document type owned by the workspace.</typeparam>
 internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDisposable
     where TDocument : class, IWorkspaceDocument
 {
@@ -802,6 +803,7 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
 /// Read-only live document collection with public change notifications for existing
 /// desktop bindings. Only the workspace can add or remove documents.
 /// </summary>
+/// <typeparam name="TDocument">The document type exposed by the live collection.</typeparam>
 internal sealed class DocumentCollection<TDocument> : ReadOnlyObservableCollection<TDocument>
 {
     public DocumentCollection(ObservableCollection<TDocument> documents)

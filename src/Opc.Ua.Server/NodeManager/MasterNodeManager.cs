@@ -97,6 +97,9 @@ namespace Opc.Ua.Server
         /// <param name="additionalManagers">Preconstructed managers for standalone dispatch only.</param>
         /// <param name="initialFactories">The configured factories whose declarations precede system namespaces.</param>
         /// <param name="routingTable">The explicit routing owner, or null to create one.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,

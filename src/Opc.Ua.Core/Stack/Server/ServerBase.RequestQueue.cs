@@ -151,6 +151,9 @@ namespace Opc.Ua
             /// </summary>
             /// <param name="request">The request.</param>
             /// <param name="cancellationToken">The caller's request lifetime.</param>
+            /// <exception cref="ArgumentNullException">
+            /// <paramref name="request"/> compares equal to <see langword="null"/>.
+            /// </exception>
             public void ScheduleIncomingRequest(
                 IEndpointIncomingRequest request,
                 CancellationToken cancellationToken = default)

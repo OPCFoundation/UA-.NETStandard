@@ -20,6 +20,11 @@ namespace Opc.Ua.Server.Network
         /// <param name="provider">Application-owned snapshot provider.</param>
         /// <param name="authorizeMappingEdits">Policy evaluated for every mapping-method call.</param>
         /// <returns>The builder for fluent composition.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> is <see langword="null"/>;
+        /// <paramref name="provider"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddNetworkModel(
             this IOpcUaServerBuilder builder,
             INetworkModelProvider provider,
@@ -44,6 +49,11 @@ namespace Opc.Ua.Server.Network
         /// Resolves an application-owned provider from dependency injection when the server starts.
         /// Mapping mutation is denied unless the application's explicit policy allows it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> is <see langword="null"/>;
+        /// <paramref name="providerFactory"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddNetworkModel(
             this IOpcUaServerBuilder builder,
             Func<IServiceProvider, INetworkModelProvider> providerFactory,

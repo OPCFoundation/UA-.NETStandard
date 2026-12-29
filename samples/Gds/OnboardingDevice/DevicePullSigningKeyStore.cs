@@ -215,6 +215,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Persists an immutable assignment baseline for the staged key and reserved dispatch generation.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask RecordAssignmentsAsync(
             PullDcaSigningBinding binding,
             ArrayOf<NodeId> certificateTypes,
@@ -298,6 +301,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Validates a recovered assignment against the original baseline, retained key, and received trust.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="originalBinding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ValidateAssignedCertificateAsync(
             PullDcaSigningBinding originalBinding,
             PullDcaCredentials credentials,

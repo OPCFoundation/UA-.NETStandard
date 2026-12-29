@@ -205,6 +205,9 @@ namespace Opc.Ua.Server.Historian
         /// <exception cref="NotSupportedException">
         /// Borrowed registration is requested from a registry without the ownership capability.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="registry"/> is <see langword="null"/>.
+        /// </exception>
         public static void RegisterForNode(
             this IHistorianProviderRegistry registry,
             NodeId nodeId,

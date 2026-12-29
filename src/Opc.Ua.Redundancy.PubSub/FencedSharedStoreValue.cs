@@ -17,6 +17,9 @@ namespace Opc.Ua.PubSub.Redundancy
         /// <summary>
         /// Requires an actual freshness view unless a process-local memory store was explicitly supplied.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="store"/> is <see langword="null"/>.
+        /// </exception>
         internal static ISharedKeyValueStore RequireStore(ISharedKeyValueStore store)
         {
             if (store is null)

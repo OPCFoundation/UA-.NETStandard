@@ -18,6 +18,12 @@ namespace Opc.Ua.Configuration
         /// <summary>
         /// Initializes a new provider.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="applicationFactory"/> is <see langword="null"/>;
+        /// <paramref name="options"/> is <see langword="null"/>;
+        /// <paramref name="telemetry"/> is <see langword="null"/>.
+        /// </exception>
         public OpcUaApplicationConfigurationProvider(
             OpcUaApplicationOptions options,
             IApplicationInstanceFactory applicationFactory,

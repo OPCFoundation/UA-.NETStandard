@@ -104,6 +104,9 @@ namespace Opc.Ua.WotCon.Bindings.Http
         /// </summary>
         /// <param name="inputs">The input arguments.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="inputs"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<WotInvokeResult> InvokeAsync(
             IReadOnlyList<Variant> inputs, CancellationToken cancellationToken = default)
         {
@@ -124,6 +127,9 @@ namespace Opc.Ua.WotCon.Bindings.Http
         /// </summary>
         /// <param name="request">The WoT invoke request.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<WotInvokeResult> InvokeAsync(
             WotInvokeRequest request, CancellationToken cancellationToken = default)
         {
@@ -164,6 +170,9 @@ namespace Opc.Ua.WotCon.Bindings.Http
         /// </summary>
         /// <param name="onNotification">The on notification.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="onNotification"/> is <see langword="null"/>.
+        /// </exception>
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Reliability", "CA2000:Dispose objects before losing scope",
             Justification = "Ownership of the subscription is transferred to the caller, who disposes it.")]
@@ -191,6 +200,9 @@ namespace Opc.Ua.WotCon.Bindings.Http
         /// </summary>
         /// <param name="onEvent">The on event.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="onEvent"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<IWotSubscription> SubscribeEventAsync(
             Action<WotNotification> onEvent, CancellationToken cancellationToken = default)
         {

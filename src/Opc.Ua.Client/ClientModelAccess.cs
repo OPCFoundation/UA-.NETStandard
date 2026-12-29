@@ -30,6 +30,12 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Resolves properties of a variable through the same managed browse path.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="browseName"/> compares equal to <see langword="null"/>;
+        /// <paramref name="namespaceUri"/> compares equal to <see langword="null"/>;
+        /// <paramref name="session"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<NodeId> ResolveAsync(
             ISession session,
             NodeId parent,
@@ -92,6 +98,9 @@ namespace Opc.Ua.Client
         /// Enumerates typed real placeholder instances, including conforming vendor subtypes.
         /// </summary>
         /// <typeparam name="TProxy">The generated client proxy for each concrete instance.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="create"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IAsyncEnumerable<TProxy> EnumerateAsync<TProxy>(
             ObjectTypeClient parent,
             ExpandedNodeId expectedType,
@@ -136,6 +145,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Uses ManagedBrowse so continuation-point lifetime remains owned by the existing client infrastructure.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="session"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<ArrayOf<ReferenceDescription>> BrowseAsync(
             ISession session,
             NodeId node,
@@ -165,6 +177,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Requires a real session, rather than using reflection or a service-identity stand-in.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="proxy"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ISession RequireSession(ObjectTypeClient proxy)
         {
             if (proxy == null)

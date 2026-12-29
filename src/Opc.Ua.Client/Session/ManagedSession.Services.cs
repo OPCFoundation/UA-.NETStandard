@@ -572,7 +572,11 @@ namespace Opc.Ua.Client
                 : CallBoundServiceAsync(args, call, ct);
         }
 
-        // Enter the reader for each wire send, never while waiting for discovery.
+        /// <summary>
+        /// Enter the reader for each wire send, never while waiting for discovery.
+        /// </summary>
+        /// <typeparam name="TArgs">The arguments passed to the service call.</typeparam>
+        /// <typeparam name="TResponse">The response returned by the service call.</typeparam>
         private async ValueTask<TResponse> CallBoundServiceAsync<TArgs, TResponse>(
             TArgs args,
             Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,

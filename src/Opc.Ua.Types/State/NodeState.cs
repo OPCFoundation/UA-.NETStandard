@@ -3899,6 +3899,11 @@ namespace Opc.Ua
         /// <summary>
         /// Updates serialized state from another node without invoking the creation lifecycle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="source"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void UpdateFrom(ISystemContext context, NodeState source)
         {
             if (context == null)
@@ -6470,6 +6475,9 @@ namespace Opc.Ua
         /// <param name="context">The system context.</param>
         /// <param name="child">The child to test.</param>
         /// <returns><c>true</c> when the child occupies a generated slot.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="child"/> is <see langword="null"/>.
+        /// </exception>
         public bool IsExplicitlyDefinedChild(ISystemContext context, BaseInstanceState child)
         {
             if (child is null)

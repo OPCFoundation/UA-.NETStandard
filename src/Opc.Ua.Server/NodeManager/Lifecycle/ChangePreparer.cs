@@ -1488,7 +1488,9 @@ namespace Opc.Ua.Server
             /// <summary>The exact facade associated with this candidate.</summary>
             private IAsyncNodeManager? m_registeredFacade;
 
-            // Retain the identity for late callbacks. Its facade token is weak and the view is not a cleanup owner.
+            /// <summary>
+            /// Retain the identity for late callbacks. Its facade token is weak and the view is not a cleanup owner.
+            /// </summary>
             private NodeManagerGeneration? m_forwardedSource;
 
             /// <summary>Whether the candidate's metadata is still private.</summary>

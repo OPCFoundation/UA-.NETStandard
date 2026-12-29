@@ -290,8 +290,10 @@ namespace Opc.Ua.Machinery.Server.Results
                 : Variant.Null;
         }
 
-        // Tables 123 and 124: FALSE dominates AND, TRUE dominates OR, and
-        // anything else involving NULL stays NULL.
+        /// <summary>
+        /// Tables 123 and 124: FALSE dominates AND, TRUE dominates OR, and
+        /// anything else involving NULL stays NULL.
+        /// </summary>
         private Variant And(FilterOperand[] operands)
         {
             bool? left = AsBoolean(Value(operands, 0));

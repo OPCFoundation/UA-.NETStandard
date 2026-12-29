@@ -267,6 +267,12 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Binds supported locale configuration and the provider's authoritative last-change timestamp.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="acquisition"/> compares equal to <see langword="null"/>;
+        /// <paramref name="authorizer"/> compares equal to <see langword="null"/>;
+        /// <paramref name="writer"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public PadimDevice WithAdministration(
             IPadimValueProvider acquisition,
             IPadimWriteProvider writer,
@@ -298,6 +304,11 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Materializes and binds device-parameter reset when the provider supports it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="authorizer"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public PadimDevice WithFactoryReset(IPadimOperationProvider provider, IPadimAuthorizer authorizer)
         {
             if (provider == null)
@@ -512,6 +523,9 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Ensures a binding cannot alter another device's variables or methods.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private void EnsureOwned(BaseInstanceState node)
         {
             if (node == null)

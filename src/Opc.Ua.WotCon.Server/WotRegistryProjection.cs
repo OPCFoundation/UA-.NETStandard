@@ -61,8 +61,8 @@ namespace Opc.Ua.WotCon.Server
         /// <summary>
         /// Binds the projection to the well-known registry Object.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="registryNode">The registry node.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask AttachAsync(BaseObjectState registryNode, CancellationToken ct)
         {
             WireTypedRegistryMethods(registryNode);
@@ -134,8 +134,8 @@ namespace Opc.Ua.WotCon.Server
         /// <summary>
         /// Discards the closing Session's Version handles and logical Resource pins without committing writes.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="sessionId">The session identifier.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask DiscardSessionAsync(NodeId sessionId, CancellationToken ct)
         {
             return m_engine.DiscardSessionAsync(sessionId, ct);

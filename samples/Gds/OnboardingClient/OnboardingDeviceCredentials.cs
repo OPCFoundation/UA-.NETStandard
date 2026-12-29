@@ -217,6 +217,9 @@ namespace OnboardingClientSample
         /// <summary>
         /// Checks the retained local key synchronously before restoring the application's request binding.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="profile"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private void RestoreSigningRequest(
             NodeId applicationId,
             PullDcaCertificateProfile profile,
@@ -365,6 +368,11 @@ namespace OnboardingClientSample
         /// <summary>
         /// Binds standalone installation to the received attempt and records completion after verifying applied stores.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>;
+        /// <paramref name="credentials"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask InstallAsync(
             PullDcaSigningBinding binding,
             PullDcaCredentials credentials,
@@ -424,6 +432,9 @@ namespace OnboardingClientSample
         /// <summary>
         /// Promotes a received receipt only when the application certificate and every trust-store set already match.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="checkpoint"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<bool> RecoverAppliedPullReceiptAsync(
             DevicePullJournalCheckpoint checkpoint,
             CancellationToken cancellationToken)
@@ -693,6 +704,11 @@ namespace OnboardingClientSample
         /// Validates the external leaf against locally approved enrollment trust and the retained CSR key.
         /// Call before confirming enrollment; this does not install a credential or change peer trust.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="enrollmentTrust"/> compares equal to <see langword="null"/>;
+        /// <paramref name="retainedKey"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask ValidateExternalCredentialAsync(
             ByteString certificate,
             Certificate retainedKey,
@@ -718,6 +734,11 @@ namespace OnboardingClientSample
         /// Installs the exact host-validated external leaf with its retained CSR key without changing peer trust.
         /// The external protocol must authenticate completion before calling this method.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="issuerChain"/> compares equal to <see langword="null"/>;
+        /// <paramref name="retainedKey"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask InstallCompletedExternalCredentialAsync(
             ByteString approvedCertificate,
             Certificate retainedKey,
@@ -814,6 +835,9 @@ namespace OnboardingClientSample
         /// store and that the request was started at <paramref name="registrar"/>. A prepared request whose
         /// StartSigningRequest outcome is unknown is rejected: discard it, never start it again with the same key.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="registrar"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<OnboardingJournaledSigningRequest> RestoreJournaledSigningRequestAsync(
             PullDcaRegistrar registrar,
             CancellationToken cancellationToken = default)
@@ -1849,7 +1873,9 @@ namespace OnboardingClientSample
             /// <summary>The largest accepted journal.</summary>
             private const int kMaximumJournalBytes = 1024 * 1024;
 
-            // ReplaceFile documents that ERROR_UNABLE_TO_REMOVE_REPLACED leaves both files under their original names.
+            /// <summary>
+            /// ReplaceFile documents that ERROR_UNABLE_TO_REMOVE_REPLACED leaves both files under their original names.
+            /// </summary>
             private const int kUnableToRemoveReplacedHResult = unchecked((int)0x80070497);
             private const int kMaximumReplaceAttempts = 3;
 

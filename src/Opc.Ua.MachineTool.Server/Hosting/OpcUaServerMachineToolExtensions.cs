@@ -23,6 +23,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Selects the models and standalone instance namespace.</param>
         /// <returns>The server builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddMachineTool(
             this IOpcUaServerBuilder builder,
             Action<MachineToolServerOptions>? configure = null)
@@ -52,6 +55,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <param name="builder">The server builder with an existing Machinery model-provider pipeline.</param>
         /// <param name="configure">Selects the independently hosted models.</param>
         /// <returns>The server builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddMachineToolToMachinery(
             this IOpcUaServerBuilder builder,
             Action<MachineToolServerOptions>? configure = null)
@@ -102,6 +108,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Creates instances using the owner's shared build context.</param>
         /// <returns>The server builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureMachineToolFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<IMachineryBuildContext, CancellationToken, ValueTask> configure)

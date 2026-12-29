@@ -64,6 +64,9 @@ namespace Opc.Ua
         /// <returns>
         /// A certificate collection that owns the certificates created by the factory.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="createCertificate"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static CertificateCollection BuildValidationCertificateCollection(
             X509Certificate? certificate,
             X509Chain? chain,

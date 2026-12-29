@@ -384,8 +384,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(OpenUsdConnectorRunner.TryValidateFetchedClosure(fetched, out _, out _), Is.False);
         }
 
-        // A symbolic link needs developer mode or elevation on Windows; a junction is a
-        // reparse point too and needs neither.
+        /// <summary>
+        /// A symbolic link needs developer mode or elevation on Windows; a junction is a
+        /// reparse point too and needs neither.
+        /// </summary>
         private static bool TryCreateDirectoryLink(string link, string target)
         {
             try

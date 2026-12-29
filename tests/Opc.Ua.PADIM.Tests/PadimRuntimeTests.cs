@@ -1941,6 +1941,7 @@ namespace Opc.Ua.PADIM.Tests
         /// <summary>
         /// Awaits a result-bearing test operation with a finite timeout.
         /// </summary>
+        /// <typeparam name="T">The test operation's result type.</typeparam>
         private static async Task<T> AwaitWithinAsync<T>(Task<T> task)
         {
             await AwaitWithinAsync((Task)task).ConfigureAwait(false);

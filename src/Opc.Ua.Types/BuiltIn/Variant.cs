@@ -9089,6 +9089,12 @@ namespace Opc.Ua
         /// <summary>
         /// Decodes a generated XML initializer using its source namespace table.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="istrm"/> compares equal to <see langword="null"/>;
+        /// <paramref name="namespaceUris"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// This initialization API is used by generated code. Namespace indexes in the XML
         /// are mapped to the runtime context before values are assigned to node states.

@@ -74,6 +74,13 @@ namespace Opc.Ua.Server.Programs
         /// <summary>
         /// Attaches managed execution to a created, exclusively owned Program node.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="definition"/> is <see langword="null"/>;
+        /// <paramref name="node"/> is <see langword="null"/>;
+        /// <paramref name="timeProvider"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The caller indexes any newly materialized optional children after attachment.
         /// The termination callback only queues cleanup; it must not dispose the runtime inline.
@@ -174,6 +181,9 @@ namespace Opc.Ua.Server.Programs
         /// <summary>
         /// Executes a control through the same argument validation and diagnostics as an OPC UA Call.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<MethodInvocationResult> ControlAsync(
             ISystemContext context,
             ProgramControlMethod control,
@@ -687,6 +697,9 @@ namespace Opc.Ua.Server.Programs
         /// <summary>
         /// Applies an internal stimulus. This also permits providers with an externally owned update loop.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="update"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ServiceResult> ApplyUpdateAsync(
             ProgramExecutionUpdate update,
             CancellationToken cancellationToken = default)
@@ -845,6 +858,9 @@ namespace Opc.Ua.Server.Programs
         /// <summary>
         /// Publishes an accurate count or explicit bad quality when its wire representation is exhausted.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="variable"/> is <see langword="null"/>.
+        /// </exception>
         internal static void PublishRecycleCount(PropertyState<int> variable, long recycleCount)
         {
             if (variable is null)

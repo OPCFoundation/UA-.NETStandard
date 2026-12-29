@@ -121,6 +121,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Creates a workflow with a typed transport boundary for deterministic tests.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> is <see langword="null"/>.
+        /// </exception>
         internal PullDcaWorkflow(
             PullDcaOptions options,
             Func<PullDcaRegistrar, CancellationToken, ValueTask<IPullDcaConnection>> connectionFactory,
@@ -213,6 +216,9 @@ namespace Opc.Ua.Gds.Client
         /// Runs the workflow with a host-owned operation for the installed DCA's manager request.
         /// Capture the operation for the intended deployment before starting admission or reading its journal.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="managerOperation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The DCA must use a signing request because this operation requires a retained signing binding.
         /// Managed applications may still use new key-pair requests.
@@ -277,6 +283,9 @@ namespace Opc.Ua.Gds.Client
         /// Retrieves managers after a retained pull installation using its installed certificate and registrar.
         /// The caller verifies the retained receipt, private key, and applied trust before invoking this method.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ArrayOf<ManagerDescription>> ResumeInstalledAsync(
             PullDcaSigningBinding binding,
             ByteString installedCertificate,
@@ -343,6 +352,9 @@ namespace Opc.Ua.Gds.Client
         /// Completes the exact retained attempt after resolving its identifiers for the selected session.
         /// A reset or replacement request cannot be mistaken for this attempt.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ValueTask<PullDcaCredentials> CompleteCertificateRequestAsync(
             PullDcaSigningBinding binding,
             IProgress<PullDcaProgress>? progress = null,
@@ -1284,6 +1296,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Detaches validated request data before borrowing a connection or awaiting a host operation.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         private static PullDcaRequest SnapshotRequest(PullDcaRequest request)
         {
             if (request is null)

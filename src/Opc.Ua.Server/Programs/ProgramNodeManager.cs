@@ -98,6 +98,9 @@ namespace Opc.Ua.Server.Programs
         /// Adopts an exclusively owned, unindexed generated invocation, consuming the same capacity as creation.
         /// The caller must not use the node after successful ownership transfer.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<ProgramRuntime> AdoptInvocationAsync(
             ExpandedNodeId typeId,
             ProgramStateMachineState node,

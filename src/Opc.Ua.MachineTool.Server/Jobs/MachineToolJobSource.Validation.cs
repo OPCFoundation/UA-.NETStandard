@@ -97,6 +97,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Checks the bounded base-monitoring surface while retaining all raw observation values and metadata.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private void ValidateMonitoring(MachineToolSnapshot snapshot)
         {
             if (snapshot == null)

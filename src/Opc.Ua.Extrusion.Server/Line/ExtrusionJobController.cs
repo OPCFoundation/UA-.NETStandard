@@ -636,6 +636,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Checks group metadata before provider or address-space side effects.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="definition"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void ValidateGroup(ExtrusionJobGroupDefinition definition)
         {
             if (definition == null)
@@ -662,6 +665,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Checks one-based strand/sequence and finite, nonnegative output quantities.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="definition"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void ValidateJob(ExtrusionJobDefinition definition)
         {
             if (definition == null)
@@ -808,6 +814,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Validates all quantities before any counter or event is published.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void ValidateProduction(ExtrusionJobProductionSnapshot snapshot)
         {
             if (snapshot == null)

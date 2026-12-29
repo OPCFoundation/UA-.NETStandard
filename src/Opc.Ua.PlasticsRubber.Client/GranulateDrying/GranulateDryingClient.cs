@@ -50,6 +50,9 @@ namespace Opc.Ua.GranulateDrying.Client
         /// Opens typed common-parameter values on a generated child proxy obtained from a GDD bin or bed.
         /// This does not introduce a different control protocol.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="proxy"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public GranulateDryingParameterClient Parameter(MonitoredParameterTypeClient proxy)
         {
             if (proxy == null)
@@ -66,6 +69,9 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Opens all common energy values on a generated child proxy.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="proxy"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public GranulateDryingEnergyClient Energy(EnergyTypeClient proxy)
         {
             if (proxy == null)
@@ -82,6 +88,9 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Opens typed common configuration values beside its generated clock and page methods.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="proxy"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public GranulateDryingConfigurationClient Configuration(MachineConfigurationTypeClient proxy)
         {
             if (proxy == null)

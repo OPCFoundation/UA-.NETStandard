@@ -22,6 +22,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds PackML and Scales to an existing AddMachinery registration with BuildingBlocks enabled.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddScalesToMachinery(
             this IOpcUaServerBuilder builder,
             Action<ScalesServerOptions>? configure = null)
@@ -48,6 +51,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Configures the shared Scales runtime on the exact selected DI owner.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Machinery configurators share its ordered configuration pipeline and finish before sealing.
         /// Custom Machinery-compatible DI owners load the models and dispose their Machinery resources.

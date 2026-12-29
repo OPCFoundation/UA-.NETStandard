@@ -238,6 +238,9 @@ namespace Opc.Ua.CranesHoists.Server
         /// <summary>
         /// Publishes an application-supplied standard event through the existing Machinery publisher.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="notification"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask PublishEventAsync(
             BaseEventState notification,
             CancellationToken cancellationToken = default)

@@ -153,6 +153,9 @@ namespace Opc.Ua.GranulateDrying.Server
         /// Applies a validated absolute commit atomically. Older revisions or contradictory repeats fail.
         /// All values are checked before any process value changes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="commit"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask PublishAsync(
             GranulateDryingCommit commit,
             CancellationToken cancellationToken = default)
@@ -179,6 +182,9 @@ namespace Opc.Ua.GranulateDrying.Server
         /// Applications can expose their own authorized orchestration surface; no extra standard method is invented.
         /// A closing UA session releases its lease automatically.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ReleaseControlAsync(
             ISystemContext context,
             CancellationToken cancellationToken = default)

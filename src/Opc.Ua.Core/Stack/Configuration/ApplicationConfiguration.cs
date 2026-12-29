@@ -513,6 +513,9 @@ namespace Opc.Ua
         /// <summary>
         /// Records container ownership before publishing an injected manager to application consumers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="certificateManager"/> is <see langword="null"/>.
+        /// </exception>
         internal void SetBorrowedCertificateManager(ICertificateManager certificateManager)
         {
             if (certificateManager is null)
@@ -962,6 +965,9 @@ namespace Opc.Ua
         /// </param>
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <exception cref="ServiceResultException"></exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static async Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
             FileInfo file,
             ApplicationType applicationType,
@@ -1075,6 +1081,9 @@ namespace Opc.Ua
         /// Loads the application configuration from a stream, assigning
         /// <paramref name="applicationCertificateManager"/> before validation when one is given.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="storeProviders"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static async Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
             Stream stream,
             ApplicationType applicationType,

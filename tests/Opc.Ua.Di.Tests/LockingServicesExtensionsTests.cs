@@ -347,6 +347,7 @@ namespace Opc.Ua.Di.Tests
         /// <summary>
         /// Waits for a notification to start and releases the invocation if it does not.
         /// </summary>
+        /// <typeparam name="T">The admitted operation's result type.</typeparam>
         private static async Task WaitForNotificationAsync<T>(
             Task notificationEntered,
             TaskCompletionSource<bool> release,

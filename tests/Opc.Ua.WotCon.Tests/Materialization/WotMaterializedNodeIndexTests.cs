@@ -83,8 +83,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <summary>
         /// Verifies that captured membership validates derived names.
         /// </summary>
-        /// <param name="refusedAuthoredId">The refused-authored-ID flag for this test case.</param>
         /// <param name="present">The present flag for this test case.</param>
+        /// <param name="refusedAuthoredId">The refused-authored-ID flag for this test case.</param>
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, false)]

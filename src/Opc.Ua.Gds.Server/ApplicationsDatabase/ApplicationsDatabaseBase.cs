@@ -29,6 +29,9 @@ namespace Opc.Ua.Gds.Server.Database
         /// <summary>
         /// Validates shared application metadata before a caller commits an authorization relation.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="application"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static NodeId ValidateApplication(ApplicationRecordDataType application)
         {
             if (application == null)

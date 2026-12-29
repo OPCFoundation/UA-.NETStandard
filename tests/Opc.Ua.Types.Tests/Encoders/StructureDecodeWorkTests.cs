@@ -27,8 +27,10 @@ namespace Opc.Ua.Types.Tests.Encoders
     {
         private const string kNs = "urn:test:structure-work";
 
-        // With this maximum message size a message without input may decode
-        // 4096 + 131072 = 135168 encodeables: T16 (131071) but not T17 (262143).
+        /// <summary>
+        /// With this maximum message size a message without input may decode
+        /// 4096 + 131072 = 135168 encodeables: T16 (131071) but not T17 (262143).
+        /// </summary>
         private const int kMaxMessageSize = 4096;
 
         [Test]

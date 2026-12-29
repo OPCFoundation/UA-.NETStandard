@@ -231,6 +231,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         /// <param name="report">The completed acquisition.</param>
         /// <param name="cancellationToken">Cancels before committing the report.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="report"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ServiceResult> ReportAsync(
             ScaleItemReport report,
             CancellationToken cancellationToken = default)
@@ -502,6 +505,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         /// <param name="report">The completed fill, including its selected product and source weight.</param>
         /// <param name="cancellationToken">Cancels before publication.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="report"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ServiceResult> ReportCompletedFillAsync(
             ScaleItemReport report,
             CancellationToken cancellationToken = default)

@@ -2621,6 +2621,9 @@ namespace Opc.Ua.Schema.Model
         /// Determines whether a placeholder redeclares one its base type already
         /// declares.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="instance"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// A placeholder is not overridden in the sense
         /// <see cref="IsOverridden"/> means, because it names a slot rather than

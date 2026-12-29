@@ -426,6 +426,9 @@ namespace Opc.Ua.LADS.Server
         /// <see cref="StatusCodes.BadNotFound"/> when no function has the name, or
         /// <see cref="StatusCodes.BadTypeMismatch"/> when the value does not match the function.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="setpoint"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ApplySetpointAsync(LadsSetpoint setpoint, CancellationToken cancellationToken = default)
         {
             if (setpoint == null)

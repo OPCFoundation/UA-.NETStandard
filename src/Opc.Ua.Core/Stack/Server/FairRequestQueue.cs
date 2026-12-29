@@ -121,6 +121,9 @@ namespace Opc.Ua
         /// <see cref="RequestParkSink.ReleasesPayload"/>). This is a conservative admission
         /// cost, not an estimate of managed heap bytes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public bool TryEnqueue(
             IEndpointIncomingRequest request,
             CancellationToken cancellationToken,

@@ -175,6 +175,11 @@ namespace Opc.Ua.PubSub.Server
         /// <param name="actionMethodRegistrations">Optional PublishedActionMethod bindings.</param>
         /// <param name="pushKeyProviders">Optional SetSecurityKeys push providers.</param>
         /// <param name="idAllocator">Optional shared id allocator.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="options"/> is <see langword="null"/>;
+        /// <paramref name="pubSubApplication"/> is <see langword="null"/>.
+        /// </exception>
         public PubSubNodeManager(
             INodeProviderContext server,
             ApplicationConfiguration configuration,

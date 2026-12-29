@@ -350,6 +350,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Is.EqualTo(2));
         }
 
+        /// <summary>
         /// Verifies that MQTT planner extracts topic from href.
         /// </summary>
         [Test]

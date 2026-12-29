@@ -4608,8 +4608,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        // Session activation is deduplicated by the generation's session binding record, so an already-bound
-        // session reactivation never re-enters the manager and cannot hold the generation.
+        /// <summary>
+        /// Session activation is deduplicated by the generation's session binding record, so an already-bound
+        /// session reactivation never re-enters the manager and cannot hold the generation.
+        /// </summary>
         [TestCase(RetainedNotificationDispatchKind.Modify)]
         [TestCase(RetainedNotificationDispatchKind.EventDelete)]
         public async Task RetiredGenerationDisposalWaitsForInFlightDispatchAsync(

@@ -69,6 +69,9 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Registers a stable notifier before startup replay runs.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="notifier"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void BindNotifier(NodeState notifier)
         {
             if (notifier == null)
@@ -84,6 +87,9 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Registers a condition and its standard methods before startup replay runs.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="condition"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void BindCondition(AcknowledgeableConditionState condition)
         {
             if (condition == null)
@@ -118,6 +124,9 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Commits a native ordinary event and publishes it using the shared occurrence ID.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="eventState"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Supply a stable occurrence UUID from the authoritative producer and reuse it on retry.
         /// The event and its field values must remain unchanged during this call.
@@ -158,6 +167,9 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Connects a fluent native event stream to this feed instead of local event reporting.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="getOccurrenceId"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Bind the notifier before server startup. Run the stream on the ready writer only, and use
         /// occurrence UUIDs and timestamps assigned by the authoritative event source. The stream
@@ -199,6 +211,9 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Commits the variable values of a detached native condition state and publishes the resulting occurrence.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="detachedState"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Prepare the state without changing the bound condition. Use the same condition type, field layout,
         /// occurrence UUID and values on retry. Only field values and status codes are applied; methods,

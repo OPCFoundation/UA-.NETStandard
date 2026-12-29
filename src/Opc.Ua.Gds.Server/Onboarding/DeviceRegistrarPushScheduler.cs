@@ -160,6 +160,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// The caller's cancellation token governs acceptance, not the lifetime of an already accepted attempt.
         /// A failed durable write is accepted only if read-back confirms the same unique pending item.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="application"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask EnqueueAsync(
             ApplicationDescription application,
             CancellationToken cancellationToken = default)

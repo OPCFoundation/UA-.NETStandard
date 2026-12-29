@@ -383,8 +383,10 @@ namespace Opc.Ua.Server.Tests.FileType
                 m_trustList.ExpireForInactivity(handle);
             }
 
-            // The TrustList node is built without InputArguments, so the typed
-            // handlers are called directly.
+            /// <summary>
+            /// The TrustList node is built without InputArguments, so the typed
+            /// handlers are called directly.
+            /// </summary>
             public override async ValueTask<(StatusCode Status, uint Handle)> OpenAsync(int session, byte mode)
             {
                 OpenMethodStateResult result = await m_node.Open!.OnCall!(

@@ -67,17 +67,20 @@ internal static class GdsSessionHelper
     }
 
     /// <summary>
+    /// <para>
     /// Defensive disconnect + dispose of a GDS secondary client.  Both
     /// stages are independently try/catched and any exceptions are
     /// downgraded to <see cref="LogLevel.Debug"/> against
     /// <paramref name="log"/> with <paramref name="contextDescription"/>
     /// as the structured-log scope tag, matching the historical behaviour
     /// of the per-plug-in <c>SafeDisposeClientAsync</c> methods.
-    ///
+    /// </para>
+    /// <para>
     /// <paramref name="detachHandlers"/> runs inside the same try block
     /// as the disconnect call so that detaching event handlers on an
     /// already-faulted client surfaces the same suppressed-debug-log
     /// behaviour as the disconnect itself.
+    /// </para>
     /// </summary>
     /// <param name="client">The client to disconnect + dispose.  No-op if null.</param>
     /// <param name="detachHandlers">Optional pre-disconnect hook — typically

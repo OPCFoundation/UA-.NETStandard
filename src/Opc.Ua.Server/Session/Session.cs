@@ -114,6 +114,9 @@ namespace Opc.Ua.Server
         /// <see cref="ITimeProviderProvider"/>) is used, falling back to
         /// <see cref="TimeProvider.System"/>.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal Session(
             OperationContext context,
             IServerInternal server,
@@ -541,6 +544,9 @@ namespace Opc.Ua.Server
         /// The newly resolved effective identity (including any roles layered
         /// on by mandatory-role assignment and the live RoleSet).
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="effectiveIdentity"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void RefreshEffectiveIdentity(IUserIdentity effectiveIdentity)
         {
             if (effectiveIdentity == null)
@@ -567,6 +573,11 @@ namespace Opc.Ua.Server
         /// <param name="expectedGeneration">The refresh generation captured with the identity.</param>
         /// <param name="effectiveIdentity">The resolved identity to publish if the snapshot remains current.</param>
         /// <returns>True when the identity was replaced; false when the snapshot was stale.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="effectiveIdentity"/> compares equal to <see langword="null"/>;
+        /// <paramref name="expectedIdentity"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal bool TryRefreshEffectiveIdentity(
             IUserIdentity expectedIdentity,
             long expectedGeneration,

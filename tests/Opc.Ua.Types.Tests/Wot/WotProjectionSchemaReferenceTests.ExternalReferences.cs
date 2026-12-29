@@ -634,6 +634,10 @@ namespace Opc.Ua.Types.Tests.Wot
             Func<string, WotResolutionContext, CancellationToken, ValueTask<WotResolverResult>> handler)
             : IWotThingResolver
         {
+            /// <summary>
+            /// Delegates Thing resolution to the handler supplied by the test.
+            /// </summary>
+            /// <param name="reference">The Thing reference to resolve.</param>
             /// <param name="context">The WoT resolution context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotResolverResult> ResolveThingAsync(
@@ -647,6 +651,10 @@ namespace Opc.Ua.Types.Tests.Wot
             Func<string, WotResolutionContext, CancellationToken, ValueTask<WotResolverResult>> handler)
             : IWotSchemaResolver
         {
+            /// <summary>
+            /// Delegates schema resolution to the handler supplied by the test.
+            /// </summary>
+            /// <param name="reference">The schema reference to resolve.</param>
             /// <param name="context">The WoT resolution context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotResolverResult> ResolveSchemaAsync(

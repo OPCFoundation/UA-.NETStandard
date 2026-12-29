@@ -35,7 +35,9 @@ namespace Opc.Ua.Gds.Tests
         private static readonly string[] s_abcServers = ["abcServer1", "abcServer2"];
         private static readonly string[] s_allServers = ["abcServer1", "abcServer2", "xyzServer3"];
 
-        // made only of characters in [j-l], so no [^j-l] pattern matches it
+        /// <summary>
+        /// made only of characters in [j-l], so no [^j-l] pattern matches it
+        /// </summary>
         private const string NoMatchServer = "jkl";
         private static readonly string[] s_rcp = ["RCP"];
 

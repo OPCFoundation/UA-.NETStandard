@@ -463,7 +463,9 @@ namespace Opc.Ua.Schema.Model.Tests
             </UANodeSet>
             """;
 
-        // The dependency is listed first, so ns=1 is OtherUri and ns=2 the target.
+        /// <summary>
+        /// The dependency is listed first, so ns=1 is OtherUri and ns=2 the target.
+        /// </summary>
         private const string TargetNodeSet = $"""
             <?xml version="1.0" encoding="utf-8"?>
             <UANodeSet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

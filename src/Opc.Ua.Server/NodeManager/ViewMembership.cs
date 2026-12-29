@@ -36,12 +36,16 @@ namespace Opc.Ua.Server
         private readonly HashSet<NodeId> m_members;
         private readonly HashSet<NodeId> m_outside = [];
 
-        // the targets that are not in this server; they are never looked up as local Nodes.
+        /// <summary>
+        /// the targets that are not in this server; they are never looked up as local Nodes.
+        /// </summary>
         private readonly HashSet<ExpandedNodeId> m_remoteMembers = [];
         private bool m_expanded;
         private bool m_sourceExpanded;
 
-        // the first failure of the current check, and of the References followed downwards.
+        /// <summary>
+        /// the first failure of the current check, and of the References followed downwards.
+        /// </summary>
         private Exception? m_failure;
         private Exception? m_expansionFailure;
 

@@ -180,9 +180,11 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
             new(5493, ReferenceTypes.HasComponent, 5494, true, true)
         ];
 
-        // Standard modelling-rule object identifiers (namespace 0). OPC 10000-5
-        // assigns OptionalPlaceholder 11508 and MandatoryPlaceholder 11510; the
-        // two are neither adjacent nor in name order, so they are easy to swap.
+        /// <summary>
+        /// Standard modelling-rule object identifiers (namespace 0). OPC 10000-5
+        /// assigns OptionalPlaceholder 11508 and MandatoryPlaceholder 11510; the
+        /// two are neither adjacent nor in name order, so they are easy to swap.
+        /// </summary>
         private const uint ObjectIds_ModellingRule_Mandatory = 78;
         private const uint ObjectIds_ModellingRule_Optional = 80;
         private const uint ObjectIds_ModellingRule_ExposesItsArray = 83;

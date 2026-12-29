@@ -165,6 +165,9 @@ namespace Robotics
         /// </summary>
         /// <param name="robot">The robot.</param>
         /// <returns>The tool centre point pose in cell coordinates.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="robot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static RigidTransform ToolCentrePointOf(RobotAgent robot)
         {
             if (robot == null)
@@ -223,6 +226,11 @@ namespace Robotics
         /// <param name="a">The first robot.</param>
         /// <param name="b">The second robot.</param>
         /// <returns><c>true</c> when the footprints overlap.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="a"/> compares equal to <see langword="null"/>;
+        /// <paramref name="b"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static bool FootprintsOverlap(RobotAgent a, RobotAgent b)
         {
             if (a == null)

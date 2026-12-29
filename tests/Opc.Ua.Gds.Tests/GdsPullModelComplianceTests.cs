@@ -463,7 +463,9 @@ namespace Opc.Ua.Gds.Tests
                 subject);
         }
 
-        // a name without an organization gets the one from the GDS configuration
+        /// <summary>
+        /// a name without an organization gets the one from the GDS configuration
+        /// </summary>
         [TestCase("CN=Acme, Inc.", "CN=\"Acme, Inc.\"", "O=OPC Foundation")]
         [TestCase("CN = Acme, Inc.", "CN=\"Acme, Inc.\"", "O=OPC Foundation")]
         [TestCase("CN=CTT,O", "CN=\"CTT,O\"", "O=OPC Foundation")]

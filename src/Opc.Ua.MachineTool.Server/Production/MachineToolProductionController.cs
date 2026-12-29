@@ -279,6 +279,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Checks all scalar observations before staging any node changes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private void ValidateObservation(MachineToolSnapshot snapshot)
         {
             if (snapshot == null)

@@ -19,6 +19,9 @@ namespace Opc.Ua.Server.Network
         /// <summary>
         /// Creates a simulator using an explicit acquisition rather than invented hardware data.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="initial"/> is <see langword="null"/>.
+        /// </exception>
         public ReferenceNetworkModelProvider(NetworkModelSnapshot initial)
         {
             if (initial is null)
@@ -79,6 +82,9 @@ namespace Opc.Ua.Server.Network
         /// Replaces the simulated acquisition when the snapshot is based on the current provider revision.
         /// The provider assigns the next revision after accepting the replacement.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> is <see langword="null"/>.
+        /// </exception>
         public void Publish(NetworkModelSnapshot snapshot)
         {
             if (snapshot is null)

@@ -151,8 +151,10 @@ namespace Opc.Ua
             }
         }
 
-        // Ambient (keep): shares one visited set across the public virtual ReportEvent recursion, which overrides
-        // re-enter.
+        /// <summary>
+        /// Ambient (keep): shares one visited set across the public virtual ReportEvent recursion, which overrides
+        /// re-enter.
+        /// </summary>
         private static readonly AsyncLocal<EventPropagationFrame?> s_eventPropagation = new();
     }
 }

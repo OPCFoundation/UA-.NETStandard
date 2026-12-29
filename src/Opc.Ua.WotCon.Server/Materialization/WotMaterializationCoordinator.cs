@@ -129,8 +129,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         /// <exception cref="ObjectDisposedException"></exception>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="request">The WoT refresh request.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<WotRefreshResult> RefreshAsync(
             WotRefreshRequest request,
             CancellationToken cancellationToken = default)

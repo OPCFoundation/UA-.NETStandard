@@ -440,9 +440,9 @@ namespace Opc.Ua.WotCon.Tests
             /// <param name="groupId">The group ID.</param>
             /// <param name="resourceId">The resource ID.</param>
             /// <param name="expectedEpoch">The expected epoch.</param>
-            /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             /// <param name="enabled">The enabled flag supplied by the caller.</param>
             /// <param name="callerContext">The executing request's context, or <c>null</c>.</param>
+            /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotRegistryMutationResult> SetEnabledAsync(
                 string groupId,
                 string resourceId,

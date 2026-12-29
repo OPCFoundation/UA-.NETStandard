@@ -103,6 +103,9 @@ namespace Opc.Ua.PubSub.Encoding.Json
         /// <returns>Decoded variant.</returns>
         /// <exception cref="ServiceResultException">A Verbose field of an
         /// abstract DataType has no <c>UaType</c>.</exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         public static Variant DecodeField(
             JsonElement element,
             JsonEncodingMode mode,

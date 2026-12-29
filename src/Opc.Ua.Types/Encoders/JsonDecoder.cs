@@ -5157,7 +5157,9 @@ namespace Opc.Ua
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
 
-        // Shared by the decoders of the binary and XML bodies embedded in this message.
+        /// <summary>
+        /// Shared by the decoders of the binary and XML bodies embedded in this message.
+        /// </summary>
         private DecoderRecoveries? m_bodyRecoveries;
         private long m_bodyLength;
         private readonly long m_inputLength;

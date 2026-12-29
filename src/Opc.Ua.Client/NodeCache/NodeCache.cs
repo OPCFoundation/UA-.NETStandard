@@ -1935,7 +1935,10 @@ namespace Opc.Ua.Client
             }
         }
 
-        // Claim under m_cacheLock so a new waiter cannot join a batch after its last waiter leaves.
+        /// <summary>
+        /// Claim under m_cacheLock so a new waiter cannot join a batch after its last waiter leaves.
+        /// </summary>
+        /// <typeparam name="T">The value produced by the pending fetch.</typeparam>
         private static PendingFetch<T> ClaimFetch<T>(
             Dictionary<NodeId, PendingFetch<T>> pendingOperations,
             NodeId id,

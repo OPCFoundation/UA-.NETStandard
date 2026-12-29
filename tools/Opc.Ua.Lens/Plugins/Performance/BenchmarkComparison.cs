@@ -229,7 +229,9 @@ internal sealed class BenchmarkComparison
         "Delta = selected - baseline; relative delta uses the baseline. Latency percentiles are bucket estimates. " +
         "Legacy CSV may use approximate means and requested-duration throughput.";
 
-    // Avalonia ItemsSource consumes IEnumerable; the comparison model retains ArrayOf values.
+    /// <summary>
+    /// Avalonia ItemsSource consumes IEnumerable; the comparison model retains ArrayOf values.
+    /// </summary>
     public IEnumerable<BenchmarkMetricRow> MetricRows => Metrics.Span.ToArray();
     public IEnumerable<BenchmarkEvidence> EvidenceRows => Evidence.Span.ToArray();
     public IEnumerable<BenchmarkDistributionRow> DistributionRows => Distribution.Span.ToArray();

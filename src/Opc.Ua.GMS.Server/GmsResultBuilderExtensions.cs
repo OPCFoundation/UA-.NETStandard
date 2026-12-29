@@ -17,6 +17,9 @@ namespace Opc.Ua.GMS.Server
         /// After BuildAsync, obtain the publisher with binding.CreatePublisher(machine).
         /// No fallback resolves a provider from another machine or the application's service container.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IMachineBuilder<GMSState> WithGmsResults(
             this IMachineBuilder<GMSState> builder,
             IGmsResultStore store,

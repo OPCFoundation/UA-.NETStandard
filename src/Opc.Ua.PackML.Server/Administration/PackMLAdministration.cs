@@ -171,6 +171,9 @@ namespace Opc.Ua.PackML.Server
         /// counted and no former active mode or state is resumed. The application must
         /// call RecordStateAsync with the actual initial state after restoration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask RestoreAsync(
             PackMLAdministrationSnapshot snapshot,
             CancellationToken cancellationToken = default)
@@ -213,6 +216,11 @@ namespace Opc.Ua.PackML.Server
         /// maxima, never inferred from current alarm population. Quality and acquisition
         /// time are preserved, including for an absent stop reason.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="data"/> is <see langword="null"/>;
+        /// <paramref name="extents"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask ApplyAsync(
             PackMLAdministrationData data,
             PackMLAdministrationExtents extents,

@@ -1396,6 +1396,9 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Selects the existing DI activity service and materializes its standard Lock child.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="service"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void ConfigureLocking(ILockActivityService service)
         {
             if (service == null)

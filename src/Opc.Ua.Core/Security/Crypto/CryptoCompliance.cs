@@ -117,6 +117,9 @@ namespace Opc.Ua
         /// operation facet, in a stable order. Empty when everything a provider
         /// was bound to it can also perform.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="registry"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The asymmetric purposes are served through
         /// <see cref="System.Security.Cryptography.RSA"/> and

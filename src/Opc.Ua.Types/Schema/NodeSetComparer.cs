@@ -48,6 +48,11 @@ namespace Opc.Ua.Export
         /// reproduced as written, and a name is part of how it is written.
         /// </param>
         /// <returns>The comparison result.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="left"/> is <see langword="null"/>;
+        /// <paramref name="right"/> is <see langword="null"/>.
+        /// </exception>
         public static NodeSetComparisonResult Compare(
             UANodeSet left,
             UANodeSet right,

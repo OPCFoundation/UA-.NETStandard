@@ -86,6 +86,14 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Creates concrete event subtypes and binds the mandatory generated diagnostic methods.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="node"/> compares equal to <see langword="null"/>;
+        /// <paramref name="owner"/> compares equal to <see langword="null"/>;
+        /// <paramref name="policy"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>;
+        /// <paramref name="source"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<DiagnosticsBinding> CreateAsync(
             AsyncCustomNodeManager owner,
             DiagnosticsState node,
@@ -158,6 +166,9 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Publishes committed diagnostics, including the required end event on completion.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask PublishAsync(
             DiagnosticsSnapshot snapshot,
             CancellationToken cancellationToken = default)

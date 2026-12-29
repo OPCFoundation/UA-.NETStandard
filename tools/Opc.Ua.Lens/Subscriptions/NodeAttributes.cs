@@ -21,7 +21,9 @@ internal static class NodeAttributeSets
 {
     public readonly record struct Entry(uint AttributeId, string Name);
 
-    // Common attributes every node type carries.
+    /// <summary>
+    /// Common attributes every node type carries.
+    /// </summary>
     private static readonly Entry[] s_common =
     [
         new(Attributes.NodeId,              "NodeId"),

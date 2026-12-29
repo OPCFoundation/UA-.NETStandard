@@ -63,8 +63,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <exception cref="ServiceResultException">
         /// See <see cref="IWotProjectionBindingRuntimeFactory.CreateAsync"/>.
         /// </exception>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="bindingPlans">The binding plans.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         internal async ValueTask WireAsync(
             ArrayOf<WotBindingPlan> bindingPlans, CancellationToken cancellationToken)
         {

@@ -161,6 +161,9 @@ namespace Opc.Ua.LADS.Server
         /// Gets the runtime of the node manager of a build context, creating it on first use.
         /// </summary>
         /// <param name="buildContext">The Machinery build context.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="buildContext"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static LadsRuntime GetOrCreate(IMachineryBuildContext buildContext)
         {
             if (buildContext == null)

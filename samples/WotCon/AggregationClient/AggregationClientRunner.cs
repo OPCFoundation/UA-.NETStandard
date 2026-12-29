@@ -68,8 +68,8 @@ namespace AggregationClient
         /// <summary>
         /// Loads the linked documents, refreshes the registry and exercises the selected pump workflow.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="options">The aggregation client options.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static async Task<AggregationClientResult> RunAsync(
             AggregationClientOptions options,
             CancellationToken cancellationToken = default)

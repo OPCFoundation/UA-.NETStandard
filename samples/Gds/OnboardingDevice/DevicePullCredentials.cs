@@ -93,6 +93,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Restores the retained application and signing key before resuming an existing request.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask RestoreSigningRequestAsync(
             PullDcaSigningBinding binding,
             CancellationToken cancellationToken = default)

@@ -326,6 +326,9 @@ namespace Opc.Ua.Di.Server
         /// Duplicate registrations of the same instance have no effect. Contributions are
         /// read afresh when capabilities are published and must not refer back to this manager.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="contributor"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void RegisterConformanceContributor(IConformanceContributor contributor)
         {
             if (contributor == null)

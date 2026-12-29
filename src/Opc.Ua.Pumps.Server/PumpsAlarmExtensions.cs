@@ -47,6 +47,11 @@ namespace Opc.Ua.Pumps.Server
         /// <summary>
         /// Creates a diagnostic with explicit severity and optional standard suppression/shelving support.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="options"/> is <see langword="null"/>;
+        /// <paramref name="runtime"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<PumpAlarmBinding> AddDiagnosticAlarmAsync(
             this PumpsRuntime runtime,
             IPumpGroupBuilder group,
@@ -124,6 +129,11 @@ namespace Opc.Ua.Pumps.Server
         /// <summary>
         /// Creates an exclusive limit condition with explicit severity and optional standard lifecycle support.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="options"/> is <see langword="null"/>;
+        /// <paramref name="runtime"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<PumpAlarmBinding> AddMeasurementAlarmAsync(
             this PumpsRuntime runtime,
             IPumpGroupBuilder group,
@@ -259,6 +269,12 @@ namespace Opc.Ua.Pumps.Server
         /// <summary>
         /// Rejects foreign inputs and duplicate names before changing the address space.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="group"/> compares equal to <see langword="null"/>;
+        /// <paramref name="input"/> compares equal to <see langword="null"/>;
+        /// <paramref name="runtime"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void Validate(
             PumpsRuntime runtime,
             IPumpGroupBuilder group,

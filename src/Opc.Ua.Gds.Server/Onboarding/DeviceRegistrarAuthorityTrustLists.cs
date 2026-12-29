@@ -19,6 +19,14 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// Binds both registered authority lists through the existing TrustList service and audit pipeline.
         /// Both lists require configured issuer stores so their complete contents can be administered.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="administration"/> compares equal to <see langword="null"/>;
+        /// <paramref name="auditServer"/> compares equal to <see langword="null"/>;
+        /// <paramref name="certificateManager"/> compares equal to <see langword="null"/>;
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public DeviceRegistrarAuthorityTrustLists(
             DeviceRegistrarAdminState administration,
             ISystemContext context,

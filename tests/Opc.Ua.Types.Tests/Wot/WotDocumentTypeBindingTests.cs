@@ -21,8 +21,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that document references bind roots and variable affordances.
         /// </summary>
-        /// <param name="referenceForm">The reference form used by this test case.</param>
         /// <param name="property">The property flag for this test case.</param>
+        /// <param name="referenceForm">The reference form used by this test case.</param>
         [TestCase(false, 0)]
         [TestCase(false, 1)]
         [TestCase(false, 2)]
@@ -62,8 +62,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that unresolved document binding never queries the address space.
         /// </summary>
-        /// <param name="hasThingResolver">The has-thing-resolver flag for this test case.</param>
         /// <param name="property">The property flag for this test case.</param>
+        /// <param name="hasThingResolver">The has-thing-resolver flag for this test case.</param>
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, false)]

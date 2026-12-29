@@ -15,17 +15,20 @@ namespace Opc.Ua.WotCon.Tests.Samples
     /// model, including structured preservation when readable mapping is incomplete.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// This is the measure that matters for WoT Binding §9.1 and the
     /// completeness contract of §6.11.8. Anything the readable vocabulary
     /// cannot express has to fall back to the <c>uav:nodes</c> projection, so
     /// every Node that fails to survive here is a Node that forces the
     /// projection onto a document that should not need it.
-    ///
+    /// </para>
+    /// <para>
     /// Both directions of the comparison matter and are asserted separately. A
     /// Node that disappears is an obvious loss; a Node that appears from
     /// nowhere is a quieter fault, because the address space still browses and
     /// only turns out to be wrong when something resolves an identity that was
     /// never in the source.
+    /// </para>
     /// </remarks>
     [TestFixture]
     [Category("WotCon")]

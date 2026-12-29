@@ -3417,8 +3417,10 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private long m_writesPendingSince;
 
-        // Guards the transitions of m_activeWriteRequests together with
-        // m_writesPendingSince. Other readers of the count do not take it.
+        /// <summary>
+        /// Guards the transitions of m_activeWriteRequests together with
+        /// m_writesPendingSince. Other readers of the count do not take it.
+        /// </summary>
         private readonly object m_writeBacklogLock = new();
 
         /// <summary>

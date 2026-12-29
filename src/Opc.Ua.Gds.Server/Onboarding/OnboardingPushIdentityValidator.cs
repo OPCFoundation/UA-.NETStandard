@@ -48,6 +48,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// Validates the device and retains its encrypted session generation for subsequent push operations.
         /// Use only the returned session for those operations. Disposing it does not close the owner's connection.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="session"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<OnboardingPushSession> CaptureAsync(
             ISession session,
             NodeId provisionableDeviceId,
@@ -87,6 +90,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Uses only the transport's authenticated certificate, never the discovery endpoint's certificate.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="channel"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<OnboardingIdentitySelection> ValidatePeerAsync(
             ITransportChannel channel,
             ArrayOf<string> tickets,

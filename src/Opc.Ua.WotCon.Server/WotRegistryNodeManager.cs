@@ -980,6 +980,9 @@ namespace Opc.Ua.WotCon.Server
         /// Queues an asynchronous reconciliation operation for serialized execution.
         /// </summary>
         /// <param name="operation">The asynchronous reconciliation work to enqueue.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> is <see langword="null"/>.
+        /// </exception>
         public void Enqueue(Func<Task> operation)
         {
             if (operation is null)
@@ -994,6 +997,9 @@ namespace Opc.Ua.WotCon.Server
         /// </summary>
         /// <param name="operation">The operation to run.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask EnqueueAsync(
             Func<CancellationToken, ValueTask> operation, CancellationToken cancellationToken)
         {

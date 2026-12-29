@@ -14,6 +14,9 @@ namespace Opc.Ua.IA.Server
         /// <summary>
         /// Checks the category, immutable topology and value metadata.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void ValidateConfiguration(IaCalibrationTargetConfiguration configuration)
         {
             if (configuration == null)
@@ -65,6 +68,9 @@ namespace Opc.Ua.IA.Server
         /// <summary>
         /// Checks that one snapshot supplies exactly the configured information.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void ValidateSnapshot(
             IaCalibrationTargetConfiguration configuration,
             IaCalibrationTargetSnapshot snapshot)

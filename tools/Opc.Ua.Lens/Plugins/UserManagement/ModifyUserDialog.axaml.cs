@@ -35,6 +35,9 @@ internal sealed partial class ModifyUserDialog : Window
     {
     }
 
+    /// <summary>
+    /// Creates a dialog for changing the configuration flags of an existing user.
+    /// </summary>
     /// <param name="userName">User-name shown in the read-only field.</param>
     /// <param name="currentConfig">Existing configuration mask used to
     /// seed the four check-boxes inside the Configuration section.</param>

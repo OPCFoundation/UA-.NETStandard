@@ -696,6 +696,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
         /// <summary>
         /// Creates a source-quality-preserving typed sample.
         /// </summary>
+        /// <typeparam name="T">The sampled value type.</typeparam>
         private static IaStacklightSample<T> Sample<T>(T value)
         {
             return new IaStacklightSample<T>(value, StatusCodes.UncertainLastUsableValue, IaTestContext.Timestamp);

@@ -55,6 +55,9 @@ namespace Opc.Ua.Pumps
         /// The nested groups, keyed by browse name - the vibration
         /// measurements below <c>Measurements</c>, for instance.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="groups"/> is <see langword="null"/>.
+        /// </exception>
         public PumpValueSet(
             NodeId nodeId,
             IEnumerable<PumpValue> values,
@@ -120,6 +123,9 @@ namespace Opc.Ua.Pumps
         /// <paramref name="browseName"/>, or <see langword="null"/>.
         /// </summary>
         /// <param name="browseName">The nested object's browse name.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="browseName"/> is <see langword="null"/>.
+        /// </exception>
         public PumpValueSet? Group(string browseName)
         {
             if (browseName is null)

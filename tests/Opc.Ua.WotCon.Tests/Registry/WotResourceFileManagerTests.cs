@@ -1653,6 +1653,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
             /// Returns the result of a file method handler that completes synchronously,
             /// as the handlers of a file without a Version lease do.
             /// </summary>
+            /// <typeparam name="T">The file method handler's result type.</typeparam>
             private static T Completed<T>(ValueTask<T> pending)
             {
                 Assert.That(pending.IsCompleted, Is.True, "The file method handler completes synchronously.");

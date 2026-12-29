@@ -16,6 +16,11 @@ namespace Opc.Ua.Robotics.Server.Builders
         /// Configures, validates, assigns and asynchronously registers one
         /// MotionDeviceSystem below the DI DeviceSet.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="buildContext"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<IMotionDeviceSystemBuilder>
             AddMotionDeviceSystemAsync(
                 this IRoboticsBuildContext buildContext,
@@ -44,6 +49,11 @@ namespace Opc.Ua.Robotics.Server.Builders
         /// Configures, validates, assigns and asynchronously registers one
         /// MotionDeviceSystem below the DI DeviceSet.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="buildContext"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<IMotionDeviceSystemBuilder>
             AddMotionDeviceSystemAsync(
                 this IRoboticsBuildContext buildContext,

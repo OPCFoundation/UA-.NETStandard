@@ -3699,7 +3699,9 @@ namespace Opc.Ua
         private bool m_undefinedIndexesAreUnknown;
         private uint m_nestingLevel;
 
-        // What the bodies of the message share, if this decoder reads one of them.
+        /// <summary>
+        /// What the bodies of the message share, if this decoder reads one of them.
+        /// </summary>
         private DecoderRecoveries? m_recoveries;
 
         /// <summary>

@@ -154,8 +154,10 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        // OnStarting runs in reverse order. Register before host startup filters so their
-        // callbacks cannot run after the final credential check.
+        /// <summary>
+        /// OnStarting runs in reverse order. Register before host startup filters so their
+        /// callbacks cannot run after the final credential check.
+        /// </summary>
         private sealed class WssHandshakeFilter : IStartupFilter
         {
             public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
@@ -181,8 +183,10 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        // The outcome of a middleware challenge is not known until it invokes next or
-        // returns. Restore the host response before the next middleware can write to it.
+        /// <summary>
+        /// The outcome of a middleware challenge is not known until it invokes next or
+        /// returns. Restore the host response before the next middleware can write to it.
+        /// </summary>
         private sealed class WssMiddlewareBuilder(IApplicationBuilder inner) : IApplicationBuilder
         {
             public IServiceProvider ApplicationServices
@@ -1083,8 +1087,10 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        // A failed middleware policy can terminate the request before the listener is reached.
-        // Its challenge or forbid is the response, not a preliminary header authentication effect.
+        /// <summary>
+        /// A failed middleware policy can terminate the request before the listener is reached.
+        /// Its challenge or forbid is the response, not a preliminary header authentication effect.
+        /// </summary>
         private sealed class WssAuthorizationResultHandler(IAuthorizationMiddlewareResultHandler inner) :
             IAuthorizationMiddlewareResultHandler
         {
@@ -2154,7 +2160,9 @@ namespace Opc.Ua.Bindings.WebApi
             return clone;
         }
 
-        // Kestrel implements handshake, certificate and stream access on a single object.
+        /// <summary>
+        /// Kestrel implements handshake, certificate and stream access on a single object.
+        /// </summary>
         private sealed class HandshakeView(ITlsHandshakeFeature handshake) : ITlsHandshakeFeature
         {
             public SslProtocols Protocol => handshake.Protocol;

@@ -240,8 +240,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// Starts the server fixture and connects a session using the given security policy.
             /// </summary>
             /// <param name="ct">The cancellation token supplied by the caller.</param>
-            /// <param name="securityPolicy">The security policy.</param>
             /// <param name="managed">The managed flag supplied by the caller.</param>
+            /// <param name="securityPolicy">The security policy.</param>
             public async Task StartAsync(
                 bool managed, CancellationToken ct, string securityPolicy = SecurityPolicies.Basic256Sha256)
             {
@@ -345,8 +345,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             private readonly ClientFixture m_client = new(NUnitTelemetryContext.Create());
 
-            // Endpoints of one test authenticate as different authorities, as
-            // they would with freshly generated certificates.
+            /// <summary>
+            /// Endpoints of one test authenticate as different authorities, as
+            /// they would with freshly generated certificates.
+            /// </summary>
             private readonly int m_identity = s_endpointsPerTest.AddOrUpdate(
                 TestContext.CurrentContext.Test.ID, 0, (_, count) => count + 1);
 

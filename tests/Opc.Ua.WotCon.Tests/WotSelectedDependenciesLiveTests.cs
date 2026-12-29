@@ -622,8 +622,8 @@ namespace Opc.Ua.WotCon.Tests
             /// </summary>
             /// <param name="selection">The resource selectors to refresh.</param>
             /// <param name="requestId">The request ID.</param>
-            /// <param name="dryRun">The dry-run flag supplied by the caller.</param>
             /// <param name="force">The force flag supplied by the caller.</param>
+            /// <param name="dryRun">The dry-run flag supplied by the caller.</param>
             public async Task<(WoTRefreshSummaryDataType Summary,
                 ArrayOf<WoTResourceLoadResultDataType> Results, uint NewGeneration)> RefreshAsync(
                 ArrayOf<WoTResourceSelectorDataType> selection, string requestId,

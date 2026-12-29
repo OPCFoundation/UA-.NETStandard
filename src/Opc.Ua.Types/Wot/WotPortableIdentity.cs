@@ -216,8 +216,8 @@ namespace Opc.Ua.Wot
         /// </summary>
         /// <param name="document">The WoT document.</param>
         /// <param name="carryingNode">The carrying node.</param>
-        /// <param name="qualifiedName">The qualified name.</param>
         /// <param name="value">The portable qualified name text to resolve.</param>
+        /// <param name="qualifiedName">The qualified name.</param>
         internal static bool TryResolveQualifiedName(
             string? value,
             WotDocument document,

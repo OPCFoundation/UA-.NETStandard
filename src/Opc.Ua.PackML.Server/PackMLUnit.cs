@@ -183,6 +183,11 @@ namespace Opc.Ua.PackML.Server
         /// <summary>
         /// Materializes the private model and admits its nodes before initializing provider-backed state.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="provider"/> is <see langword="null"/>.
+        /// </exception>
         internal static async ValueTask<PackMLUnit> CreateCoreAsync(
             ISystemContext context,
             NodeState? parent,
@@ -301,6 +306,11 @@ namespace Opc.Ua.PackML.Server
         /// <summary>
         /// Validates and executes one admitted request in acceptance order.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         private async ValueTask<ServiceResult> RequestSerializedAsync(
             ISystemContext context,
             PackMLRequest request,

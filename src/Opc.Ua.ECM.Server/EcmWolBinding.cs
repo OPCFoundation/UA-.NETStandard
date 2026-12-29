@@ -20,6 +20,9 @@ namespace Opc.Ua.ECM.Server
         /// <summary>
         /// Configures an unregistered WOL graph. Control uses the same role and DI policy as standby.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public EcmWolBinding(
             ISystemContext context,
             EnergyDevicePowerOffState powerOff,

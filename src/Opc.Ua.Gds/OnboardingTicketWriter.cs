@@ -35,6 +35,12 @@ namespace Opc.Ua.Onboarding
         /// A composite builder supplies its CompositeInstanceUri in the protected opc-uri header.
         /// The certificate provider retains ownership of its cache; the writer releases its own handle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="compositeInstanceUri"/> compares equal to <see langword="null"/>;
+        /// <paramref name="signingCertificate"/> compares equal to <see langword="null"/>;
+        /// <paramref name="ticket"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ValueTask<string> WriteAsync(
             BaseTicketType ticket,
             CertificateIdentifier signingCertificate,
@@ -86,6 +92,13 @@ namespace Opc.Ua.Onboarding
         /// a registrar can use its existing ticket validator with the appropriate ticket source.
         /// Existing signatures and vendor metadata are retained. The composite URI identifies this new signer only.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="compositeInstanceUri"/> compares equal to <see langword="null"/>;
+        /// <paramref name="encodedTicket"/> compares equal to <see langword="null"/>;
+        /// <paramref name="signingCertificate"/> compares equal to <see langword="null"/>;
+        /// <paramref name="validateTicket"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<string> AppendSignatureAsync(
             string encodedTicket,
             CertificateIdentifier signingCertificate,

@@ -543,6 +543,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Rejects accidental cross-peripheral direct calls and normalizes explicit local requests.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private WmtpRequest ValidateRequest(WmtpRequest request)
         {
             if (request == null)

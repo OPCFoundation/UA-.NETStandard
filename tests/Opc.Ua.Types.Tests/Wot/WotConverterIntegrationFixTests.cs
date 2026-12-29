@@ -256,8 +256,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// Verifies that multiple ownership edges emit one affordance and retain both relations.
         /// </summary>
         /// <param name="inverseComponent">The inverse-component flag for this test case.</param>
-        /// <param name="inverseOrdered">The inverse-ordered flag for this test case.</param>
         /// <param name="method">The method flag for this test case.</param>
+        /// <param name="inverseOrdered">The inverse-ordered flag for this test case.</param>
         [TestCase(false, false, false)]
         [TestCase(false, false, true)]
         [TestCase(false, true, false)]

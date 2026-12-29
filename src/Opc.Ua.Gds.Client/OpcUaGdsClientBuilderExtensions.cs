@@ -263,6 +263,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers typed device-facing registrar clients that borrow the container-owned managed session.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IGdsClientBuilder AddDeviceRegistrarClient(this IGdsClientBuilder builder)
         {
             if (builder is null)
@@ -291,6 +294,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// The existing managed-session accessor owns every session.
         /// A multi-endpoint host may register a registrar-aware session accessor before resolving the workflow.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IGdsClientBuilder AddPullDcaWorkflow(
             this IGdsClientBuilder builder,
             Action<PullDcaOptions>? configure = null)
@@ -331,6 +337,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers request-bound recovery in one stable slot of the host's protected secret store.
         /// The host must register an <see cref="IProtectedPullDcaRecoveryStore"/> before resolving the workflow.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IGdsClientBuilder AddPullDcaKeyPairRecovery(this IGdsClientBuilder builder, string slot)
         {
             if (builder is null)
@@ -355,6 +364,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// hosts restore original keys and channel identity before resuming. Store durability is host-selected.
         /// This cannot recover a server-accepted response lost before local receipt publication.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="namespaceUris"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IGdsClientBuilder AddPullDcaCertificateReceipts(
             this IGdsClientBuilder builder,
             NamespaceTable namespaceUris,

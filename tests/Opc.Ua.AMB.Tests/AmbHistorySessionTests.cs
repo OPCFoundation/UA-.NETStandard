@@ -2277,6 +2277,7 @@ namespace Opc.Ua.AMB.Tests
         /// <summary>
         /// Consumes the public stream, including its paging and disposal path.
         /// </summary>
+        /// <typeparam name="T">The type of items in the history stream.</typeparam>
         private static async Task<List<T>> CollectAsync<T>(IAsyncEnumerable<T> stream)
         {
             var values = new List<T>();

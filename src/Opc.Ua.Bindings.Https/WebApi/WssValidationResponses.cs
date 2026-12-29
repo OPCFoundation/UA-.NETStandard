@@ -143,8 +143,10 @@ namespace Opc.Ua.Bindings.WebApi
             context.Features.Get<StartupBoundary>()?.RestoreServices();
         }
 
-        // Host filters can rewrite the request or install cookie policy before authenticating.
-        // Keep their normal features until a concrete handler is resolved outside the decorators.
+        /// <summary>
+        /// Host filters can rewrite the request or install cookie policy before authenticating.
+        /// Keep their normal features until a concrete handler is resolved outside the decorators.
+        /// </summary>
         private sealed class StartupBoundary(HttpContext context, IServiceProvider services) :
             IKeyedServiceProvider, IDisposable
         {
@@ -433,8 +435,10 @@ namespace Opc.Ua.Bindings.WebApi
         private readonly ConcurrentStack<(HttpContext Context, IFeatureCollection Features,
             ScratchResponse? Response, Func<object, Task> Callback, object State)> m_completions = new();
 
-        // Scratch dictionaries already coalesce writes within a scheme. Preserve list-valued
-        // fields across schemes and middleware without duplicating singleton fields.
+        /// <summary>
+        /// Scratch dictionaries already coalesce writes within a scheme. Preserve list-valued
+        /// fields across schemes and middleware without duplicating singleton fields.
+        /// </summary>
         private static readonly HashSet<string> s_singleValueHeaders = new(StringComparer.OrdinalIgnoreCase)
         {
             "Access-Control-Allow-Credentials", "Access-Control-Allow-Origin", "Access-Control-Max-Age",

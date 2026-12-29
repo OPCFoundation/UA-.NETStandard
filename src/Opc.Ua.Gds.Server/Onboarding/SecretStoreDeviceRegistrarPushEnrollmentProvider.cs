@@ -305,6 +305,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Attaches one actual GDS without permitting another host to reinterpret retained request identifiers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void Bind(ApplicationsNodeManager manager)
         {
             if (manager == null)

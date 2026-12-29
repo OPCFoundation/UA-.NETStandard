@@ -290,7 +290,9 @@ namespace Opc.Ua
             m_cts.Dispose();
         }
 
-        // The lower bits publish the winning status together with its terminal ownership.
+        /// <summary>
+        /// The lower bits publish the winning status together with its terminal ownership.
+        /// </summary>
         private const long c_cancelled = 1L << 32;
         private const long c_cancelling = 1L << 33;
         private const long c_completed = 1L << 34;

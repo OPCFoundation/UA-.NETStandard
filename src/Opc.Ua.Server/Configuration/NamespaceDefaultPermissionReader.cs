@@ -88,6 +88,11 @@ namespace Opc.Ua.Server
         /// Reads the namespace defaults of <paramref name="namespaceIndex"/> for the caller of
         /// <paramref name="callerContext"/>, using the request cache of its operation context.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="callerContext"/> compares equal to <see langword="null"/>;
+        /// <paramref name="server"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<NamespaceDefaultPermissions> ReadAsync(
             IServerInternal server,
             ServerSystemContext callerContext,
@@ -159,6 +164,11 @@ namespace Opc.Ua.Server
         /// When the metadata node cannot be resolved without an asynchronous lookup the result
         /// is <see cref="StatusCodes.BadWouldBlock"/>, never an unrestricted default.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="callerContext"/> compares equal to <see langword="null"/>;
+        /// <paramref name="server"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static NamespaceDefaultPermissions Read(
             IServerInternal server,
             ServerSystemContext callerContext,
@@ -348,6 +358,9 @@ namespace Opc.Ua.Server
         /// Decodes the defaults of an already resolved metadata node with the caller's context,
         /// without consulting or filling any cache.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="callerContext"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static NamespaceDefaultPermissions Read(
             ServerSystemContext callerContext,
             NamespaceMetadataState? state,

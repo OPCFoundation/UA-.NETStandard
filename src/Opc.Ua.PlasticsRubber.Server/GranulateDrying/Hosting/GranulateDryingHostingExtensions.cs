@@ -23,6 +23,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Creates the stock Machinery owner and adds drying support.
         /// Use AddGranulateDryingToMachinery when an owner is already registered.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddGranulateDrying(
             this IOpcUaServerBuilder builder,
             Action<MachineryServerOptions>? configure = null)
@@ -42,6 +45,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Adds GDD and its common-model dependency to an already registered Machinery owner.
         /// No second manager claims DI, Machinery, or an instance namespace.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddGranulateDryingToMachinery(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -71,6 +77,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// The owner must load GranulateDryingModelProvider and dispose its Machinery resources.
         /// </summary>
         /// <typeparam name="TNodeManager">The existing DI/Machinery owner type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureGranulateDryingFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<IGranulateDryingBuildContext, CancellationToken, ValueTask> configure)

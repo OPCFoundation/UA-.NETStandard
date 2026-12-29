@@ -14,6 +14,9 @@ namespace Opc.Ua.AutoID.Client
         /// <summary>
         /// Discovers the FileType images of a reader, with MIME type and other metadata populated.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="reader"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Returns detached file handles because Images is a FolderType, not a FileDirectoryType.
         /// Use the standard file client's asynchronous read operations; no image encoding is assumed.

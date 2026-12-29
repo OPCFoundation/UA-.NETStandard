@@ -58,6 +58,9 @@ namespace Opc.Ua.ISA95.Server.Hosting
         /// <exception cref="InvalidOperationException">
         /// Another registration already owns the ISA-95 address space.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void Claim(IServiceCollection services, string ownerName)
         {
             if (services == null)

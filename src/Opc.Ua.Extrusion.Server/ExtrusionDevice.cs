@@ -237,6 +237,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Validates every update before changing any node or emitting any notifications.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask ApplyAsync(ExtrusionSnapshot snapshot, CancellationToken cancellationToken)
         {
             if (snapshot == null)

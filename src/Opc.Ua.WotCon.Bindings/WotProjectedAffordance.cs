@@ -111,6 +111,9 @@ namespace Opc.Ua.WotCon.Bindings
         /// Creates a runtime interaction from a converter-authoritative local mapping.
         /// </summary>
         /// <param name="converted">The WoT converted affordance.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="converted"/> is <see langword="null"/>.
+        /// </exception>
         public static WotProjectedAffordance FromConverted(Wot.WotConvertedAffordance converted)
         {
             if (converted is null)

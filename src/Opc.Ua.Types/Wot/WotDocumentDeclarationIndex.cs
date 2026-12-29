@@ -201,6 +201,9 @@ namespace Opc.Ua.Wot
         /// Gets complete DataType definitions for a graph identity, retaining their owning contexts.
         /// </summary>
         /// <param name="graphId">The graph ID.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="graphId"/> is <see langword="null"/>.
+        /// </exception>
         public ArrayOf<WotDataTypeDefinitionSource> ResolveDataTypeDefinitions(string graphId)
         {
             if (graphId is null)

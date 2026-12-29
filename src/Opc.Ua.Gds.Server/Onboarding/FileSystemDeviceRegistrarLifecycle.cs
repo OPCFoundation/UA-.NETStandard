@@ -57,6 +57,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Binds the one model host before any checkpoint is decoded or published.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="namespaceUris"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void BindNamespaceTable(NamespaceTable namespaceUris)
         {
             if (namespaceUris == null)

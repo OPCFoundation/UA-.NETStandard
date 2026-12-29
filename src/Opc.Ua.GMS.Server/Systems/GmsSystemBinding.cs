@@ -169,6 +169,9 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Resolves only committed tools of this instance, never staged or removed factory nodes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="key"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal bool TryGetSensor(string key, [NotNullWhen(true)] out BaseToolState? sensor)
         {
             if (key == null)

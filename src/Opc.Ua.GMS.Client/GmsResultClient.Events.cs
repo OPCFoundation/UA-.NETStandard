@@ -103,6 +103,9 @@ namespace Opc.Ua.GMS.Client
         /// Collects a bounded number of intermediate notifications using the existing streaming-subscription lifetime.
         /// Disposing the enumerator removes only its monitored item; the caller still owns the shared subscription.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IAsyncEnumerable<GmsIntermediateResultNotification> ObserveIntermediateResultsAsync(
             IStreamingSubscription streaming,
             int maximumEvents,
@@ -127,6 +130,11 @@ namespace Opc.Ua.GMS.Client
         /// A deadline before this callback is setup failure, not an empty successful result window.
         /// It preserves the existing metadata budget, decoder and caller-owned subscription lifetime.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="onReady"/> compares equal to <see langword="null"/>;
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IAsyncEnumerable<GmsIntermediateResultNotification> ObserveIntermediateResultsAsync(
             IStreamingSubscription streaming,
             int maximumEvents,

@@ -17,6 +17,11 @@ namespace Opc.Ua.MachineTool.WMTP
         /// <summary>
         /// Adds explicitly selected nodes to a newly generated, unpublished peripheral.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="state"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public WmtpDeviceNodes(
             ISystemContext context, WirelessMachineToolPeripheralState state, WmtpFeatures features)
         {
@@ -212,6 +217,12 @@ namespace Opc.Ua.MachineTool.WMTP
         /// <summary>
         /// Adds the generated WMTP status properties and their exact table 50 references.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="measurement"/> compares equal to <see langword="null"/>;
+        /// <paramref name="peripheral"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ArrayOf<PropertyState<double>> AddLimitCounters(
             ISystemContext context, WirelessMachineToolPeripheralState peripheral, WMTPMeasurementState measurement)
         {

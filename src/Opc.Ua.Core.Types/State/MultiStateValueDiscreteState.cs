@@ -47,6 +47,9 @@ namespace Opc.Ua
         /// <summary>
         /// Asynchronously publishes an acquired enumeration and its derived text/dictionary values.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Invalid samples leave the previous value and derived properties unchanged.
         /// A bad-quality null sample retains the last derived values with the new quality.
@@ -77,6 +80,9 @@ namespace Opc.Ua
         /// <summary>
         /// Validates and applies an enum sample without dispatching state-change notifications.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private ServiceResult UpdateEnumValueCore(ISystemContext context, in DataValue sample)
         {
             if (context == null)
@@ -224,7 +230,9 @@ namespace Opc.Ua
             public bool DerivedValuesUpdated { get; set; }
         }
 
-        // Ambient (keep): set only for the duration of one asynchronous Value write.
+        /// <summary>
+        /// Ambient (keep): set only for the duration of one asynchronous Value write.
+        /// </summary>
         private static readonly AsyncLocal<AsyncWriteScope?> s_asyncWrite = new();
 
         /// <summary>

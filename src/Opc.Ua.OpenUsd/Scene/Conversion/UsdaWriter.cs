@@ -31,6 +31,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         /// <param name="stage">The composed stage to serialise.</param>
         /// <returns>The <c>.usda</c> text, newline-terminated with <c>\n</c> line endings.</returns>
+        /// <exception cref="System.ArgumentNullException">
+        /// <paramref name="stage"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static string Write(UsdStage stage)
         {
             if (stage == null)
@@ -935,8 +938,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return s;
         }
 
-        // Ordinal single-character containment without String.Contains(char, StringComparison),
-        // which is unavailable on the down-level library target (net48).
+        /// <summary>
+        /// Ordinal single-character containment without String.Contains(char, StringComparison),
+        /// which is unavailable on the down-level library target (net48).
+        /// </summary>
         private static bool ContainsChar(string value, char c)
         {
             for (int i = 0; i < value.Length; i++)

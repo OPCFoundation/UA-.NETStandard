@@ -397,8 +397,10 @@ namespace Opc.Ua.Server
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_abandonedSubscriptions = new();
         private readonly NodeIdDictionary<SessionPublishQueue> m_publishQueues = [];
 
-        // Transfers between the reservation and the end of the commit or rollback. Added
-        // under the gate; removed without it, then completed.
+        /// <summary>
+        /// Transfers between the reservation and the end of the commit or rollback. Added
+        /// under the gate; removed without it, then completed.
+        /// </summary>
         private readonly ConcurrentDictionary<uint, Transfer> m_transfers = new();
     }
 }

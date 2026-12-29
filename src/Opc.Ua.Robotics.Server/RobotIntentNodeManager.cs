@@ -114,6 +114,9 @@ namespace Opc.Ua.Robotics.Server
         /// <summary>
         /// Creates a direct build context for non-DI configuration with an explicit executor.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="executor"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IRobotIntentBuildContext CreateRobotIntentBuildContext(
             IIntentExecutor executor,
             CancellationToken cancellationToken = default)

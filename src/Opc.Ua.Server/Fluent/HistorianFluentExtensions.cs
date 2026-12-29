@@ -453,6 +453,9 @@ namespace Opc.Ua.Server.Fluent
         /// <c>null</c> preserves the existing provider- or application-owned value.
         /// </param>
         /// <returns>The same variable builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="variable"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IVariableBuilder<TValue> Historize<TValue>(
             this IVariableBuilder<TValue> variable,
             byte historyAccessLevel = AccessLevels.HistoryRead,
@@ -493,6 +496,9 @@ namespace Opc.Ua.Server.Fluent
         /// <c>null</c> preserves the existing value.
         /// </param>
         /// <returns>The same variable builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="variable"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static INodeBuilder<BaseVariableState> Historize(
             this INodeBuilder<BaseVariableState> variable,
             byte historyAccessLevel = AccessLevels.HistoryRead,

@@ -24,6 +24,9 @@ namespace Opc.Ua.AutoID.Server
         /// <summary>
         /// Freezes the provider's declared capabilities for the reader lifetime.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="capabilities"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static AutoIdReaderParameterCapabilities SnapshotCapabilities(
             AutoIdReaderParameterCapabilities capabilities)
         {

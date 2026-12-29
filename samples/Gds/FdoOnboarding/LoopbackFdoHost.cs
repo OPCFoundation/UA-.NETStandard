@@ -77,6 +77,7 @@ namespace FdoOnboarding
         /// <summary>
         /// Exposes one role binding until both the client and the server finish the exchange.
         /// </summary>
+        /// <typeparam name="T">The client exchange's result type.</typeparam>
         public Task<T> RunAsync<T>(
             FdoHttpServerSession binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
         {
@@ -86,6 +87,7 @@ namespace FdoOnboarding
         /// <summary>
         /// Exposes the version-101 enrollment Owner, including its durable completion gate.
         /// </summary>
+        /// <typeparam name="T">The client enrollment operation's result type.</typeparam>
         public Task<T> RunAsync<T>(
             Fdo11OwnerEnrollment binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
         {
@@ -95,6 +97,7 @@ namespace FdoOnboarding
         /// <summary>
         /// Exposes a binding's request processing and response handoff as one serialized phase.
         /// </summary>
+        /// <typeparam name="T">The client operation's result type.</typeparam>
         internal async Task<T> RunAsync<T>(
             Func<FdoHttpServerRequest, CancellationToken, ValueTask<FdoHttpServerResponse>> process,
             Action confirm, Func<bool> isComplete, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)

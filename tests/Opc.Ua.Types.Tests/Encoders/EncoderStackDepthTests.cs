@@ -50,8 +50,10 @@ namespace Opc.Ua.Types.Tests.Encoders
         private const int kBuilderStack = 256 * 1024 * 1024;
         private const int kUnboundedLimit = 1_000_000;
 
-        // Twice the deepest nesting of any codec and shape that fits a one
-        // megabyte stack before the stack check fires.
+        /// <summary>
+        /// Twice the deepest nesting of any codec and shape that fits a one
+        /// megabyte stack before the stack check fires.
+        /// </summary>
         private const int kBeyondTheStackDepth = 5000;
 
         private static readonly Codec[] s_decoderCodecs =
@@ -68,10 +70,12 @@ namespace Opc.Ua.Types.Tests.Encoders
             Shape.EncodeableTree
         ];
 
-        // A thread can get more stack than it asks for: on Linux, glibc runs it
-        // on the cached stack of an exited thread up to four times the requested
-        // size, and the stack check measures the stack the thread got. A quarter
-        // megabyte request can therefore run on a one megabyte stack.
+        /// <summary>
+        /// A thread can get more stack than it asks for: on Linux, glibc runs it
+        /// on the cached stack of an exited thread up to four times the requested
+        /// size, and the stack check measures the stack the thread got. A quarter
+        /// megabyte request can therefore run on a one megabyte stack.
+        /// </summary>
         private static readonly int[] s_stackSizes = [kOneMegabyte, kQuarterMegabyte];
 
         private static IEnumerable<TestCaseData> DecoderCases()

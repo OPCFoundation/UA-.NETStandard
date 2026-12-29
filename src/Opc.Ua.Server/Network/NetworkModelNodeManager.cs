@@ -260,6 +260,9 @@ namespace Opc.Ua.Server.Network
         /// Serializes topology reconciliation and prevents an older acquisition from replacing
         /// a newer provider revision.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> is <see langword="null"/>.
+        /// </exception>
         private async ValueTask ApplySnapshotAsync(
             NetworkModelSnapshot snapshot,
             IDictionary<NodeId, IList<IReference>>? externalReferences,

@@ -51,6 +51,13 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Creates an injectable binding, materializing its selected optional nodes before registration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="accessPolicy"/> compares equal to <see langword="null"/>;
+        /// <paramref name="node"/> compares equal to <see langword="null"/>;
+        /// <paramref name="owner"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// No provider read is made during creation: the first service read retains its real caller.
         /// Disabled optional members must not already exist on the supplied instance.

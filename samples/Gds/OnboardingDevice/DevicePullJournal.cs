@@ -279,6 +279,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Hashes the original dispatch binding independently of the later request identifier and journal stage.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal ByteString DigestDispatchBinding(PullDcaSigningBinding binding)
         {
             if (binding == null)
@@ -630,6 +633,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Matches an installation attempt to its retained registrar and credentials.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="credentials"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private DevicePullJournalCheckpoint RequireSecurityMatch(
             byte[] original,
             Guid attemptId,
@@ -798,6 +804,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Detaches every encoded identifier and byte string before an operation can yield to its caller.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal PullDcaSigningBinding SnapshotBinding(PullDcaSigningBinding binding)
         {
             if (binding == null)

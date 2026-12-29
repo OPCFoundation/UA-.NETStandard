@@ -568,7 +568,10 @@ namespace Opc.Ua
         private LocalizedTextFormatAndTranslation? Translation
             => m_translation?.Resolve();
 
-        private readonly string? m_text; // Raw template; formatting must never consume an already formatted value.
+        /// <summary>
+        /// Raw template; formatting must never consume an already formatted value.
+        /// </summary>
+        private readonly string? m_text;
         private readonly string? m_locale; // TODO: make union with m_translation?
         private readonly LocalizedTextFormatAndTranslation? m_translation;
     }

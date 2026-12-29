@@ -222,11 +222,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// Resolves selector identity and requested dependents from metadata before acquiring
         /// any document. The caller owns the returned exact-Version leases.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="registry">The WoT registry service.</param>
         /// <param name="selectors">The resource selectors identifying the resources to capture.</param>
         /// <param name="includeDependents">The include-dependents flag supplied by the caller.</param>
         /// <param name="maxJsonDepth">The max JSON depth.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static ValueTask<WotMaterializationSnapshot> CaptureAsync(
             IWotRegistryService registry,
             ArrayOf<WoTResourceSelectorDataType> selectors,

@@ -138,6 +138,9 @@ namespace Opc.Ua.WotCon.Bindings
         /// Determines whether an endpoint satisfies every exact channel constraint.
         /// </summary>
         /// <param name="endpoint">The endpoint description.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="endpoint"/> is <see langword="null"/>.
+        /// </exception>
         public bool Satisfies(EndpointDescription endpoint)
         {
             if (endpoint is null)

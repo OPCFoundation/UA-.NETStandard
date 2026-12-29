@@ -44,6 +44,9 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         /// <summary>
         /// Imports a document without linking its parent-child relationships.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="nodeSet"/> is <see langword="null"/>.
+        /// </exception>
         public ArrayOf<NodeState> Import(UANodeSet nodeSet)
         {
             if (nodeSet is null)
@@ -274,6 +277,9 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         /// Additional staged nodes which are not yet part of the address space.
         /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="server"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask CompleteDataTypeDefinitionsAsync(
             IServerInternal server,
             IReadOnlyDictionary<NodeId, NodeState>? availableNodes,

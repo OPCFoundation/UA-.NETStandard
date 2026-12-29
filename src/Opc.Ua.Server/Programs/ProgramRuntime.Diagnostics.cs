@@ -56,6 +56,9 @@ namespace Opc.Ua.Server.Programs
         /// node manager so that monitored-item admission and each notification are authorized in the
         /// subscriber's context. The registrations are released when the runtime is disposed.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> is <see langword="null"/>.
+        /// </exception>
         internal void RegisterDiagnosticReadAuthorization(AsyncCustomNodeManager manager)
         {
             if (manager is null)

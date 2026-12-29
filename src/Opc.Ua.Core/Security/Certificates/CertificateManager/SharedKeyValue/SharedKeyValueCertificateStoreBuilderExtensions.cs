@@ -17,6 +17,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         /// <param name="builder">The OPC UA builder.</param>
         /// <returns>The same builder, for chaining.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The provider resolves the view registered with
         /// <see cref="SharedRecordFreshnessServiceCollectionExtensions.AddSharedRecordFreshness"/> and an

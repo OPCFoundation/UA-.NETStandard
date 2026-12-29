@@ -505,6 +505,9 @@ namespace Opc.Ua.Server
         /// NodeManager itself registered.
         /// </summary>
         /// <param name="nodeManager">The NodeManager to unroute.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="nodeManager"/> is <see langword="null"/>.
+        /// </exception>
         public void RemoveNamespaceManager(IAsyncNodeManager nodeManager)
         {
             if (nodeManager is null)

@@ -53,6 +53,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Applies a completed physical cut once, preserving all externally committed absolute counts.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="commit"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ApplyAsync(ExtrusionCutCommit commit, CancellationToken cancellationToken = default)
         {
             if (commit == null)

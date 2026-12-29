@@ -733,7 +733,9 @@ namespace Opc.Ua.PubSub.Schema
 
         private static readonly string[] s_dataSetMessageRequired = ["MessageType", "Payload"];
 
-        // Part 14 §7.2.5.5.2 Table 188: every ua-metadata field is mandatory.
+        /// <summary>
+        /// Part 14 §7.2.5.5.2 Table 188: every ua-metadata field is mandatory.
+        /// </summary>
         private static readonly string[] s_metaDataMessageRequired =
         [
             "MessageId", "MessageType", "PublisherId", "DataSetWriterId", "WriterGroupName",

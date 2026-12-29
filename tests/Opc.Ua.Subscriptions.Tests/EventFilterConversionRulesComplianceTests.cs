@@ -40,8 +40,10 @@ namespace Opc.Ua.Subscriptions.Tests
             BuiltInType.XmlElement
         ];
 
-        // Rows are the source types and columns the target types, both in the order of s_types.
-        // I: implicit conversion, E: explicit conversion (Cast), X: no conversion.
+        /// <summary>
+        /// Rows are the source types and columns the target types, both in the order of s_types.
+        /// I: implicit conversion, E: explicit conversion (Cast), X: no conversion.
+        /// </summary>
         private static readonly string[] s_conversions =
         [
             "-IXXIXIXIIIXIXEXXIIIX", // Boolean

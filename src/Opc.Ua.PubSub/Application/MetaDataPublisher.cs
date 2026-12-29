@@ -196,13 +196,15 @@ namespace Opc.Ua.PubSub.Application
         /// resolves its metadata after startup is announced again.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// A source whose fields are only known once data has flowed - one fed
         /// by a live subscription, say - has no fields at all when the initial
         /// announcement goes out. <see cref="DataSets.PublishedDataSet"/>
         /// rebuilds and raises <c>MetaDataChanged</c> when the source signals,
         /// but nothing carried that into the registry this publisher watches,
         /// so the empty announcement was the only one a consumer ever saw.
-        ///
+        /// </para>
+        /// <para>
         /// This runs again whenever the configuration changes. Rather than
         /// reconcile, it drops every existing subscription and takes them
         /// afresh: a subscription belongs to a
@@ -210,6 +212,7 @@ namespace Opc.Ua.PubSub.Application
         /// handler announces for, and a configuration change can add, remove
         /// or move writers between groups. Reattaching is cheap and a dropped
         /// subscription cannot outlive the writer it was taken for.
+        /// </para>
         /// </remarks>
         private void SubscribeToDataSets()
         {

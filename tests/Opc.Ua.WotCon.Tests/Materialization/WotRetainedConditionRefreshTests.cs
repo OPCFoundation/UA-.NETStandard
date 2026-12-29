@@ -439,8 +439,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// The include-state-property flag used to initialize <c>RefreshHarness</c>.
             /// </param>
             /// <param name="configurationProperty">The configuration property used to initialize the instance.</param>
-            /// <param name="capacity">The capacity used to initialize the instance.</param>
             /// <param name="mode">The mode used to initialize <c>RefreshHarness</c>.</param>
+            /// <param name="capacity">The capacity used to initialize the instance.</param>
             /// <param name="sourceCondition">The source Condition the binding routes actions for, if any.</param>
             public RefreshHarness(
                 string mode, bool limitType = true, bool qualifiedProperty = false, bool includeStateProperty = false,

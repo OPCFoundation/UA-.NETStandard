@@ -271,6 +271,9 @@ namespace Opc.Ua.Bindings
         /// shared host for <paramref name="key"/>; the caller then restarts on
         /// its own.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="hostFactory"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<bool> RotateCertificateAsync(
             SharedHostKey key,
             HttpsTransportListener listener,

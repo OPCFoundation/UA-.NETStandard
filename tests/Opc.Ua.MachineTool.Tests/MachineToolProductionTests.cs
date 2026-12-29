@@ -393,6 +393,7 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Reads real generated children at the public address-space seam.
         /// </summary>
+        /// <typeparam name="TState">The generated child node state type to select.</typeparam>
         private static List<TState> Children<TState>(NodeState parent, ISystemContext context)
             where TState : BaseInstanceState
         {

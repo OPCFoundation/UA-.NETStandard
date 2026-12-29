@@ -43,6 +43,11 @@ namespace Opc.Ua.OpenUsd.Server
         /// Allocates a distinct asset container from the stage's name and reuses it for that stage.
         /// Call before the facility's NodeId assignment and registration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="stage"/> is <see langword="null"/>.
+        /// </exception>
         public static ArrayOf<OpenUsdAssetState> AttachStageAssets(
             ISystemContext context, OpenUsdStageState stage, ushort openUsdNs, ArrayOf<ServedAsset> assets)
         {
@@ -261,8 +266,10 @@ namespace Opc.Ua.OpenUsd.Server
             return asset;
         }
 
-        // Attaches read-only Open/Read/Close/GetPosition/SetPosition handlers over an
-        // in-memory byte[] to an existing (generator-materialised) FileState.
+        /// <summary>
+        /// Attaches read-only Open/Read/Close/GetPosition/SetPosition handlers over an
+        /// in-memory byte[] to an existing (generator-materialised) FileState.
+        /// </summary>
         private static void WireReadOnlyFile(FileState file, byte[] bytes, string mediaType)
         {
             var backing = new ReadOnlyFileBacking(bytes);

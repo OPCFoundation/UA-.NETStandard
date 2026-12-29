@@ -452,11 +452,13 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         IsPaused = !IsPaused;
     }
 
-    // Opens a flat-browse picker over the address space filtered to nodes
-    // with at least one outgoing GeneratesEvent reference, then opens the
-    // method-call or write-value dialog depending on the picked node class.
-    // No hardcoded NodeIds — works against any server that declares
-    // GeneratesEvent references for its event-source surface.
+    /// <summary>
+    /// Opens a flat-browse picker over the address space filtered to nodes
+    /// with at least one outgoing GeneratesEvent reference, then opens the
+    /// method-call or write-value dialog depending on the picked node class.
+    /// No hardcoded NodeIds — works against any server that declares
+    /// GeneratesEvent references for its event-source surface.
+    /// </summary>
     [RelayCommand]
     private async Task TriggerEventAsync()
     {

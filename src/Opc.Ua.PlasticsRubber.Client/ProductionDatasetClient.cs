@@ -189,6 +189,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// <summary>
         /// Associates information with an open GenerateFileForWrite handle, without committing it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="information"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask SendInformationAsync(
             uint handle, ProductionDatasetInformationType information, CancellationToken cancellationToken = default)
         {
@@ -224,6 +227,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// <summary>
         /// Opens a standard read stream; the caller must dispose it asynchronously to close the transfer.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<UaFileStream> OpenReadAsync(
             ProductionDatasetReadOptionsType options, CancellationToken cancellationToken = default)
         {
@@ -240,6 +246,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// <summary>
         /// Opens a standard write transaction; uncommitted asynchronous disposal aborts it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<UaTemporaryWriteFile> OpenWriteAsync(
             ProductionDatasetWriteOptionsType options, CancellationToken cancellationToken = default)
         {
@@ -464,6 +473,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// <summary>
         /// Checks a caller-owned stream before opening a remote handle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="stream"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void CheckStream(Stream stream, bool writing)
         {
             if (stream == null)

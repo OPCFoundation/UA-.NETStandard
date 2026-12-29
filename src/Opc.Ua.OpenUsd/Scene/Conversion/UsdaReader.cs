@@ -185,6 +185,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// <c>false</c> when parsing an already-flattened composed layer (for example a layer emitted
         /// by <see cref="UsdaWriter"/>) to avoid composing overlays twice.</param>
         /// <returns>The composed stage.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="path"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static UsdStage ParseFile(string path, string? stageName = null, bool applyExampleOverlays = true)
         {
             if (path == null)
@@ -205,6 +208,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// <param name="stageName">The stage name.</param>
         /// <returns>The composed stage. Example overlays are not applied — the text is treated as an
         /// already-flattened composed layer.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="text"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static UsdStage Parse(string text, string stageName)
         {
             if (text == null)
@@ -1018,13 +1024,15 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             attr.TimeSamples[timeCode] = ParseValue(valueText);
         }
 
-        // Scans one line of a prim '( ... )' metadata block and returns the index of the ')' that
-        // closes the block, or -1 when the block continues on a later line. Honours double/single
-        // quoted spans and '@…@' asset spans, and tracks nesting of (), [] and {} across lines via
-        // <paramref name="depth"/> (the metadata's own opening paren is depth 0, already consumed),
-        // so a ')' inside a quoted string, a tuple/array or a customData dictionary never closes the
-        // block prematurely (§6.3). Callers reset depth to 0 before scanning a new block's first
-        // line and carry the updated value into the scan of each continuation line.
+        /// <summary>
+        /// Scans one line of a prim '( ... )' metadata block and returns the index of the ')' that
+        /// closes the block, or -1 when the block continues on a later line. Honours double/single
+        /// quoted spans and '@…@' asset spans, and tracks nesting of (), [] and {} across lines via
+        /// <paramref name="depth"/> (the metadata's own opening paren is depth 0, already consumed),
+        /// so a ')' inside a quoted string, a tuple/array or a customData dictionary never closes the
+        /// block prematurely (§6.3). Callers reset depth to 0 before scanning a new block's first
+        /// line and carry the updated value into the scan of each continuation line.
+        /// </summary>
         private static int ScanPrimMetaClose(string line, ref int depth)
         {
             bool inQuote = false;
@@ -1182,8 +1190,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return false;
         }
 
-        // A USD asset-path element inside a bracketed array literal is authored '@path@'
-        // (symmetric with the writer's asset[] rendering, §6.2), so accept it as a leaf.
+        /// <summary>
+        /// A USD asset-path element inside a bracketed array literal is authored '@path@'
+        /// (symmetric with the writer's asset[] rendering, §6.2), so accept it as a leaf.
+        /// </summary>
         private static bool TryParseAssetReference(string s, ref int pos, out UsdValue result)
         {
             result = UsdValue.Null;
@@ -1197,8 +1207,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return true;
         }
 
-        // A path-reference element inside a bracketed list is authored '<path>' — used by a
-        // multi-target '.connect' list (§5.4). Accept it so the list re-parses to its targets.
+        /// <summary>
+        /// A path-reference element inside a bracketed list is authored <c>&lt;path&gt;</c> — used by a
+        /// multi-target '.connect' list (§5.4). Accept it so the list re-parses to its targets.
+        /// </summary>
         private static bool TryParsePathReference(string s, ref int pos, out UsdValue result)
         {
             result = UsdValue.Null;
@@ -1612,10 +1624,12 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return text.ToString();
         }
 
-        // Metadata field keys the reader already binds to typed prim state above; they are excluded
-        // from the §6.3 custom-metadata dictionary so a round trip re-emits them from that typed
-        // state, not twice. A list-op arc (prepend/append/delete references/payload/… and
-        // apiSchemas/variantSets) is excluded by its qualifier rather than by name.
+        /// <summary>
+        /// Metadata field keys the reader already binds to typed prim state above; they are excluded
+        /// from the §6.3 custom-metadata dictionary so a round trip re-emits them from that typed
+        /// state, not twice. A list-op arc (prepend/append/delete references/payload/… and
+        /// apiSchemas/variantSets) is excluded by its qualifier rather than by name.
+        /// </summary>
         private static readonly HashSet<string> s_wellKnownPrimMeta = new(
             [
                 "doc", "documentation", "kind", "active", "instanceable",
@@ -1645,10 +1659,12 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             }
         }
 
-        // Reads one '[qualifier] [type] key = value' entry from a metadata block or dictionary body.
-        // Returns false only when no further entry remains. When the chunk is not a well-formed
-        // 'key = value' (for example leftover list-op arc text), it still advances <paramref
-        // name="pos"/> and returns true with an empty key so the caller skips it and keeps scanning.
+        /// <summary>
+        /// Reads one '[qualifier] [type] key = value' entry from a metadata block or dictionary body.
+        /// Returns false only when no further entry remains. When the chunk is not a well-formed
+        /// 'key = value' (for example leftover list-op arc text), it still advances <paramref
+        /// name="pos"/> and returns true with an empty key so the caller skips it and keeps scanning.
+        /// </summary>
         private static bool TryReadMetaEntry(
             string s, ref int pos, out string key, out UsdValue value, out bool qualified)
         {
@@ -1724,9 +1740,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return true;
         }
 
-        // Reads a single metadata value: a nested '{ … }' dictionary (parsed recursively into a
-        // Dictionary<string, UsdValue>), or a scalar/tuple/array/asset/path token read up to the next
-        // depth-0 ',' or newline and parsed by ParseValue. Honours quoted and '@…@' spans.
+        /// <summary>
+        /// Reads a single metadata value: a nested '{ … }' dictionary (parsed recursively into a
+        /// <c>Dictionary&lt;string, UsdValue&gt;</c>), or a scalar/tuple/array/asset/path token read up to the next
+        /// depth-0 ',' or newline and parsed by ParseValue. Honours quoted and '@…@' spans.
+        /// </summary>
         private static UsdValue ReadMetaValue(string s, ref int pos)
         {
             SkipInlineMetaWhitespace(s, ref pos);
@@ -2122,8 +2140,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return path;
         }
 
-        // Ordinal single-character containment without String.Contains(char, StringComparison),
-        // which is unavailable on the down-level library target (net48).
+        /// <summary>
+        /// Ordinal single-character containment without String.Contains(char, StringComparison),
+        /// which is unavailable on the down-level library target (net48).
+        /// </summary>
         private static bool ContainsChar(string value, char c)
         {
             for (int i = 0; i < value.Length; i++)

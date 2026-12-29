@@ -1370,7 +1370,10 @@ namespace Opc.Ua.Sessions.Tests
             }
 
             private const int kBucketsPerOctave = 8;
-            // 2^36 us is about 19 hours
+
+            /// <summary>
+            /// 2^36 us is about 19 hours
+            /// </summary>
             private readonly long[] m_buckets = new long[36 * kBucketsPerOctave];
         }
 

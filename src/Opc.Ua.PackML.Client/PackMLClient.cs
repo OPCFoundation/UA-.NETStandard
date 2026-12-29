@@ -142,6 +142,9 @@ namespace Opc.Ua.PackML.Client
         /// Reads one typed field, preserving missing fields, bad quality and both timestamps.
         /// </summary>
         /// <typeparam name="T">The field's decoded value type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="field"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<PackMLValue<T>> ReadAsync<T>(
             NodeId unit,
             PackMLField<T> field,
@@ -235,6 +238,9 @@ namespace Opc.Ua.PackML.Client
         /// Absent fields fail with BadNotSupported instead of silently appearing to complete.
         /// </summary>
         /// <typeparam name="T">The field's decoded value type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="field"/> is <see langword="null"/>.
+        /// </exception>
         public IAsyncEnumerable<PackMLValue<T>> ObserveAsync<T>(
             NodeId unit,
             PackMLField<T> field,
@@ -254,6 +260,11 @@ namespace Opc.Ua.PackML.Client
         /// This never sends or retries a command and does not imply causation by an earlier command.
         /// </summary>
         /// <typeparam name="T">The field's decoded value type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="field"/> is <see langword="null"/>;
+        /// <paramref name="predicate"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<PackMLValue<T>> WaitForAsync<T>(
             NodeId unit,
             PackMLField<T> field,
