@@ -957,6 +957,13 @@ namespace Opc.Ua
         internal object? Raw => AsBoxedObject(BoxingBehavior.None);
 
         /// <summary>
+        /// The object that holds the value, or <c>null</c> when it is stored inline. Copies of
+        /// a variant refer to the same object.
+        /// </summary>
+        [JsonIgnore]
+        internal object? StoredReference => m_value;
+
+        /// <summary>
         /// Whether the value is written as an inline matrix (OPC 10000-6
         /// 5.2.5) when it is the raw value of a multi-dimensional structure
         /// field. This is the case for a matrix type info and for a null

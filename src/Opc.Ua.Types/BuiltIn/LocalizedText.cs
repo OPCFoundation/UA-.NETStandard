@@ -554,6 +554,17 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Estimates the memory the text refers to: its strings, and what the decoded
+        /// translations of a "mul" text take once they are used. Translations attached by the
+        /// application are not counted.
+        /// </summary>
+        internal long EstimateRetainedSize()
+        {
+            long size = RetainedSizeEncoder.SizeOf(m_text) + RetainedSizeEncoder.SizeOf(m_locale);
+            return m_translation == null ? size : size + m_translation.EstimateRetainedSize(m_text);
+        }
+
+        /// <summary>
         /// Canonicalizes empty fields to the absent representation used by OPC UA encodings.
         /// </summary>
         private static string? Normalize(string? value)
@@ -760,6 +771,42 @@ namespace Opc.Ua
             }
             return ReferenceEquals(resolved, s_unresolvable) ? null : resolved;
         }
+
+        /// <summary>
+        /// Estimates the memory held in addition to <paramref name="text"/>.
+        /// </summary>
+        internal long EstimateRetainedSize(string? text)
+        {
+            long size = RetainedSizeEncoder.kObjectSize;
+            if (m_encodedMulText != null)
+            {
+                // the decoded copies of the strings, and one dictionary entry for each JSON array.
+                size += RetainedSizeEncoder.SizeOf(m_encodedMulText);
+                foreach (char c in m_encodedMulText)
+                {
+                    if (c == '[')
+                    {
+                        size += kTranslationSize;
+                    }
+                }
+                return size;
+            }
+            if (!ReferenceEquals(TranslationInfo.Text, text))
+            {
+                size += RetainedSizeEncoder.SizeOf(TranslationInfo.Text);
+            }
+            foreach (object? argument in TranslationInfo.Args ?? [])
+            {
+                size += RetainedSizeEncoder.kObjectSize + RetainedSizeEncoder.SizeOf(argument as string);
+            }
+            return size;
+        }
+
+        /// <summary>
+        /// The memory of a decoded translation without its characters: two string headers and
+        /// an entry of a dictionary that has just grown.
+        /// </summary>
+        private const int kTranslationSize = 128;
 
         /// <summary>
         /// The information required to format the text.

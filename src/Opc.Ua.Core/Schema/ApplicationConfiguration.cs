@@ -1539,7 +1539,8 @@ namespace Opc.Ua
 
         /// <summary>
         /// The maximum memory in bytes that the queued events of one subscription may hold,
-        /// estimated from the number of events and their fields. When it is used up, events are
+        /// estimated from the number of events, their fields and the
+        /// size of large values. When it is used up, events are
         /// discarded as if the queue of the monitored item were full: the client receives an
         /// EventQueueOverflowEventType event, and a RefreshRequiredEventType event when Condition
         /// events were lost. The events of durable subscriptions are not counted.

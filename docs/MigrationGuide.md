@@ -572,7 +572,8 @@ uses the replacements:
   (`ServerConfiguration.MaxEventQueueMemoryPerSubscription` and
   `MaxEventQueueMemory`, `0` for no limit). Beyond that, events are discarded
   and reported as an event queue overflow, even when a queue holds fewer events
-  than its revised queue size. Durable subscriptions are not limited. See
+  than its revised queue size. Large field values, such as long comments, count
+  with their size. Durable subscriptions are not limited. See
   [Server scalability](ServerScalability.md#configuration).
 - **Certificate downloads.** The certificate validator downloads missing issuer
   certificates only if `CertificateValidationOptions.AllowCertificateDownload` is

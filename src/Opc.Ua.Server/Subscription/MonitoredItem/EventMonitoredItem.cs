@@ -870,7 +870,10 @@ namespace Opc.Ua.Server
                         sharedEvaluation.GetFieldsStamp(eventManager, instance, eventFieldValues))
                     : eventManager.RegisterEventFields(fields.EventFields, instance);
             }
-            return new QueuedEvent(fields, instance, stamp);
+            var queuedEvent = new QueuedEvent(fields, instance, stamp);
+            return sharedEvaluation != null
+                ? sharedEvaluation.WithValueSize(queuedEvent, eventFieldValues)
+                : queuedEvent;
         }
 
         /// <summary>
@@ -1114,7 +1117,7 @@ namespace Opc.Ua.Server
                 }
 
                 // check for memory before the fields are allocated.
-                UseEventQueueBudget(filter.SelectClauses.Count);
+                UseEventQueueBudget();
                 if (!m_eventQueueHandler.TryReserveMemory(filter.SelectClauses.Count, instance))
                 {
                     // the overflow has to be reported, even when nothing is queued.
@@ -1196,7 +1199,7 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                UseEventQueueBudget(fields.EventFields.Count);
+                UseEventQueueBudget();
                 m_eventQueueHandler!.QueueEvent(fields);
                 SignalEventsAvailable();
             }
@@ -1210,7 +1213,7 @@ namespace Opc.Ua.Server
         {
             if (!m_isDisposed && m_eventQueueHandler != null)
             {
-                UseEventQueueBudget(EventFilter?.SelectClauses.Count ?? 0);
+                UseEventQueueBudget();
             }
         }
 
@@ -1218,12 +1221,11 @@ namespace Opc.Ua.Server
         /// Charges the queue to the budget of the subscription. This happens when the item is
         /// assigned to the subscription, or with the first event of a queue created later.
         /// </summary>
-        /// <param name="fieldCount">The number of fields of an event.</param>
-        private void UseEventQueueBudget(int fieldCount)
+        private void UseEventQueueBudget()
         {
             if (!m_eventQueueHandler!.HasBudget && m_subscription is Subscription subscription)
             {
-                m_eventQueueHandler.UseBudget(subscription.EventQueueBudget, fieldCount);
+                m_eventQueueHandler.UseBudget(subscription.EventQueueBudget);
             }
         }
 
