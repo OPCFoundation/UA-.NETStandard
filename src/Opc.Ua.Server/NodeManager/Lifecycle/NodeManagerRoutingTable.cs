@@ -159,6 +159,12 @@ namespace Opc.Ua.Server
             }
             using IDisposable? publishing = protection;
             bool historianRegistrationsRetired = RetireHistorianRegistrations(previous, next);
+            CommitSnapshot(previous, next);
+            return historianRegistrationsRetired;
+        }
+
+        private void CommitSnapshot(RoutingSnapshot previous, RoutingSnapshot next)
+        {
             foreach (NodeManagerGeneration generation in previous.Generations)
             {
                 if (!next.ContainsGeneration(generation))
@@ -185,7 +191,6 @@ namespace Opc.Ua.Server
             next.SetRevision(Interlocked.Increment(ref m_revision));
             Volatile.Write(ref m_snapshot, next);
             previous.Epoch.Close();
-            return historianRegistrationsRetired;
         }
 
         /// <summary>
@@ -772,6 +777,34 @@ namespace Opc.Ua.Server
                 // Keep the serving nodes protected until historian withdrawal and publication succeed.
                 PublishSnapshot(RoutingSnapshot.Empty, clearing: true);
                 return NodeIds.DropRetainedNodes();
+            }
+        }
+
+        /// <summary>
+        /// Withdraws every generation without rollback. Final disposal cannot retry a failed
+        /// publication, so it must retire the routes and drop holds even if a historian fails.
+        /// </summary>
+        /// <param name="errors">Collects withdrawal failures for reporting after manager disposal.</param>
+        /// <returns>The managers to dispose and the number of outstanding holds released.</returns>
+        internal (ArrayOf<IAsyncNodeManager> NodeManagers, int Released) ClearForDisposal(List<Exception> errors)
+        {
+            lock (m_lock)
+            {
+                EnsureMutable();
+                RoutingSnapshot previous = m_snapshot;
+                foreach (NodeManagerGeneration generation in previous.Generations)
+                {
+                    try
+                    {
+                        ChangePreparer.RetireHistorianRegistrations(generation.NodeManager);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        errors.Add(ex);
+                    }
+                }
+                CommitSnapshot(previous, RoutingSnapshot.Empty);
+                return (previous.VisibleNodeManagers, NodeIds.DropRetainedNodes());
             }
         }
 

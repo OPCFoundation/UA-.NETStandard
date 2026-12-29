@@ -285,32 +285,38 @@ namespace Opc.Ua.Server
             await m_startupShutdownSemaphoreSlim.WaitAsync().ConfigureAwait(false);
             try
             {
-                List<IAsyncNodeManager> nodeManagers = [.. m_nodeManagers];
-                int released = m_nodeManagers.Clear();
+                (ArrayOf<IAsyncNodeManager> nodeManagers, int released) = m_nodeManagers.ClearForDisposal(errors);
                 if (released != 0)
                 {
                     m_logger.DroppedRetainedNodeDependencies(released);
                 }
                 m_dynamicExternalReferences = new(RefEqualityComparer.Default);
 
-                foreach (IAsyncNodeManager nodeManager in nodeManagers)
+                for (int i = 0; i < nodeManagers.Count; i++)
                 {
+                    IAsyncNodeManager nodeManager = nodeManagers[i];
+                    try
+                    {
+                        // Detaching can retry a failed historian withdrawal. Still dispose the manager if it fails.
+                        ChangePreparer.Detach(nodeManager);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        errors.Add(ex);
+                    }
                     try
                     {
                         if (nodeManager is IAsyncDisposable asyncDisposable)
                         {
-                            ChangePreparer.Detach(nodeManager);
                             await asyncDisposable.DisposeAsync().ConfigureAwait(false);
                         }
                         else
                         {
-                            ChangePreparer.Detach(nodeManager);
                             (nodeManager as IDisposable)?.Dispose();
                         }
                     }
                     catch (Exception ex)
                     {
-                        m_logger.NodeManagerDeferredCleanupFailed(ex);
                         errors.Add(ex);
                     }
                 }
@@ -327,6 +333,10 @@ namespace Opc.Ua.Server
             }
             if (errors.Count > 0)
             {
+                foreach (Exception error in errors)
+                {
+                    m_logger.NodeManagerDeferredCleanupFailed(error);
+                }
                 throw new AggregateException("Node-manager disposal failed.", errors);
             }
         }
@@ -829,7 +839,6 @@ namespace Opc.Ua.Server
                     }
                     catch (Exception ex) when (disposalErrors is not null && ex is not OutOfMemoryException)
                     {
-                        m_logger.NodeManagerDeferredCleanupFailed(ex);
                         disposalErrors.Add(ex);
                     }
                 }

@@ -6523,6 +6523,27 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Assigns an explicitly defined child under the same removal reservation as <see cref="AddChild"/>.
+        /// </summary>
+        /// <typeparam name="TChild">The type of child accepted by the slot.</typeparam>
+        /// <param name="slot">The backing field of the child property.</param>
+        /// <param name="value">The new child, or <see langword="null"/> to detach the current child.</param>
+        /// <exception cref="InvalidOperationException">A new child is assigned during removal.</exception>
+        protected void SetTypedChild<TChild>(ref TChild? slot, TChild? value)
+            where TChild : BaseInstanceState
+        {
+            if (ReferenceEquals(slot, value))
+            {
+                return;
+            }
+
+            // Removal must still be able to clear a captured slot.
+            using ChildAttachment? attachment = value is null ? null : new ChildAttachment(this);
+            ChangeMasks |= NodeStateChangeMasks.Children;
+            slot = value;
+        }
+
+        /// <summary>
         /// Excludes direct child additions while a manager validates and removes a captured subtree.
         /// </summary>
         internal bool TrySuspendChildAttachments() => m_childAttachments.TryClose();

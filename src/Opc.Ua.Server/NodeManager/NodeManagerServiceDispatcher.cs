@@ -3029,7 +3029,7 @@ namespace Opc.Ua.Server
             var partition = OwnerPartition.Create(count);
             CallOperation[]? operations = null;
             OperationBatch<CallMethodRequest, CallMethodResult>? batch = null;
-            bool responseFits = false;
+            bool acceptResults = false;
             try
             {
                 for (int ii = 0; ii < count; ii++)
@@ -3173,7 +3173,22 @@ namespace Opc.Ua.Server
                         context, Server.MessageContext, responseLimit, results, methods, batch?.InlineCosts,
                         diagnostics, m_logger);
                 }
-                responseFits = true;
+                if (batch?.CallCompletions != null)
+                {
+                    // A later method can outlive the request even if it returns normally.
+                    StatusCode status = context.OperationStatus;
+                    if (StatusCode.IsBad(status))
+                    {
+                        throw new ServiceResultException(status);
+                    }
+                    if (DateTime.UtcNow >= context.OperationDeadline)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    acceptResults = true;
+                }
                 return (results, diagnostics);
             }
             finally
@@ -3189,29 +3204,29 @@ namespace Opc.Ua.Server
                 ArrayPool<ServiceResult>.Shared.Return(errors, clearArray: true);
                 if (completions is not null)
                 {
-                    CompleteCallResults(completions, results, responseFits);
+                    CompleteCallResults(completions, results, acceptResults);
                 }
             }
         }
 
-        private static void CompleteCallResults(
-            Action<bool>?[] completions, CallMethodResult[] results, bool responseFits)
+        private void CompleteCallResults(
+            Action<bool>?[] completions, CallMethodResult[] results, bool acceptResults)
         {
-            List<Exception>? failures = null;
             for (int i = 0; i < completions.Length; i++)
             {
+                if (completions[i] is not { } complete)
+                {
+                    continue;
+                }
+                bool accepted = acceptResults && StatusCode.IsGood(results[i].StatusCode);
                 try
                 {
-                    completions[i]?.Invoke(responseFits && StatusCode.IsGood(results[i].StatusCode));
+                    complete(accepted);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    (failures ??= []).Add(ex);
+                    m_logger.CallResultCompletionFailed(ex, i, accepted);
                 }
-            }
-            if (failures is not null)
-            {
-                throw new AggregateException("One or more method result completions failed.", failures);
             }
         }
 
@@ -6233,5 +6248,13 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.NodeManagerServiceDispatcher + 2, Level = LogLevel.Warning,
             Message = "A method's response budget fallback failed; retaining its original outputs.")]
         public static partial void ResponseBudgetFallbackFailed(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Reports a failed notification without changing a decided Call outcome.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.NodeManagerServiceDispatcher + 3, Level = LogLevel.Warning,
+            Message = "Call result completion failed at index {Index} (accepted: {Accepted}).")]
+        public static partial void CallResultCompletionFailed(
+            this ILogger logger, Exception exception, int index, bool accepted);
     }
 }

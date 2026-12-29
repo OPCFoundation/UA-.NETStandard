@@ -356,11 +356,15 @@ An in-process consumer that must outlive one accepted synchronous call registers
 `FallBackTo` and `HoldLast` producers invoke it only after the exact operation is authorized
 and its immutable answering target has been published. Stage the dependent inside that callback.
 When `TryAcquireHold` succeeds, its completion callback runs once. Publish the dependent only
-on acceptance. For a dispatched Call, acceptance waits until the entire response fits the byte
-budget. An oversized result, even from a later method in the batch, aborts the adoption. On
-abort, retire the staged dependent before the producer releases its hold. The completion callback
-must finish synchronously and must not throw. Disposing the invocation inside the consumer
-declines adoption without rejecting the inference result.
+on acceptance. For a dispatched Call, the server checks the request lifetime after fitting the
+entire response to the byte budget. Cancellation, expiry or an oversized response aborts all
+provisional adoptions, even if an earlier method succeeded. On abort, retire the staged dependent
+before the producer releases its hold. Disposing the invocation inside the consumer declines
+adoption without rejecting the inference result.
+
+Completion callbacks must finish synchronously and must not throw. If a callback throws, the
+server logs the failure and continues notifying the other consumers. The exception does not
+change the Call result or replace the original service error.
 
 ```csharp
 public ValueTask OnRetainedInferenceModelAsync(

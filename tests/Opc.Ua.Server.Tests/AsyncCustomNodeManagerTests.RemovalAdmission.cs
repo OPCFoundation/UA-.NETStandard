@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -40,6 +41,98 @@ namespace Opc.Ua.Server.Tests
             Assert.That(await manager.AddressSpace.RemoveNodeAsync(root.NodeId).ConfigureAwait(false), Is.True);
             Assert.That(removals, Is.EqualTo(1));
             Assert.That(manager.Find(child.NodeId), Is.Null);
+        }
+
+        /// <summary>
+        /// The first removal callback can deregister a file that teardown has not yet unindexed.
+        /// </summary>
+        [Test]
+        public async Task OwnedResourceCanDeregisterChildDuringRoutedTeardownAsync()
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            BaseObjectState root = CreateRemovalNode(manager, "Machine");
+            BaseObjectState first = CreateRemovalNode(manager, "FirstFile");
+            BaseObjectState second = CreateRemovalNode(manager, "SecondFile");
+            root.AddChild(first);
+            root.AddChild(second);
+            await manager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
+            var removals = new List<NodeId>();
+            manager.NodeRemovedCallback = async (node, ct) =>
+            {
+                removals.Add(node.NodeId);
+                if (removals.Count == 1)
+                {
+                    // Index enumeration need not visit the parent before its children.
+                    BaseObjectState child = ReferenceEquals(node, first) ? second : first;
+                    await Task.Yield();
+                    Assert.That(manager.Find(child.NodeId), Is.SameAs(child));
+                    Assert.That(await manager.AddressSpace.RemoveNodeAsync(child.NodeId, ct)
+                        .ConfigureAwait(false), Is.False);
+                    Assert.That(manager.Find(child.NodeId), Is.SameAs(child));
+                }
+            };
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await manager.DeleteAddressSpaceAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(removals, Is.EquivalentTo(new[] { root.NodeId, first.NodeId, second.NodeId }));
+            Assert.That(manager.PredefinedNodes, Is.Empty);
+        }
+
+        /// <summary>
+        /// A concurrent subtree removal can reject teardown without changing the generation's
+        /// dependency admission, including when shutdown already closed it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TeardownDuringRemovalPreservesDependencyAdmissionAsync(bool shuttingDown)
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            BaseObjectState root = CreateRemovalNode(manager, "Root");
+            BaseObjectState child = CreateRemovalNode(manager, "Child");
+            BaseObjectState survivor = CreateRemovalNode(manager, "Survivor");
+            root.AddChild(child);
+            await manager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(survivor).ConfigureAwait(false);
+            if (shuttingDown)
+            {
+                IManagedNodeHost host = dispatcher;
+                Assert.That(host.CloseRetainedNodeDependencyAdmission(manager, allowExistingHolds: true), Is.True);
+            }
+
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.NodeRemovedCallback = async (node, ct) =>
+            {
+                if (ReferenceEquals(node, root))
+                {
+                    entered.TrySetResult(true);
+                    await resume.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+            };
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            Task<bool> removal = manager.AddressSpace.RemoveNodeAsync(root.NodeId, timeout.Token).AsTask();
+            try
+            {
+                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(manager.Find(root.NodeId), Is.Null);
+                Assert.That(manager.Find(child.NodeId), Is.SameAs(child));
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await manager.DeleteAddressSpaceAsync(timeout.Token).ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(() => child.AddChild(survivor), Throws.InvalidOperationException);
+            }
+            finally
+            {
+                resume.TrySetResult(true);
+                await removal.ConfigureAwait(false);
+            }
+            Assert.That(manager.Find(child.NodeId), Is.Null);
+            Assert.That(manager.Find(survivor.NodeId), Is.SameAs(survivor));
+            using IDisposable? hold = dispatcher.TryAcquireRetainedNodeDependency(manager, survivor);
+            Assert.That(hold != null, Is.EqualTo(!shuttingDown));
         }
 
         /// <summary>
@@ -212,7 +305,10 @@ namespace Opc.Ua.Server.Tests
                 async () => await manager.DeleteAddressSpaceAsync().ConfigureAwait(false));
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
             Assert.That(manager.Find(first.NodeId), Is.SameAs(first));
-            BaseDataVariableState second = await AddVariableAsync(manager, "Second", 2).ConfigureAwait(false);
+            BaseObjectState second = CreateRemovalNode(manager, "Second");
+            await manager.AddressSpace.AddNodeAsync(second, new AddNodeOptions { ParentId = first.NodeId })
+                .ConfigureAwait(false);
+            Assert.That(second.Parent, Is.SameAs(first));
             using IDisposable? secondHold = dispatcher.TryAcquireRetainedNodeDependency(manager, second);
             Assert.That(secondHold, Is.Not.Null);
         }

@@ -300,15 +300,21 @@ to the exact node and manager generation. The server checks NodeId overrides and
 owners before granting a hold. It declines a hold if a custom lookup could intercept the request.
 Installing a custom master lookup while a hold is live fails with `BadResourceUnavailable`.
 Route publication and competing writes, including direct `PredefinedNodes` updates, cannot
-shadow a held node. A failed routing clear leaves the existing holds in place.
+shadow a held node. A failed routing clear leaves the existing holds in place. Final disposal
+cannot retry the clear, so it continues withdrawing historian registrations, releases holds
+and disposes the managers before reporting the collected errors.
 
 Both `DeleteNodes` and editor removal reserve the subtree before releasing monitored-item
 sources. A held descendant blocks removal with `BadInvalidState`. A typed property and an
-explicit child link to the same instance count as one node. After validating the topology,
-removal blocks direct child attachment through the last asynchronous removal callback.
-If a resource callback deregisters a child of a root already removed from the index, the
-original traversal finishes that child's removal. A routed manager closes hold admission
-and excludes additions before taking its teardown snapshot.
+explicit child link to the same instance count as one node. From the final topology check
+through the last asynchronous removal callback, `AddChild` and typed child setters reject
+new attachments. Regenerate model classes with the updated source generator to protect their
+typed properties. Handwritten properties can use `SetTypedChild(ref field, value)`.
+
+A routed manager excludes additions and reserves the captured nodes before closing hold
+admission for teardown. If it cannot reserve the nodes, it leaves the prior admission state
+unchanged. If a resource callback deregisters a child already owned by teardown or by a
+subtree whose root has left the index, the original traversal finishes that child's removal.
 
 A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
 

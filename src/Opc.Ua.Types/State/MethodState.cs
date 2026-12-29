@@ -525,35 +525,21 @@ namespace Opc.Ua
         /// <summary>
         /// The input arguments for the method.
         /// </summary>
+        /// <exception cref="InvalidOperationException">A new child is assigned during removal.</exception>
         public PropertyState<ArrayOf<Argument>>? InputArguments
         {
             get => m_inputArguments;
-            set
-            {
-                if (!ReferenceEquals(m_inputArguments, value))
-                {
-                    ChangeMasks |= NodeStateChangeMasks.Children;
-                }
-
-                m_inputArguments = value;
-            }
+            set => SetTypedChild(ref m_inputArguments, value);
         }
 
         /// <summary>
         /// The output arguments for the method.
         /// </summary>
+        /// <exception cref="InvalidOperationException">A new child is assigned during removal.</exception>
         public PropertyState<ArrayOf<Argument>>? OutputArguments
         {
             get => m_outputArguments;
-            set
-            {
-                if (!ReferenceEquals(m_outputArguments, value))
-                {
-                    ChangeMasks |= NodeStateChangeMasks.Children;
-                }
-
-                m_outputArguments = value;
-            }
+            set => SetTypedChild(ref m_outputArguments, value);
         }
 
         /// <inheritdoc/>

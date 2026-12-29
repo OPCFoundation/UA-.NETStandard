@@ -279,6 +279,50 @@ namespace Opc.Ua.AI.Tests
         }
 
         /// <summary>
+        /// A later method can return after cancellation while an earlier result still has a provisional hold.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelCancelledBatchReleasesEarlierHoldAsync()
+        {
+            var consumer = new RecordingRetainedModelConsumer();
+            return ExerciseHostedInlineFallbackAsync(consumer, async (session, _, fixture, source, _, ct) =>
+            {
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                source.OnAttempt = async (_, _) =>
+                {
+                    if (source.Attempts == 2)
+                    {
+                        entered.TrySetResult();
+                        await resume.Task.WaitAsync(ct).ConfigureAwait(false);
+                    }
+                };
+                const uint handle = 625;
+                Task<CallResponse> pending = session.CallAsync(new RequestHeader { RequestHandle = handle },
+                    [fixture.Request(30_000), fixture.Request(30_000)], ct).AsTask();
+                try
+                {
+                    await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+                    Assert.That(consumer.Hold, Is.Not.Null);
+                    Assert.That(consumer.Outcomes, Is.Empty);
+                    CancelResponse cancelled = await session.CancelAsync(null, handle, ct).ConfigureAwait(false);
+                    Assert.That(cancelled.CancelCount, Is.EqualTo(1));
+                }
+                finally
+                {
+                    resume.TrySetResult();
+                }
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await pending.ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadRequestCancelledByClient));
+                Assert.That(consumer.Outcomes.Single(), Is.False);
+                Assert.That(await fixture.Manager.AddressSpace.RemoveNodeAsync(
+                    consumer.Invocation!.Model.ModelNodeId, ct).ConfigureAwait(false), Is.True);
+            });
+        }
+
+        /// <summary>
         /// Held model nodes refuse replacement and deletion until their exact dependent releases the hold.
         /// </summary>
         [Test]

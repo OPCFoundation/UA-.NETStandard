@@ -113,18 +113,11 @@ namespace Opc.Ua
         /// <summary>
         /// The strings that describe the values for an enumeration.
         /// </summary>
+        /// <exception cref="InvalidOperationException">A new child is assigned during removal.</exception>
         public PropertyState<ArrayOf<LocalizedText>>? EnumStrings
         {
             get => m_enumStrings;
-            set
-            {
-                if (!ReferenceEquals(m_enumStrings, value))
-                {
-                    ChangeMasks |= NodeStateChangeMasks.Children;
-                }
-
-                m_enumStrings = value;
-            }
+            set => SetTypedChild(ref m_enumStrings, value);
         }
 
         /// <summary>

@@ -2282,10 +2282,11 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            // A root's removal callback can dispose a resource that deregisters its children.
-            // Once the root has left the index, its traversal already owns their removal.
+            // A removal callback can dispose a resource that deregisters its children.
+            // Teardown owns every captured node; an ordinary traversal owns its children
+            // once its root has left the index.
             if (m_deletingNodes.TryGetValue(node, out var pending) &&
-                !ReferenceEquals(Find(pending.Root.NodeId), pending.Root))
+                (pending is not { } owner || !ReferenceEquals(Find(owner.Root.NodeId), owner.Root)))
             {
                 return false;
             }
@@ -2415,7 +2416,9 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Returns the children captured before any source or deletion callbacks ran.
             /// </summary>
-            public List<BaseInstanceState> GetChildren(NodeState node) => m_manager.m_deletingNodes[node].Children;
+            public List<BaseInstanceState> GetChildren(NodeState node) =>
+                m_manager.m_deletingNodes[node]?.Children ??
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
 
             /// <summary>
             /// Direct NodeState changes can bypass the editor. Reject a changed subtree
@@ -4455,16 +4458,23 @@ namespace Opc.Ua.Server
         /// </summary>
         private readonly struct ChildAttachmentReservation : IDisposable
         {
-            public ChildAttachmentReservation(IReadOnlyList<NodeState> nodes)
+            public ChildAttachmentReservation(IReadOnlyList<NodeState> nodes, AsyncCustomNodeManager? teardown = null)
             {
                 m_nodes = nodes;
+                m_teardown = teardown;
                 for (int i = 0; i < nodes.Count; i++)
                 {
-                    if (!nodes[i].TrySuspendChildAttachments())
+                    if (nodes[i].TrySuspendChildAttachments())
                     {
-                        Release(i);
-                        throw new ServiceResultException(StatusCodes.BadInvalidState);
+                        // Ordinary removal already reserved the node when it captured the subtree.
+                        if (teardown == null || teardown.m_deletingNodes.TryAdd(nodes[i], null))
+                        {
+                            continue;
+                        }
+                        nodes[i].ResumeChildAttachments();
                     }
+                    Release(i);
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
             }
 
@@ -4475,10 +4485,12 @@ namespace Opc.Ua.Server
                 for (int i = 0; i < count; i++)
                 {
                     m_nodes[i].ResumeChildAttachments();
+                    m_teardown?.m_deletingNodes.TryRemove(m_nodes[i], out _);
                 }
             }
 
             private readonly IReadOnlyList<NodeState> m_nodes;
+            private readonly AsyncCustomNodeManager? m_teardown;
         }
 
         /// <summary>
@@ -5034,8 +5046,7 @@ namespace Opc.Ua.Server
             }
             try
             {
-                bool closed = host.CloseRetainedNodeDependencyAdmission(this);
-                await DeletePredefinedNodesAsync(cancellationToken, closed).ConfigureAwait(false);
+                await DeletePredefinedNodesAsync(cancellationToken, host).ConfigureAwait(false);
             }
             finally
             {
@@ -5049,15 +5060,18 @@ namespace Opc.Ua.Server
         /// </summary>
         private protected async ValueTask DeletePredefinedNodesAsync(
             CancellationToken cancellationToken,
-            bool admissionClosed = false)
+            IManagedNodeHost? teardownHost = null)
         {
             NodeState[] notifiers = [.. RootNotifiers.Values];
             NodeState[] nodes = [.. PredefinedNodes.Values];
-            IManagedNodeHost? host = Server.TryGetManagedNodeHost();
+            IManagedNodeHost? host = teardownHost ?? Server.TryGetManagedNodeHost();
+            // A concurrent subtree removal can reject this reservation. Do not close
+            // generation-wide admission until every captured node is ours.
+            using var reservation = new ChildAttachmentReservation(teardownHost != null ? nodes : [], this);
+            bool admissionClosed = teardownHost?.CloseRetainedNodeDependencyAdmission(this) == true;
             using IDisposable? mutation = admissionClosed
                 ? null
                 : host?.BeginManagedNodeMutation(this, nodes.Select(node => node.NodeId).ToArrayOf());
-            using var reservation = new ChildAttachmentReservation(admissionClosed ? nodes : []);
             ISystemContext context = SystemContext;
             foreach (NodeState node in nodes)
             {
@@ -14249,8 +14263,9 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Exact instances closed to new children until their deletion finishes or rolls back.
+        /// A null value marks a node owned by whole-address-space teardown rather than a subtree.
         /// </summary>
-        private readonly ConcurrentDictionary<NodeState, (NodeState Root, List<BaseInstanceState> Children)>
+        private readonly ConcurrentDictionary<NodeState, (NodeState Root, List<BaseInstanceState> Children)?>
             m_deletingNodes = new(RefEqualityComparer.Default);
 
         /// <summary>

@@ -241,10 +241,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Pass();
             IAsyncNodeManager owner = await CreateHistorianOwnerAsync(historian.Object).ConfigureAwait(false);
             await using ChangePreparer.StagingServer staging = ChangePreparer.GetServer(owner)!;
-            ((IHistorianRegistryProvider)staging).HistorianRegistry.RegisterDefault(
-                new Mock<IHistorianProvider>().Object);
-            ChangePreparer.Bind(owner);
-            Assert.That(ChangePreparer.PublishHistorianRegistrations(owner), Is.True);
+            PublishHistorian(owner, staging);
 
             var table = new NodeManagerRoutingTable();
             table.Add(owner, BatchNamespaceIndexes);
@@ -269,6 +266,75 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResourceUnavailable));
             Assert.That(table.Clear(), Is.EqualTo(outstanding));
             Assert.That(table, Is.Empty);
+        }
+
+        /// <summary>
+        /// Final disposal must release leases, withdraw even hidden registrations and dispose all
+        /// visible managers whether or not the detach retry succeeds.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DisposalDrainsManagersAndHoldsAfterHistorianWithdrawalFailsAsync(bool failDetach)
+        {
+            var withdrawalFailure = new InvalidOperationException("Historian withdrawal failed.");
+            List<Exception> expected = [withdrawalFailure];
+            var historian = new Mock<IHistorianProviderRegistry>();
+            var withdrawals = historian.As<IHistorianOwnedProviderRegistry>()
+                .SetupSequence(value => value.RemoveOwnedRegistrations(It.IsAny<object>()))
+                .Throws(withdrawalFailure);
+            if (failDetach)
+            {
+                var detachFailure = new InvalidOperationException("Historian withdrawal failed again on detach.");
+                withdrawals.Throws(detachFailure);
+                expected.Add(detachFailure);
+            }
+            withdrawals.Pass();
+            var owner = new Mock<IAsyncNodeManager>();
+            owner.As<IDisposable>();
+            IAsyncNodeManager manager = await CreateHistorianOwnerAsync(historian.Object, owner).ConfigureAwait(false);
+            await using ChangePreparer.StagingServer staging = ChangePreparer.GetServer(manager)!;
+            PublishHistorian(manager, staging);
+
+            var otherHistorian = new Mock<IHistorianProviderRegistry>();
+            Mock<IHistorianOwnedProviderRegistry> remaining = otherHistorian.As<IHistorianOwnedProviderRegistry>();
+            IAsyncNodeManager hidden = await CreateHistorianOwnerAsync(otherHistorian.Object).ConfigureAwait(false);
+            await using ChangePreparer.StagingServer hiddenStaging = ChangePreparer.GetServer(hidden)!;
+            PublishHistorian(hidden, hiddenStaging);
+
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var factory = new Mock<IMainNodeManagerFactory>();
+                factory.Setup(value => value.CreateServerNodeManager()).Returns(server.Object.ServerNodeManager!);
+                server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
+                var table = new NodeManagerRoutingTable();
+                using var master = new MasterNodeManager(
+                    server.Object, new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                    table);
+                var unrelated = new Mock<IAsyncNodeManager>();
+                unrelated.As<IAsyncDisposable>();
+                table.Add(manager, BatchNamespaceIndexes);
+                table.Add(hidden, [], visible: false);
+                table.Add(unrelated.Object, []);
+                NodeManagerGeneration generation = table.GetGeneration(manager);
+                var node = new BaseObjectState(null) { NodeId = new NodeId(1u, 2) };
+                using IDisposable? hold = table.TryAcquireRetainedNodeDependency(manager, node, () => node);
+                Assert.That(hold, Is.Not.Null);
+
+                AggregateException failure = await Assert.ThrowsAsync<AggregateException>(
+                    async () => await master.DisposeAsync().ConfigureAwait(false));
+                Assert.That(failure.InnerExceptions, Is.EquivalentTo(expected));
+                Assert.That(table.Revision.Generations, Is.Empty);
+                Assert.That(() => table.NodeIds.CheckRetainedNodes(generation), Throws.Nothing);
+                Assert.That(() => hold!.Dispose(), Throws.Nothing);
+
+                AggregateException repeated = await Assert.ThrowsAsync<AggregateException>(
+                    async () => await master.DisposeAsync().ConfigureAwait(false));
+                Assert.That(repeated, Is.SameAs(failure));
+                remaining.Verify(value => value.RemoveOwnedRegistrations(It.IsAny<object>()), Times.Once);
+                owner.As<IDisposable>().Verify(value => value.Dispose(), Times.Once);
+                unrelated.As<IAsyncDisposable>().Verify(value => value.DisposeAsync(), Times.Once);
+            }
         }
 
         /// <summary>
@@ -345,7 +411,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(admitted, Is.Not.Null);
         }
 
-        private static ValueTask<IAsyncNodeManager> CreateHistorianOwnerAsync(IHistorianProviderRegistry historian)
+        private static void PublishHistorian(IAsyncNodeManager owner, ChangePreparer.StagingServer staging)
+        {
+            ((IHistorianRegistryProvider)staging).HistorianRegistry.RegisterDefault(
+                new Mock<IHistorianProvider>().Object);
+            ChangePreparer.Bind(owner);
+            Assert.That(ChangePreparer.PublishHistorianRegistrations(owner), Is.True);
+        }
+
+        private static ValueTask<IAsyncNodeManager> CreateHistorianOwnerAsync(
+            IHistorianProviderRegistry historian,
+            Mock<IAsyncNodeManager>? manager = null)
         {
             var server = new Mock<IServerInternal>();
             server.As<IHistorianRegistryProvider>()
@@ -367,7 +443,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             });
             server.SetupGet(value => value.DefaultSystemContext).Returns(() => new ServerSystemContext(server.Object));
 
-            var manager = new Mock<IAsyncNodeManager>();
+            manager ??= new Mock<IAsyncNodeManager>();
             _ = manager.As<INodeManagerReadinessNotification>();
             manager.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
             return new ChangePreparer(server.Object).CreateNodeManagerAsync(
