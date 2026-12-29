@@ -226,6 +226,9 @@ namespace Opc.Ua
             {
                 m_serverMappings = serverUris.CreateMapping(Context.ServerUris, false);
             }
+            // the message can have more indexes than the mappings
+            m_writtenNamespaceUris = namespaceUris;
+            m_writtenServerUris = serverUris;
             m_undefinedIndexesAreUnknown = false;
         }
 
@@ -2790,7 +2793,8 @@ namespace Opc.Ua
                 return;
             }
             if (!m_translatesBodies &&
-                !value.HasOtherIndexesThan(Context, m_namespaceMappings, m_serverMappings))
+                !value.HasOtherIndexesThan(
+                    Context, m_namespaceMappings, m_serverMappings, m_writtenNamespaceUris, m_writtenServerUris))
             {
                 WriteExtensionObjectFields(value);
                 return;
@@ -3242,6 +3246,8 @@ namespace Opc.Ua
         private readonly Utf8JsonWriter m_writer;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private StringTable? m_writtenNamespaceUris;
+        private StringTable? m_writtenServerUris;
         private bool m_undefinedIndexesAreUnknown;
         private bool m_translatesBodies;
         // the indexes from here on are unknown, unless a body that was decoded for this has them

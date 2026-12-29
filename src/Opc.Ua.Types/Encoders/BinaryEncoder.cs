@@ -197,6 +197,8 @@ namespace Opc.Ua
             }
             m_namespaceMappings = null;
             m_serverMappings = null;
+            m_writtenNamespaceUris = null;
+            m_writtenServerUris = null;
             m_undefinedIndexesAreUnknown = false;
             m_translatesBodies = false;
             m_nestingLevel = 0;
@@ -232,6 +234,8 @@ namespace Opc.Ua
             m_writer = null;
             m_namespaceMappings = null;
             m_serverMappings = null;
+            m_writtenNamespaceUris = null;
+            m_writtenServerUris = null;
             m_closed = true;
             m_logger = null;
 #if DEBUG
@@ -288,6 +292,9 @@ namespace Opc.Ua
             {
                 m_serverMappings = serverUris.CreateMapping(Context.ServerUris, false);
             }
+            // the message can have more indexes than the mappings
+            m_writtenNamespaceUris = namespaceUris;
+            m_writtenServerUris = serverUris;
             m_undefinedIndexesAreUnknown = false;
             m_translatesBodies = false;
         }
@@ -325,6 +332,8 @@ namespace Opc.Ua
             IServiceMessageContext outerContext = Context;
             ushort[]? outerNamespaceMappings = m_namespaceMappings;
             ushort[]? outerServerMappings = m_serverMappings;
+            StringTable? outerWrittenNamespaceUris = m_writtenNamespaceUris;
+            StringTable? outerWrittenServerUris = m_writtenServerUris;
             bool outerUndefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
             bool outerTranslatesBodies = m_translatesBodies;
             int outerDefinedNamespaces = m_definedNamespaces;
@@ -336,6 +345,8 @@ namespace Opc.Ua
                 Context = context;
                 m_namespaceMappings = namespaceMappings;
                 m_serverMappings = serverMappings;
+                m_writtenNamespaceUris = null;
+                m_writtenServerUris = null;
                 m_undefinedIndexesAreUnknown = true;
                 // also a mapping that keeps its indexes changes those beyond its end
                 m_translatesBodies = namespaceMappings != null || serverMappings != null;
@@ -350,6 +361,8 @@ namespace Opc.Ua
                 Context = outerContext;
                 m_namespaceMappings = outerNamespaceMappings;
                 m_serverMappings = outerServerMappings;
+                m_writtenNamespaceUris = outerWrittenNamespaceUris;
+                m_writtenServerUris = outerWrittenServerUris;
                 m_undefinedIndexesAreUnknown = outerUndefinedIndexesAreUnknown;
                 m_translatesBodies = outerTranslatesBodies;
                 m_definedNamespaces = outerDefinedNamespaces;
@@ -1275,7 +1288,8 @@ namespace Opc.Ua
             // A JSON body is only decoded to find the indexes in it: this encoder cannot write it.
             if ((m_translatesBodies &&
                     (m_usedNamespaces != null || value.Encoding != ExtensionObjectEncoding.Json)) ||
-                value.HasOtherIndexesThan(Context, m_namespaceMappings, m_serverMappings))
+                value.HasOtherIndexesThan(
+                    Context, m_namespaceMappings, m_serverMappings, m_writtenNamespaceUris, m_writtenServerUris))
             {
                 // the indexes in an encoded body are not those to write.
                 bool isEncoded = value.Encoding != ExtensionObjectEncoding.EncodeableObject;
@@ -1461,6 +1475,8 @@ namespace Opc.Ua
                 // mappings and continue this encoder's nesting budget.
                 encoder.m_namespaceMappings = m_namespaceMappings;
                 encoder.m_serverMappings = m_serverMappings;
+                encoder.m_writtenNamespaceUris = m_writtenNamespaceUris;
+                encoder.m_writtenServerUris = m_writtenServerUris;
                 encoder.m_undefinedIndexesAreUnknown = m_undefinedIndexesAreUnknown;
                 encoder.m_translatesBodies = m_translatesBodies;
                 encoder.m_definedNamespaces = m_definedNamespaces;
@@ -3285,6 +3301,8 @@ namespace Opc.Ua
         private readonly bool m_borrowsWriter;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private StringTable? m_writtenNamespaceUris;
+        private StringTable? m_writtenServerUris;
         private bool m_undefinedIndexesAreUnknown;
         private bool m_translatesBodies;
         // the first namespace and server index the value cannot use, and the first namespace

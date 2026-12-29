@@ -533,13 +533,20 @@ namespace Opc.Ua
         /// the context, or <c>null</c> to keep them.</param>
         /// <param name="writtenServers">The index in the message for each server index in the
         /// context, or <c>null</c> to keep them.</param>
+        /// <param name="namespaceUris">The namespaces of the message, or <c>null</c> if they are
+        /// those of the context or not known.</param>
+        /// <param name="serverUris">The servers of the message, like
+        /// <paramref name="namespaceUris"/>.</param>
         internal bool HasOtherIndexesThan(
             IServiceMessageContext messageContext,
             ushort[]? writtenNamespaces = null,
-            ushort[]? writtenServers = null)
+            ushort[]? writtenServers = null,
+            StringTable? namespaceUris = null,
+            StringTable? serverUris = null)
         {
             return m_rawBody is MappedExtensionObjectBody mapped &&
-                !mapped.HasIndexesOf(messageContext, writtenNamespaces, writtenServers);
+                !mapped.HasIndexesOf(
+                    messageContext, writtenNamespaces, writtenServers, namespaceUris, serverUris);
         }
 
         /// <summary>

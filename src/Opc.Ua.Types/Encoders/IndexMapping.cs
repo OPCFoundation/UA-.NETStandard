@@ -134,18 +134,14 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="mapping">The index in the table of the context for each index in the body,
         /// or <c>null</c> to keep them.</param>
-        /// <param name="count">The number of entries in the table of the context.</param>
         /// <param name="written">The index in the message for each index in the table of the
         /// context, or <c>null</c> to keep them.</param>
-        public static bool ChangesIndexes(ushort[]? mapping, int count, ushort[]? written)
+        /// <param name="count">The number of entries in the table of the message.</param>
+        public static bool ChangesIndexes(ushort[]? mapping, ushort[]? written, int count)
         {
-            if (written == null)
+            if (mapping == null || written == null)
             {
-                return ChangesIndexes(mapping, count);
-            }
-            if (mapping == null)
-            {
-                return ChangesIndexes(written, written.Length);
+                return ChangesIndexes(mapping ?? written, count);
             }
             for (int ii = 0; ii < mapping.Length; ii++)
             {
@@ -154,15 +150,7 @@ namespace Opc.Ua
                     return true;
                 }
             }
-            foreach (ushort index in written)
-            {
-                if (index != Unknown && index >= mapping.Length)
-                {
-                    // an index that the body cannot use has an entry in the message
-                    return true;
-                }
-            }
-            return false;
+            return mapping.Length < count;
         }
 
         /// <summary>

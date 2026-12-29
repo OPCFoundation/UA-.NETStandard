@@ -69,20 +69,26 @@ namespace Opc.Ua.Types.Tests.Encoders
         /// <summary>
         /// An index is mapped to the context first, and from there to the message.
         /// </summary>
-        [TestCase(null, new ushort[] { 0, 1 }, false)]
-        [TestCase(null, new ushort[] { 0, 2, 1 }, true)]
-        [TestCase(new ushort[] { 0, 1 }, new ushort[] { 0, 2, 1 }, true)]
-        [TestCase(new ushort[] { 0, 2, 1 }, new ushort[] { 0, 2, 1 }, false)]
-        [TestCase(new ushort[] { 0, 1, 2 }, new ushort[] { 0 }, false)]
-        [TestCase(new ushort[] { 0, 1 }, new ushort[] { 0, 1, ushort.MaxValue }, false)]
-        [TestCase(new ushort[] { 0, 1 }, new ushort[] { 0, 1, 2 }, true)]
-        [TestCase(new ushort[] { 0, ushort.MaxValue }, new ushort[] { 0, 1 }, true)]
+        [TestCase(null, null, 3, false)]
+        [TestCase(new ushort[] { 0, 1 }, null, 2, false)]
+        [TestCase(new ushort[] { 0, 1 }, null, 3, true)]
+        [TestCase(null, new ushort[] { 0, 1 }, 2, false)]
+        [TestCase(null, new ushort[] { 0, 1 }, 3, true)]
+        [TestCase(null, new ushort[] { 0, 2, 1 }, 3, true)]
+        [TestCase(new ushort[] { 0, 1 }, new ushort[] { 0, 2, 1 }, 3, true)]
+        [TestCase(new ushort[] { 0, 2, 1 }, new ushort[] { 0, 2, 1 }, 3, false)]
+        [TestCase(new ushort[] { 0, 1, 2 }, new ushort[] { 0 }, 3, false)]
+        [TestCase(new ushort[] { 0, 1 }, new ushort[] { 0, 1, ushort.MaxValue }, 2, false)]
+        [TestCase(new ushort[] { 0, 1 }, new ushort[] { 0, 1, 2 }, 3, true)]
+        [TestCase(new ushort[] { 0, 1 }, new ushort[] { 0, 1 }, 3, true)]
+        [TestCase(new ushort[] { 0, ushort.MaxValue }, new ushort[] { 0, 1 }, 2, true)]
         public void ChangesIndexesFindsAnIndexThatIsWrittenAsAnother(
             ushort[]? mapping,
-            ushort[] written,
+            ushort[]? written,
+            int count,
             bool expected)
         {
-            Assert.That(IndexMapping.ChangesIndexes(mapping, 3, written), Is.EqualTo(expected));
+            Assert.That(IndexMapping.ChangesIndexes(mapping, written, count), Is.EqualTo(expected));
         }
 
         [TestCase("{\"A\":\"ns=1;i=2\"}", true)]
@@ -547,6 +553,39 @@ namespace Opc.Ua.Types.Tests.Encoders
             Sample returned = Decode(Encode(received, message, context, peer.NamespaceUris), message, peer);
 
             Assert.That(returned.Inner, Is.EqualTo(sent.Inner));
+        }
+
+        /// <summary>
+        /// The tables an encoder maps to can have URIs that the context does not have. An index
+        /// that has no meaning in a body must not get one of them.
+        /// </summary>
+        [Test]
+        public void AnIndexThatOnlyTheWrittenTablesHaveStaysUnknown(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body,
+            [Values] bool isServer)
+        {
+            const string server = "urn:indexmapping:server";
+            ServiceMessageContext context = CreateContext(Uri, InnerUri);
+            context.ServerUris.Append(server);
+            ServiceMessageContext target = isServer ? CreateContext(Uri, InnerUri) : CreateContext();
+            var servers = new StringTable(isServer ? [server, "urn:indexmapping:remote"] : [server]);
+            ExtensionObject received = Transfer(
+                new Sample { Inner = Encoded(body, new NodeId("node", 3), context) },
+                message, context, keep: true, CreateContext(Uri, InnerUri), [0, 1, 2], s_noServers).Inner;
+            var forwarded = new Sample { Inner = received };
+            Assert.That(received.HasOtherIndexesThan(context), Is.False);
+
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => Encode(forwarded, message, context, target.NamespaceUris, servers))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            target.Factory.AddEncodeableType(typeof(InnerSample));
+            Sample decoded = Decode(
+                Encode(forwarded, message, context, target.NamespaceUris, servers), message, target);
+            Assert.That(decoded.Inner.TryGetValue(out InnerSample? inner, target), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(new NodeId("node", ushort.MaxValue)));
         }
 
         /// <summary>
@@ -1169,7 +1208,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             T value,
             EncodingType encoding,
             ServiceMessageContext context,
-            NamespaceTable? namespaceUris = null)
+            NamespaceTable? namespaceUris = null,
+            StringTable? serverUris = null)
             where T : IEncodeable, new()
         {
             switch (encoding)
@@ -1177,7 +1217,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 case EncodingType.Binary:
                     using (var encoder = new BinaryEncoder(context))
                     {
-                        encoder.SetMappingTables(namespaceUris, null);
+                        encoder.SetMappingTables(namespaceUris, serverUris);
                         value.Encode(encoder);
                         return encoder.CloseAndReturnBuffer()!;
                     }
@@ -1186,7 +1226,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     {
                         using (var encoder = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
                         {
-                            encoder.SetMappingTables(namespaceUris, null);
+                            encoder.SetMappingTables(namespaceUris, serverUris);
                             value.Encode(encoder);
                         }
                         return stream.ToArray();
@@ -1194,7 +1234,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 default:
                     using (var encoder = new XmlEncoder(context))
                     {
-                        encoder.SetMappingTables(namespaceUris, null);
+                        encoder.SetMappingTables(namespaceUris, serverUris);
                         encoder.PushNamespace(Uri);
                         encoder.WriteEncodeable("Sample", value);
                         encoder.PopNamespace();

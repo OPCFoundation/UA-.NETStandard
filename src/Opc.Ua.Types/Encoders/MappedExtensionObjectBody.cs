@@ -72,15 +72,35 @@ namespace Opc.Ua
         /// the context, or <c>null</c> to keep them.</param>
         /// <param name="writtenServers">The index in the message for each server index in the
         /// context, or <c>null</c> to keep them.</param>
+        /// <param name="namespaceUris">The namespaces of the message, or <c>null</c> if they are
+        /// those of the context or not known.</param>
+        /// <param name="serverUris">The servers of the message, like
+        /// <paramref name="namespaceUris"/>.</param>
         public bool HasIndexesOf(
             IServiceMessageContext context,
             ushort[]? writtenNamespaces,
-            ushort[]? writtenServers)
+            ushort[]? writtenServers,
+            StringTable? namespaceUris,
+            StringTable? serverUris)
         {
             return TryMapTo(context, out ushort[]? namespaceMappings, out ushort[]? serverMappings) &&
                 !IndexMapping.ChangesIndexes(
-                    namespaceMappings, context.NamespaceUris.Count, writtenNamespaces) &&
-                !IndexMapping.ChangesIndexes(serverMappings, context.ServerUris.Count, writtenServers);
+                    namespaceMappings,
+                    writtenNamespaces,
+                    GetWrittenCount(context.NamespaceUris, writtenNamespaces, namespaceUris)) &&
+                !IndexMapping.ChangesIndexes(
+                    serverMappings,
+                    writtenServers,
+                    GetWrittenCount(context.ServerUris, writtenServers, serverUris));
+        }
+
+        /// <summary>
+        /// Returns the number of indexes that have a meaning in a message. All can have one if the
+        /// table of the message is not known.
+        /// </summary>
+        private static int GetWrittenCount(StringTable table, ushort[]? written, StringTable? writtenTable)
+        {
+            return writtenTable?.Count ?? (written == null ? table.Count : int.MaxValue);
         }
 
         /// <summary>
