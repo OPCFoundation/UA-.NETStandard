@@ -279,10 +279,11 @@ namespace Opc.Ua
                     TypeInfo? previousSuperType = target.SuperType;
                     target.SuperType = superType;
                     superType.AddSubType(target);
-                    if (!ReferenceEquals(previousSuperType, superType))
+                    if (!ReferenceEquals(previousSuperType, superType) &&
+                        previousSuperType?.Unlink(target.NodeId) is { } remaining)
                     {
-                        // the supertype was removed and registered again.
-                        _ = previousSuperType?.Unlink(target.NodeId);
+                        // the supertype was removed and registered again; what it derived from can be unused now.
+                        merged.m_storage.Released.Add(remaining.NodeId);
                     }
                 }
                 if (!candidate.BrowseName.IsNull)
@@ -573,7 +574,8 @@ namespace Opc.Ua
             internal bool IsKept(NodeId typeId) => m_kept?.ContainsKey(typeId) == true;
 
             /// <summary>
-            /// The borrowed types that were released while a publication reserved the table.
+            /// The borrowed types a publication, or a change while it reserved the table, can leave
+            /// without subtypes.
             /// </summary>
             internal readonly HashSet<NodeId> Released = [];
 
@@ -700,6 +702,7 @@ namespace Opc.Ua
                 lock (current.m_lock)
                 {
                     current.m_storage.ShareGraphFrom(merged.m_storage);
+                    current.m_storage.Released.UnionWith(merged.m_storage.Released);
                     current.m_revision++;
                 }
             }

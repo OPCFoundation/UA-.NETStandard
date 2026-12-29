@@ -232,6 +232,41 @@ namespace Opc.Ua.Types.Tests.Nodes
         }
 
         /// <summary>
+        /// Verifies that a borrowed type leaves the table when a publication links the types that needed it to a
+        /// supertype that was removed and registered again elsewhere.
+        /// </summary>
+        [Test]
+        public void BorrowedTypeLeavesWhenAPublicationLinksItsSubtypesElsewhere([Values] bool complete)
+        {
+            NodeId borrowed = new(6000);
+            NodeId superType = new(6001);
+            NodeId subType = new(6002);
+            using (Borrow(m_typeTable, borrowed))
+            {
+                m_typeTable.AddSubtype(superType, borrowed);
+            }
+            m_typeTable.AddSubtype(subType, superType);
+            m_typeTable.Remove(superType);
+            m_typeTable.AddSubtype(superType, s_rootTypeId);
+            Assert.That(m_typeTable.IsTypeOf(subType, borrowed), Is.True);
+
+            TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            proposed.AddSubtype(new NodeId(6003), s_rootTypeId);
+            TypeTable merged = m_typeTable.PrepareAdditiveMerge(proposed, source, revision);
+            using (TypeTable.Publication publication = m_typeTable.BeginPublication(source, revision))
+            {
+                if (complete)
+                {
+                    publication.Complete(merged);
+                }
+            }
+
+            Assert.That(m_typeTable.IsKnown(borrowed), Is.EqualTo(!complete));
+            Assert.That(m_typeTable.IsTypeOf(subType, borrowed), Is.EqualTo(!complete));
+            Assert.That(m_typeTable.FindSuperType(subType), Is.EqualTo(superType));
+        }
+
+        /// <summary>
         /// Verifies with random changes that exactly the borrowed types some type derives from are in the table, also
         /// through types that were removed, registered again or published.
         /// </summary>
@@ -264,6 +299,7 @@ namespace Opc.Ua.Types.Tests.Nodes
                         superType = GetOrAdd(borrowedTypeId, superType);
                     }
                     Assert.That(m_typeTable.TryBorrow(s_rootTypeId, types, out IDisposable? borrowed), Is.True);
+                    GetOrAdd(typeId, null).SuperType = superType;
                     if (random.Next(4) == 0)
                     {
                         Publish(typeId, superTypeId, borrowed!);
@@ -273,7 +309,6 @@ namespace Opc.Ua.Types.Tests.Nodes
                         m_typeTable.AddSubtype(typeId, superTypeId);
                         borrowed!.Dispose();
                     }
-                    GetOrAdd(typeId, null).SuperType = superType;
                 }
                 else if (random.Next(2) == 0)
                 {
@@ -297,7 +332,7 @@ namespace Opc.Ua.Types.Tests.Nodes
             {
                 if (!model.TryGetValue(typeId, out ModelType? type))
                 {
-                    type = new ModelType { SuperType = superType };
+                    type = new ModelType { TypeId = typeId, SuperType = superType };
                     model.Add(typeId, type);
                 }
                 return type;
@@ -317,6 +352,14 @@ namespace Opc.Ua.Types.Tests.Nodes
                 using TypeTable.Publication publication = m_typeTable.BeginPublication(source, revision);
                 publication.Complete(merged);
                 borrowed.Dispose();
+                // a publication links the types to the current registration of their supertype.
+                foreach (ModelType type in model.Values)
+                {
+                    if (type.SuperType != null && model.TryGetValue(type.SuperType.TypeId, out ModelType? current))
+                    {
+                        type.SuperType = current;
+                    }
+                }
             }
 
             void AssertSame(int step)
@@ -350,6 +393,8 @@ namespace Opc.Ua.Types.Tests.Nodes
         /// </summary>
         private sealed class ModelType
         {
+            public NodeId TypeId { get; init; }
+
             public ModelType? SuperType { get; set; }
 
             public bool DerivesFrom(ModelType superType)
