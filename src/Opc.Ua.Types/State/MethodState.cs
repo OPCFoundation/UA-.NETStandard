@@ -188,6 +188,15 @@ namespace Opc.Ua
         public MethodCallHandler? OnCall { get; set; }
 
         /// <summary>
+        /// Supplies equivalent, smaller outputs when the successful method's encoded result does not fit.
+        /// </summary>
+        /// <remarks>
+        /// Return a null array if the method has no valid smaller response. A fallback must preserve
+        /// the output argument signature and must not invoke the method again or introduce side effects.
+        /// </remarks>
+        public Func<ArrayOf<Variant>, ArrayOf<Variant>>? OnResponseBudgetFallback { get; set; }
+
+        /// <summary>
         /// Whether <see cref="OnCall"/> holds the built-in binding of the type that owns
         /// the method (see <see cref="MarkOnCallAsDefault"/>).
         /// </summary>

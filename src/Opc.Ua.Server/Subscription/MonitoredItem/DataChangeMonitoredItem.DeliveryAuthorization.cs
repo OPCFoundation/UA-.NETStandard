@@ -546,6 +546,7 @@ namespace Opc.Ua.Server
             }
             m_overflowPending = false;
             m_lastValue = report.Value;
+            m_lastValueOptional = OmitValueOnResponseOverflow;
             m_lastError = report.Error;
             m_readyToPublish = true;
             m_readyToTrigger = true;
@@ -576,7 +577,7 @@ namespace Opc.Ua.Server
                 {
                     DataChangeQueueHandler.SetOverflowBit(ref value, ref error);
                 }
-                queue.QueueSample(value, error, tooSoon: false);
+                queue.QueueSample(value, error, tooSoon: false, OmitValueOnResponseOverflow);
             }
         }
 

@@ -225,6 +225,27 @@ namespace Opc.Ua.Server
             (Volatile.Read(ref m_cold) is { } cold ? Volatile.Read(ref cold.StringTable) : null);
 
         /// <summary>
+        /// Defers a custom response header until the operation diagnostics are complete.
+        /// </summary>
+        internal void SetResponseHeaderFactory(StandardServer server, RequestHeader request)
+        {
+            Cold.HeaderServer = server;
+            Cold.HeaderRequest = request;
+        }
+
+        /// <summary>
+        /// Returns the same custom header to the budget calculation and the outgoing response.
+        /// </summary>
+        internal ResponseHeader? GetResponseHeader(OperationContext context)
+        {
+            if (m_cold is not { HeaderServer: { } server } cold)
+            {
+                return null;
+            }
+            return cold.ResponseHeader ??= server.CreateResponse(cold.HeaderRequest, context);
+        }
+
+        /// <summary>
         /// Starts the response byte budget of the service call: the results the call
         /// keeps for its response are charged against <paramref name="maxResponseBytes"/>
         /// while they are built, so a response that cannot fit the message size limit
@@ -447,6 +468,9 @@ namespace Opc.Ua.Server
                         Interlocked.Exchange(ref m_firstSystemContext, null);
                         if (Volatile.Read(ref m_cold) is { } cacheCold)
                         {
+                            cacheCold.HeaderServer = null;
+                            cacheCold.HeaderRequest = null;
+                            cacheCold.ResponseHeader = null;
                             Interlocked.Exchange(ref cacheCold.SystemContextCache, null);
                             Interlocked.Exchange(ref cacheCold.SystemContextList, null);
                         }
@@ -1280,6 +1304,10 @@ namespace Opc.Ua.Server
 
             /// <summary>The diagnostic strings, created on first use: most requests write none.</summary>
             public StringTable? StringTable;
+
+            public StandardServer? HeaderServer;
+            public RequestHeader? HeaderRequest;
+            public ResponseHeader? ResponseHeader;
 
             /// <summary>The request context whose budget a per-callback context charges.</summary>
             public OperationContext? ResponseBudgetOwner;
