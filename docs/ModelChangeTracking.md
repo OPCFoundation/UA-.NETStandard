@@ -317,7 +317,8 @@ when a NodeManager is
 updates `Server_NamespaceArray`, bumps `Server_UrisVersion`, and then
 reports the address-space change. Without a refresh, a Client resolves
 NodeIds from the new namespace against a stale `NamespaceUris` table
-and silently gets the wrong index.
+and silently gets the wrong index. A server can
+[keep the UrisVersion across restarts](SessionlessInvocation.md#keeping-the-urisversion-across-restarts).
 
 The tracker closes that gap when given an `INamespaceTableRefresher`. It
 refreshes the namespace table before invalidating the cache and raising

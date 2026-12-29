@@ -404,13 +404,9 @@ namespace Opc.Ua
                     return false;
                 }
 
-                namespaceIndex = ns;
-
-                if (options?.NamespaceMappings != null &&
-                    ns < options.NamespaceMappings.Length)
-                {
-                    namespaceIndex = options.NamespaceMappings[ns];
-                }
+                namespaceIndex = options == null
+                    ? ns
+                    : IndexMapping.Map(options.NamespaceMappings, ns, options.UndefinedIndexesAreUnknown);
 
                 text = text[(index + 1)..];
             }
@@ -1854,6 +1850,12 @@ namespace Opc.Ua
         /// The mapping from serialized server indexes to the indexes used in the context.
         /// </summary>
         public ushort[]? ServerMappings { get; set; }
+
+        /// <summary>
+        /// When TRUE, an index beyond the end of its mapping becomes
+        /// <see cref="IndexMapping.Unknown"/> instead of being kept.
+        /// </summary>
+        internal bool UndefinedIndexesAreUnknown { get; set; }
 
         /// <summary>
         /// When TRUE, an <c>nsu=</c> or <c>svu=</c> URI that cannot be resolved
