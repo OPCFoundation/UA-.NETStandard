@@ -244,6 +244,14 @@ as positive examples count.
 | `Site`, `DataJurisdiction`, `EgressPermitted`, `RetainsInput` | Trust-boundary metadata published to clients |
 | `MaxInlinePayloadSize` | UInt32 inline `Invoke` payload limit; zero permits only an explicitly chosen transfer |
 | `Models` | Configured model catalogue entries |
+| `AcceptedModelAliases` | Extra case-sensitive names the service may report for the configured model on inline `Invoke` |
+
+If you dispatch to `weld` and the provider reports `weld-2026-01` for that
+same artifact, set `backend.AcceptedModelAliases.Add("weld-2026-01")` in
+the backend configuration before startup. The server snapshots each backend's
+aliases independently. `ModelUsed` and its identity still refer to the configured
+model. By default, only the configured name is accepted. Do not list a different
+model or version as an alias; use an explicit answering target for substitutions.
 
 Cloud deployments require an explicit `EgressPermitted = true` at admission.
 Encryption does not replace that opt-in. Before sending input, the server
