@@ -907,7 +907,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             using Certificate served = CertificateBuilder.Create("CN=WssServedTls").CreateForRSA();
             await using HttpsTransportListener listener = CreateListener();
             SetField(listener, "m_serverCertProvider", CreateRegistry(() => pinned));
-            SharedHostKey key = await JoinSharedHostAsync(listener, pinned, served.Thumbprint).ConfigureAwait(false);
+            SharedHostKey key = await JoinSharedHostAsync(listener, pinned, served).ConfigureAwait(false);
 
             await listener.CloseChannelsForCertificateAsync(served).ConfigureAwait(false);
 
@@ -919,7 +919,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         /// <summary>
         /// A failed rotation leaves the shared host on the previous certificate, while the
-        /// listener has pinned the new one already. The next cut rotates the host again.
+        /// listener has pinned the new one already. The next cut rotates the host again. When
+        /// it fails too, the host is restored with the certificate it served, not the pinned one.
         /// </summary>
         [Test]
         public async Task FailedSharedHostRotationIsRetriedByTheNextCutAsync()
@@ -928,25 +929,48 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             using Certificate current = CertificateBuilder.Create("CN=WssRetryCurrent").CreateForRSA();
             await using HttpsTransportListener listener = CreateListener();
             SetField(listener, "m_serverCertProvider", CreateRegistry(() => current));
-            listener.StartupContributors = [new FailFirstBuildContributor()];
+            listener.StartupContributors = [new FailNewHostContributor()];
             SharedHostKey key = await JoinSharedHostAsync(
-                listener, previous, previous.Thumbprint).ConfigureAwait(false);
+                listener, previous, previous).ConfigureAwait(false);
 
-            Assert.That(
-                async () => await listener.CloseChannelsForCertificateAsync(previous).ConfigureAwait(false),
-                Throws.InvalidOperationException.With.Message.EqualTo(FailFirstBuildContributor.Error));
-            Assert.That(
-                await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
-                    key, listener, previous.Thumbprint).ConfigureAwait(false),
-                Is.True,
-                "The host was restored.");
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                Assert.That(
+                    async () => await listener.CloseChannelsForCertificateAsync(previous).ConfigureAwait(false),
+                    Throws.InvalidOperationException.With.Message.EqualTo(FailNewHostContributor.Error));
+                Assert.That(
+                    await GetServedThumbprintAsync(key).ConfigureAwait(false),
+                    Is.EqualTo(previous.Thumbprint).IgnoreCase,
+                    "The host was restored.");
+            }
 
             await listener.CloseChannelsForCertificateAsync(previous).ConfigureAwait(false);
 
             Assert.That(
-                await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
-                    key, listener, current.Thumbprint).ConfigureAwait(false),
-                Is.True);
+                await GetServedThumbprintAsync(key).ConfigureAwait(false),
+                Is.EqualTo(current.Thumbprint).IgnoreCase);
+        }
+
+        /// <summary>
+        /// Connects to the host and returns the thumbprint of the TLS certificate it presents.
+        /// </summary>
+        private static async Task<string> GetServedThumbprintAsync(SharedHostKey key)
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, key.Port).ConfigureAwait(false);
+            string thumbprint = string.Empty;
+#pragma warning disable CA5359 // The test only reads the certificate.
+            using var tls = new System.Net.Security.SslStream(
+                client.GetStream(),
+                false,
+                (_, certificate, _, _) =>
+                {
+                    thumbprint = certificate!.GetCertHashString();
+                    return true;
+                });
+#pragma warning restore CA5359
+            await tls.AuthenticateAsClientAsync("localhost").ConfigureAwait(false);
+            return thumbprint;
         }
 
         /// <summary>
@@ -955,7 +979,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         private static async Task<SharedHostKey> JoinSharedHostAsync(
             HttpsTransportListener listener,
             Certificate pinned,
-            string servedThumbprint)
+            Certificate served)
         {
             var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
             probe.Start();
@@ -964,17 +988,25 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             typeof(HttpsTransportListener).GetProperty(nameof(HttpsTransportListener.EndpointUrl))!
                 .SetValue(listener, new Uri($"opc.wss://{key.Host}:{key.Port}/a"));
             SharedHostLease hostLease = await SharedKestrelHostRegistry.Instance.AcquireAsync(
-                key, listener, "/a", _ => new HostBuilder().Build(), servedThumbprint)
-                .ConfigureAwait(false);
+                key,
+                listener,
+                "/a",
+                accessor =>
+                {
+                    accessor.Instance!.OwnCertificate(served.AsX509Certificate2(), served);
+                    return new HostBuilder().Build();
+                },
+                served.Thumbprint).ConfigureAwait(false);
             SetField(listener, "m_sharedHostLease", hostLease);
             SetField(listener, "m_pinnedServerCert", pinned.AddRef());
             return key;
         }
 
         /// <summary>
-        /// Fails the first host that is built and accepts the following ones.
+        /// Fails the first two hosts for the new certificate. Each of them is followed by
+        /// the host that restores the previous certificate, which starts.
         /// </summary>
-        private sealed class FailFirstBuildContributor :
+        private sealed class FailNewHostContributor :
             IHttpsListenerStartupContributor, IHttpsListenerServiceContributor
         {
             public const string Error = "The new host does not start.";
@@ -988,7 +1020,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Microsoft.Extensions.DependencyInjection.IServiceCollection services,
                 HttpsTransportListener listener)
             {
-                if (m_builds++ == 0)
+                if (m_builds++ is 0 or 2)
                 {
                     throw new InvalidOperationException(Error);
                 }

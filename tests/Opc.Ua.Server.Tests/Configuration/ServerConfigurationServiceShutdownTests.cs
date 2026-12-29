@@ -108,6 +108,103 @@ namespace Opc.Ua.Server.Tests
             Assert.That(pending.IsCompleted, Is.True, "the deferred apply must be drained after DeleteAddressSpaceAsync");
         }
 
+        /// <summary>
+        /// A cut is left to an apply that is still blocked in its commit when the shutdown
+        /// begins, before or after the cut is left to it. The shutdown waits for neither the
+        /// apply nor the cut, and pending drains complete.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ShutdownCompletesCutsLeftToARunningApplyAsync(bool signalledBeforeTheCutIsLeft)
+        {
+            var serverInternal = (ServerInternalData)m_server.CurrentInstance;
+            var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
+            using var manager = new ServerNodeManager(
+                serverInternal.AsNodeProviderContext(),
+                m_fixture.Config,
+                serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
+                timeProvider: null,
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies { Coordinator = coordinator });
+            ServerConfigurationService serverConfiguration = manager.ServerConfiguration!;
+            serverConfiguration.ApplyChangesGracePeriod = TimeSpan.Zero;
+            var certificateType = new NodeId(Guid.NewGuid(), 1);
+            using Certificate rotated = CertificateBuilder.Create("CN=ShutdownDeferredCut").CreateForRSA();
+
+            var cutting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseCut = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var committing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseCommit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var listener = new Mock<ITransportListener>();
+            listener.As<ITransportListenerCertificateRotation>()
+                .Setup(l => l.CloseChannelsForCertificateAsync(
+                    It.IsAny<Certificate>(), It.IsAny<CancellationToken>()))
+                .Returns(async () =>
+                {
+                    cutting.TrySetResult(true);
+                    await releaseCut.Task.ConfigureAwait(false);
+                    return [];
+                });
+            IReadOnlyList<ITransportListener> originalListeners = serverInternal.TransportListeners;
+            serverInternal.SetTransportListenerRegistry([listener.Object]);
+            Task<ServiceResult> blocked = Task.FromResult(ServiceResult.Good);
+            var limit = TimeSpan.FromSeconds(30);
+            try
+            {
+                var first = new NodeId(Guid.NewGuid(), 1);
+                coordinator.Stage(first, new PushConfigurationOperation
+                {
+                    AffectedCertificateType = certificateType,
+                    CommitAsync = _ =>
+                    {
+                        InvokeRegisterPendingRotation(serverConfiguration, certificateType, rotated);
+                        return Task.CompletedTask;
+                    }
+                });
+                ServiceResult result = await InvokeApplyChangesAsync(serverConfiguration, first).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsGood(result), Is.True);
+                Task drain = serverConfiguration.DrainPendingApplyChangesAsync();
+                await cutting.Task.WaitAsync(limit).ConfigureAwait(false);
+
+                var second = new NodeId(Guid.NewGuid(), 1);
+                coordinator.Stage(second, new PushConfigurationOperation
+                {
+                    CommitAsync = async _ =>
+                    {
+                        committing.TrySetResult(true);
+                        await releaseCommit.Task.ConfigureAwait(false);
+                    }
+                });
+                blocked = InvokeApplyChangesAsync(serverConfiguration, second);
+                await committing.Task.WaitAsync(limit).ConfigureAwait(false);
+
+                if (signalledBeforeTheCutIsLeft)
+                {
+                    serverConfiguration.PushConfiguration.CancelPendingWork();
+                    releaseCut.TrySetResult(true);
+                }
+                else
+                {
+                    releaseCut.TrySetResult(true);
+                    await GetPendingApplyChangesTask(serverConfiguration).WaitAsync(limit).ConfigureAwait(false);
+                    Assert.That(drain.IsCompleted, Is.False, "The cut was left to the running apply.");
+                }
+
+                await serverConfiguration.PushConfiguration.PrepareForShutdownAsync().AsTask()
+                    .WaitAsync(limit).ConfigureAwait(false);
+                await drain.WaitAsync(limit).ConfigureAwait(false);
+                Assert.That(blocked.IsCompleted, Is.False);
+            }
+            finally
+            {
+                releaseCut.TrySetResult(true);
+                releaseCommit.TrySetResult(true);
+                await blocked.WaitAsync(limit).ConfigureAwait(false);
+                serverInternal.SetTransportListenerRegistry(originalListeners);
+            }
+            await serverConfiguration.DrainPendingApplyChangesAsync().WaitAsync(limit).ConfigureAwait(false);
+        }
+
         [Test]
         public async Task DisposeSignalsCancellationOfPendingDeferredApplyAsync()
         {

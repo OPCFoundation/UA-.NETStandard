@@ -82,6 +82,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Drops the cuts that were left to an apply still running, once the shutdown is
+        /// signalled. Shutdown does not wait for that apply, and no channel is cut anymore.
+        /// </summary>
+        internal void ReleaseDeferredWork()
+        {
+            var rotations = new List<PendingCertificateRotation>();
+            var owned = new List<PendingEffects>();
+            lock (m_context.PendingApplyChangesLock)
+            {
+                TakeDeferredRotations(rotations, owned);
+            }
+            DisposeRotations(rotations);
+            CompleteEffects(owned, null);
+        }
+
+        /// <summary>
         /// Awaits completion of any pending deferred <c>ResetToServerDefaults</c>
         /// work scheduled by a recent Method call. Returns immediately when no
         /// reset is in flight. Used by tests and tightly-coupled hosts to
@@ -780,6 +796,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Leaves the rotations to a later apply that is running or scheduled, if there is one.
         /// Otherwise returns the generation to detect an apply that starts during the cut.
+        /// During a shutdown the caller keeps and releases them: no later apply cuts channels.
         /// </summary>
         private bool TryDeferToLaterApply(
             List<PendingCertificateRotation> rotations,
@@ -793,6 +810,12 @@ namespace Opc.Ua.Server
                 if (m_runningApplies == 0 && ReferenceEquals(m_pendingApplyChangesTask, ownTask))
                 {
                     return false;
+                }
+                // Checked under the lock: a shutdown signalled after this finds the
+                // rotations in the deferred list.
+                if (!m_context.TryGetShutdownToken(out _))
+                {
+                    return true;
                 }
                 m_deferredRotations.AddRange(rotations);
                 rotations.Clear();

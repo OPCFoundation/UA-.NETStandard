@@ -1353,23 +1353,54 @@ namespace Opc.Ua.Bindings
                 return [];
             }
 
+            // A shared host serves one TLS certificate for every listener on
+            // its (host, port): rotate it at host level. A stop / start of
+            // only this listener would leave the host on the old certificate
+            // for the other listeners and could not rebind the port. What the
+            // host serves can differ from the pinned certificate: another
+            // listener rotated the host, or a rotation failed.
+            SharedHostRotation rotation = SharedHostRotation.NotShared;
+            if (m_sharedHostLease != null && m_pinnedServerCert != null && EndpointUrl != null)
+            {
+                rotation = await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
+                    new SharedHostKey(EndpointUrl.Host, EndpointUrl.Port),
+                    this,
+                    GetCurrentTlsThumbprint,
+                    () =>
+                    {
+                        // Closed before PrepareTlsCertificate releases the pinned
+                        // certificate the reverse transports present.
+                        CloseActiveConnections();
+                        PrepareTlsCertificate();
+                        return m_pinnedServerCertX509!.Thumbprint;
+                    },
+                    BuildSharedHostInstance,
+                    BuildSharedHostInstance,
+                    ct).ConfigureAwait(false);
+                if (rotation == SharedHostRotation.Rotated)
+                {
+                    return [];
+                }
+            }
+
             string? currentThumbprint = GetCurrentTlsThumbprint();
             bool pinnedIsCurrent = currentThumbprint != null && string.Equals(
                 currentThumbprint, m_pinnedServerCert?.Thumbprint, StringComparison.OrdinalIgnoreCase);
-            bool shared = m_sharedHostLease != null && m_pinnedServerCert != null && EndpointUrl != null;
-            SharedHostKey hostKey = shared ? new SharedHostKey(EndpointUrl!.Host, EndpointUrl.Port) : default;
-            // The certificate a shared host serves can differ from the pinned one:
-            // another listener rotated the host, or a rotation failed.
-            bool hostIsCurrent = shared
-                ? currentThumbprint != null &&
-                    await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
-                        hostKey, this, currentThumbprint, ct).ConfigureAwait(false)
-                : pinnedIsCurrent;
+            if (rotation == SharedHostRotation.Unchanged && !pinnedIsCurrent)
+            {
+                // Another listener rotated the host already, and clients may
+                // have connected to it since. Only follow with the pinned
+                // certificate. The outbound connections still present the
+                // previous one and are closed before it is released.
+                CloseReverseConnections();
+                PrepareTlsCertificate();
+                pinnedIsCurrent = true;
+            }
 
-            // The TLS certificate did not change: another certificate slot was
-            // rotated, or the certificate was restored before this cut ran.
+            // The TLS certificate of the host did not change: another certificate
+            // slot was rotated, or the certificate was restored before this cut ran.
             // Only the SecureChannels that use the old certificate are affected.
-            if (hostIsCurrent && pinnedIsCurrent)
+            if (pinnedIsCurrent && (rotation == SharedHostRotation.Unchanged || m_sharedHostLease == null))
             {
                 return CloseSecureChannelsForCertificate(oldCertificate.Thumbprint);
             }
@@ -1381,46 +1412,6 @@ namespace Opc.Ua.Bindings
             // "force renegotiate" requirement; existing Sessions remain
             // valid and the client's reconnect logic re-binds them over
             // the freshly-issued TLS endpoint.
-            //
-            // A shared host serves one TLS certificate for every listener on
-            // its (host, port): rotate it at host level. A stop / start of
-            // only this listener would leave the host on the old certificate
-            // for the other listeners and could not rebind the port.
-            if (shared)
-            {
-                if (hostIsCurrent)
-                {
-                    // Another listener rotated the host already, and clients may
-                    // have connected to it since. Only follow with the pinned
-                    // certificate. The outbound connections still present the
-                    // previous one and are closed before it is released.
-                    CloseReverseConnections();
-                    PrepareTlsCertificate();
-                    return CloseSecureChannelsForCertificate(oldCertificate.Thumbprint);
-                }
-
-                // Closed before PrepareTlsCertificate releases the pinned
-                // certificate the reverse transports present.
-                CloseActiveConnections();
-
-                // Keep the previous TLS certificate so the registry can restart
-                // the shared host with it when the new host fails to start.
-                using Certificate previousCertificate = m_pinnedServerCert!.AddRef();
-                PrepareTlsCertificate();
-                bool rotated = await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
-                    hostKey,
-                    this,
-                    BuildSharedHostInstance,
-                    m_pinnedServerCertX509!.Thumbprint,
-                    accessor => BuildSharedHostInstance(accessor, previousCertificate),
-                    previousCertificate.Thumbprint,
-                    ct).ConfigureAwait(false);
-                if (rotated)
-                {
-                    return [];
-                }
-            }
-
             // A failed start releases the pinned certificate, so the next cut restarts again.
             await StopAsync(ct).ConfigureAwait(false);
             await StartAsync(ct).ConfigureAwait(false);
@@ -2094,7 +2085,7 @@ namespace Opc.Ua.Bindings
             // outlive this listener (other listeners keep it alive), so it must
             // not serve the listener's pinned instance that Dispose releases.
             X509Certificate2 hostCertificate = tlsCertificate.AsX509Certificate2();
-            accessor.Instance!.OwnCertificate(hostCertificate);
+            accessor.Instance!.OwnCertificate(hostCertificate, tlsCertificate);
             var httpsOptions = new HttpsConnectionAdapterOptions
             {
                 // TLS-layer revocation is intentionally disabled: certificate
