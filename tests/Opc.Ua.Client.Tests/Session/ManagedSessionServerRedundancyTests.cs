@@ -1200,6 +1200,66 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// A recreate without a channel manager is cancelled while the Server of the previous
+        /// session does not answer the request that closes it: the cancelled recreate, which a
+        /// failover waits for, does not wait until that request times out.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CancelledRecreateDoesNotWaitForCloseOfPreviousSessionAsync(bool duringOpen)
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            Assert.That(inner.ManagedChannel, Is.Null);
+            // Both limit the close request, which must not end by its timeout here.
+            inner.KeepAliveInterval = 600_000;
+            inner.TransportChannel.OperationTimeout = 600_000;
+            using var cancel = new CancellationTokenSource();
+            using var answer = new ManualResetEventSlim();
+            var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            set.Primary.OnSessionClosing(() =>
+            {
+                closing.TrySetResult(true);
+                answer.Wait(TimeSpan.FromMinutes(2));
+            });
+            if (duringOpen)
+            {
+                set.Backup.OnSessionCreated(() => cancel.CancelAfter(TimeSpan.Zero));
+            }
+            try
+            {
+                Task recreate = inner.RecreateInPlaceAsync(
+                    set.Backup.Endpoint,
+                    new RetryBudget(TimeSpan.FromMinutes(5)),
+                    connection: null,
+                    cancel.Token,
+                    retirePreviousSession: true,
+                    expectedPeerUri: set.Backup.ApplicationUri);
+                await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await cancel.CancelAsync().ConfigureAwait(false);
+
+                Task completed = await Task.WhenAny(
+                    recreate, Task.Delay(TimeSpan.FromSeconds(15), timeout.Token)).ConfigureAwait(false);
+
+                Assert.That(completed, Is.SameAs(recreate));
+                Assert.That(answer.IsSet, Is.False);
+                Assert.That(recreate.Status == TaskStatus.RanToCompletion, Is.EqualTo(!duringOpen));
+                _ = recreate.Exception;
+            }
+            finally
+            {
+                answer.Set();
+            }
+        }
+
+        /// <summary>
         /// A reconnect that a failover replaces has already created a new session and left its
         /// subscriptions to be restored within the time limit of that recovery. The limit does
         /// not apply to the restoration on the Server the failover connects to.
@@ -1984,6 +2044,14 @@ namespace Opc.Ua.Client.Tests
             public ValueTask CloseSessionAsync(NodeId sessionId, CancellationToken ct)
             {
                 return m_server.CurrentInstance.CloseSessionAsync(null!, sessionId, true, ct);
+            }
+
+            /// <summary>
+            /// Runs <paramref name="callback"/> when the server created a session.
+            /// </summary>
+            public void OnSessionCreated(Action callback)
+            {
+                m_server.CurrentInstance.SessionManager.SessionCreated += (_, _) => callback();
             }
 
             /// <summary>

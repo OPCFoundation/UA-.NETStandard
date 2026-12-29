@@ -4284,7 +4284,8 @@ namespace Opc.Ua.Client
                     // The client no longer holds the previous session, so it is closed now.
                     await RetireServerSessionAsync(
                         retired,
-                        disposeChannel: !ReferenceEquals(retired.Channel, m_managedChannel)).ConfigureAwait(false);
+                        disposeChannel: !ReferenceEquals(retired.Channel, m_managedChannel),
+                        ct).ConfigureAwait(false);
                 }
                 throw;
             }
@@ -4316,7 +4317,7 @@ namespace Opc.Ua.Client
 
             if (retired != null)
             {
-                await RetireAfterSubscriptionRecoveryAsync(retired).ConfigureAwait(false);
+                await RetireAfterSubscriptionRecoveryAsync(retired, ct).ConfigureAwait(false);
             }
 
             if (reused)
@@ -4456,7 +4457,7 @@ namespace Opc.Ua.Client
 
             if (recovered)
             {
-                await RetirePendingServerSessionAsync().ConfigureAwait(false);
+                await RetirePendingServerSessionAsync(ct).ConfigureAwait(false);
             }
         }
 

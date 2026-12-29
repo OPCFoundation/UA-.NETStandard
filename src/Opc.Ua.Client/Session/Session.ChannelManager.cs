@@ -591,42 +591,52 @@ namespace Opc.Ua.Client
         /// Closes <paramref name="retired"/> once no subscription recovery is pending, so
         /// subscriptions can still be transferred from it.
         /// </summary>
-        private async Task RetireAfterSubscriptionRecoveryAsync(RetiredServerSession retired)
+        private async Task RetireAfterSubscriptionRecoveryAsync(
+            RetiredServerSession retired,
+            CancellationToken ct)
         {
             RetiredServerSession? replaced = Interlocked.Exchange(ref m_retiredSession, retired);
             if (replaced != null)
             {
-                await RetireServerSessionAsync(replaced, disposeChannel: true).ConfigureAwait(false);
+                await RetireServerSessionAsync(replaced, disposeChannel: true, ct).ConfigureAwait(false);
             }
             if (m_pendingSubscriptionRecovery == null)
             {
-                await RetirePendingServerSessionAsync().ConfigureAwait(false);
+                await RetirePendingServerSessionAsync(ct).ConfigureAwait(false);
             }
         }
 
-        private async Task RetirePendingServerSessionAsync()
+        private async Task RetirePendingServerSessionAsync(CancellationToken ct = default)
         {
             RetiredServerSession? retired = Interlocked.Exchange(ref m_retiredSession, null);
             if (retired != null)
             {
-                await RetireServerSessionAsync(retired, disposeChannel: true).ConfigureAwait(false);
+                await RetireServerSessionAsync(retired, disposeChannel: true, ct).ConfigureAwait(false);
             }
         }
 
         /// <summary>
         /// Closes <paramref name="retired"/>, unless the channel it is bound to is being
         /// recovered or its recovery starts before the response: the request would wait for a
-        /// Server that may be gone, so the session is left to time out there.
+        /// Server that may be gone, so the session is left to time out there. For the same
+        /// reason the wait ends shortly after <paramref name="ct"/> is cancelled, before or
+        /// while the request is sent.
         /// </summary>
-        private async Task RetireServerSessionAsync(RetiredServerSession retired, bool disposeChannel)
+        private async Task RetireServerSessionAsync(
+            RetiredServerSession retired,
+            bool disposeChannel,
+            CancellationToken ct)
         {
+            using var stopWaiting = new CancellationTokenSource();
+            using CancellationTokenRegistration cancelled = ct.Register(
+                static state => ((CancellationTokenSource)state!).CancelAfter(s_cancelledOpenCloseTimeout),
+                stopWaiting);
             if (retired.Channel is not ManagedTransportChannelLease lease)
             {
-                await CloseServerSessionAsync(retired, disposeChannel).ConfigureAwait(false);
+                await CloseServerSessionAsync(retired, disposeChannel, stopWaiting.Token).ConfigureAwait(false);
                 return;
             }
 
-            using var recoveryStarted = new CancellationTokenSource();
             void OnStateChanged(IManagedTransportChannel channel, ChannelStateChange change)
             {
                 if (change.NewState != ChannelState.Ready)
@@ -634,7 +644,7 @@ namespace Opc.Ua.Client
                     try
                     {
                         // Not on this thread, which belongs to the channel manager.
-                        recoveryStarted.CancelAfter(TimeSpan.Zero);
+                        stopWaiting.CancelAfter(TimeSpan.Zero);
                     }
                     catch (ObjectDisposedException)
                     {
@@ -649,7 +659,7 @@ namespace Opc.Ua.Client
             {
                 if (!lease.Entry.RecoveryInProgress)
                 {
-                    await CloseServerSessionAsync(retired, disposeChannel: false, recoveryStarted.Token)
+                    await CloseServerSessionAsync(retired, disposeChannel: false, stopWaiting.Token)
                         .ConfigureAwait(false);
                 }
             }
