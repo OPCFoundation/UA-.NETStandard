@@ -50,32 +50,36 @@ namespace Opc.Ua.Server.Tests.Compliance
         }
 
         /// <summary>
-        /// A monitored item on a structure Value delivers the structure in the DefaultBinary and
-        /// DefaultXML encoding; an unknown encoding is rejected when the item is created.
+        /// A monitored item on a structure Value delivers the structure in the encoding of the
+        /// message, whatever data encoding is requested (OPC 10000-4 §7.28, 1.05.07: the Server
+        /// shall ignore the parameter). An event item with a data encoding is created too.
         /// </summary>
         [Test]
         [Property("Compliance", "Monitor Alternate Encoding | 001")]
-        [Property("Compliance", "Monitor Alternate Encoding | 002")]
-        [Property("Compliance", "Attribute Alternate Encoding | Err-004")]
         [Property("Compliance", "Monitor Complex Value | 001")]
-        public async Task MonitorStructureInStandardEncodingsAsync()
+        public async Task MonitorStructureIgnoresTheDataEncodingAsync()
         {
+            MonitoredItemCreateRequest eventItem = EventItem(4, EventFilterFor("unused"));
+            ReadValueId notifier = eventItem.ItemToMonitor;
+            notifier.DataEncoding = new QualifiedName("Modbus");
+            eventItem.ItemToMonitor = notifier;
+
             uint subscriptionId = await m_session.CreateSubscriptionAsync().ConfigureAwait(false);
             CreateMonitoredItemsResponse created = await m_session.CreateItemsAsync(
                 subscriptionId,
                 ValueItem(EuRange, 1, dataEncoding: new QualifiedName(BrowseNames.DefaultBinary)),
                 ValueItem(EuRange, 2, dataEncoding: new QualifiedName(BrowseNames.DefaultXml)),
-                ValueItem(EuRange, 3, dataEncoding: new QualifiedName("Modbus"))).ConfigureAwait(false);
-            Assert.That(created.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(created.Results[1].StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(created.Results[2].StatusCode, Is.AnyOf(StatusCodes.BadDataEncodingUnsupported, StatusCodes.BadDataEncodingInvalid));
+                ValueItem(EuRange, 3, dataEncoding: new QualifiedName("Modbus")),
+                eventItem).ConfigureAwait(false);
+            Assert.That(created.Results.ToArray()!.Select(r => r.StatusCode), Is.All.EqualTo(StatusCodes.Good));
 
-            PublishResult result = await DrainInitialAsync(m_session, 2).ConfigureAwait(false);
-            foreach (uint handle in new uint[] { 1, 2 })
+            PublishResult result = await DrainInitialAsync(m_session, 3).ConfigureAwait(false);
+            foreach (uint handle in new uint[] { 1, 2, 3 })
             {
                 MonitoredItemNotification item = result.ForHandle(handle).First();
                 Assert.That(item.Value.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(item.Value.WrappedValue.TryGetValue(out ExtensionObject extension), Is.True);
+                Assert.That(extension.TryGetAsXml(out _), Is.False);
                 Assert.That(extension.TryGetValue(out Range? _, m_server.MessageContext), Is.True);
             }
         }

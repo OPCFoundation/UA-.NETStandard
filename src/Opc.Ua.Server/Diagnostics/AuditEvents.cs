@@ -1427,6 +1427,77 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Reports the AuditSecurityEventType event of a request without a Session that signs
+        /// a user in with a name and password. There is no ActivateSession that would report
+        /// it. The password is not part of the event, nor is the text of the exception: an
+        /// authenticator may have put the password into it.
+        /// </summary>
+        /// <param name="server">The server which reports audit events.</param>
+        /// <param name="logger">A contextual logger to log to</param>
+        /// <param name="auditEntryId">The audit entry id of the request.</param>
+        /// <param name="channelContext">The channel of the request.</param>
+        /// <param name="userName">The user name, empty if the credentials are malformed.</param>
+        /// <param name="exception">Why the user was refused, or <c>null</c>.</param>
+        internal static void ReportAuditSessionlessAuthenticationEvent(
+            this IAuditEventServer? server,
+            ILogger logger,
+            string? auditEntryId,
+            SecureChannelContext? channelContext,
+            string userName,
+            Exception? exception = null)
+        {
+            if (server?.Auditing != true)
+            {
+                // current server does not support auditing
+                return;
+            }
+
+            try
+            {
+                ISystemContext systemContext = server.DefaultAuditContext;
+                string client = channelContext?.PeerAddress?.ToString() ?? "unknown";
+                StatusCode statusCode = exception == null
+                    ? StatusCodes.Good
+                    : (exception as ServiceResultException)?.StatusCode ?? StatusCodes.Bad;
+
+                var e = new AuditSecurityEventState(null);
+                e.Initialize(
+                    systemContext,
+                    null,
+                    EventSeverity.Min,
+                    new LocalizedText(new TranslationInfo(
+                        "AuditSecurityEvent",
+                        "en-US",
+                        exception == null
+                            ? $"The user of a Session-less request from {client} was authenticated."
+                            : $"The user of a Session-less request from {client} was refused: {statusCode}.")),
+                    exception == null,
+                    DateTime.UtcNow);
+
+                e.SetChildValue(systemContext, BrowseNames.SourceNode, ObjectIds.Server, false);
+                e.SetChildValue(
+                    systemContext,
+                    BrowseNames.SourceName,
+                    kSessionlessAuthenticationSourceName,
+                    false);
+                e.SetChildValue(systemContext, BrowseNames.ClientAuditEntryId, auditEntryId!, false);
+                e.SetChildValue(systemContext, BrowseNames.ClientUserId, userName, false);
+                e.SetChildValue(systemContext, BrowseNames.StatusCodeId, statusCode, false);
+
+                server.ReportAuditEvent(systemContext, e);
+            }
+            catch (Exception ex)
+            {
+                logger.ErrorWhileReportingAuditEventEvent(ex);
+            }
+        }
+
+        /// <summary>
+        /// The SourceName of the audit events of a user a Session-less request signs in.
+        /// </summary>
+        internal const string kSessionlessAuthenticationSourceName = "Security/SessionlessAuthentication";
+
         private static UserIdentityToken? SanitizeUserIdentityToken(UserIdentityToken? userIdentityToken)
         {
             if (CoreUtils.Clone(userIdentityToken) is not UserIdentityToken clonedToken)

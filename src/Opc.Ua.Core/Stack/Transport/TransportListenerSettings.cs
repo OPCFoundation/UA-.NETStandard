@@ -62,6 +62,15 @@ namespace Opc.Ua
         public NamespaceTable? NamespaceUris { get; set; }
 
         /// <summary>
+        /// Gets or sets a reference to the table of server URIs of the server.
+        /// </summary>
+        /// <remarks>
+        /// This is a thread safe object that may be updated by the application at any time. The
+        /// ServerIndex of an ExpandedNodeId in a message refers to it.
+        /// </remarks>
+        public StringTable? ServerUris { get; set; }
+
+        /// <summary>
         /// Gets or sets the table of known encodeable objects.
         /// </summary>
         /// <remarks>

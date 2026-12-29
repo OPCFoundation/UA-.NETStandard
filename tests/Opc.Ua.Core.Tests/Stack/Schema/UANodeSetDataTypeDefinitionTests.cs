@@ -231,6 +231,42 @@ namespace Opc.Ua.Core.Tests.Stack.Schema
             Assert.That(definition.Fields[3].ArrayDimensions.ToArray(), Is.EqualTo(s_matrixDimensions));
         }
 
+        [Test]
+        public void DeepSupertypeChainIsCompleted()
+        {
+            const uint depth = 20_000;
+            var items = new StringBuilder();
+            for (uint ii = depth; ii >= 2; ii--)
+            {
+                items.Append(DataType(ii, "T" + ii, "ns=1;i=" + (ii - 1), string.Empty));
+            }
+            items.Append(DataType(1, "T1", "i=22", Fields(Field("A", "i=6"))));
+
+            NodeStateCollection nodes = Import(items.ToString(), out _);
+
+            Assert.That(FieldNames(GetStructure(nodes, depth)), Is.EqualTo("A"));
+            Assert.That(GetStructure(nodes, depth).BaseDataType, Is.EqualTo(new NodeId(depth - 1, 1)));
+        }
+
+        [Test]
+        public void SupertypeCycleLeavesTheDefinitionsAsImported()
+        {
+            NodeStateCollection nodes = Import(
+                DataType(1, "Self", "ns=1;i=1", Fields(Field("A", "i=6"))) +
+                DataType(2, "First", "ns=1;i=3", Fields(Field("B", "i=6"))) +
+                DataType(3, "Second", "ns=1;i=2", Fields(Field("C", "i=6"))) +
+                DataType(4, "Below", "ns=1;i=3", Fields(Field("D", "i=6"))),
+                out _);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(FieldNames(GetStructure(nodes, 1)), Is.EqualTo("A"));
+                Assert.That(FieldNames(GetStructure(nodes, 2)), Is.EqualTo("B"));
+                Assert.That(FieldNames(GetStructure(nodes, 3)), Is.EqualTo("C"));
+                Assert.That(FieldNames(GetStructure(nodes, 4)), Is.EqualTo("D"));
+            }
+        }
+
         private static NodeStateCollection Import(string items, out ISystemContext context)
         {
             string xml =
