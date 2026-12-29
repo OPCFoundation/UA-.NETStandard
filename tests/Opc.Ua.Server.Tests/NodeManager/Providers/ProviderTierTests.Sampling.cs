@@ -23,14 +23,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>
         /// The provider can make a variable unreadable while it reads a sample, for everybody or for
         /// the user only. The subscriber gets the denial instead of the value: from the periodic
-        /// samples, and from the one that is taken at once when an item is enabled.
+        /// samples, and from the one that is taken at once when an item is enabled. A node that the
+        /// provider keeps in its handle does not change that, whatever access it shows.
         /// </summary>
         [Test]
         public async Task ReadAccessRevokedDuringASampleHidesTheValueAsync(
             [Values] bool forUser,
-            [Values] bool enabled)
+            [Values] bool enabled,
+            [Values] bool hasNode)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
+            raw.HandleNode = hasNode ? CreateReadableNode(raw) : null;
             await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
             MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
             Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
@@ -62,6 +65,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.BeforeRead = null;
+                raw.HandleNode = null;
                 raw.ClearOverlays();
                 raw.SetValue(SpeedPath, Variant.From(42.0));
             }
@@ -75,15 +79,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task NodeInTheHandleDoesNotAnswerForTheProviderAsync()
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
-            raw.HandleNode = new BaseDataVariableState(null)
-            {
-                NodeId = raw.Id(SpeedPath),
-                DataType = DataTypeIds.Double,
-                ValueRank = ValueRanks.Scalar,
-                AccessLevel = AccessLevels.CurrentRead,
-                UserAccessLevel = AccessLevels.CurrentRead,
-                Value = Variant.From(-1.0)
-            };
+            raw.HandleNode = CreateReadableNode(raw);
             await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
             try
             {
@@ -107,6 +103,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 raw.ClearOverlays();
                 raw.SetValue(SpeedPath, Variant.From(42.0));
             }
+        }
+
+        /// <summary>
+        /// A node for the handle of the variable, which everybody may read and which has another value.
+        /// </summary>
+        private static BaseDataVariableState CreateReadableNode(DictionaryNodeProvider raw)
+        {
+            return new BaseDataVariableState(null)
+            {
+                NodeId = raw.Id(SpeedPath),
+                DataType = DataTypeIds.Double,
+                ValueRank = ValueRanks.Scalar,
+                AccessLevel = AccessLevels.CurrentRead,
+                UserAccessLevel = AccessLevels.CurrentRead,
+                Value = Variant.From(-1.0)
+            };
         }
 
         /// <summary>
