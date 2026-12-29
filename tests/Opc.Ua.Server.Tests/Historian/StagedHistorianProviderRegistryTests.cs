@@ -467,6 +467,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 await AssertStateAsync(before, isAdded: false).ConfigureAwait(false);
             }
             Assert.That(await candidate.Published.ConfigureAwait(false), Is.EqualTo(publish));
+            // also a node that keeps newer capabilities has an archive then.
+            Assert.That(historian.Forget(changed), Is.EqualTo(publish));
 
             async Task AssertStateAsync(HistorianNodeCapabilities expected, bool isAdded)
             {
@@ -535,6 +537,51 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         private static readonly string[] s_adjusted = ["failing newest", "changed newest"];
+
+        /// <summary>
+        /// The capture of the events of a node gets the capabilities the node is published with before it
+        /// writes what it kept. One that fails neither fails the publication nor keeps the others from it.
+        /// </summary>
+        [Test]
+        public async Task CapturesGetTheirCapabilitiesBeforeTheyAreReleasedAsync()
+        {
+            var kept = new NodeId("kept", 1);
+            var failing = new NodeId("failing", 1);
+            var changed = new NodeId("changed", 1);
+            var staged = new HistorianNodeCapabilities { Definition = "staged" };
+            var newest = new HistorianNodeCapabilities { Definition = "newest" };
+            var namespaceTable = new NamespaceTable();
+            using var historian = new InMemoryHistorianProvider();
+            using var serving = new HistorianProviderRegistry(namespaceTable);
+            using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
+            var applied = new List<string>();
+            var failed = new List<NodeId>();
+            foreach (NodeId nodeId in new[] { kept, failing, changed })
+            {
+                candidate.RegisterWhenPublished(historian, nodeId, staged);
+                candidate.ApplyWhenPublished(historian, nodeId, staged, current =>
+                {
+                    Assert.That(candidate.Published.IsCompleted, Is.False);
+                    applied.Add(nodeId.IdentifierAsString + " " + current.Definition);
+                    if (nodeId == failing)
+                    {
+                        throw new InvalidOperationException("The capabilities are not valid.");
+                    }
+                });
+            }
+            historian.SetCapabilities(failing, newest);
+            historian.SetCapabilities(changed, newest);
+
+            candidate.PublishNodes();
+            Assert.That(applied, Is.EqualTo(s_adjusted));
+            Assert.That(candidate.Published.IsCompleted, Is.True);
+            await candidate.AdjustNodesAsync(null, (nodeId, _) => failed.Add(nodeId)).ConfigureAwait(false);
+            Assert.That(failed, Is.EqualTo(new[] { failing }));
+
+            candidate.ApplyWhenPublished(historian, kept, newest, _ => applied.Add("late"));
+            candidate.PublishNodes();
+            Assert.That(applied, Is.EqualTo(s_adjusted));
+        }
 
         [Test]
         public void CandidateRegistrationsRemainPrivateUntilPublishAndPreserveScopePrecedence()

@@ -368,6 +368,33 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
+        /// Applies the capabilities a node is published with to the capture of its events, before the
+        /// capture writes what it kept until the publication.
+        /// </summary>
+        /// <param name="provider">The historian the node is registered with.</param>
+        /// <param name="nodeId">The registered node.</param>
+        /// <param name="capabilities">The capabilities the capture uses.</param>
+        /// <param name="apply">
+        /// Runs in <see cref="PublishNodes"/> when the node is published with other capabilities. It may
+        /// not wait for anything.
+        /// </param>
+        internal void ApplyWhenPublished(
+            InMemoryHistorianProvider provider,
+            NodeId nodeId,
+            HistorianNodeCapabilities capabilities,
+            Action<HistorianNodeCapabilities> apply)
+        {
+            lock (m_lock)
+            {
+                EnsureMutable();
+                if (!m_nodesPublished)
+                {
+                    m_captureAdjustments.Add((provider, nodeId, capabilities, apply));
+                }
+            }
+        }
+
+        /// <summary>
         /// Completes when the candidate enters the address space, or with <c>false</c> when it is given
         /// up. What is captured for its nodes waits for it.
         /// </summary>
@@ -389,6 +416,30 @@ namespace Opc.Ua.Server.Historian
                     published[node.Key] = node.Value();
                 }
                 m_nodeRegistrations.Clear();
+                foreach ((InMemoryHistorianProvider provider, NodeId nodeId, HistorianNodeCapabilities used,
+                    Action<HistorianNodeCapabilities> apply) in m_captureAdjustments)
+                {
+                    if (!published.TryGetValue((provider, nodeId), out HistorianNodeCapabilities? current) ||
+                        ReferenceEquals(current, used))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        apply(current);
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        // the publication does not fail; the node is reported with the others.
+                        var failure = ExceptionDispatchInfo.Capture(exception);
+                        m_publishedAdjustments.Enqueue((nodeId, _ =>
+                        {
+                            failure.Throw();
+                            return default;
+                        }));
+                    }
+                }
+                m_captureAdjustments.Clear();
                 foreach ((InMemoryHistorianProvider provider, NodeId nodeId, HistorianNodeCapabilities used,
                     Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> adjust) in m_nodeAdjustments)
                 {
@@ -516,6 +567,7 @@ namespace Opc.Ua.Server.Historian
                 m_published = false;
                 m_retired = true;
                 m_nodeRegistrations.Clear();
+                m_captureAdjustments.Clear();
                 m_nodeAdjustments.Clear();
                 m_publishedAdjustments.Clear();
                 m_publication.TrySetResult(false);
@@ -1062,6 +1114,15 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         private readonly Dictionary<
             (InMemoryHistorianProvider Provider, NodeId NodeId), Func<HistorianNodeCapabilities>> m_nodeRegistrations = [];
+
+        /// <summary>
+        /// The captures of the events of those nodes.
+        /// </summary>
+        private readonly List<(
+            InMemoryHistorianProvider Provider,
+            NodeId NodeId,
+            HistorianNodeCapabilities Capabilities,
+            Action<HistorianNodeCapabilities> Apply)> m_captureAdjustments = [];
 
         /// <summary>
         /// What the candidate derived from the capabilities of those nodes.

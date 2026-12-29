@@ -416,6 +416,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The EURange of the node Level when another node manager owns it.</summary>
         public NodeId ForeignRange { get; init; }
 
+        /// <summary>The name of a numeric DataType that only this provider has.</summary>
+        public string? OwnDataType { get; init; }
+
         /// <summary>Whether the node Level has the own EURange besides the one of another node manager.</summary>
         public bool HasBothRanges { get; init; }
 
@@ -558,6 +561,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Derive("Flows", ReferenceTypeIds.NonHierarchicalReferences);
             Add("Circular", NodeClass.ReferenceType, NodeId.Null, default);
             Link("Circular", ReferenceTypeIds.HasSubtype, "Circular");
+            Add("Measurement", NodeClass.DataType, NodeId.Null, default);
+            Add("Temperature", NodeClass.DataType, NodeId.Null, default);
+            Link("Measurement", ReferenceTypeIds.HasSubtype, "Temperature");
+            Derive("Measurement", DataTypeIds.Double);
+            Add("Label", NodeClass.DataType, NodeId.Null, default);
+            Derive("Label", DataTypeIds.String);
+            if (OwnDataType != null)
+            {
+                Add(OwnDataType, NodeClass.DataType, NodeId.Null, default);
+                Derive(OwnDataType, DataTypeIds.Double);
+            }
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(

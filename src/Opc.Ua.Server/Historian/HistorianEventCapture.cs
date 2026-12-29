@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -28,7 +29,8 @@ namespace Opc.Ua.Server.Historian
         /// </param>
         /// <param name="published">
         /// Completes when the node manager of the notifier is published, or with <c>false</c> when it is
-        /// given up. The events wait for it. Null for a node manager that is part of the server.
+        /// given up. The events wait for it, and are filtered with the capabilities the notifier then has.
+        /// Null for a node manager that is part of the server.
         /// </param>
         public HistorianEventCapture(
             IServerInternal server,
@@ -52,6 +54,7 @@ namespace Opc.Ua.Server.Historian
                 (server as ITimeProviderProvider)?.TimeProvider ??
                 TimeProvider.System;
             m_cleanupStarted = cleanupStarted;
+            m_published = published;
             m_logger = server.Telemetry.CreateLogger<HistorianEventCapture>();
             m_channel = Channel.CreateBounded<CaptureEvent>(
                 channelOptions,
@@ -126,27 +129,26 @@ namespace Opc.Ua.Server.Historian
                 return;
             }
 
-            HistorianEventRecord record;
-            try
+            HistorianEventRecord? record = null;
+            ReportedEvent? reported = null;
+            if (m_published is { IsCompleted: false })
             {
-                record = CreateRecord(
-                    context,
-                    notifier,
-                    eventInstance);
+                // the source can change the event once it is reported.
+                reported = new ReportedEvent(
+                    eventInstance is NodeState state ? (IFilterTarget)state.Clone() : eventInstance,
+                    m_timeProvider.GetUtcNow().UtcDateTime);
             }
-            catch (Exception exception) when (
-                exception is ServiceResultException or
-                ArgumentException or
-                InvalidOperationException)
+            else if (!TryCreateRecord(
+                (context as ServerSystemContext)?.OperationContext,
+                notifier,
+                eventInstance,
+                reportedAt: null,
+                out record))
             {
-                Interlocked.Increment(ref m_droppedEvents);
-                m_logger.HistorianEventCaptureSnapshotRejected(
-                    exception,
-                    notifier.NodeId);
                 return;
             }
             if (!m_channel.Writer.TryWrite(
-                new CaptureEvent(notifier, record)))
+                new CaptureEvent(notifier, record, reported)))
             {
                 Interlocked.Increment(ref m_droppedEvents);
                 m_logger.HistorianEventCaptureQueueClosed(
@@ -196,15 +198,46 @@ namespace Opc.Ua.Server.Historian
                 m_cleanupStarted);
         }
 
-        private HistorianEventRecord CreateRecord(
-            ISystemContext context,
+        /// <summary>
+        /// Creates the record of an event, or reports that the event is dropped because it is not valid for
+        /// the history of the notifier.
+        /// </summary>
+        private bool TryCreateRecord(
+            OperationContext? operationContext,
             NodeState notifier,
-            IFilterTarget eventInstance)
+            IFilterTarget eventInstance,
+            DateTimeUtc? reportedAt,
+            [NotNullWhen(true)] out HistorianEventRecord? record)
+        {
+            try
+            {
+                record = CreateRecord(operationContext, notifier, eventInstance, reportedAt);
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is ServiceResultException or
+                ArgumentException or
+                InvalidOperationException)
+            {
+                Interlocked.Increment(ref m_droppedEvents);
+                m_logger.HistorianEventCaptureSnapshotRejected(
+                    exception,
+                    notifier.NodeId);
+                record = null;
+                return false;
+            }
+        }
+
+        private HistorianEventRecord CreateRecord(
+            OperationContext? operationContext,
+            NodeState notifier,
+            IFilterTarget eventInstance,
+            DateTimeUtc? reportedAt)
         {
             var filterContext = new FilterContext(
                 m_server.NamespaceUris,
                 m_server.TypeTree,
-                (context as ServerSystemContext)?.OperationContext,
+                operationContext,
                 m_server.Telemetry);
             var fields = new Dictionary<string, Variant>(
                 StringComparer.Ordinal);
@@ -253,7 +286,7 @@ namespace Opc.Ua.Server.Historian
                 timeValue.TryGetValue(out DateTimeUtc timestamp) &&
                 timestamp != DateTimeUtc.MinValue
                 ? timestamp
-                : m_timeProvider.GetUtcNow().UtcDateTime;
+                : reportedAt ?? m_timeProvider.GetUtcNow().UtcDateTime;
             NodeId sourceNode = TryGetCanonicalField(
                 qualifiedFields,
                 BrowseNames.SourceNode,
@@ -513,10 +546,16 @@ namespace Opc.Ua.Server.Historian
                 m_options.FullMode);
         }
 
-        private static void AppendToBatch(
+        private void AppendToBatch(
             Dictionary<NodeId, EventBatch> batch,
             CaptureEvent captured)
         {
+            HistorianEventRecord? record = captured.Record;
+            if (captured.Reported is { } reported &&
+                !TryCreateRecord(null, captured.Notifier, reported.Event, reported.ReportedAt, out record))
+            {
+                return;
+            }
             if (!batch.TryGetValue(
                 captured.Notifier.NodeId,
                 out EventBatch? events))
@@ -524,7 +563,7 @@ namespace Opc.Ua.Server.Historian
                 events = new EventBatch(captured.Notifier);
                 batch[captured.Notifier.NodeId] = events;
             }
-            events.Events.Add(captured.Record);
+            events.Events.Add(record!);
         }
 
         private static ArrayOf<SimpleAttributeOperand> BuildCaptureFields(
@@ -669,6 +708,7 @@ namespace Opc.Ua.Server.Historian
         private readonly CancellationTokenSource m_shutdownCts;
         private readonly Task m_consumer;
         private readonly Action<Task>? m_cleanupStarted;
+        private readonly Task<bool>? m_published;
         private readonly TaskCompletionSource<bool> m_closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Lock m_disposalLock = new();
         private TaskCompletionSource<bool>? m_disposalFinished;
@@ -688,9 +728,18 @@ namespace Opc.Ua.Server.Historian
                 capabilities.MandatoryEventFields);
         }
 
+        /// <summary>
+        /// A queued event: its record, or the event itself when it was reported before the publication.
+        /// </summary>
         private readonly record struct CaptureEvent(
             NodeState Notifier,
-            HistorianEventRecord Record);
+            HistorianEventRecord? Record,
+            ReportedEvent? Reported);
+
+        /// <summary>
+        /// An event whose types and fields to record are not known before the publication.
+        /// </summary>
+        private sealed record ReportedEvent(IFilterTarget Event, DateTimeUtc ReportedAt);
 
         private sealed class EventBatch
         {

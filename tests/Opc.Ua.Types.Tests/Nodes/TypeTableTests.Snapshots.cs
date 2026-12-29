@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -164,6 +166,203 @@ namespace Opc.Ua.Types.Tests.Nodes
             Assert.That(m_typeTable.IsKnown(other), Is.False);
             Assert.That(m_typeTable.TryBorrow(s_rootTypeId, [], out second), Is.True);
             Assert.That(second, Is.Null);
+        }
+
+        /// <summary>
+        /// Verifies that the name of a borrowed type stays with the type that was registered with it since then.
+        /// </summary>
+        [Test]
+        public void NameOfABorrowedTypeStaysWithTheTypeThatTookItOver([Values] bool renamed)
+        {
+            NodeId borrowedTypeId = new(6000);
+            NodeId owner = new(6001);
+            QualifiedName name = new("Shared");
+            Assert.That(
+                m_typeTable.TryBorrow(s_refTypeId, [(borrowedTypeId, name)], out IDisposable? borrowed), Is.True);
+            Assert.That(m_typeTable.FindReferenceType(name), Is.EqualTo(borrowedTypeId));
+
+            m_typeTable.AddReferenceSubtype(owner, s_refTypeId, name);
+            if (renamed)
+            {
+                // the type gets another name instead of leaving the table.
+                m_typeTable.Add(new ReferenceTypeNode
+                {
+                    NodeId = borrowedTypeId,
+                    NodeClass = NodeClass.ReferenceType,
+                    BrowseName = new QualifiedName("Renamed")
+                });
+            }
+            borrowed!.Dispose();
+
+            Assert.That(m_typeTable.IsKnown(borrowedTypeId), Is.EqualTo(renamed));
+            Assert.That(m_typeTable.FindReferenceType(name), Is.EqualTo(owner));
+        }
+
+        /// <summary>
+        /// Verifies that a type released while a publication reserves the table leaves it when the reservation ends,
+        /// unless the publication added a type that derives from it.
+        /// </summary>
+        [Test]
+        public void TypesReleasedDuringAPublicationLeaveWhenItEnds([Values] bool complete)
+        {
+            NodeId unused = new(6000);
+            NodeId used = new(6001);
+            NodeId added = new(6002);
+            IDisposable first = Borrow(m_typeTable, unused);
+            IDisposable second = Borrow(m_typeTable, used);
+            TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            proposed.AddSubtype(added, used);
+            TypeTable merged = m_typeTable.PrepareAdditiveMerge(proposed, source, revision);
+            using (TypeTable.Publication publication = m_typeTable.BeginPublication(source, revision))
+            {
+                first.Dispose();
+                second.Dispose();
+                Assert.That(m_typeTable.IsKnown(unused), Is.True);
+                Assert.That(m_typeTable.IsCurrentSnapshot(source, revision), Is.True);
+                if (complete)
+                {
+                    publication.Complete(merged);
+                }
+            }
+
+            Assert.That(m_typeTable.IsKnown(unused), Is.False);
+            Assert.That(m_typeTable.IsKnown(used), Is.EqualTo(complete));
+            m_typeTable.Remove(added);
+            Assert.That(m_typeTable.IsKnown(used), Is.False);
+        }
+
+        /// <summary>
+        /// Verifies with random changes that exactly the borrowed types some type derives from are in the table, also
+        /// through types that were removed, registered again or published.
+        /// </summary>
+        [Test]
+        public void BorrowedTypesAreKnownExactlyWhileTypesDeriveFromThem([Range(1, 8)] int seed)
+        {
+            const int kBorrowed = 6;
+            const int kRegistered = 14;
+            const uint kFirstBorrowed = 7000;
+            const uint kFirstRegistered = 7100;
+#pragma warning disable CA5394 // the test repeats the same changes.
+            var random = new Random(seed);
+            var model = new Dictionary<NodeId, ModelType>();
+            for (int step = 0; step < 500; step++)
+            {
+                int index = random.Next(kRegistered);
+                NodeId typeId = new(kFirstRegistered + (uint)index);
+                // a type derives from one with a smaller number, so there are no circles.
+                int parent = random.Next(kBorrowed + index);
+                if (parent < kBorrowed)
+                {
+                    // every other borrowed type derives from the one before it.
+                    NodeId superTypeId = new(kFirstBorrowed + (uint)parent);
+                    (NodeId, QualifiedName)[] types = (parent & 1) == 1
+                        ? [(new NodeId(kFirstBorrowed + (uint)parent - 1), default), (superTypeId, default)]
+                        : [(superTypeId, default)];
+                    ModelType? superType = null;
+                    foreach ((NodeId borrowedTypeId, _) in types)
+                    {
+                        superType = GetOrAdd(borrowedTypeId, superType);
+                    }
+                    Assert.That(m_typeTable.TryBorrow(s_rootTypeId, types, out IDisposable? borrowed), Is.True);
+                    if (random.Next(4) == 0)
+                    {
+                        Publish(typeId, superTypeId, borrowed!);
+                    }
+                    else
+                    {
+                        m_typeTable.AddSubtype(typeId, superTypeId);
+                        borrowed!.Dispose();
+                    }
+                    GetOrAdd(typeId, null).SuperType = superType;
+                }
+                else if (random.Next(2) == 0)
+                {
+                    m_typeTable.Remove(typeId);
+                    model.Remove(typeId);
+                }
+                else
+                {
+                    NodeId superTypeId = new(kFirstRegistered + (uint)(parent - kBorrowed));
+                    if (model.TryGetValue(superTypeId, out ModelType? superType))
+                    {
+                        m_typeTable.AddSubtype(typeId, superTypeId);
+                        GetOrAdd(typeId, null).SuperType = superType;
+                    }
+                }
+                AssertSame(step);
+            }
+#pragma warning restore CA5394
+
+            ModelType GetOrAdd(NodeId typeId, ModelType? superType)
+            {
+                if (!model.TryGetValue(typeId, out ModelType? type))
+                {
+                    type = new ModelType { SuperType = superType };
+                    model.Add(typeId, type);
+                }
+                return type;
+            }
+
+            void Publish(NodeId typeId, NodeId superTypeId, IDisposable borrowed)
+            {
+                if (m_typeTable.IsKnown(typeId))
+                {
+                    m_typeTable.AddSubtype(typeId, superTypeId);
+                    borrowed.Dispose();
+                    return;
+                }
+                TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+                proposed.AddSubtype(typeId, superTypeId);
+                TypeTable merged = m_typeTable.PrepareAdditiveMerge(proposed, source, revision);
+                using TypeTable.Publication publication = m_typeTable.BeginPublication(source, revision);
+                publication.Complete(merged);
+                borrowed.Dispose();
+            }
+
+            void AssertSame(int step)
+            {
+                List<ModelType> registered = [.. model.Where(type => IsRegistered(type.Key)).Select(type => type.Value)];
+                for (int ii = 0; ii < kBorrowed; ii++)
+                {
+                    NodeId typeId = new(kFirstBorrowed + (uint)ii);
+                    bool isUsed = model.TryGetValue(typeId, out ModelType? type) &&
+                        registered.Exists(candidate => candidate.DerivesFrom(type));
+                    if (!isUsed)
+                    {
+                        model.Remove(typeId);
+                    }
+                    Assert.That(m_typeTable.IsKnown(typeId), Is.EqualTo(isUsed), $"{typeId} after step {step}");
+                }
+                foreach (KeyValuePair<NodeId, ModelType> type in model)
+                {
+                    Assert.That(m_typeTable.IsKnown(type.Key), Is.True, $"{type.Key} after step {step}");
+                }
+            }
+
+            static bool IsRegistered(NodeId typeId)
+            {
+                return typeId.TryGetValue(out uint number) && number >= kFirstRegistered;
+            }
+        }
+
+        /// <summary>
+        /// A type as the table should see it. It keeps its supertype when that one is removed.
+        /// </summary>
+        private sealed class ModelType
+        {
+            public ModelType? SuperType { get; set; }
+
+            public bool DerivesFrom(ModelType superType)
+            {
+                for (ModelType? type = SuperType; type != null; type = type.SuperType)
+                {
+                    if (ReferenceEquals(type, superType))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
         }
 
         private static IDisposable Borrow(TypeTable table, NodeId typeId)

@@ -873,13 +873,17 @@ namespace Opc.Ua.Server
         /// <param name="tooSoon">
         /// Whether the value came before the next sample was due; null to apply the sampling interval now.
         /// </param>
+        /// <param name="isReportedValue">
+        /// Whether the value is one of <see cref="ToReportedValue"/>, which needs no other copy.
+        /// </param>
         private void QueueValueCore(
             in DataValue value,
             ServiceResult? error,
             bool ignoreFilters,
             bool initialValue,
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
-            bool? tooSoon = null)
+            bool? tooSoon = null,
+            bool isReportedValue = false)
         {
             bool capturedSourceEmission = sourceEmission.HasValue;
             NodeManagerEventSources.SourceEmissionAdmission? emission = null;
@@ -939,7 +943,8 @@ namespace Opc.Ua.Server
                     error,
                     ignoreFilters,
                     initialValue: initialValue,
-                    tooSoon);
+                    tooSoon,
+                    isReportedValue);
                 if (m_isDeleted &&
                     m_server.TryGetSourceGenerationRouting() is { } sourceRouting &&
                     !sourceRouting.EventSources.IsSourceEmissionAllowed(NodeManager))
@@ -969,7 +974,8 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters,
             bool initialValue,
-            bool? tooSoon = null)
+            bool? tooSoon = null,
+            bool isReportedValue = false)
         {
             if (!value.IsNull)
             {
@@ -978,7 +984,7 @@ namespace Opc.Ua.Server
                     value.WrappedValue,
                     SubscriptionId);
             }
-            DataValue current = ToReportedValue(value, error);
+            DataValue current = isReportedValue ? value : ToReportedValue(value, error);
 
             // this should never happen.
             if (current.IsNull)

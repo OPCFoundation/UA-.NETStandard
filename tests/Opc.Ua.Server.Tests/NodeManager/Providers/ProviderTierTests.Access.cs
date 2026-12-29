@@ -648,6 +648,119 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A node manager can return a handle without the node, which it looks up for the operation. The
+        /// historian it selects for that node is the one everything else gets too.
+        /// </summary>
+        [Test]
+        public async Task HistorianOfANodeThatIsLookedUpLateIsFoundAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            IServerInternal server = m_server.CurrentInstance;
+            IHistorianProvider historian = CreateEventHistorian();
+            var factory = new LateNodeManagerFactory(historian);
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Add(factory)], timeout.Token).ConfigureAwait(false);
+            try
+            {
+                LateNodeManager manager = factory.Manager!;
+                using OperationContext context = CreateContext(RequestType.HistoryRead);
+                Assert.That(
+                    await ServerHistorians.ResolveAsync(server, context, manager.NodeId, timeout.Token)
+                        .ConfigureAwait(false),
+                    Is.SameAs(historian));
+                await AssertCursorRoundTripsAsync(server, manager.NodeId, historian).ConfigureAwait(false);
+
+                manager.Failure = StatusCodes.BadNodeIdUnknown;
+                Assert.That(
+                    await ServerHistorians.ResolveAsync(server, context, manager.NodeId, timeout.Token)
+                        .ConfigureAwait(false),
+                    Is.Null);
+                manager.Failure = StatusCodes.BadNoCommunication;
+                Assert.That(
+                    async () => await ServerHistorians.ResolveAsync(server, context, manager.NodeId, timeout.Token)
+                        .ConfigureAwait(false),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo((StatusCode)StatusCodes.BadNoCommunication));
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private sealed class LateNodeManagerFactory(IHistorianProvider historian) : IAsyncNodeManagerFactory
+        {
+            public ArrayOf<string> NamespacesUris => ["urn:opcfoundation.org:tests:providers:late"];
+
+            public LateNodeManager? Manager { get; private set; }
+
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                // the server owns the returned manager.
+                Manager = new LateNodeManager(server, configuration, historian, NamespacesUris[0]);
+                return new ValueTask<IAsyncNodeManager>(Manager);
+            }
+        }
+
+        /// <summary>
+        /// Looks up its node when an operation validates the handle.
+        /// </summary>
+        private sealed class LateNodeManager(
+            INodeProviderContext server,
+            ApplicationConfiguration configuration,
+            IHistorianProvider historian,
+            string namespaceUri)
+            : AsyncCustomNodeManager(server, configuration, namespaceUri)
+        {
+            public NodeId NodeId => new("Late", NamespaceIndexes[0]);
+
+            /// <summary>BadNodeIdUnknown when there is no node, or another failure of the lookup.</summary>
+            public StatusCode Failure { get; set; }
+
+            protected override ValueTask<NodeHandle> GetManagerHandleAsync(
+                ServerSystemContext context,
+                NodeId nodeId,
+                IDictionary<NodeId, NodeState> cache,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<NodeHandle>(nodeId == NodeId ? new NodeHandle { NodeId = nodeId } : null!);
+            }
+
+            protected override ValueTask<NodeState> ValidateNodeAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                IDictionary<NodeId, NodeState> cache,
+                CancellationToken cancellationToken = default)
+            {
+                if (Failure == StatusCodes.BadNodeIdUnknown)
+                {
+                    return default;
+                }
+                if (StatusCode.IsBad(Failure))
+                {
+                    throw new ServiceResultException(Failure);
+                }
+                return new ValueTask<NodeState>(new BaseDataVariableState(null)
+                {
+                    NodeId = handle.NodeId,
+                    BrowseName = new QualifiedName("Late", handle.NodeId.NamespaceIndex),
+                    Historizing = true
+                });
+            }
+
+            protected override IHistorianProvider? GetHistorianProvider(NodeState node)
+            {
+                return node.NodeId == NodeId ? historian : null;
+            }
+        }
+
+        /// <summary>
         /// Two definitions can have historians that are equal. Both are historians of the server.
         /// </summary>
         [Test]
@@ -1088,6 +1201,129 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 historian.SetCapabilities(notifier.NodeId, events);
             }
         }
+
+        /// <summary>
+        /// The events a node manager reports while it is activated are recorded as the application wants it
+        /// when the node manager is published: with those types and fields, and as they were reported.
+        /// </summary>
+        [Test]
+        public async Task EventsOfAnActivationAreRecordedWithThePublishedCapabilitiesAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var historian = new InMemoryHistorianProvider();
+            var staged = new HistorianNodeCapabilities
+            {
+                ReadEventHistory = true,
+                UpdateEvent = true,
+                EventTypes = [ObjectTypeIds.AuditEventType]
+            };
+            var newest = new HistorianNodeCapabilities
+            {
+                ReadEventHistory = true,
+                UpdateEvent = true,
+                EventTypes = [ObjectTypeIds.SystemEventType],
+                EventFields =
+                [
+                    new SimpleAttributeOperand
+                    {
+                        TypeDefinitionId = ObjectTypeIds.BaseEventType,
+                        BrowsePath = [QualifiedName.From(BrowseNames.ConditionClassName)],
+                        AttributeId = Attributes.Value
+                    }
+                ]
+            };
+            BaseObjectState notifier = null!;
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Add(new FluentNodeManagerFactory(
+                    definition => definition.ConfigureFluent(ConfigureAsync),
+                    "urn:opcfoundation.org:tests:providers:recordedevents"))],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                ArrayOf<HistorianEventRecord> records;
+                do
+                {
+                    await Task.Delay(20, timeout.Token).ConfigureAwait(false);
+                    records = await ReadAsync().ConfigureAwait(false);
+                }
+                while (!records.ToList().Exists(record => Message(record) == "Last"));
+
+                Assert.That(records.ToList().ConvertAll(Message), Is.EqualTo(s_recordedEvents));
+                foreach (HistorianEventRecord record in records)
+                {
+                    Assert.That(record.EventType, Is.EqualTo(ObjectTypeIds.SystemEventType));
+                    Assert.That(record.TryGetField(BrowseNames.ConditionClassName, out Variant value), Is.True);
+                    Assert.That(value.TryGetValue(out LocalizedText name) ? name.Text : null, Is.EqualTo("Class"));
+                }
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+
+            async ValueTask ConfigureAsync(INodeManagerBuilder nodes, CancellationToken cancellationToken)
+            {
+                notifier = (BaseObjectState)nodes.AddFolder("Notifier").Node;
+                HistorianBuilder builder = new HistorianBuilder(((ServerSystemContext)nodes.Context).Server)
+                    .UseProvider(historian);
+                await builder.HistorizeEventsAsync(
+                    notifier,
+                    nodes.Context,
+                    installConfiguration: false,
+                    capabilities: staged,
+                    captureOptions: new HistorianCaptureOptions { BatchTarget = 1 },
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                BaseEventState first = Report(new SystemEventState(null), "First");
+                Report(new AuditEventState(null), "Audit");
+                historian.SetCapabilities(notifier.NodeId, newest);
+                // the source uses its event again.
+                first.Message!.Value = new LocalizedText("Changed");
+                Report(new SystemEventState(null), "Last");
+
+                BaseEventState Report(BaseEventState reported, string message)
+                {
+                    reported.Initialize(nodes.Context, notifier, EventSeverity.Medium, new LocalizedText(message));
+                    reported.AddChild(new PropertyState<LocalizedText>.Implementation<VariantBuilder>(reported)
+                    {
+                        BrowseName = QualifiedName.From(BrowseNames.ConditionClassName),
+                        Value = new LocalizedText("Class")
+                    });
+                    notifier.ReportEvent(nodes.Context, reported);
+                    return reported;
+                }
+            }
+
+            async Task<ArrayOf<HistorianEventRecord>> ReadAsync()
+            {
+                using OperationContext operation = CreateContext(RequestType.HistoryRead);
+                HistorianPage<HistorianEventRecord> page = await historian.ReadEventsAsync(
+                    new HistorianOperationContext(
+                        m_server.CurrentInstance.DefaultSystemContext, operation, null, HistoryUpdateType.Insert),
+                    new HistorianEventReadRequest
+                    {
+                        NodeId = notifier.NodeId,
+                        StartTime = DateTime.UtcNow.AddHours(-1),
+                        EndTime = DateTime.UtcNow.AddHours(1),
+                        IsForward = true,
+                        Filter = new EventFilter()
+                    },
+                    default,
+                    timeout.Token).ConfigureAwait(false);
+                return page.Values;
+            }
+
+            static string? Message(HistorianEventRecord record)
+            {
+                return record.TryGetField(BrowseNames.Message, out Variant value) &&
+                    value.TryGetValue(out LocalizedText message)
+                        ? message.Text
+                        : null;
+            }
+        }
+
+        private static readonly string[] s_recordedEvents = ["First", "Last"];
 
         /// <summary>
         /// A continuation point of the historian is stored and restored.

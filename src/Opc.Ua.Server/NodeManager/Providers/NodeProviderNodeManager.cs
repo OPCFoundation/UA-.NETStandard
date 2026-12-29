@@ -1157,7 +1157,7 @@ namespace Opc.Ua.Server
         /// Whether a Read of the user finds the EURange. The server does not route requests to this
         /// node manager while it takes items over from the one it replaces, and a restored item has
         /// no session yet that could read; the EURange of the provider itself is used then, or the one
-        /// that replaces it.
+        /// that replaces it, and the types of the provider itself.
         /// </param>
         /// <param name="cancellationToken">Cancels the request.</param>
         protected async ValueTask<AsyncCustomNodeManager.ValidateMonitoringFilterResult> ValidateFilterAsync(
@@ -1186,9 +1186,21 @@ namespace Opc.Ua.Server
                     DataType = metadata.DataType,
                     ValueRank = metadata.ValueRank
                 };
-                if (deadband.DeadbandType == (uint)DeadbandType.Percent)
+                try
                 {
-                    try
+                    if (deadband.DeadbandType != (uint)DeadbandType.None)
+                    {
+                        // a deadband needs a number, and the type tree knows no type of a raw provider.
+                        variable.DataType = await ProviderTypeHierarchy
+                            .FindKnownTypeAsync(
+                                m_context.GetServer(),
+                                context,
+                                metadata.DataType,
+                                isRouted ? null : this,
+                                cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    if (deadband.DeadbandType == (uint)DeadbandType.Percent)
                     {
                         var range = QualifiedName.From(BrowseNames.EURange);
                         Variant? own = isRouted
@@ -1203,14 +1215,14 @@ namespace Opc.Ua.Server
                                     .ConfigureAwait(false)
                         });
                     }
-                    catch (ServiceResultException exception)
+                }
+                catch (ServiceResultException exception)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return new AsyncCustomNodeManager.ValidateMonitoringFilterResult
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        return new AsyncCustomNodeManager.ValidateMonitoringFilterResult
-                        {
-                            StatusCode = exception.StatusCode
-                        };
-                    }
+                        StatusCode = exception.StatusCode
+                    };
                 }
             }
             return MonitoredItemFilterValidation.Validate(
@@ -2795,6 +2807,17 @@ namespace Opc.Ua.Server
                 }
             }
             return NodeId.Null;
+        }
+
+        /// <summary>
+        /// The supertype of a type when the provider has the type, or else null.
+        /// </summary>
+        internal async ValueTask<NodeId?> FindOwnSuperTypeAsync(NodeId typeId, CancellationToken cancellationToken)
+        {
+            NodeHandle? handle = await m_provider.ResolveAsync(typeId, cancellationToken).ConfigureAwait(false);
+            return handle == null
+                ? null
+                : await FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -510,6 +510,57 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A deadband applies to every numeric DataType, also to one of a provider, which the type tree of
+        /// the server does not know. It is refused for any other type.
+        /// </summary>
+        [Test]
+        public async Task DeadbandAppliesToTheNumericTypesOfAProviderAsync([Values] bool percent, [Values] bool modified)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.FirstValue = 0.0;
+            provider.EURange = new Range { Low = 0, High = 200 };
+            var filter = new ExtensionObject(new DataChangeFilter
+            {
+                Trigger = DataChangeTrigger.StatusValue,
+                DeadbandType = (uint)(percent ? DeadbandType.Percent : DeadbandType.Absolute),
+                DeadbandValue = percent ? 10 : 20
+            });
+            try
+            {
+                foreach (string typeName in new[] { "Measurement", "Temperature", "Label", "Circular", "Unknown" })
+                {
+                    NodeId dataType = m_server.RawProvider.Id(typeName);
+                    Assert.That(m_server.CurrentInstance.TypeTree.IsKnown(dataType), Is.False);
+                    provider.Overlay = metadata => metadata.DataType = dataType;
+                    await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+                    StatusCode status = await client
+                        .MonitorAsync(provider.Sensor, filter: modified ? default : filter).ConfigureAwait(false);
+                    if (modified)
+                    {
+                        Assert.That(status, Is.EqualTo(StatusCodes.Good));
+                        status = await client.ModifyAsync(10, filter).ConfigureAwait(false);
+                    }
+                    if (typeName is not ("Measurement" or "Temperature"))
+                    {
+                        Assert.That(status, Is.EqualTo(StatusCodes.BadFilterNotAllowed), typeName);
+                        continue;
+                    }
+                    Assert.That(status, Is.EqualTo(StatusCodes.Good), typeName);
+                    await client.PublishAsync(1).ConfigureAwait(false);
+                    provider.Push(15.0);
+                    provider.Push(25.0);
+                    List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                    Assert.That(values.Select(Value), Is.EqualTo(s_overDeadband));
+                }
+            }
+            finally
+            {
+                provider.Overlay = null;
+                provider.EURange = null;
+            }
+        }
+
+        /// <summary>
         /// A deadband in percent would reveal the EURange to a user who may not read it.
         /// </summary>
         [TestCase(false)]

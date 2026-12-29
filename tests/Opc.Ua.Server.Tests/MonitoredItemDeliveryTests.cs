@@ -656,6 +656,90 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A full queue that discards the newest value does not replace the status of a denied access
+        /// with the first value after it. The values after that one are the newest ones.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void ValueAfterADenialDoesNotReplaceIt(bool isFull, bool isRepeated)
+        {
+            using var source = new Source(queueSize: 2, discardOldest: false);
+            source.Report(0.0);
+            if (isFull)
+            {
+                source.Report(0.5);
+            }
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0);
+            source.Denial = StatusCodes.Good;
+            source.Report(2.0);
+            if (isRepeated)
+            {
+                source.Report(3.0);
+            }
+
+            string[] expected = ["0", isFull ? "denied+" : "denied", isRepeated ? "3+" : "2"];
+            Assert.That(source.Item.IsReadyToPublish, Is.True);
+            Assert.That(source.Publish().ConvertAll(Text), Is.EqualTo(expected));
+            Assert.That(source.Item.IsReadyToPublish, Is.False);
+
+            source.Report(4.0);
+            Assert.That(source.Publish().Select(Number), Is.EqualTo(s_next));
+        }
+
+        /// <summary>
+        /// The queue takes the first value after a denial when it has room. The next one, which waited
+        /// for the same check, replaces that one like any other value.
+        /// </summary>
+        [Test]
+        public void ValuesAfterTheFirstOneFollowTheDiscardPolicy()
+        {
+            using var source = new Source(queueSize: 2, discardOldest: false);
+            source.DuringNextCheck(
+                () =>
+                {
+                    source.Report(2.0);
+                    source.Report(3.0);
+                },
+                StatusCodes.BadUserAccessDenied);
+
+            source.Report(1.0);
+
+            Assert.That(source.Publish().ConvertAll(Text), Is.EqualTo(s_deniedThenNewest));
+        }
+
+        /// <summary>
+        /// The item copies a value the source can still change, and no more than once.
+        /// </summary>
+        [Test]
+        public void ReportedValueIsCopiedOnce()
+        {
+            using var source = new Source();
+            // the first value warms up what the second one uses.
+            source.Item.QueueValue(new DataValue(Variant.From(new double[4])), null);
+            source.Publish();
+            double[] numbers = new double[100_000];
+            var value = new DataValue(Variant.From(numbers));
+
+#if NET
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            source.Item.QueueValue(value, null);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(allocated, Is.InRange(numbers.Length * sizeof(double), numbers.Length * sizeof(double) * 3 / 2));
+#else
+            source.Item.QueueValue(value, null);
+#endif
+
+            numbers[0] = 1.0;
+            DataValue published = source.Publish().Single();
+            Assert.That(published.WrappedValue.TryGetValue(out ArrayOf<double> copy), Is.True);
+            Assert.That(copy.Count, Is.EqualTo(numbers.Length));
+            Assert.That(copy[0], Is.Zero);
+        }
+
+        /// <summary>
         /// The first value after the denial follows also when only the status found room.
         /// </summary>
         [TestCase(true)]

@@ -1277,9 +1277,10 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // an observer that fails refuses the item, unlike for what has happened already.
-            foreach (NodeManagerObserver observer in Definition.Observers)
+            ArrayOf<NodeManagerObserver> observers = Definition.Observers;
+            for (int ii = 0; ii < observers.Count; ii++)
             {
-                await observer.OnMonitoredItemAttachedAsync(context, handle, monitoredItem, cancellationToken)
+                await observers[ii].OnMonitoredItemAttachedAsync(context, handle, monitoredItem, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -11622,7 +11623,7 @@ namespace Opc.Ua.Server
             NodeHandle handle,
             ISampledDataChangeMonitoredItem monitoredItem)
         {
-            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            ArrayOf<NodeManagerObserver> observers = Definition.Observers;
             for (int ii = 0; ii < observers.Count; ii++)
             {
                 try
@@ -12775,15 +12776,16 @@ namespace Opc.Ua.Server
             bool deleteSubscriptions,
             CancellationToken cancellationToken = default)
         {
-            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            ArrayOf<NodeManagerObserver> observers = Definition.Observers;
             if (observers.Count == 0)
             {
                 return InvokeSessionClosingHandlersAsync(sessionId, cancellationToken);
             }
-            return NotifySessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken);
+            return NotifySessionClosingAsync(observers, context, sessionId, deleteSubscriptions, cancellationToken);
         }
 
         private async ValueTask NotifySessionClosingAsync(
+            ArrayOf<NodeManagerObserver> observers,
             OperationContext context,
             NodeId sessionId,
             bool deleteSubscriptions,
@@ -12799,11 +12801,11 @@ namespace Opc.Ua.Server
             {
                 errors = [.. exception.InnerExceptions];
             }
-            foreach (NodeManagerObserver observer in Definition.Observers)
+            for (int ii = 0; ii < observers.Count; ii++)
             {
                 try
                 {
-                    await observer
+                    await observers[ii]
                         .OnSessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken)
                         .ConfigureAwait(false);
                 }
@@ -12828,14 +12830,14 @@ namespace Opc.Ua.Server
             Func<NodeManagerObserver, TEvent, CancellationToken, ValueTask> notify,
             CancellationToken cancellationToken)
         {
-            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            ArrayOf<NodeManagerObserver> observers = Definition.Observers;
             return observers.Count == 0
                 ? default
                 : NotifyAllAsync(m_logger, observers, reported, notify, cancellationToken);
 
             static async ValueTask NotifyAllAsync(
                 ILogger logger,
-                IReadOnlyList<NodeManagerObserver> observers,
+                ArrayOf<NodeManagerObserver> observers,
                 TEvent reported,
                 Func<NodeManagerObserver, TEvent, CancellationToken, ValueTask> notify,
                 CancellationToken cancellationToken)

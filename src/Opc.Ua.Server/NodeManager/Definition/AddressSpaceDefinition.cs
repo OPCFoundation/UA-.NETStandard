@@ -120,7 +120,7 @@ namespace Opc.Ua.Server
             NodeHookRegistration[] nodeHooks,
             AddressSpaceActivationStep[] configureSteps,
             AddressSpaceActivationStep[] activatedSteps,
-            NodeManagerObserver[] observers,
+            ArrayOf<NodeManagerObserver> observers,
             IHistorianProvider? historian)
         {
             Observers = observers;
@@ -174,7 +174,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The observers of the manager's monitoring and session events, in registration order.
         /// </summary>
-        public IReadOnlyList<NodeManagerObserver> Observers { get; }
+        public ArrayOf<NodeManagerObserver> Observers { get; }
 
         /// <summary>
         /// The historian of the manager's historizing nodes, or null when none is set or it is

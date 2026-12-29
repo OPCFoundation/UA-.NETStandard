@@ -457,6 +457,40 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The deadband of an item applies to the types of the provider that is sampled, also while the
+        /// server does not route requests to it yet.
+        /// </summary>
+        [Test]
+        public async Task DeadbandOfAnItemAppliesToTheTypesOfTheReplacementAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(() => Create("Pressure"), timeout.Token)
+                .ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult created = await client
+                .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Absolute, 20)).ConfigureAwait(false);
+            Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+
+            await ReplaceProviderAsync(slot, () => Create("Force"), timeout.Token).ConfigureAwait(false);
+
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            provider.SetValue(LevelPath, Variant.From(115.0));
+            await SampledAsync(provider).ConfigureAwait(false);
+            provider.SetValue(LevelPath, Variant.From(125.0));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(125.0));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            DictionaryNodeProvider Create(string dataType)
+            {
+                var next = new DictionaryNodeProvider(ReloadNamespaceUri) { OwnDataType = dataType };
+                next.Overlays[LevelPath] = metadata => metadata.DataType = next.Id(dataType);
+                return provider = next;
+            }
+        }
+
+        /// <summary>
         /// The EURange can belong to another node manager, which the reload does not touch. A property
         /// of the provider that cannot be read does not hide it.
         /// </summary>

@@ -539,7 +539,9 @@ capabilities have to include it. `Historize()` of the fluent builder captures va
 into the historian of the manager, which has to exist when `Historize()` runs; another
 provider for a variable of the manager throws an `InvalidOperationException`. An
 `InMemoryHistorianProvider` gets the historized nodes and their capabilities when the
-manager is published, so a reload that fails leaves the historian unchanged.
+manager is published, so a reload that fails leaves the historian unchanged. The events
+reported until then are recorded with the event types and fields the notifier has at that
+time.
 
 ### Which override becomes what
 
@@ -647,7 +649,8 @@ the methods of the condition find the branch by the EventId.
 - An item on an attribute that the `NodeClass` of the metadata does not have answers
   `Bad_AttributeIdInvalid`. An `AggregateFilter` answers
   `Bad_MonitoredItemFilterUnsupported`.
-- A deadband in percent needs an `EURange` property that the provider returns with
+- A deadband needs a numeric `DataType`: a number, or a type of a provider that derives from
+  one. A deadband in percent also needs an `EURange` property that the provider returns with
   `HasProperty`. The host reads it like a Read of the user: another node manager can own
   or replace the property, and a user who may not read it gets
   `Bad_DeadbandFilterInvalid`. A range with a bad status is no range.
