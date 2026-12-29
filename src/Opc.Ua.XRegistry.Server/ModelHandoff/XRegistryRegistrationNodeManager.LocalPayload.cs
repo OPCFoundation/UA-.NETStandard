@@ -303,7 +303,7 @@ namespace Opc.Ua.XRegistry.Server
             }
 
             var projection = new XRegistryResourceProjection(SystemContext, m_registry!, m_registryKey, group,
-                request.Collection.Owner);
+                request.Collection.Owner, PredefinedNodes);
             ResourceState logical = MakeFile(collection);
             XRegistryResourceProjection.Payload result = projection.AddPayload(
                 placement, logicalKey, collection, logical, logicalId, versionsId, [new(exact, exactId)], exact,

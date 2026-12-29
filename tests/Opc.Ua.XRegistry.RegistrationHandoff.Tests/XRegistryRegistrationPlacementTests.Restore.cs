@@ -207,17 +207,75 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
         /// revision.
         /// </summary>
         [Test]
-        public async Task FederationRestartRestoresDurableBindingWithoutRepublishing()
+        public Task FederationRestartRestoresDurableBindingWithoutRepublishing()
+        {
+            return VerifyRestoredBindingAsync(null);
+        }
+
+        /// <summary>
+        /// A matching relocated endpoint is restored without another publication.
+        /// </summary>
+        [Test]
+        public Task FederationRestartRestoresRelocatedBindingWithoutRepublishing()
+        {
+            return VerifyRestoredBindingAsync("opc.tcp://relocated:4840");
+        }
+
+        private static async Task VerifyRestoredBindingAsync(string? relocateTo)
         {
             using var journal = new JournalFixture();
-            await AdmitOnceAsync(journal).ConfigureAwait(false);
+            await AdmitOnceAsync(journal, relocateTo).ConfigureAwait(false);
             using FileXRegistryStateStore reopened = journal.Reopen();
             IServerInternal server = CreateServer();
             server.ServerUris.Append("urn:local:application");
+            var policy = new FixturePolicy(allow: true);
             using RegistrationOwner manager = CreateOwner(server, options =>
             {
                 options.StateStore = reopened;
-                options.FederationAdmissionPolicy = new FixturePolicy(allow: true);
+                options.FederationAdmissionPolicy = policy;
+            });
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            (_, ResourceCollectionState resources) = await CreatePumpAsync(manager).ConfigureAwait(false);
+            var provider = new Mock<IXRegistryFederationProvider>();
+            XRegistryServerOptions options = FederationOptions(provider.Object, manager);
+            options.RemoteEndpointUrl = relocateTo ?? options.RemoteEndpointUrl;
+            using var federation = new XRegistryFederationNodeManager(
+                server.AsNodeProviderContext(), null!, options);
+
+            await federation.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+
+            provider.Verify(
+                p => p.VerifyLogicalResourceAsync(
+                    It.IsAny<XRegistryFederationTarget>(), options.RemoteEndpointUrl, It.IsAny<CancellationToken>()),
+                Times.Once);
+            Assert.That(policy.Calls, Is.EqualTo(1));
+            var proxy = AllChildren(manager.SystemContext, resources)
+                .Find(static n => n is ResourceState) as ResourceState;
+            Assert.That(proxy, Is.Not.Null);
+            Assert.That(proxy!.Xid!.Value, Is.EqualTo("/devices/Pump/documents/Remote"));
+            Assert.That(proxy.Versions, Is.Null);
+            Assert.That(proxy.ResourceUrl!.Value, Is.EqualTo(options.RemoteEndpointUrl));
+            Assert.That(await SelectedRevisionAsync(reopened).ConfigureAwait(false),
+                Is.EqualTo(relocateTo is null ? 2UL : 3UL));
+        }
+
+        /// <summary>
+        /// A stale configured locator cannot implicitly undo an explicit relocation on restart.
+        /// </summary>
+        [Test]
+        public async Task FederationRestartRefusesStaleEndpointAfterRelocation()
+        {
+            const string relocated = "opc.tcp://relocated:4840";
+            using var journal = new JournalFixture();
+            await AdmitOnceAsync(journal, relocated).ConfigureAwait(false);
+            using FileXRegistryStateStore reopened = journal.Reopen();
+            IServerInternal server = CreateServer();
+            server.ServerUris.Append("urn:local:application");
+            var policy = new FixturePolicy(allow: true);
+            using RegistrationOwner manager = CreateOwner(server, options =>
+            {
+                options.StateStore = reopened;
+                options.FederationAdmissionPolicy = policy;
             });
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             (_, ResourceCollectionState resources) = await CreatePumpAsync(manager).ConfigureAwait(false);
@@ -225,21 +283,20 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             using var federation = new XRegistryFederationNodeManager(
                 server.AsNodeProviderContext(), null!, FederationOptions(provider.Object, manager));
 
-            await federation.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await federation.CreateAddressSpaceAsync(
+                    new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false)).ConfigureAwait(false);
 
-            provider.Verify(
-                p => p.VerifyLogicalResourceAsync(
-                    It.IsAny<XRegistryFederationTarget>(), "opc.tcp://remote:4840", It.IsAny<CancellationToken>()),
-                Times.Once);
-            var proxy = AllChildren(manager.SystemContext, resources)
-                .Find(static n => n is ResourceState) as ResourceState;
-            Assert.That(proxy, Is.Not.Null);
-            Assert.That(proxy!.Xid!.Value, Is.EqualTo("/devices/Pump/documents/Remote"));
-            Assert.That(proxy.Versions, Is.Null);
-            Assert.That(await SelectedRevisionAsync(reopened).ConfigureAwait(false), Is.EqualTo(2UL));
+            Assert.That(error!.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
+            Assert.That(AllChildren(manager.SystemContext, resources).Exists(static n => n is ResourceState), Is.False);
+            Assert.That(await SelectedRevisionAsync(reopened).ConfigureAwait(false), Is.EqualTo(3UL));
+            XRegistryProxyBinding binding = (await manager.ReadFederationProxyBindingsAsync().ConfigureAwait(false))[0];
+            Assert.That(binding.Matches(ExpectedBinding(relocated)), Is.True);
+
+            Assert.That(policy.Calls, Is.Zero);
         }
 
-        private static async Task AdmitOnceAsync(JournalFixture journal)
+        private static async Task AdmitOnceAsync(JournalFixture journal, string? relocateTo = null)
         {
             using FileXRegistryStateStore store = await journal.OpenAsync(withEvidence: true).ConfigureAwait(false);
             using RegistrationOwner manager = await CreateFederationOwnerAsync(store, new FixturePolicy(allow: true))
@@ -249,6 +306,12 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             XRegistryProxyAdmissionResult result = await manager.AdmitFederationProxyAsync(
                 Request("opc.tcp://remote:4840")).ConfigureAwait(false);
             Assert.That(result.Status, Is.EqualTo(XRegistryProxyAdmissionStatus.Admitted));
+            if (relocateTo is not null)
+            {
+                XRegistryProxyAdmissionResult moved = await manager.RelocateFederationProxyAsync(Request(relocateTo))
+                    .ConfigureAwait(false);
+                Assert.That(moved.Status, Is.EqualTo(XRegistryProxyAdmissionStatus.Admitted));
+            }
         }
 
         private static XRegistryProxyBinding ExpectedBinding(string endpointUrl)
