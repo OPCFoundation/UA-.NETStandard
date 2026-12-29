@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Runtime.Serialization;
 using Opc.Ua.Types;
 
@@ -10,7 +11,10 @@ namespace Opc.Ua
     /// Data type node
     /// </summary>
     [DataContract(Namespace = Namespaces.OpcUaXsd)]
-    public class DataTypeNode : TypeNode, IDataType
+    public class DataTypeNode :
+        TypeNode,
+        IDataType,
+        IVisitableEncodeable
     {
         /// <summary>
         /// Creates a node from another node (copies attributes - not references).
@@ -65,6 +69,16 @@ namespace Opc.Ua
 
         /// <inheritdoc/>
         public override ExpandedNodeId XmlEncodingId => ObjectIds.DataTypeNode_Encoding_DefaultXml;
+
+        /// <inheritdoc/>
+        void IVisitableEncodeable.VisitFields(IEncodeableVisitor visitor)
+        {
+            if (visitor is null)
+            {
+                throw new ArgumentNullException(nameof(visitor));
+            }
+            DataTypeDefinition = visitor.VisitExtensionObject(nameof(DataTypeDefinition), DataTypeDefinition);
+        }
 
         /// <inheritdoc/>
         public override void Encode(IEncoder encoder)

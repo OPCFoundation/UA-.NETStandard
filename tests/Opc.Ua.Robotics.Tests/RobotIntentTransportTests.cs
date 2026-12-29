@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Robotics.Client.Intent;
 using Opc.Ua.RobotIntent;
@@ -23,6 +24,175 @@ namespace Opc.Ua.Robotics.Tests
     [TestFixture]
     public class RobotIntentTransportTests
     {
+        /// <summary>
+        /// Rejects typed tracking before either a command or a subscription can reach the server.
+        /// </summary>
+        [TestCase(nameof(RobotIntentControllerClient.SubmitIntentAsync))]
+        [TestCase(nameof(RobotIntentControllerClient.SubmitAndTrackMissionAsync))]
+        [TestCase(nameof(RobotIntentControllerClient.TrackOperationAsync))]
+        [TestCase(nameof(RobotIntentControllerClient.TrackMissionAsync))]
+        public async Task ExplicitTrackingRejectsBeforeSubmissionAsync(string method)
+        {
+            using TransportHarness harness = TransportHarness.Create(
+                SubmitAccepted("id", OperationNode),
+                typedOutputSession: static () => null);
+            RobotIntentControllerClient controller = new(harness.Transport);
+            Task StartAsync() => method switch
+            {
+                nameof(controller.SubmitIntentAsync) => controller.SubmitIntentAsync(WaitIntent()).AsTask(),
+                nameof(controller.SubmitAndTrackMissionAsync) =>
+                    controller.SubmitAndTrackMissionAsync(new MissionDataType()).AsTask(),
+                nameof(controller.TrackOperationAsync) => controller.TrackOperationAsync("id", OperationNode).AsTask(),
+                nameof(controller.TrackMissionAsync) => controller.TrackMissionAsync("id", MissionNode).AsTask(),
+                _ => throw new ArgumentOutOfRangeException(nameof(method))
+            };
+
+            await Assert.ThatAsync(StartAsync, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            Assert.That(harness.Calls, Is.Empty);
+            harness.Streaming.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// The scalar acceptance results remain available even when application structures stay encoded.
+        /// </summary>
+        [Test]
+        public async Task ExplicitAllowsSubmissionWithoutTrackingAsync()
+        {
+            using TransportHarness harness = TransportHarness.Create(
+                SubmitAccepted("id", OperationNode),
+                typedOutputSession: static () => null);
+            RobotIntentControllerClient controller = new(harness.Transport);
+
+            IntentSubmissionResult intent = await controller.TrySubmitIntentAsync(WaitIntent()).ConfigureAwait(false);
+            MissionSubmissionResult mission = await controller.SubmitMissionAsync(new MissionDataType())
+                .ConfigureAwait(false);
+
+            Assert.That(intent.Accepted, Is.True);
+            Assert.That(mission.Accepted, Is.True);
+            Assert.That(harness.Calls, Has.Count.EqualTo(2));
+            AssertMethod(harness.Calls[0], harness.MethodNode(RiMethodIds.IntentControllerType_SubmitIntent), 1);
+            AssertMethod(harness.Calls[1], harness.MethodNode(RiMethodIds.IntentControllerType_SubmitMission), 1);
+            harness.Streaming.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// Uses the session selected by the facade for both the command and the typed snapshot.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SubmissionAndTrackingUseCheckedSessionAsync(bool mission)
+        {
+            NodeId node = mission ? MissionNode : OperationNode;
+            using TransportHarness owner = TransportHarness.Create(SubmitAccepted("id", node));
+            if (mission)
+            {
+                owner.SetupChildValue("Mission", new MissionDataType { MissionId = "id" });
+            }
+            else
+            {
+                owner.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "world" });
+            }
+            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => owner.Session.Object);
+            facade.Streaming.Setup(s => s.SubscribeDataChangesAsync(
+                It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>())).Returns(NoChangesAsync());
+            RobotIntentControllerClient controller = new(facade.Transport);
+
+            if (mission)
+            {
+                MissionDataType request = new() { MissionUpdateId = 7 };
+                await using MissionHandle handle = await controller.SubmitAndTrackMissionAsync(request)
+                    .ConfigureAwait(false);
+                Assert.That(handle.Current.MissionNode, Is.EqualTo(node));
+                Assert.That(handle.Current.Mission.MissionId, Is.EqualTo("id"));
+                MissionUpdateOutcome update = await controller.UpdateMissionAsync("id", 7, []).ConfigureAwait(false);
+                Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Outdated));
+            }
+            else
+            {
+                await using IntentOperationHandle handle = await controller.SubmitIntentAsync(WaitIntent())
+                    .ConfigureAwait(false);
+                Assert.That(handle.Current.Operation, Is.EqualTo(node));
+                Assert.That(handle.Current.CurrentPose.FrameId, Is.EqualTo("world"));
+            }
+
+            Assert.That(owner.SingleCall().MethodId, Is.EqualTo(owner.MethodNode(mission
+                ? RiMethodIds.IntentControllerType_SubmitMission
+                : RiMethodIds.IntentControllerType_SubmitIntent)));
+            Assert.That(facade.Calls, Is.Empty);
+            facade.Session.As<IApplicationValueDelivery>().VerifyGet(s => s.TypedOutputSession, Times.Once);
+            facade.Streaming.Verify(s => s.SubscribeDataChangesAsync(
+                It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A handle keeps the facade for commands and selects a fresh typed session for later snapshots.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task TrackingFollowsPromotedSessionAsync(bool mission, bool submit)
+        {
+            NodeId node = mission ? MissionNode : OperationNode;
+            using TransportHarness first = TransportHarness.Create(SubmitAccepted("id", node));
+            using TransportHarness second = TransportHarness.Create([Variant.From(true)]);
+            if (mission)
+            {
+                first.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 1 });
+                second.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 2 });
+            }
+            else
+            {
+                first.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "first" });
+                second.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "second" });
+            }
+            ISession active = first.Session.Object;
+            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => active);
+            facade.Session.Setup(s => s.CallAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .Returns<RequestHeader, ArrayOf<CallMethodRequest>, CancellationToken>(
+                    (header, calls, ct) => active.CallAsync(header, calls, ct));
+            facade.Streaming.Setup(s => s.SubscribeDataChangesAsync(
+                It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>())).Returns(NoChangesAsync());
+            RobotIntentControllerClient controller = new(facade.Transport);
+
+            if (mission)
+            {
+                await using MissionHandle handle = submit
+                    ? await controller.SubmitAndTrackMissionAsync(new MissionDataType()).ConfigureAwait(false)
+                    : await controller.TrackMissionAsync("id", node).ConfigureAwait(false);
+                Assert.That(handle.Current.Mission.MissionUpdateId, Is.EqualTo(1));
+                active = second.Session.Object;
+                MissionWaitResult wait = await handle.WaitForCompletionAsync(TimeSpan.Zero).ConfigureAwait(false);
+                Assert.That(wait.Current.Mission.MissionUpdateId, Is.EqualTo(2));
+                IntentCommandOutcome cancel = await handle.CancelAsync(StopModeEnum.QuickStop).ConfigureAwait(false);
+                Assert.That(cancel.Accepted, Is.True);
+                AssertMethod(second.SingleCall(), second.MethodNode(RiMethodIds.IntentControllerType_CancelMission), 2);
+            }
+            else
+            {
+                await using IntentOperationHandle handle = submit
+                    ? await controller.SubmitIntentAsync(WaitIntent()).ConfigureAwait(false)
+                    : await controller.TrackOperationAsync("id", node).ConfigureAwait(false);
+                Assert.That(handle.Current.CurrentPose.FrameId, Is.EqualTo("first"));
+                active = second.Session.Object;
+                await handle.RefreshAsync().ConfigureAwait(false);
+                Assert.That(handle.Current.CurrentPose.FrameId, Is.EqualTo("second"));
+                IntentCommandOutcome pause = await handle.PauseAsync().ConfigureAwait(false);
+                IntentCommandOutcome cancel = await handle.CancelAsync(StopModeEnum.QuickStop).ConfigureAwait(false);
+                Assert.That(pause.Accepted, Is.True);
+                Assert.That(cancel.Accepted, Is.True);
+                Assert.That(second.Calls, Has.Count.EqualTo(2));
+                AssertMethod(second.Calls[0], second.MethodNode(RiMethodIds.IntentControllerType_Pause), 0);
+                AssertMethod(second.Calls[1], second.MethodNode(RiMethodIds.IntentControllerType_CancelIntent), 2);
+            }
+            Assert.That(first.Calls, Has.Count.EqualTo(submit ? 1 : 0));
+            facade.Streaming.Verify(s => s.SubscribeDataChangesAsync(
+                It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Test]
         public async Task SubmitIntentMarshalsDeclaredObjectMethodAndIntentArgument()
         {
@@ -101,15 +271,20 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
-        public void SubmitIntentWithTooFewOutputsThrowsClearServiceFault()
+        public async Task SubmitIntentWithTooFewOutputsPreservesCompletedCallAsync()
         {
             using TransportHarness harness = TransportHarness.Create([Variant.From(true)]);
 
-            Assert.That(
-                async () => await harness.Transport.SubmitIntentAsync(WaitIntent()),
-                Throws.TypeOf<ServiceResultException>()
-                    .With.Property("StatusCode").EqualTo(StatusCodes.BadUnexpectedError)
-                    .And.Message.Contains("returned fewer output arguments"));
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(async () =>
+                await harness.Transport.SubmitIntentAsync(WaitIntent()).ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(error.InnerException, Is.TypeOf<ServiceResultException>()
+                .With.Message.Contains("returned fewer output arguments"));
+            Assert.That(error.Response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(error.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(true)));
+            Assert.That(harness.SingleCall().MethodId,
+                Is.EqualTo(harness.MethodNode(RiMethodIds.IntentControllerType_SubmitIntent)));
         }
 
         [Test]
@@ -352,6 +527,12 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
+        private static async IAsyncEnumerable<DataValueChange> NoChangesAsync()
+        {
+            await Task.CompletedTask.ConfigureAwait(false);
+            yield break;
+        }
+
         private static ArrayOf<Variant> SubmitAccepted(string intentId, NodeId operation)
         {
             return
@@ -440,7 +621,7 @@ namespace Opc.Ua.Robotics.Tests
 
         private sealed class TransportHarness : IDisposable
         {
-            private TransportHarness()
+            private TransportHarness(Func<ISessionClient?>? typedOutputSession = null)
             {
                 Telemetry = NUnitTelemetryContext.Create(true);
                 Context = ServiceMessageContext.Create(Telemetry);
@@ -456,6 +637,11 @@ namespace Opc.Ua.Robotics.Tests
                 Session.SetupGet(static s => s.MessageContext).Returns(Context);
                 Session.SetupGet(static s => s.NamespaceUris).Returns(Context.NamespaceUris);
                 Session.SetupGet(static s => s.Factory).Returns(Context.Factory);
+                if (typedOutputSession != null)
+                {
+                    Session.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession)
+                        .Returns(typedOutputSession);
+                }
 
                 Transport = new UaRobotIntentTransport(
                     Session.Object,
@@ -478,9 +664,12 @@ namespace Opc.Ua.Robotics.Tests
 
             public List<BrowsePath> BrowsePaths { get; } = new();
 
-            public static TransportHarness Create(ArrayOf<Variant> outputs, StatusCode statusCode = default)
+            public static TransportHarness Create(
+                ArrayOf<Variant> outputs,
+                StatusCode statusCode = default,
+                Func<ISessionClient?>? typedOutputSession = null)
             {
-                TransportHarness harness = new();
+                TransportHarness harness = new(typedOutputSession);
                 harness.SetupCall(CallResult(outputs, statusCode));
                 return harness;
             }
@@ -553,6 +742,31 @@ namespace Opc.Ua.Robotics.Tests
             {
                 Assert.That(BrowsePaths, Has.Count.EqualTo(1));
                 return BrowsePaths[0];
+            }
+
+            public void SetupChildValue(string name, IEncodeable value)
+            {
+                NodeId child = new(name, 2);
+                Session
+                    .Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                        It.IsAny<RequestHeader>(),
+                        It.IsAny<ArrayOf<BrowsePath>>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns<RequestHeader, ArrayOf<BrowsePath>, CancellationToken>((_, paths, _) =>
+                        new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
+                            paths[0].RelativePath.Elements[0].TargetName.Name == name
+                                ? CreateTranslateResponse(new BrowsePathTarget { TargetId = new ExpandedNodeId(child) })
+                                : CreateTranslateMissResponse()));
+                Session.Setup(s => s.ReadAsync(
+                    It.IsAny<RequestHeader>(),
+                    It.IsAny<double>(),
+                    It.IsAny<TimestampsToReturn>(),
+                    It.Is<ArrayOf<ReadValueId>>(items => items[0].NodeId == child),
+                    It.IsAny<CancellationToken>()))
+                    .Returns(new ValueTask<ReadResponse>(new ReadResponse
+                    {
+                        Results = [new DataValue(Variant.FromStructure(value))]
+                    }));
             }
 
             private static CallResponse CreateCallResponse(CallMethodResult result)

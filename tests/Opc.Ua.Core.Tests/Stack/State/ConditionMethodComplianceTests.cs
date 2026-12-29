@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Opc.Ua.Tests;
@@ -485,6 +486,149 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// An observer of the countdown that reads the time during a transition of another thread waits for the
+        /// transition, and that transition still reports the variable itself.
+        /// </summary>
+        [Test]
+        public async Task UnshelveTimeUpdateDoesNotPublishAPartOfATransitionAsync()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+            PropertyState<double> unshelveTime = alarm.ShelvingState!.UnshelveTime!;
+            using var changing = new ManualResetEventSlim();
+            using var reading = new ManualResetEventSlim();
+            Task? transition = null;
+            Variant read = default;
+            EventSeverity severity = default;
+            int unshelveTimes = 0;
+            unshelveTime.StateChanged += (context, _, _) =>
+            {
+                if (++unshelveTimes > 1)
+                {
+                    return;
+                }
+                transition = Task.Run(() =>
+                {
+                    using (alarm.EnterTransition(context))
+                    {
+                        alarm.SetShelvingState(context, false, false, 0);
+                        changing.Set();
+                        reading.Wait(TimeSpan.FromSeconds(10));
+                        Thread.Sleep(100);
+                        alarm.SetSeverity(context, EventSeverity.High);
+                    }
+                });
+                changing.Wait(TimeSpan.FromSeconds(10));
+                reading.Set();
+                alarm.CallReadUnshelveTime(context, ref read);
+                severity = (EventSeverity)alarm.Severity!.Value;
+            };
+
+            time.Advance(TimeSpan.FromSeconds(1));
+            await transition!.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            Assert.That(read, Is.EqualTo(new Variant(0.0)));
+            Assert.That(severity, Is.EqualTo(EventSeverity.High), "the transition ended before the read");
+            Assert.That(unshelveTimes, Is.EqualTo(2));
+            Assert.That(unshelveTime.ChangeMasks, Is.EqualTo(NodeStateChangeMasks.None));
+        }
+
+        /// <summary>
+        /// The countdown leaves a new UnshelveTime to the notification of the transition that wrote it.
+        /// </summary>
+        [Test]
+        public void UnshelveTimeUpdateLeavesTheVariableToARunningNotification()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            PropertyState<double> unshelveTime = alarm.ShelvingState!.UnshelveTime!;
+            int unshelveTimes = 0;
+            int early = -1;
+            unshelveTime.StateChanged += (_, _, _) => unshelveTimes++;
+            // One of the other children is notified before the shelving state.
+            var children = new List<BaseInstanceState>();
+            alarm.GetChildren(m_context, children);
+            foreach (BaseInstanceState child in children)
+            {
+                if (!ReferenceEquals(child, alarm.ShelvingState))
+                {
+                    child.UpdateChangeMasks(NodeStateChangeMasks.Value);
+                    child.StateChanged += (_, _, _) =>
+                    {
+                        if (early < 0 && unshelveTime.ChangeMasks != NodeStateChangeMasks.None)
+                        {
+                            time.Advance(TimeSpan.FromSeconds(5));
+                            early = unshelveTimes;
+                        }
+                    };
+                }
+            }
+
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+
+            Assert.That(early, Is.Zero);
+            Assert.That(unshelveTimes, Is.EqualTo(1));
+            Assert.That(unshelveTime.Value, Is.EqualTo(55_000));
+            time.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(unshelveTimes, Is.GreaterThan(1), "the countdown goes on");
+        }
+
+        /// <summary>
+        /// A transition of the limit state whose callback changes the alarm and a change of the alarm that sets the
+        /// limit state take the locks of both in the same order.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CallbackOfTheLimitStateCanChangeTheAlarmAsync(bool before)
+        {
+            var alarm = new ExclusiveLimitAlarmState(null!);
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            alarm.SetEnableState(m_context, true);
+            alarm.SetLimitState(m_context, LimitAlarmStates.High);
+            using var inCallback = new ManualResetEventSlim();
+            using var changing = new ManualResetEventSlim();
+            int reported = -1;
+            int severities = 0;
+            alarm.Severity!.StateChanged += (_, _, _) => severities++;
+            StateMachineTransitionHandler handler = (context, _, _, _, _, _) =>
+            {
+                inCallback.Set();
+                changing.Wait(TimeSpan.FromSeconds(10));
+                Thread.Sleep(100);
+                alarm.SetSeverity(context, EventSeverity.High);
+                reported = severities;
+                return ServiceResult.Good;
+            };
+            if (before)
+            {
+                alarm.LimitState!.OnBeforeTransition = handler;
+            }
+            else
+            {
+                alarm.LimitState!.OnAfterTransition = handler;
+            }
+
+            Task<ServiceResult> transition = Task.Run(() => alarm.LimitState.DoTransition(
+                m_context, Objects.ExclusiveLimitStateMachineType_HighToHighHigh, 0, default, []));
+            var change = Task.Run(() =>
+            {
+                inCallback.Wait(TimeSpan.FromSeconds(10));
+                changing.Set();
+                alarm.SetLimitState(m_context, LimitAlarmStates.Low);
+            });
+
+            ServiceResult result = await transition.WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            await change.WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
+            Assert.That(reported, Is.Zero, "observers are not notified while the alarm is locked");
+            Assert.That(severities, Is.EqualTo(1));
+            Assert.That(
+                alarm.LimitState.CurrentState!.Id!.Value,
+                Is.EqualTo(ObjectIds.ExclusiveLimitStateMachineType_Low));
+        }
+
+        /// <summary>
         /// A4-4: replacing or removing a branch entry by EventId never leaves a second entry
         /// of the same branch behind.
         /// </summary>
@@ -713,6 +857,11 @@ namespace Opc.Ua.Core.Tests.Stack.State
             public void CallRemoveBranchEvent(ByteString eventId)
             {
                 RemoveBranchEvent(eventId);
+            }
+
+            public ServiceResult CallReadUnshelveTime(ISystemContext context, ref Variant value)
+            {
+                return OnReadUnshelveTime(context, ShelvingState!.UnshelveTime!, ref value);
             }
 
             public ServiceResult CallTimedShelve(ISystemContext context, double shelvingTime)

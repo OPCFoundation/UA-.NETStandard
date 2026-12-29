@@ -13,6 +13,10 @@ namespace Opc.Ua.SourceGeneration
         public static string BaseTypeNamespacePrefix => nameof(BaseTypeNamespacePrefix);
         public static string BaseTypeNamespaceUri => nameof(BaseTypeNamespaceUri);
         public static string BinaryEncodingId => nameof(BinaryEncodingId);
+        public static string DecodeBase => nameof(DecodeBase);
+        public static string EncodeableValueContainers => nameof(EncodeableValueContainers);
+        public static string EncodeableValueFields => nameof(EncodeableValueFields);
+        public static string EncodeableValueVisitor => nameof(EncodeableValueVisitor);
         public static string BrowseName => nameof(BrowseName);
         public static string BrowseNameLiteral => nameof(BrowseNameLiteral);
         public static string BrowseNameNamespacePrefix => nameof(BrowseNameNamespacePrefix);
@@ -31,6 +35,14 @@ namespace Opc.Ua.SourceGeneration
         public static string ClassFactory => nameof(ClassFactory);
         public static string ClientApi => nameof(ClientApi);
         public static string ClientMethod => nameof(ClientMethod);
+        public static string SessionOverrides => nameof(SessionOverrides);
+        public static string SubscriptionMethods => nameof(SubscriptionMethods);
+        public static string ControlMethods => nameof(ControlMethods);
+        public static string DeliveryMethods => nameof(DeliveryMethods);
+        public static string ControlRequests => nameof(ControlRequests);
+        public static string DeliveryBypass => nameof(DeliveryBypass);
+        public static string ForwardTarget => nameof(ForwardTarget);
+        public static string PreparedArguments => nameof(PreparedArguments);
         public static string CodeName => nameof(CodeName);
         public static string CollectionType => nameof(CollectionType);
         public static string DataType => nameof(DataType);

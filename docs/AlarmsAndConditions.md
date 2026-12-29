@@ -345,6 +345,11 @@ function for each value a variable publishes, in their order. If a state-change 
 the condition is slower than the variable, up to 100 values wait, and then a new one
 replaces the newest of them.
 
+A synchronous transition of a state machine of the alarm, such as `LimitState`, is a
+transition of the alarm, too. Its callbacks can change the alarm, and what they change
+is reported after the callbacks. They run while the alarm is locked, so they must not
+wait for another thread that uses it.
+
 The latched, silence and shelving states change together with the active state in one
 transition. If you override `SetLatchedState`, `SetSilenceState` or `SetShelvingState`,
 override the synchronous and the asynchronous method: `SetActiveStateAsync` and the

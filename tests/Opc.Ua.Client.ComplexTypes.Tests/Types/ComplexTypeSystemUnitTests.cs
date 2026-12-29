@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Xml;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Client.ComplexTypes.Tests.Types
@@ -24,6 +25,94 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
     [Parallelizable]
     public class ComplexTypeSystemUnitTests
     {
+        /// <summary>
+        /// A root with 389 direct children must not expand those children, even on a cold cache.
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(10)]
+        public async Task ExactRootsUseOneBatchAndOnlyTheCandidateFactoryAsync(int count)
+        {
+            await using var session = SessionMock.Create();
+            ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:exact");
+            var root = new NodeId(1, ns);
+            NodeId[] ids = [.. Enumerable.Range(1, count).Select(i => new NodeId((uint)i, ns))];
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(session.NamespaceUris);
+            context.Setup(c => c.FetchNodesAsync(null, It.IsAny<ArrayOf<NodeId>>(), false,
+                    It.IsAny<CancellationToken>()))
+                .Returns((RequestHeader? _, ArrayOf<NodeId> batch, bool _, CancellationToken _) =>
+                {
+                    Assert.That(batch.ToList(), Is.EquivalentTo(ids));
+                    ArrayOf<Node> nodes = batch.ConvertAll<Node>(id => new DataTypeNode
+                    {
+                        NodeId = id,
+                        BrowseName = new QualifiedName("Type" + id.IdentifierAsString, ns),
+                        IsAbstract = false,
+                        DataTypeDefinition = new ExtensionObject(new StructureDefinition
+                        {
+                            BaseDataType = DataTypeIds.Structure,
+                            Fields = [new StructureField { Name = "X", DataType = DataTypeIds.Int32, ValueRank = -1 }]
+                        })
+                    });
+                    return new ValueTask<ResultSet<Node>>(ResultSet.From(nodes));
+                }).Verifiable(Times.Once);
+            context.Setup(c => c.FetchReferencesAsync(null, root, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(References(root)).Verifiable(count == 1 ? Times.Once() : Times.Never());
+            context.Setup(c => c.FetchReferencesAsync(null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .Returns((RequestHeader? _, ArrayOf<NodeId> batch, CancellationToken _) =>
+                    new ValueTask<ResultSet<ArrayOf<ReferenceDescription>>>(
+                        ResultSet.From(batch.ConvertAll(References))))
+                .Verifiable(count == 1 ? Times.Never() : Times.Once());
+
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var cache = new NodeCache(context.Object, telemetry);
+            IEncodeableFactory candidate = EncodeableFactory.Create();
+            using var resolver = new NodeCacheResolver(session, cache, telemetry, candidate.Builder);
+            using var system = new ComplexTypeSystem(resolver, telemetry);
+            ArrayOf<ExpandedNodeId> roots = ids.ToArrayOf(id => NodeId.ToExpandedNodeId(id, session.NamespaceUris));
+
+            await system.LoadExactTypesAsync(roots, default).ConfigureAwait(false);
+            await system.LoadExactTypesAsync(roots, default).ConfigureAwait(false);
+
+            Assert.That(system.GetDefinedDataTypeIds(), Is.EquivalentTo(roots.ToList()));
+            foreach (ExpandedNodeId id in roots)
+            {
+                Assert.That(candidate.TryGetEncodeableType(id, out _), Is.True);
+                Assert.That(session.Factory.TryGetEncodeableType(id, out _), Is.False);
+            }
+            context.Verify();
+
+            ArrayOf<ReferenceDescription> References(NodeId id)
+            {
+                var references = new List<ReferenceDescription>
+                {
+                    new()
+                    {
+                        NodeId = DataTypeIds.Structure,
+                        ReferenceTypeId = ReferenceTypeIds.HasSubtype,
+                        IsForward = false
+                    },
+                    new()
+                    {
+                        NodeId = new NodeId("Binary" + id.IdentifierAsString, ns),
+                        ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                        IsForward = true,
+                        BrowseName = new QualifiedName(BrowseNames.DefaultBinary)
+                    }
+                };
+                if (id == root)
+                {
+                    references.AddRange(Enumerable.Range(2, 389).Select(i => new ReferenceDescription
+                    {
+                        NodeId = new NodeId((uint)i, ns),
+                        ReferenceTypeId = ReferenceTypeIds.HasSubtype,
+                        IsForward = true
+                    }));
+                }
+                return references.ToArrayOf();
+            }
+        }
+
         /// <summary>
         /// A load depends on encoding targets even when a cached Browse avoids reading them.
         /// Other loads and unrelated instance changes must not consume its retries.

@@ -92,6 +92,20 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether the observers are being notified of a transition.
+        /// </summary>
+        public bool IsNotifying
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_notifications.Count > 0;
+                }
+            }
+        }
+
+        /// <summary>
         /// Whether the observers did not get a state because one failed.
         /// </summary>
         public bool HasFailedNotification

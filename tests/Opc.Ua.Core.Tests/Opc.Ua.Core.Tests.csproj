@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -55,6 +57,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
+    <Compile Include="..\Common\TestResponseContextFactory.cs" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Security\Certificates\Assets\Test_chain.pem">

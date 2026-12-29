@@ -97,8 +97,39 @@ namespace Opc.Ua.Client
             ISubscriptionEngineFactory? engineFactory = null,
             TimeProvider? timeProvider = null,
             ISecurityPolicyRegistry? securityPolicies = null)
+            : this(null, channel, configuration, endpoint, clientCertificate, clientCertificateChain,
+                availableEndpoints, discoveryProfileUris, engineFactory, timeProvider, securityPolicies)
+        {
+        }
+
+        /// <summary>
+        /// Creates a session after checking that the transport supports the requested delivery policy.
+        /// </summary>
+        /// <param name="complexTypes">Optional type policy. Null selects manual discovery.</param>
+        /// <param name="channel">The transport to use.</param>
+        /// <param name="configuration">The application configuration.</param>
+        /// <param name="endpoint">The selected server endpoint.</param>
+        /// <param name="clientCertificate">The optional application certificate.</param>
+        /// <param name="clientCertificateChain">The optional certificate chain.</param>
+        /// <param name="availableEndpoints">The endpoints returned by discovery.</param>
+        /// <param name="discoveryProfileUris">The discovery profile filters.</param>
+        /// <param name="engineFactory">The optional subscription engine factory.</param>
+        /// <param name="timeProvider">The clock used by session timers.</param>
+        /// <param name="securityPolicies">The optional security policy registry.</param>
+        public Session(
+            ClientComplexTypeOptions? complexTypes,
+            ITransportChannel channel,
+            ApplicationConfiguration configuration,
+            ConfiguredEndpoint endpoint,
+            Certificate? clientCertificate = null,
+            CertificateCollection? clientCertificateChain = null,
+            ArrayOf<EndpointDescription> availableEndpoints = default,
+            ArrayOf<string> discoveryProfileUris = default,
+            ISubscriptionEngineFactory? engineFactory = null,
+            TimeProvider? timeProvider = null,
+            ISecurityPolicyRegistry? securityPolicies = null)
             : this(
-                  channel,
+                  ValidateSessionChannel(channel, complexTypes),
                   configuration,
                   endpoint,
                   channel.MessageContext ?? configuration.CreateMessageContext(),
@@ -116,6 +147,7 @@ namespace Opc.Ua.Client
             m_discoveryServerEndpoints = availableEndpoints;
             m_discoveryProfileUris = discoveryProfileUris;
             m_discoveryEndpointDescription = endpoint.Description;
+            ConfigureComplexTypes(complexTypes);
         }
 
         /// <summary>
@@ -126,7 +158,7 @@ namespace Opc.Ua.Client
         /// <param name="copyEventHandlers">if set to <c>true</c> the event handlers are copied.</param>
         public Session(ITransportChannel channel, Session template, bool copyEventHandlers)
             : this(
-                  channel,
+                  ValidateSessionChannel(channel, template.ConfiguredComplexTypes),
                   template.m_configuration,
                   template.ConfiguredEndpoint,
                   channel.MessageContext ?? template.m_configuration.CreateMessageContext(),
@@ -142,6 +174,7 @@ namespace Opc.Ua.Client
             m_expectedServerApplicationUri = template.m_expectedServerApplicationUri;
             m_redundantPeerUri = template.m_redundantPeerUri;
             SessionFactory = template.SessionFactory;
+            ConfigureComplexTypes(template.ConfiguredComplexTypes);
             DeleteSubscriptionsOnClose = template.DeleteSubscriptionsOnClose;
             TransferSubscriptionsOnReconnect = template.TransferSubscriptionsOnReconnect;
             EnableTokenReuseFailover = template.EnableTokenReuseFailover;
@@ -175,6 +208,7 @@ namespace Opc.Ua.Client
                 m_Publish = template.m_Publish;
                 m_notificationHandlerAttached = template.m_notificationHandlerAttached;
                 m_PublishError = template.m_PublishError;
+                ComplexTypeDeliveryFailed = template.ComplexTypeDeliveryFailed;
                 SessionGenerationChanged = template.SessionGenerationChanged;
                 m_SubscriptionsChanged = template.m_SubscriptionsChanged;
                 m_SessionClosing = template.m_SessionClosing;
@@ -478,6 +512,14 @@ namespace Opc.Ua.Client
                 return;
             }
             m_disposeAsyncCalled = true;
+            try
+            {
+                await DisposeComplexTypesAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                m_logger.ComplexTypeRetirementFailed(ex);
+            }
 
             if (disposing)
             {
@@ -1454,7 +1496,8 @@ namespace Opc.Ua.Client
             bool closeChannel,
             CancellationToken ct,
             ArrayOf<EndpointDescription> refreshedEndpoints = default,
-            bool probeOnly = false)
+            bool probeOnly = false,
+            bool deferTypeLoad = false)
         {
             ThrowIfDisposed();
             using Activity? activity = CachedActivitySource.StartActivity();
@@ -1879,6 +1922,11 @@ namespace Opc.Ua.Client
 
                 // fetch operation limits
                 await FetchOperationLimitsAsync(serviceClient, ct).ConfigureAwait(false);
+
+                if (!deferTypeLoad)
+                {
+                    await InitializeComplexTypesAsync(this, ct).ConfigureAwait(false);
+                }
 
                 // start keep alive thread.
                 await StartKeepAliveTimerAsync().ConfigureAwait(false);
@@ -2694,6 +2742,8 @@ namespace Opc.Ua.Client
                 m_systemContext.UserIdentity = identity;
             }
 
+            RetireComplexTypes();
+            ValueRefreshManager?.RecoverRetiredNotifications();
             IndicateSessionConfigurationChanged();
         }
 
@@ -2709,9 +2759,18 @@ namespace Opc.Ua.Client
                 throw new ArgumentNullException(nameof(subscription));
             }
 
+            ComplexTypeDeliveryException? deliveryError = null;
             if (subscription.Created)
             {
-                await subscription.DeleteAsync(false, ct).ConfigureAwait(false);
+                try
+                {
+                    await subscription.DeleteAsync(false, ct).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is DeleteSubscriptionsResponse received &&
+                    received.Results.Count == 1 && StatusCode.IsNotBad(received.Results[0]))
+                {
+                    deliveryError = ex;
+                }
             }
 
             lock (m_lock)
@@ -2726,6 +2785,7 @@ namespace Opc.Ua.Client
 
             m_SubscriptionsChanged?.Invoke(this, EventArgs.Empty);
 
+            deliveryError?.Rethrow();
             return true;
         }
 
@@ -2797,7 +2857,7 @@ namespace Opc.Ua.Client
                     {
                         try
                         {
-                            ArrayOf<ServiceResult> resendResults = await this.ResendDataAsync(
+                            ArrayOf<ServiceResult> resendResults = await ControlServices.ResendDataAsync(
                                 subscriptions.Select(s => s.Id).ToArrayOf(),
                                 operationCt).ConfigureAwait(false);
                             for (int ii = 0; ii < resendResults.Count; ii++)
@@ -2985,12 +3045,13 @@ namespace Opc.Ua.Client
                         }
                     }
 
-                    TransferSubscriptionsResponse response = await base.TransferSubscriptionsAsync(
-                            null,
-                            subscriptionIds,
-                            sendInitialValues,
-                            operationCt)
-                        .ConfigureAwait(false);
+                    (TransferSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
+                        await SubscriptionServiceDelivery.ReceiveAsync(() => ControlServices.TransferSubscriptionsAsync(
+                            null, subscriptionIds, sendInitialValues, operationCt)).ConfigureAwait(false);
+                    if (error != null)
+                    {
+                        m_logger.SubscriptionServiceDeliveryFailed(error, subscriptionIds[0], error.StatusCode);
+                    }
                     ArrayOf<TransferResult> results = response.Results;
                     ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
                     ResponseHeader responseHeader = response.ResponseHeader;
@@ -3134,13 +3195,10 @@ namespace Opc.Ua.Client
             ArrayOf<ReadValueId> nodesToRead = PrepareNamespaceTableNodesToRead();
 
             // read from server.
-            ReadResponse response = await serviceClient.ReadAsync(
-                null,
-                0,
-                TimestampsToReturn.Neither,
-                nodesToRead,
-                ct)
-                .ConfigureAwait(false);
+            ReadResponse response = ReferenceEquals(serviceClient, this) && m_serviceAdapter != null
+                ? await base.ReadAsync(null, 0, TimestampsToReturn.Neither, nodesToRead, ct).ConfigureAwait(false)
+                : await serviceClient.ReadAsync(null, 0, TimestampsToReturn.Neither, nodesToRead, ct)
+                    .ConfigureAwait(false);
 
             ArrayOf<DataValue> values = response.Results;
             ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
@@ -3296,6 +3354,11 @@ namespace Opc.Ua.Client
         private async Task FetchOperationLimitsAsync(SessionClient serviceClient, CancellationToken ct)
         {
             using Activity? activity = CachedActivitySource.StartActivity();
+            if (ReferenceEquals(serviceClient, this) && m_serviceAdapter != null)
+            {
+                // Bootstrap values are protocol metadata. Never start dictionary discovery for their headers.
+                serviceClient = GetBatchClient(GetComplexTypes());
+            }
 
             // Helper extraction
             static uint GetUInt32(ref int index, ArrayOf<DataValue> values, ArrayOf<ServiceResult> errors)
@@ -3529,19 +3592,23 @@ namespace Opc.Ua.Client
                 UserIdentity? tempIdentity = session.Identity == null ? new UserIdentity() : null;
                 // open the session.
                 await session
-                    .OpenAsync(
+                    .OpenCoreAsync(
+                        session,
                         SessionName,
                         (uint)SessionTimeout,
                         session.Identity ?? tempIdentity!,
                         PreferredLocales,
                         m_checkDomain,
-                        ct)
+                        closeChannel: true,
+                        ct,
+                        deferTypeLoad: true)
                     .ConfigureAwait(false);
 
                 await session.RecreateSubscriptionsAsync(
                     TransferSubscriptionsOnReconnect,
                     Subscriptions,
                     ct).ConfigureAwait(false);
+                session.ScheduleFullTypeReload();
             }
             catch (Exception e)
             {
@@ -3592,19 +3659,23 @@ namespace Opc.Ua.Client
                 UserIdentity? tempIdentity = session.Identity == null ? new UserIdentity() : null;
                 // open the session.
                 await session
-                    .OpenAsync(
+                    .OpenCoreAsync(
+                        session,
                         SessionName,
                         (uint)SessionTimeout,
                         session.Identity ?? tempIdentity!,
                         PreferredLocales,
                         CheckDomain,
-                        ct)
+                        closeChannel: true,
+                        ct,
+                        deferTypeLoad: true)
                     .ConfigureAwait(false);
 
                 await session.RecreateSubscriptionsAsync(
                     TransferSubscriptionsOnReconnect,
                     Subscriptions,
                     ct).ConfigureAwait(false);
+                session.ScheduleFullTypeReload();
             }
             catch (Exception e)
             {
@@ -3638,14 +3709,16 @@ namespace Opc.Ua.Client
                 session.RecreateRenewUserIdentity();
                 // open the session.
                 await session
-                    .OpenAsync(
+                    .OpenCoreAsync(
+                        session,
                         SessionName,
                         (uint)SessionTimeout,
                         session.Identity ?? new UserIdentity(),
                         PreferredLocales,
                         CheckDomain,
-                        false,
-                        ct)
+                        closeChannel: false,
+                        ct,
+                        deferTypeLoad: true)
                     .ConfigureAwait(false);
 
                 // create the subscriptions.
@@ -3653,6 +3726,7 @@ namespace Opc.Ua.Client
                     false,
                     Subscriptions,
                     ct).ConfigureAwait(false);
+                session.ScheduleFullTypeReload();
             }
             catch (Exception e)
             {
@@ -3885,7 +3959,14 @@ namespace Opc.Ua.Client
 
                 Reconnecting = true;
                 resetReconnect = true;
-                m_reconnectLock.Release();
+                try
+                {
+                    RetireComplexTypes();
+                }
+                finally
+                {
+                    m_reconnectLock.Release();
+                }
                 ValueRefreshManager?.BeginValueRecovery();
 
                 if (peerUri != null)
@@ -4219,7 +4300,8 @@ namespace Opc.Ua.Client
                             m_checkDomain,
                             ownsChannel,
                             ct,
-                            refreshedEndpoints)
+                            refreshedEndpoints,
+                            deferTypeLoad: true)
                         .ConfigureAwait(false);
                 }
 
@@ -4322,6 +4404,7 @@ namespace Opc.Ua.Client
 
             if (reused)
             {
+                ValueRefreshManager?.RecoverRetiredNotifications();
                 ct.ThrowIfCancellationRequested();
                 await StartKeepAliveTimerAsync().ConfigureAwait(false);
                 if (networkRecovery || !recreateSubscriptions)
@@ -4338,7 +4421,7 @@ namespace Opc.Ua.Client
 
             if (recoveryClient == null)
             {
-                ScheduleRecoveredSubscriptionValues();
+                SchedulePostRecoveryWork();
             }
 
             void AuthenticateTarget(ITransportChannel candidate)
@@ -4356,7 +4439,7 @@ namespace Opc.Ua.Client
         /// Restores subscriptions only after their session and ordinary service path are available.
         /// </summary>
         /// <exception cref="ServiceResultException">The subscription recovery deadline expires.</exception>
-        internal async Task CompleteSessionRecoveryAsync(CancellationToken ct)
+        internal async Task CompleteSessionRecoveryAsync(CancellationToken ct, bool initialConnect = false)
         {
             if (Volatile.Read(ref m_subscriptionRecoveryDeferrals) != 0)
             {
@@ -4364,7 +4447,7 @@ namespace Opc.Ua.Client
             }
             if (m_pendingSubscriptionRecovery == null)
             {
-                ScheduleRecoveredSubscriptionValues();
+                SchedulePostRecoveryWork(initialConnect);
                 return;
             }
 
@@ -4379,17 +4462,25 @@ namespace Opc.Ua.Client
             {
                 m_subscriptionRecoveryGate.Release();
             }
-            ScheduleRecoveredSubscriptionValues();
+            SchedulePostRecoveryWork(initialConnect);
         }
 
         private Subscriptions.SubscriptionManager? ValueRefreshManager =>
             (m_engine as DefaultSubscriptionEngine)?.SubscriptionManager as Subscriptions.SubscriptionManager;
 
-        private void ScheduleRecoveredSubscriptionValues()
+        private void SchedulePostRecoveryWork(bool initialConnect = false)
         {
-            if (ValueRefreshManager is { HasValueRefresh: true } manager && IsSessionAvailable())
+            if (!IsSessionAvailable())
+            {
+                return;
+            }
+            if (ValueRefreshManager is { HasValueRefresh: true } manager)
             {
                 manager.ScheduleValueRefresh(this, IsSessionAvailable);
+            }
+            if (!initialConnect)
+            {
+                ScheduleFullTypeReload();
             }
 
             bool IsSessionAvailable()
@@ -4536,6 +4627,7 @@ namespace Opc.Ua.Client
             StatusCode result = StatusCodes.Good;
 
             Closing = true;
+            RetireComplexTypes();
 
             using Activity? activity = CachedActivitySource.StartActivity();
             try
@@ -4823,6 +4915,7 @@ namespace Opc.Ua.Client
                     {
                         Reconnecting = true;
                         resetReconnect = true;
+                        RetireComplexTypes();
                     }
                 }
                 finally
@@ -5149,7 +5242,7 @@ namespace Opc.Ua.Client
                     IndicateSessionConfigurationChanged();
                     if (recoveryClient == null)
                     {
-                        ScheduleRecoveredSubscriptionValues();
+                        SchedulePostRecoveryWork();
                     }
                 }
                 catch (OperationCanceledException)
@@ -5219,7 +5312,7 @@ namespace Opc.Ua.Client
                     SessionId);
 
                 // request republish.
-                RepublishResponse response = await RepublishAsync(
+                RepublishResponse response = await ReceiveRepublishAsync(
                     requestHeader,
                     subscriptionId,
                     sequenceNumber,
@@ -5280,7 +5373,7 @@ namespace Opc.Ua.Client
                     subscriptionId,
                     sequenceNumber,
                     SessionId);
-                RepublishResponse response = await RepublishAsync(
+                RepublishResponse response = await ReceiveRepublishAsync(
                     requestHeader,
                     subscriptionId,
                     sequenceNumber,
@@ -5418,7 +5511,7 @@ namespace Opc.Ua.Client
                             .ConfigureAwait(false);
                     }
 
-                    await subscription.CreateAsync(ct).ConfigureAwait(false);
+                    await subscription.CreateForRecoveryAsync(ct).ConfigureAwait(false);
                 }
             }
         }
@@ -5625,6 +5718,7 @@ namespace Opc.Ua.Client
         {
             lock (m_requestContextIdentity)
             {
+                RetireComplexTypes();
                 base.SessionCreated(sessionId, sessionCookie);
                 if (!sessionCookie.IsNull)
                 {
@@ -5677,29 +5771,23 @@ namespace Opc.Ua.Client
             StatusCode? sr = response?.ResponseHeader?.ServiceResult;
             if (sr != null && StatusCode.IsGood(sr.Value))
             {
-                // Successful responses defer redundant keep-alive reads only while no error is latched.
-                // A latched error still needs an actual keep-alive response to clear it.
-                // The same response must also count as proof for the
-                // KeepAliveStopped freshness check, otherwise the timestamp goes
-                // stale while the keep alive read is perpetually deferred and the
-                // first pause in traffic reports a spurious BadNoCommunication on
-                // a perfectly healthy session.
-                // Only a latched keep alive error suppresses the refresh, not
-                // KeepAliveStopped itself: clearing the error stays the
-                // responsibility of an actual keep alive response, and
-                // OnKeepAlive has to still observe KeepAliveStopped to run its
-                // recovery branch. Guarding on KeepAliveStopped instead would
-                // also drop the evidence while the timestamp is merely stale and
-                // no error has been reported yet - the keep alive read is in
-                // flight, the worker is skipping while reconnecting, or its tick
-                // is late - which is the very case this refresh exists for.
-                if (StatusCode.IsGood(m_lastKeepAliveErrorStatusCode))
+                if (m_applicationOwner is Session owner)
                 {
-                    UpdateLastKeepAliveTime();
-                    DeferKeepAlive();
+                    // Keep request accounting local, but only the current physical session owns the timer.
+                    lock (owner.m_requestContextIdentity)
+                    {
+                        if (ReferenceEquals(owner.m_applicationClient?.Session, this) &&
+                            owner.m_complexTypes?.IsCurrent == true)
+                        {
+                            owner.RecordSuccessfulResponse();
+                        }
+                    }
+                }
+                else
+                {
+                    RecordSuccessfulResponse();
                 }
             }
-
             base.RequestCompleted(request, response!, serviceName);
         }
 
@@ -6172,7 +6260,7 @@ namespace Opc.Ua.Client
                     ReadResponse result;
                     try
                     {
-                        result = await ReadAsync(
+                        result = await ControlServices.ReadAsync(
                             requestHeader,
                             0,
                             TimestampsToReturn.Neither,
@@ -7350,7 +7438,7 @@ namespace Opc.Ua.Client
                 // delete the subscription.
                 ArrayOf<uint> subscriptionIds = [subscriptionId];
 
-                DeleteSubscriptionsResponse response = await DeleteSubscriptionsAsync(
+                DeleteSubscriptionsResponse response = await ControlServices.DeleteSubscriptionsAsync(
                     null,
                     subscriptionIds,
                     ct).ConfigureAwait(false);
@@ -7972,6 +8060,31 @@ namespace Opc.Ua.Client
             if (scope != null)
             {
                 Volatile.Write(ref m_closingBackgroundWork, scope);
+            }
+        }
+
+        private void RecordSuccessfulResponse()
+        {
+            if (StatusCode.IsGood(m_lastKeepAliveErrorStatusCode))
+            {
+                // Successful responses defer redundant keep-alive reads only while no error is latched.
+                // A latched error still needs an actual keep-alive response to clear it.
+                // The same response must also count as proof for the
+                // KeepAliveStopped freshness check, otherwise the timestamp goes
+                // stale while the keep alive read is perpetually deferred and the
+                // first pause in traffic reports a spurious BadNoCommunication on
+                // a perfectly healthy session.
+                // Only a latched keep alive error suppresses the refresh, not
+                // KeepAliveStopped itself: clearing the error stays the
+                // responsibility of an actual keep alive response, and
+                // OnKeepAlive has to still observe KeepAliveStopped to run its
+                // recovery branch. Guarding on KeepAliveStopped instead would
+                // also drop the evidence while the timestamp is merely stale and
+                // no error has been reported yet - the keep alive read is in
+                // flight, the worker is skipping while reconnecting, or its tick
+                // is late - which is the very case this refresh exists for.
+                UpdateLastKeepAliveTime();
+                DeferKeepAlive();
             }
         }
 

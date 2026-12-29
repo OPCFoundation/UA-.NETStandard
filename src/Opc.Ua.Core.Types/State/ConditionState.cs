@@ -1012,7 +1012,9 @@ namespace Opc.Ua
         /// </summary>
         /// <remarks>
         /// Nothing is reported or notified in the meantime: see <see cref="NotifyStateChange"/>. Do not await or
-        /// call the application within a transition.
+        /// call the application within a transition. The exception are the callbacks of a state machine of the
+        /// condition: a thread takes the lock of the condition before that of a machine, see
+        /// <see cref="FiniteStateMachineState"/>.
         /// </remarks>
         /// <param name="context">The context for the notifications of the change.</param>
         /// <returns>Ends the transition, notifies the state observers and delivers the captured events.</returns>
@@ -1162,6 +1164,19 @@ namespace Opc.Ua
             if (!root.m_changed.Contains(this))
             {
                 root.m_changed.Add(this);
+            }
+        }
+
+        /// <summary>
+        /// Whether the notification of a transition runs or waits for a method. The caller holds the transition
+        /// lock.
+        /// </summary>
+        private protected bool IsNotificationPending
+        {
+            get
+            {
+                ConditionState root = GetRootCondition();
+                return root.m_changed != null || root.m_eventQueue?.IsNotifying == true;
             }
         }
 

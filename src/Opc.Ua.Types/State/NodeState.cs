@@ -3307,8 +3307,17 @@ namespace Opc.Ua
             // take the reported bits before dispatching, so a change made while the
             // handlers run (by another writer or by a handler) keeps its bit and is
             // reported by the next call instead of being wiped afterwards.
-            NodeStateChangeMasks changeMasks = TakeChangeMasks();
+            ReportChangeMasks(context, TakeChangeMasks());
+        }
 
+        /// <summary>
+        /// Reports change masks the caller took from this node, for example in the lock it changed the node in. So
+        /// it reports no change another thread makes afterwards.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="changeMasks">The result of <see cref="TakeChangeMasks"/>.</param>
+        internal void ReportChangeMasks(ISystemContext context, NodeStateChangeMasks changeMasks)
+        {
             if (changeMasks != NodeStateChangeMasks.None)
             {
                 ObservedStateChange change = BeginStateChange(changeMasks);
@@ -3332,7 +3341,7 @@ namespace Opc.Ua
         /// concurrent setter is either taken here or stays set for the next call; it is
         /// never lost as with a plain read followed by <c>&amp;=</c>.
         /// </summary>
-        private NodeStateChangeMasks TakeChangeMasks()
+        internal NodeStateChangeMasks TakeChangeMasks()
         {
             ref int bits = ref Unsafe.As<NodeStateChangeMasks, int>(ref m_changeMasks);
             return (NodeStateChangeMasks)Interlocked.Exchange(ref bits, 0);

@@ -570,6 +570,7 @@ namespace Opc.Ua
         /// </summary>
         public virtual void SetState(ISystemContext context, uint newState)
         {
+            // Calls no application code, so the lock of a condition is not needed: see RunSerialized.
             lock (m_transitionLock)
             {
                 if (m_asyncTransitionActive && !CanSetCompositeState())
@@ -597,7 +598,7 @@ namespace Opc.Ua
         /// </summary>
         internal void SetActive(ISystemContext context, bool active)
         {
-            lock (m_transitionLock)
+            RunSerialized(context, () =>
             {
                 if (m_asyncTransitionActive)
                 {
@@ -606,7 +607,8 @@ namespace Opc.Ua
                 StatusCode status = active ? StatusCodes.Good : StatusCodes.BadStateNotActive;
                 ApplyStateQuality(context, CurrentState, status);
                 ApplyStateQuality(context, LastTransition, status);
-            }
+                return ServiceResult.Good;
+            });
         }
 
         /// <summary>
@@ -837,7 +839,7 @@ namespace Opc.Ua
             List<Variant> outputArguments)
         {
             return ExecuteSynchronousTransition(
-                () => DoCauseCore(context, causeMethod, causeId, inputArguments, outputArguments));
+                context, () => DoCauseCore(context, causeMethod, causeId, inputArguments, outputArguments));
         }
 
         /// <summary>
@@ -1211,7 +1213,7 @@ namespace Opc.Ua
             List<Variant> outputArguments)
         {
             return ExecuteSynchronousTransition(
-                () => DoTransitionCore(context, transitionId, causeId, inputArguments, outputArguments));
+                context, () => DoTransitionCore(context, transitionId, causeId, inputArguments, outputArguments));
         }
 
         /// <summary>
@@ -1266,14 +1268,11 @@ namespace Opc.Ua
             try
             {
                 ServiceResult result;
-                PreparedStateMachineTransition prepared;
+                PreparedStateMachineTransition prepared = default;
                 cancellationToken.ThrowIfCancellationRequested();
-                lock (m_transitionLock)
-                {
-                    result = PrepareTransitionCore(
-                        context, transitionId, causeId, inputArguments, outputArguments, out prepared,
-                        nativeAsync: true);
-                }
+                result = RunSerialized(context, () => PrepareTransitionCore(
+                    context, transitionId, causeId, inputArguments, outputArguments, out prepared,
+                    nativeAsync: true));
                 if (ServiceResult.IsBad(result))
                 {
                     return result;
@@ -1495,9 +1494,37 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Runs an operation that calls application code in the transition lock. If the machine belongs to a
+        /// condition, the operation is a transition of the condition: the condition changes its machines in its own
+        /// transitions, so its lock always comes first. What the callbacks change in the condition is reported
+        /// after the operation.
+        /// </summary>
+        private ServiceResult RunSerialized(ISystemContext context, Func<ServiceResult> operation)
+        {
+            NodeState? owner = Parent;
+            while (owner is BaseInstanceState instance and not ConditionState)
+            {
+                owner = instance.Parent;
+            }
+            if (owner is not ConditionState condition)
+            {
+                lock (m_transitionLock)
+                {
+                    return operation();
+                }
+            }
+            using ConditionState.TransitionScope transition = condition.EnterTransition(context);
+            using ConditionState.CallbackScope callback = condition.BeginCallback();
+            lock (m_transitionLock)
+            {
+                return operation();
+            }
+        }
+
+        /// <summary>
         /// Preserves legacy synchronous reentrancy while excluding awaited asynchronous notifications.
         /// </summary>
-        private ServiceResult ExecuteSynchronousTransition(Func<ServiceResult> operation)
+        private ServiceResult ExecuteSynchronousTransition(ISystemContext context, Func<ServiceResult> operation)
         {
             lock (m_transitionLock)
             {
@@ -1509,10 +1536,7 @@ namespace Opc.Ua
             }
             try
             {
-                lock (m_transitionLock)
-                {
-                    return operation();
-                }
+                return RunSerialized(context, operation);
             }
             finally
             {
@@ -1627,7 +1651,7 @@ namespace Opc.Ua
             uint causeId,
             Func<bool> isCurrent)
         {
-            return ExecuteSynchronousTransition(() =>
+            return ExecuteSynchronousTransition(context, () =>
             {
                 if (m_stateRevision != stateRevision || GetCurrentStateId() != fromState || !isCurrent())
                 {
@@ -1652,6 +1676,7 @@ namespace Opc.Ua
         {
             PreparedStateMachineTransition captured = default;
             ServiceResult result = ExecuteSynchronousTransition(
+                context,
                 () => PrepareTransitionCore(
                     context, transitionId, causeId, inputArguments, outputArguments, out captured));
             prepared = captured;
@@ -1667,7 +1692,7 @@ namespace Opc.Ua
             Action committed)
         {
             return ExecuteSynchronousTransition(
-                () => CommitTransitionCore(context, prepared, committed, suppressEvents: true));
+                context, () => CommitTransitionCore(context, prepared, committed, suppressEvents: true));
         }
 
         /// <summary>

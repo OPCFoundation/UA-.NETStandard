@@ -333,9 +333,14 @@ namespace Opc.Ua
         public const int ValueMonitoring = 760;
 
         /// <summary>
+        /// Event identifier offset for notification batch creation.
+        /// </summary>
+        public const int NotificationBatch = 790;
+
+        /// <summary>
         /// Event identifier offset for the evaluation of fluent alarms.
         /// </summary>
-        public const int AlarmMonitor = 790;
+        public const int AlarmMonitor = 800;
     }
 
     /// <summary>

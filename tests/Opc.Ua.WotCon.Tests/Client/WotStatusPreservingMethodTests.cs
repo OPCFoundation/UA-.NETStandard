@@ -49,6 +49,52 @@ namespace Opc.Ua.WotCon.Tests.Client
             m_document = new ThingDescriptionFileTypeClient(m_session.Object, m_versionId, telemetry);
         }
 
+        /// <summary>
+        /// Bulk document loading and validation reject explicit delivery before issuing a method call.
+        /// </summary>
+        [Test]
+        public async Task ExplicitBulkRefreshAndDocumentValidationRejectBeforeDispatchAsync()
+        {
+            var session = new Mock<ISession>(MockBehavior.Strict);
+            session.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            session.SetupGet(s => s.MessageContext).Returns(m_context);
+            session.SetupGet(s => s.NamespaceUris).Returns(m_context.NamespaceUris);
+            var registry = new WotRegistryClient(session.Object, m_registryId, m_context.Telemetry);
+            var document = new ThingDescriptionFileTypeClient(session.Object, m_versionId, m_context.Telemetry);
+            var input = new WotRegistryDocument(WoTDocumentKindEnum.ThingDescription,
+                WotRegistryClient.ThingDescriptionsGroupId, "sensor", ByteString.From("{}"u8));
+            await Assert.ThatAsync(() => registry.LoadDocumentsAsync([input]).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            await Assert.ThatAsync(() => document.ValidateWithResultAsync().AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// Registry refresh fails locally when the session cannot provide typed method outputs.
+        /// </summary>
+        [Test]
+        public async Task RefreshRejectsExplicitSessionBeforeDispatchAsync()
+        {
+            var session = new Mock<ISession>();
+            session.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            session.SetupGet(s => s.MessageContext).Returns(m_context);
+            session.SetupGet(s => s.NamespaceUris).Returns(m_context.NamespaceUris);
+            var registry = new WotRegistryClient(session.Object, m_registryId, m_context.Telemetry);
+            await Assert.ThatAsync(
+                () => registry.RefreshAsync([], new WoTRefreshOptionsDataType()).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         [TestCaseSource(nameof(s_nonBadStatuses))]
         public async Task RefreshAsyncPreservesMethodStatusAndPartialOutcomesAsync(StatusCode methodStatus)
         {

@@ -165,9 +165,10 @@ namespace Opc.Ua.Di.Tests
             var client = new DiLockClient(
                 sessionMock.Object, new NodeId("lock-1", 2), NullTelemetry());
 
-            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+            MethodOutputException ex = (await Assert.ThrowsAsync<MethodOutputException>(
                 async () => await client.RenewLockAsync().ConfigureAwait(false)))!;
             Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadUnexpectedError));
+            Assert.That(ex.Response.Results[0].OutputArguments.Count, Is.Zero);
         }
 
         [Test]
@@ -188,9 +189,10 @@ namespace Opc.Ua.Di.Tests
             // when the typed unwrap fails; the original hand-rolled
             // helper raised BadTypeMismatch. The proxy's wire-form
             // contract is now canonical for this client.
-            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+            MethodOutputException ex = (await Assert.ThrowsAsync<MethodOutputException>(
                 async () => await client.ExitLockAsync().ConfigureAwait(false)))!;
             Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadUnexpectedError));
+            Assert.That(ex.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From("not-an-int")));
         }
 
         private static NamespaceTable CreateNamespaceTable()

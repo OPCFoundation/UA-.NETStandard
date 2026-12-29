@@ -54,6 +54,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion.Workflows
             m_session.SetupGet(session => session.NodeCache).Returns(registration.Session.NodeCache);
             m_session.SetupGet(session => session.Connected).Returns(() => registration.Session.Connected);
             m_session.SetupGet(session => session.SessionId).Returns(SessionId);
+            m_session.SetupGet(session => session.TransportChannel).Returns(registration.Session.TransportChannel);
             m_session.SetupGet(session => session.SessionName).Returns(registration.Session.SessionName);
             m_session.SetupGet(session => session.ConfiguredEndpoint).Returns(registration.Session.ConfiguredEndpoint);
             Access = registration.WithSession(m_session.Object);

@@ -769,6 +769,25 @@ namespace Opc.Ua
             NodeState node,
             ref Variant value)
         {
+            if (!ReferenceEquals(t_countdown, this))
+            {
+                value = GetTimeToUnshelve();
+                return ServiceResult.Good;
+            }
+
+            // An observer of the countdown reads the time after a transition of another thread, not during it.
+            lock (TransitionLock)
+            {
+                value = GetTimeToUnshelve();
+            }
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Gets the milliseconds until the alarm is unshelved.
+        /// </summary>
+        private double GetTimeToUnshelve()
+        {
             double delta = 0;
             DateTime unshelveTime = UnshelveTime;
 
@@ -781,10 +800,7 @@ namespace Opc.Ua
             {
                 delta = Math.Max(0, (unshelveTime - m_shelvingClock.GetUtcNow().UtcDateTime).TotalMilliseconds);
             }
-
-            value = delta;
-
-            return ServiceResult.Good;
+            return delta;
         }
 
         /// <summary>
@@ -1118,6 +1134,7 @@ namespace Opc.Ua
             {
                 var context = (ISystemContext)state!; // Timer state is the system context passed at construction
                 PropertyState<double> shelvingUnshelveTime = ShelvingState!.UnshelveTime!; // ShelvingState/UnshelveTime are populated when this timer is active
+                NodeStateChangeMasks changes;
                 lock (TransitionLock)
                 {
                     // the alarm was unshelved or deleted while this callback was waiting.
@@ -1126,18 +1143,34 @@ namespace Opc.Ua
                         return;
                     }
 
-                    Variant unshelveTimeObject = default;
-                    OnReadUnshelveTime(context, null!, ref unshelveTimeObject); // OnReadUnshelveTime tolerates null node
-                    double unshelveTime = (double)unshelveTimeObject;
+                    double unshelveTime = GetTimeToUnshelve();
                     if (unshelveTime == shelvingUnshelveTime.Value)
                     {
                         return;
                     }
+
+                    // The changes of a transition belong to its own notification, also that of this variable. It
+                    // reports the new time, too.
+                    bool isReported = IsNotificationPending &&
+                        shelvingUnshelveTime.ChangeMasks != NodeStateChangeMasks.None;
                     shelvingUnshelveTime.Value = unshelveTime;
+                    if (isReported)
+                    {
+                        return;
+                    }
+                    changes = shelvingUnshelveTime.TakeChangeMasks();
                 }
 
-                // The other changes of the alarm belong to the notification of their own transition.
-                shelvingUnshelveTime.ClearChangeMasks(context, false);
+                AlarmConditionState? outer = t_countdown;
+                t_countdown = this;
+                try
+                {
+                    shelvingUnshelveTime.ReportChangeMasks(context, changes);
+                }
+                finally
+                {
+                    t_countdown = outer;
+                }
             }
             catch (Exception e)
             {
@@ -1174,6 +1207,12 @@ namespace Opc.Ua
         /// </summary>
         [ThreadStatic]
         private static (AlarmConditionState Alarm, long Shelving)? t_expiring;
+
+        /// <summary>
+        /// The alarm whose countdown this thread reports.
+        /// </summary>
+        [ThreadStatic]
+        private static AlarmConditionState? t_countdown;
     }
 
     /// <summary>
