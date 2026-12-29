@@ -38,13 +38,22 @@ namespace Opc.Ua
         /// Forces SecureChannels that were negotiated against
         /// <paramref name="oldCertificate"/> to renegotiate. Channels
         /// whose negotiated server certificate has a different thumbprint
-        /// are left untouched. The listener socket remains bound so
-        /// clients can immediately reconnect with the new certificate.
+        /// are left untouched, and so are channels for whose security policy
+        /// the server presents <paramref name="oldCertificate"/> now. The
+        /// listener accepts new connections afterwards, so clients can
+        /// immediately reconnect with the new certificate.
         /// </summary>
+        /// <remarks>
+        /// The call runs some time after the certificate was replaced. The
+        /// certificate can be current again by then, or still be current for
+        /// another certificate type, and new channels may use it. An
+        /// implementation compares each matching channel with the certificate
+        /// the server presents now, and does not close it when they are the same.
+        /// </remarks>
         /// <param name="oldCertificate">
-        /// The previously-active application certificate. Channels whose
+        /// The replaced application certificate. Channels whose
         /// <c>ServerCertificate.Thumbprint</c> matches this certificate
-        /// are cut.
+        /// are cut, unless it is the current one for the channel.
         /// </param>
         /// <param name="ct">Cancellation token.</param>
         /// <returns>

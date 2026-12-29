@@ -3,11 +3,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client;
+using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
@@ -580,6 +583,321 @@ namespace Opc.Ua.Server.Tests
                 m_configManager.ApplyChangesGracePeriod = originalGrace;
                 ReplaceEffectHandler(m_configManager, original);
             }
+        }
+
+        /// <summary>
+        /// A certificate that is replaced and installed again before the deferred
+        /// channel cut runs is current again: the cut must not close the channels
+        /// that use it.
+        /// </summary>
+        [Test]
+        public async Task RotationOfACertificateThatIsCurrentAgainKeepsItsChannelsAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            string pkiRoot = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            var fixture = new ServerFixture<ReferenceServer>(t => new ReferenceServer(t)) { AutoAccept = true };
+            var client = new ClientFixture(telemetry);
+            try
+            {
+                await fixture.LoadConfigurationAsync(pkiRoot).ConfigureAwait(false);
+                ReferenceServer server = await fixture.StartAsync(pkiRoot).ConfigureAwait(false);
+                await client.LoadClientConfigurationAsync(Path.Combine(pkiRoot, "client")).ConfigureAwait(false);
+                IServerInternal serverInternal = server.CurrentInstance;
+                var manager = (ServerConfigurationService)serverInternal.ServerConfiguration!;
+                manager.ApplyChangesGracePeriod = TimeSpan.Zero;
+                var node = (ServerConfigurationState)(await serverInternal.NodeManager
+                    .FindNodeInAddressSpaceAsync(ObjectIds.ServerConfiguration).ConfigureAwait(false))!;
+
+                using Client.ISession session = await client.ConnectAsync(
+                    new Uri($"opc.tcp://localhost:{fixture.Port}/{nameof(ReferenceServer)}"),
+                    SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
+
+                // The rotation names the certificate the server presents, as it does
+                // when the certificate was restored before the cut.
+                using CertificateEntry current = fixture.Config.CertificateManager!
+                    .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Basic256Sha256)!;
+                var sessionId = new NodeId(Guid.NewGuid(), 1);
+                manager.PushConfiguration.Coordinator.Stage(sessionId, new PushConfigurationOperation
+                {
+                    AffectedCertificateGroup =
+                        ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
+                    CommitAsync = _ =>
+                    {
+                        manager.PushConfiguration.RegisterPendingRotation(
+                            current.CertificateType, current.Certificate);
+                        return Task.CompletedTask;
+                    }
+                });
+                ServiceResult result = await node.ApplyChanges!.InvokeOnCallAsync(
+                    CreateAdminContextForSession(sessionId),
+                    node.NodeId,
+                    ArrayOf<Variant>.Empty,
+                    []).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsGood(result), Is.True);
+                await manager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
+
+                DataValue state = await session.ReadValueAsync(VariableIds.Server_ServerStatus_State)
+                    .ConfigureAwait(false);
+                Assert.That(StatusCode.IsGood(state.StatusCode), Is.True);
+                await session.CloseAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                await client.DisposeAsync().ConfigureAwait(false);
+                await fixture.StopAsync().ConfigureAwait(false);
+                if (Directory.Exists(pkiRoot))
+                {
+                    Directory.Delete(pkiRoot, true);
+                }
+            }
+        }
+
+        /// <summary>
+        /// An apply that commits while the cut of an earlier one is under way takes
+        /// over the remaining cuts, so its response keeps its grace period. This also
+        /// holds when it rotates another slot that shares the certificate.
+        /// </summary>
+        [Test]
+        public async Task ApplyDuringAnEarlierCutTakesOverTheRemainingCutsAsync()
+        {
+            using Certificate shared = CertificateBuilder.Create("CN=Rotation Shared").CreateForRSA();
+            await using var sweep = new PausedSweep(this);
+            await ApplyRotationAsync(
+                ObjectTypeIds.RsaSha256ApplicationCertificateType, shared).ConfigureAwait(false);
+            await sweep.Entered.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            await ApplyRotationAsync(ObjectTypeIds.HttpsCertificateType, shared).ConfigureAwait(false);
+            sweep.Release();
+            await m_configManager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
+
+            // The first cut stopped after the paused listener; the second one ran in full.
+            Assert.That(sweep.PausedListenerCuts, Is.EqualTo([shared.Thumbprint, shared.Thumbprint]));
+            Assert.That(sweep.NextListenerCuts, Is.EqualTo([shared.Thumbprint]));
+        }
+
+        /// <summary>
+        /// A cut that comes due while a later apply is running is not decided on the
+        /// certificates of that apply. It runs once the apply has failed.
+        /// </summary>
+        [Test]
+        public async Task CutLeftToAnApplyThatFailsRunsAfterItsRollbackAsync()
+        {
+            using Certificate replaced = CertificateBuilder.Create("CN=Rotation Replaced").CreateForRSA();
+            await using var sweep = new PausedSweep(this);
+            await ApplyRotationAsync(
+                ObjectTypeIds.RsaSha256ApplicationCertificateType, replaced).ConfigureAwait(false);
+            await sweep.Entered.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            // Captured before the cut is left to the failing apply.
+            Task drain = m_configManager.DrainPendingApplyChangesAsync();
+            var committing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fail = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<ServiceResult> failing = StartFailingApplyAsync(committing, fail.Task);
+            try
+            {
+                await committing.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+                sweep.Release();
+                await m_configManager.PushConfiguration.ApplyChanges.PendingApplyChangesTask
+                    .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Assert.That(sweep.NextListenerCuts, Is.Empty, "The apply is still running.");
+                Assert.That(drain.IsCompleted, Is.False, "The cut has not run yet.");
+                Assert.That(m_configManager.DrainPendingApplyChangesAsync().IsCompleted, Is.False);
+            }
+            finally
+            {
+                fail.TrySetResult(true);
+                await failing.ConfigureAwait(false);
+            }
+            Assert.That(ServiceResult.IsBad(await failing.ConfigureAwait(false)), Is.True);
+            await drain.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Assert.That(sweep.NextListenerCuts, Is.EqualTo([replaced.Thumbprint]));
+        }
+
+        /// <summary>
+        /// An apply that fails while an earlier cut is inside a listener gets a grace
+        /// period for its response: the remaining cuts wait for it.
+        /// </summary>
+        [Test]
+        public async Task ApplyThatFailsDuringAnEarlierCutKeepsItsGracePeriodAsync()
+        {
+            using Certificate replaced = CertificateBuilder.Create("CN=Rotation Replaced").CreateForRSA();
+            await using var sweep = new PausedSweep(this);
+            await ApplyRotationAsync(
+                ObjectTypeIds.RsaSha256ApplicationCertificateType, replaced).ConfigureAwait(false);
+            await sweep.Entered.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            PushConfigurationApplyChanges applyChanges = m_configManager.PushConfiguration.ApplyChanges;
+            Task cut = applyChanges.PendingApplyChangesTask;
+
+            ServiceResult result = await StartFailingApplyAsync(
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
+                Task.CompletedTask).ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsBad(result), Is.True);
+            Assert.That(applyChanges.PendingApplyChangesTask, Is.Not.SameAs(cut), "A successor is reserved.");
+            sweep.Release();
+            await m_configManager.DrainPendingApplyChangesAsync().WaitAsync(TimeSpan.FromSeconds(30))
+                .ConfigureAwait(false);
+            // The first cut stopped after the paused listener; the successor ran in full.
+            Assert.That(sweep.PausedListenerCuts, Is.EqualTo([replaced.Thumbprint, replaced.Thumbprint]));
+            Assert.That(sweep.NextListenerCuts, Is.EqualTo([replaced.Thumbprint]));
+        }
+
+        /// <summary>
+        /// The cuts of an apply are left to a later one and are dropped by a shutdown while
+        /// the apply still runs its TrustList effects. A drain waits for those effects.
+        /// </summary>
+        [Test]
+        public async Task DrainWaitsForAnApplyWhoseLeftCutsWereDroppedAsync()
+        {
+            using Certificate replaced = CertificateBuilder.Create("CN=Rotation Replaced").CreateForRSA();
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var handler = new Mock<IPushConfigurationTrustListEffectHandler>();
+            handler.Setup(h => h.ApplyAsync(
+                    It.IsAny<PushConfigurationTrustListEffectContext>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    entered.TrySetResult(true);
+                    return new ValueTask(release.Task);
+                });
+            var limit = TimeSpan.FromSeconds(30);
+            await using var sweep = new PausedSweep(this);
+            IPushConfigurationTrustListEffectHandler original = ReplaceEffectHandler(m_configManager, handler.Object);
+            var committing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fail = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<ServiceResult> failing = Task.FromResult(ServiceResult.Good);
+            try
+            {
+                await ApplyRotationAsync(
+                    ObjectTypeIds.RsaSha256ApplicationCertificateType,
+                    replaced,
+                    ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup_TrustList)
+                    .ConfigureAwait(false);
+                await sweep.Entered.WaitAsync(limit).ConfigureAwait(false);
+                Task drain = m_configManager.DrainPendingApplyChangesAsync();
+                failing = StartFailingApplyAsync(committing, fail.Task);
+                await committing.Task.WaitAsync(limit).ConfigureAwait(false);
+                sweep.Release();
+                await entered.Task.WaitAsync(limit).ConfigureAwait(false);
+
+                m_configManager.PushConfiguration.ApplyChanges.ReleaseDeferredWork();
+
+                Assert.That(
+                    async () => await drain.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false),
+                    Throws.InstanceOf<TimeoutException>());
+                release.TrySetResult(true);
+                await drain.WaitAsync(limit).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+                fail.TrySetResult(true);
+                await failing.WaitAsync(limit).ConfigureAwait(false);
+                await m_configManager.DrainPendingApplyChangesAsync().WaitAsync(limit).ConfigureAwait(false);
+                ReplaceEffectHandler(m_configManager, original);
+            }
+        }
+
+        private Task<ServiceResult> StartFailingApplyAsync(TaskCompletionSource<bool> committing, Task fail)
+        {
+            var sessionId = new NodeId(Guid.NewGuid(), 1);
+            GetCoordinator(m_configManager).Stage(sessionId, new PushConfigurationOperation
+            {
+                CommitAsync = async _ =>
+                {
+                    committing.TrySetResult(true);
+                    await fail.ConfigureAwait(false);
+                    throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
+                }
+            });
+            return InvokeApplyChangesAsync(sessionId);
+        }
+
+        private async Task ApplyRotationAsync(
+            NodeId certificateType,
+            Certificate oldCertificate,
+            NodeId affectedTrustList = default)
+        {
+            var sessionId = new NodeId(Guid.NewGuid(), 1);
+            GetCoordinator(m_configManager).Stage(sessionId, new PushConfigurationOperation
+            {
+                AffectedCertificateGroup =
+                    ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
+                AffectedTrustList = affectedTrustList,
+                CommitAsync = _ =>
+                {
+                    m_configManager.PushConfiguration.RegisterPendingRotation(certificateType, oldCertificate);
+                    return Task.CompletedTask;
+                }
+            });
+            ServiceResult result = await InvokeApplyChangesAsync(sessionId).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(result), Is.True);
+        }
+
+        /// <summary>
+        /// Replaces the transport listeners of the server by two that record their
+        /// channel cuts. The first one holds its first cut until it is released.
+        /// </summary>
+        private sealed class PausedSweep : IAsyncDisposable
+        {
+            public PausedSweep(ServerConfigurationServiceTrustListEffectsTests owner)
+            {
+                m_manager = owner.m_configManager;
+                m_server = (ServerInternalData)owner.m_server.CurrentInstance;
+                m_originalListeners = m_server.TransportListeners;
+                m_originalGrace = m_manager.ApplyChangesGracePeriod;
+                m_manager.ApplyChangesGracePeriod = TimeSpan.Zero;
+                m_server.SetTransportListenerRegistry(
+                [
+                    CreateListener(PausedListenerCuts, m_released.Task),
+                    CreateListener(NextListenerCuts, Task.CompletedTask)
+                ]);
+            }
+
+            public Task Entered => m_entered.Task;
+
+            public List<string> PausedListenerCuts { get; } = [];
+
+            public List<string> NextListenerCuts { get; } = [];
+
+            public void Release()
+            {
+                m_released.TrySetResult(true);
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                Release();
+                await m_manager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
+                m_server.SetTransportListenerRegistry(m_originalListeners);
+                m_manager.ApplyChangesGracePeriod = m_originalGrace;
+            }
+
+            private ITransportListener CreateListener(List<string> cuts, Task released)
+            {
+                var listener = new Mock<ITransportListener>();
+                listener.As<ITransportListenerCertificateRotation>()
+                    .Setup(l => l.CloseChannelsForCertificateAsync(
+                        It.IsAny<Certificate>(), It.IsAny<CancellationToken>()))
+                    .Returns(async (Certificate old, CancellationToken _) =>
+                    {
+                        cuts.Add(old.Thumbprint);
+                        m_entered.TrySetResult(true);
+                        await released.ConfigureAwait(false);
+                        return (IReadOnlyList<string>)[];
+                    });
+                return listener.Object;
+            }
+
+            private readonly ServerConfigurationService m_manager;
+            private readonly ServerInternalData m_server;
+            private readonly IReadOnlyList<ITransportListener> m_originalListeners;
+            private readonly TimeSpan m_originalGrace;
+            private readonly TaskCompletionSource<bool> m_entered =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> m_released =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         private async Task<ServiceResult> InvokeApplyChangesAsync(NodeId sessionId)
