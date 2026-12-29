@@ -1050,9 +1050,12 @@ response must fit both the negotiated message size and the payload capacity of t
 In a batch of `GetClip` calls, the server can omit bytes from an earlier result with a usable
 reference to make room for a later result that needs its bytes. It does not repeat the acquisition.
 If the batch still cannot fit, the server returns `Bad_ResponseTooLarge`.
-A Read or a new Publish can omit oversized inline values with
-`Bad_EncodingLimitsExceeded`, without modifying the stored clip or dropping its separately
-requested metadata. An envelope is never returned with bytes that do not match its digest.
+For Read and the first delivery of a Publish message, the server reserves space for required
+data, including any separately requested metadata. If the response is too large, the server
+omits the inline values that save the most bytes first, keeping earlier values on ties.
+Each omitted value reports `Bad_EncodingLimitsExceeded`. This does not change the stored clip.
+Republish returns the original delivery, and an envelope is never returned with bytes that
+do not match its digest.
 Disabling inline publication does not prevent an otherwise eligible method response from
 including bytes, and does not suppress metadata. `LatestClip` and
 `LatestClipMetadata` are the "read the latest" variant of the same

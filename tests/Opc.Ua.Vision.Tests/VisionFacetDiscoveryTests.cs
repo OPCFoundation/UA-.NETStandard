@@ -607,7 +607,7 @@ namespace Opc.Ua.Vision.Tests
             ReadResponse read = await session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 [readInline, readInline, readMetadata], ct).ConfigureAwait(false);
             Assert.That(read.Results, Has.Count.EqualTo(3));
-            AssertOmitted(read.Results[0]);
+            AssertInline(read.Results[0]);
             AssertOmitted(read.Results[1]);
             AssertMetadata(read.Results[2]);
 
@@ -633,8 +633,10 @@ namespace Opc.Ua.Vision.Tests
                     out DataChangeNotification? notification, session.MessageContext), Is.True);
                 Assert.That(notification!.MonitoredItems.Count, Is.EqualTo(3));
                 var delivered = notification.MonitoredItems.ToList().ToDictionary(item => item.ClientHandle);
-                AssertOmitted(delivered[1].Value);
-                AssertOmitted(delivered[2].Value);
+                // The two monitored items can be queued in either order.
+                uint kept = StatusCode.IsGood(delivered[1].Value.StatusCode) ? 1u : 2u;
+                AssertInline(delivered[kept].Value);
+                AssertOmitted(delivered[kept == 1 ? 2u : 1u].Value);
                 AssertMetadata(delivered[3].Value);
             }
             finally
@@ -643,9 +645,7 @@ namespace Opc.Ua.Vision.Tests
             }
 
             DataValue untouched = await session.ReadValueAsync(inline, ct).ConfigureAwait(false);
-            Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(untouched.WrappedValue.TryGetValue(out ByteString bytes), Is.True);
-            Assert.That(bytes.Span.SequenceEqual(expectedBytes), Is.True);
+            AssertInline(untouched);
 
             var untrimmed = new ReadResponse { ResponseHeader = read.ResponseHeader, Results = [untouched, untouched] };
             int bodySize = BinaryEncoder.EncodeMessage(untrimmed, session.MessageContext).Length;
@@ -657,7 +657,7 @@ namespace Opc.Ua.Vision.Tests
             ReadResponse chunkLimited = await session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 [readInline, readInline], ct).ConfigureAwait(false);
             Assert.That(chunkLimited.Results, Has.Count.EqualTo(2));
-            AssertOmitted(chunkLimited.Results[0]);
+            AssertInline(chunkLimited.Results[0]);
             AssertOmitted(chunkLimited.Results[1]);
 
             static MonitoredItemCreateRequest Monitor(ReadValueId node, uint handle)
@@ -676,7 +676,14 @@ namespace Opc.Ua.Vision.Tests
                 };
             }
 
-            static void AssertOmitted(DataValue value)
+            void AssertInline(in DataValue value)
+            {
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(value.WrappedValue.TryGetValue(out ByteString bytes), Is.True);
+                Assert.That(bytes.Span.SequenceEqual(expectedBytes), Is.True);
+            }
+
+            static void AssertOmitted(in DataValue value)
             {
                 Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
                 Assert.That(value.WrappedValue.IsNull, Is.True);
