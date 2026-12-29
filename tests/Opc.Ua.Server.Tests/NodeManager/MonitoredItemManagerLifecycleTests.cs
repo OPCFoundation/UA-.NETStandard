@@ -1770,6 +1770,89 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A node deletion succeeds when the client deletes monitored items of the node after
+        /// the deletion captured them, and it does not try to restore items the client deleted.
+        /// </summary>
+        [TestCase(ManagerPath.AsyncMonitoredNode, false)]
+        [TestCase(ManagerPath.AsyncMonitoredNode, true)]
+        [TestCase(ManagerPath.AsyncSamplingGroup, false)]
+        [TestCase(ManagerPath.AsyncSamplingGroup, true)]
+        public async Task NodeDeletionIgnoresItemsDeletedByTheClientMeanwhileAsync(
+            ManagerPath path,
+            bool deleteReleasedItem)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(
+                out MonitoredItemQueueFactory queueFactory);
+            using (queueFactory)
+            using (ManagerOwner owner = CreateManager(server.Object, path))
+            {
+                var root = new BaseObjectState(null)
+                {
+                    NodeId = new NodeId("ClientDeletionRoot", owner.NamespaceIndex),
+                    BrowseName = new QualifiedName("ClientDeletionRoot", owner.NamespaceIndex),
+                    EventNotifier = EventNotifiers.SubscribeToEvents
+                };
+                root.CreateAsPredefinedNode(owner.SystemContext);
+                var value = new BaseDataVariableState(root)
+                {
+                    NodeId = new NodeId("ClientDeletionValue", owner.NamespaceIndex),
+                    BrowseName = new QualifiedName("ClientDeletionValue", owner.NamespaceIndex),
+                    ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                    DataType = DataTypeIds.Int32,
+                    Value = 1
+                };
+                value.CreateAsPredefinedNode(owner.SystemContext);
+                root.AddChild(value);
+                await owner.AddNodeAsync(root).ConfigureAwait(false);
+                using EventMonitoredItem eventItem = CreateEventMonitoredItem(
+                    server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), root.NodeId, 2);
+                using DataChangeMonitoredItem valueItem = CreateMonitoredItem(
+                    server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), value.NodeId, 3);
+                MonitoredItem eventLifecycle = eventItem;
+                MonitoredItem valueLifecycle = valueItem;
+                eventLifecycle.ReleaseSource();
+                valueLifecycle.ReleaseSource();
+                Assert.That(ServiceResult.IsGood(
+                    await owner.Lifecycle.AdoptSourceAsync(eventItem).ConfigureAwait(false)), Is.True);
+                Assert.That(ServiceResult.IsGood(
+                    await owner.Lifecycle.AdoptSourceAsync(valueItem).ConfigureAwait(false)), Is.True);
+
+                // The client deletes its items between the release of the event item and the value item.
+                bool clientDeleted = false;
+                owner.SetEventSubscriptionCallback(unsubscribe =>
+                {
+                    if (!unsubscribe || clientDeleted)
+                    {
+                        return;
+                    }
+                    clientDeleted = true;
+                    Assert.That(owner.CaptureMonitoredItems(), Is.EqualTo(new[] { valueItem }));
+                    ((IMonitoredItemGenerationBinding)valueItem).UnbindSubscription(valueItem.SubscriptionCallback!);
+                    owner.DeleteMonitoredItem(valueItem);
+                    if (deleteReleasedItem)
+                    {
+                        ((IMonitoredItemGenerationBinding)eventItem).UnbindSubscription(eventItem.SubscriptionCallback!);
+                        eventItem.Dispose();
+                    }
+                });
+
+                bool deleted = await owner.DeleteNodeAsync(root.NodeId).ConfigureAwait(false);
+                owner.SetEventSubscriptionCallback(static _ => { });
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(clientDeleted, Is.True);
+                    Assert.That(deleted, Is.True);
+                    Assert.That(owner.ContainsNode(root.NodeId), Is.False);
+                    Assert.That(owner.ContainsNode(value.NodeId), Is.False);
+                    Assert.That(owner.CaptureMonitoredItems(), Is.Empty);
+                    Assert.That(eventLifecycle.IsSourceUnavailable, Is.True);
+                    Assert.That(valueLifecycle.IsRemoved, Is.True);
+                }
+            }
+        }
+
+        /// <summary>
         /// A timed-out restoration does not consume the cleanup budget of the next surviving item.
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode)]
@@ -5911,6 +5994,21 @@ namespace Opc.Ua.Server.Tests
                     callback(node);
                     return default;
                 };
+            }
+
+            /// <summary>
+            /// Deletes an item through the manager's DeleteMonitoredItems path, as a client request does.
+            /// </summary>
+            public void DeleteMonitoredItem(IMonitoredItem item)
+            {
+                var processed = new List<bool> { false };
+                var errors = new List<ServiceResult> { null! };
+                m_asyncManager.DeleteMonitoredItemsAsync(
+                    new OperationContext(new RequestHeader(), null, RequestType.DeleteMonitoredItems, RequestLifetime.None),
+                    [item],
+                    processed,
+                    errors).AsTask().GetAwaiter().GetResult();
+                Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
             }
 
             public ValueTask<bool> DeleteNodeAsync(NodeId nodeId)
