@@ -420,6 +420,50 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The callback of an earlier item can grant the permission a later item needs, so an item
+        /// is refused only after the items before it took effect.
+        /// </summary>
+        /// <param name="delete">Whether references are deleted.</param>
+        [Test]
+        public async Task ReferenceIsRefusedOnlyAfterTheItemsBeforeItAsync([Values] bool delete)
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            NodeId first = harness.A.Node("object-1");
+            NodeId second = harness.A.Node("object-2");
+            NodeId granted = harness.B.Node("object-1");
+            NodeId revoked = harness.B.Node("object-2");
+            NodeId target = harness.C.Node("object-1");
+            harness.B.Revoked["object-1"] = true;
+            harness.B.Revoked["object-2"] = true;
+            harness.A.AfterChange = () => harness.B.Revoked.TryRemove("object-1", out _);
+
+            // no item shares a node with an item before it, apart from the target.
+            ArrayOf<StatusCode> results = delete
+                ? await harness.DeleteReferencesAsync(
+                    Harness.DeleteReference(first, target),
+                    Harness.DeleteReference(granted, target),
+                    Harness.DeleteReference(revoked, target),
+                    Harness.DeleteReference(second, target)).ConfigureAwait(false)
+                : await harness.AddReferencesAsync(
+                    Harness.AddReference(first, target),
+                    Harness.AddReference(granted, target),
+                    Harness.AddReference(revoked, target),
+                    Harness.AddReference(second, target)).ConfigureAwait(false);
+
+            string service = delete ? "DeleteReferences" : "AddReferences";
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results), Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.Good, StatusCodes.BadUserAccessDenied, StatusCodes.Good
+                }));
+                Assert.That(harness.B.Calls(service), Is.EqualTo(new[] { new[] { 1 } }));
+                Assert.That(harness.A.Calls(service), Is.EqualTo(new[] { new[] { 0 }, new[] { 3 } }));
+            });
+        }
+
+        /// <summary>
         /// The data model allows one type definition, so the second one is checked after the
         /// owner added the first one, and the reference after them is added in its own call.
         /// </summary>
@@ -458,14 +502,39 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Harness.AddReference(source, harness.B.Node("object-2"))
                 ];
             }
+        }
 
-            static AddReferencesItem TypeDefinition(NodeId source, NodeId target)
+        /// <summary>
+        /// A type definition that is accepted only after the items before it still restricts the
+        /// items after it.
+        /// </summary>
+        [Test]
+        public async Task TypeDefinitionAcceptedAfterTheItemsBeforeItAllowsNoSecondOneAsync()
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            harness.A.KeepReferences("object-1");
+            harness.A.Revoked["object-1"] = true;
+            harness.C.AfterChange = () => harness.A.Revoked.TryRemove("object-1", out _);
+            NodeId source = harness.A.Node("object-1");
+
+            ArrayOf<StatusCode> results = await harness.AddReferencesAsync(
+                Harness.AddReference(harness.C.Node("object-1"), harness.C.Node("object-2")),
+                TypeDefinition(source, harness.B.Node(FakeOwner.TypePrefix + "1")),
+                TypeDefinition(source, harness.B.Node(FakeOwner.TypePrefix + "2"))).ConfigureAwait(false);
+
+            Assert.That(Items(results), Is.EqualTo(new StatusCode[]
             {
-                AddReferencesItem item = Harness.AddReference(source, target);
-                item.ReferenceTypeId = ReferenceTypeIds.HasTypeDefinition;
-                item.TargetNodeClass = NodeClass.ObjectType;
-                return item;
-            }
+                StatusCodes.Good, StatusCodes.Good, StatusCodes.BadReferenceNotAllowed
+            }));
+        }
+
+        private static AddReferencesItem TypeDefinition(NodeId source, NodeId target)
+        {
+            AddReferencesItem item = Harness.AddReference(source, target);
+            item.ReferenceTypeId = ReferenceTypeIds.HasTypeDefinition;
+            item.TargetNodeClass = NodeClass.ObjectType;
+            return item;
         }
 
         [Test]

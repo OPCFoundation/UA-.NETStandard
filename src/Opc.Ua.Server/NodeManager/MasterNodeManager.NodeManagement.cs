@@ -340,29 +340,34 @@ namespace Opc.Ua.Server
                     await ValidateNodeManagementItemAsync(
                         () => ValidateAddReferenceAsync(context, ii, item, cancellationToken), cancellationToken)
                         .ConfigureAwait(false);
+
+                if (batch.Changes.Count > 0 &&
+                    (error != null ||
+                        batch.DependsOn(
+                            item.SourceNodeId,
+                            change!.TargetNodeId,
+                            item.IsForward,
+                            IsConstrainedReferenceType(item.ReferenceTypeId))))
+                {
+                    await AddReferencesBatchAsync(context, batch, results, cancellationToken).ConfigureAwait(false);
+
+                    // the owners of the batch can change what the item was validated against, such as
+                    // the permissions of a node they share, in both directions: the item can be
+                    // refused only because the batch did not take effect yet.
+                    (error, change) = await ValidateNodeManagementItemAsync(
+                        () => ValidateAddReferenceAsync(context, ii, item, cancellationToken), cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 if (error != null)
                 {
                     results[ii] = error;
                     continue;
                 }
-
-                bool isConstrained = IsConstrainedReferenceType(item.ReferenceTypeId);
-                if (batch.DependsOn(item.SourceNodeId, change!.TargetNodeId, item.IsForward, isConstrained))
-                {
-                    await AddReferencesBatchAsync(context, batch, results, cancellationToken).ConfigureAwait(false);
-
-                    // the owners of the batch can change what the item was validated against,
-                    // such as the permissions of a node they share.
-                    (error, change) = await ValidateNodeManagementItemAsync(
-                        () => ValidateAddReferenceAsync(context, ii, item, cancellationToken), cancellationToken)
-                        .ConfigureAwait(false);
-                    if (error != null)
-                    {
-                        results[ii] = error;
-                        continue;
-                    }
-                }
-                batch.Add(change!, item.SourceNodeId, item.IsForward, isConstrained);
+                batch.Add(
+                    change!,
+                    item.SourceNodeId,
+                    item.IsForward,
+                    IsConstrainedReferenceType(item.ReferenceTypeId));
             }
             await AddReferencesBatchAsync(context, batch, results, cancellationToken).ConfigureAwait(false);
 
@@ -393,28 +398,25 @@ namespace Opc.Ua.Server
                     await ValidateNodeManagementItemAsync(
                         () => ValidateDeleteReferenceAsync(context, ii, item, cancellationToken), cancellationToken)
                         .ConfigureAwait(false);
-                if (error != null)
-                {
-                    results[ii] = error;
-                    continue;
-                }
 
-                if (batch.DependsOn(
-                    item.SourceNodeId, change!.TargetNodeId, item.IsForward, isConstrained: false))
+                if (batch.Changes.Count > 0 &&
+                    (error != null || batch.DependsOn(
+                        item.SourceNodeId, change!.TargetNodeId, item.IsForward, isConstrained: false)))
                 {
                     await DeleteReferencesBatchAsync(context, batch, results, cancellationToken)
                         .ConfigureAwait(false);
 
-                    // the owners of the batch can change what the item was validated against,
-                    // such as the permissions of a node they share.
+                    // the owners of the batch can change what the item was validated against, such as
+                    // the permissions of a node they share, in both directions: the item can be
+                    // refused only because the batch did not take effect yet.
                     (error, change) = await ValidateNodeManagementItemAsync(
                         () => ValidateDeleteReferenceAsync(context, ii, item, cancellationToken), cancellationToken)
                         .ConfigureAwait(false);
-                    if (error != null)
-                    {
-                        results[ii] = error;
-                        continue;
-                    }
+                }
+                if (error != null)
+                {
+                    results[ii] = error;
+                    continue;
                 }
                 batch.Add(change!, item.SourceNodeId, item.IsForward, isConstrained: false);
             }
