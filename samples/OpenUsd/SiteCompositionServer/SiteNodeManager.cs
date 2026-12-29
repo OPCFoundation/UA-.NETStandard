@@ -372,8 +372,8 @@ namespace SiteComposition
                 m_openUsdRoot.NodeId,
                 cancellationToken).ConfigureAwait(false);
         }
-
     }
+
     /// <summary>
     /// Namespaces this sample owns.
     /// </summary>
