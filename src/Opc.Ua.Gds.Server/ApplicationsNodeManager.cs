@@ -18,6 +18,7 @@ using Opc.Ua.Redaction;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
+using X509AuthorityKeyIdentifierExtension = Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension;
 
 namespace Opc.Ua.Gds.Server
 {
@@ -846,14 +847,15 @@ namespace Opc.Ua.Gds.Server
         /// used as the additional chain-building candidate set so the
         /// helper does not contend with concurrent
         /// <c>SigningRequestAsync</c> / <c>NewKeyPairRequestAsync</c>
-        /// writes against the CertificateGroup's AuthoritiesStore.
+        /// writes against the CertificateGroup's AuthoritiesStore. The
+        /// stores of the group are only read if a CA of the group has an
+        /// issuer itself.
         /// </remarks>
-#pragma warning disable CA1822 // method uses instance fields via the captured certificateGroup parameter
-        private ArrayOf<ByteString> BuildIssuerCertificateChain(
+        internal async ValueTask<ArrayOf<ByteString>> BuildIssuerCertificateChainAsync(
             Certificate certificate,
             ICertificateGroup certificateGroup,
-            NodeId certificateTypeNodeId)
-#pragma warning restore CA1822
+            NodeId certificateTypeNodeId,
+            CancellationToken cancellationToken)
         {
             var issuerChain = new List<ByteString>();
             var clones = new List<X509Certificate2>();
@@ -861,6 +863,7 @@ namespace Opc.Ua.Gds.Server
             try
             {
                 var candidates = new X509Certificate2Collection();
+                bool hasParent = false;
 
                 // Use the in-memory CA cert(s) the CertificateGroup
                 // already exposes; clone the byte arrays so the chain
@@ -874,30 +877,69 @@ namespace Opc.Ua.Gds.Server
                     X509Certificate2 clone = X509CertificateLoader.LoadCertificate(kvp.Value.RawData);
                     clones.Add(clone);
                     candidates.Add(clone);
+                    // a CA can have the subject or the key of its issuer.
+                    hasParent |= !X509Utils.IsSelfSigned(kvp.Value) ||
+                        !X509Utils.VerifySelfSigned(kvp.Value);
                 }
 
-                using var chain = new X509Chain();
-                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                chain.ChainPolicy.VerificationFlags =
-                    X509VerificationFlags.AllowUnknownCertificateAuthority |
-                    X509VerificationFlags.IgnoreEndRevocationUnknown |
-                    X509VerificationFlags.IgnoreCertificateAuthorityRevocationUnknown |
-                    X509VerificationFlags.IgnoreCtlNotTimeValid |
-                    X509VerificationFlags.IgnoreRootRevocationUnknown;
-                chain.ChainPolicy.ExtraStore.AddRange(candidates);
+                if (hasParent)
+                {
+                    using CertificateCollection parents = await LoadGroupIssuersAsync(
+                        certificateGroup, cancellationToken).ConfigureAwait(false);
+                    foreach (Certificate parent in parents)
+                    {
+                        X509Certificate2 clone = X509CertificateLoader.LoadCertificate(parent.RawData);
+                        clones.Add(clone);
+                        candidates.Add(clone);
+                    }
+                }
+
+                var policy = new X509ChainPolicy
+                {
+                    RevocationMode = X509RevocationMode.NoCheck,
+                    VerificationFlags =
+                        X509VerificationFlags.AllowUnknownCertificateAuthority |
+                        X509VerificationFlags.IgnoreEndRevocationUnknown |
+                        X509VerificationFlags.IgnoreCertificateAuthorityRevocationUnknown |
+                        X509VerificationFlags.IgnoreCtlNotTimeValid |
+                        X509VerificationFlags.IgnoreRootRevocationUnknown
+                };
+                policy.ExtraStore.AddRange(candidates);
 
                 using X509Certificate2 leaf = certificate.AsX509Certificate2();
-                if (chain.Build(leaf))
+                using X509Chain chain = CertificateChainBuilder.Build(
+                    leaf, policy, allowDownload: false, out bool isValid);
+                if (isValid)
                 {
                     // ChainElements is leaf-first; skip the leaf and emit
                     // the remaining issuers in order (immediate issuer
                     // first).
+                    bool linked = true;
                     for (int i = 1; i < chain.ChainElements.Count; i++)
                     {
-                        byte[] raw = chain.ChainElements[i].Certificate.RawData;
-                        issuerChain.Add(ByteString.From(raw));
+                        X509Certificate2 issuer = chain.ChainElements[i].Certificate;
+                        linked &= NamesIssuer(chain.ChainElements[i - 1].Certificate, issuer);
+                        issuerChain.Add(ByteString.From(issuer.RawData));
+                        // prefer the choice of the platform, which can be from its own stores.
+                        candidates.Insert(i - 1, issuer);
+                    }
+
+                    // Windows finds issuers by key. With a CA that has the same
+                    // key as its issuer it leaves out the CA or ends the chain there.
+                    X509Certificate2 last = chain.ChainElements[^1].Certificate;
+                    if (!linked || !NamesIssuer(last, last))
+                    {
+                        List<ByteString> issuers = FindNamedIssuers(leaf, candidates);
+                        if (issuers.Count >= issuerChain.Count)
+                        {
+                            issuerChain = issuers;
+                        }
                     }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -923,6 +965,149 @@ namespace Opc.Ua.Gds.Server
             }
 
             return [.. issuerChain];
+        }
+
+        /// <summary>
+        /// Follows the issuer names, key identifiers and signatures from <paramref name="certificate"/>
+        /// up to a self-signed certificate or the last issuer in <paramref name="candidates"/>.
+        /// Prefers the first candidate that is valid now.
+        /// </summary>
+        private static List<ByteString> FindNamedIssuers(
+            X509Certificate2 certificate,
+            X509Certificate2Collection candidates)
+        {
+            DateTime now = DateTime.Now;
+            var issuers = new List<ByteString>();
+            X509Certificate2? current = certificate;
+            while (current != null && !IsIssuer(current, current))
+            {
+                X509Certificate2? issuer = null;
+                foreach (X509Certificate2 candidate in candidates)
+                {
+                    bool isValid = candidate.NotBefore <= now && now <= candidate.NotAfter;
+                    if ((isValid || issuer == null) &&
+                        !issuers.Contains(ByteString.From(candidate.RawData)) &&
+                        IsIssuer(candidate, current))
+                    {
+                        issuer = candidate;
+                        if (isValid)
+                        {
+                            break;
+                        }
+                    }
+                }
+                if (issuer != null)
+                {
+                    issuers.Add(ByteString.From(issuer.RawData));
+                }
+                current = issuer;
+            }
+            return issuers;
+
+            static bool IsIssuer(X509Certificate2 issuer, X509Certificate2 subject)
+            {
+                if (!NamesIssuer(subject, issuer))
+                {
+                    return false;
+                }
+                try
+                {
+                    return new X509Signature(subject.RawData).Verify(issuer);
+                }
+                catch (CryptographicException)
+                {
+                    // X509Signature does not support all algorithms, e.g. RSA-PSS.
+                    // The chain is no trust decision, the key identifiers are sufficient.
+                    return NamesIssuer(subject, issuer, requireKeyIdentifier: true);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the issuer name and the authority key identifier of
+        /// <paramref name="certificate"/> match <paramref name="issuer"/>.
+        /// </summary>
+        private static bool NamesIssuer(
+            X509Certificate2 certificate,
+            X509Certificate2 issuer,
+            bool requireKeyIdentifier = false)
+        {
+            if (!X509Utils.CompareDistinguishedName(certificate.IssuerName, issuer.SubjectName))
+            {
+                return false;
+            }
+            X509AuthorityKeyIdentifierExtension? authority =
+                certificate.Extensions.FindExtension<X509AuthorityKeyIdentifierExtension>();
+            if (!string.IsNullOrEmpty(authority?.SerialNumber) &&
+                authority!.SerialNumber != issuer.SerialNumber)
+            {
+                return false;
+            }
+            string? issuerKey = issuer.Extensions
+                .FindExtension<X509SubjectKeyIdentifierExtension>()?.SubjectKeyIdentifier;
+            if (string.IsNullOrEmpty(authority?.KeyIdentifier) || string.IsNullOrEmpty(issuerKey))
+            {
+                return !requireKeyIdentifier;
+            }
+            return authority!.KeyIdentifier == issuerKey;
+        }
+
+        /// <summary>
+        /// Loads the CA certificates from the configured stores of a group. A
+        /// store that cannot be read is skipped.
+        /// </summary>
+        private async Task<CertificateCollection> LoadGroupIssuersAsync(
+            ICertificateGroup certificateGroup,
+            CancellationToken cancellationToken)
+        {
+            var stores = new List<CertificateStoreIdentifier?>
+            {
+                certificateGroup.AuthoritiesStore,
+                certificateGroup.IssuerCertificatesStore
+            };
+            foreach (string? path in new[]
+            {
+                certificateGroup.Configuration?.TrustedListPath,
+                certificateGroup.Configuration?.IssuerListPath
+            })
+            {
+                if (!string.IsNullOrEmpty(path))
+                {
+                    stores.Add(new CertificateStoreIdentifier(path!));
+                }
+            }
+
+            var issuers = new CertificateCollection();
+            foreach (CertificateStoreIdentifier? identifier in stores)
+            {
+                if (identifier == null)
+                {
+                    continue;
+                }
+                try
+                {
+                    using ICertificateStore store = OpenStore(identifier);
+                    using CertificateCollection certificates = await store.EnumerateAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                    foreach (Certificate candidate in certificates)
+                    {
+                        if (X509Utils.IsIssuerAllowed(candidate))
+                        {
+                            issuers.Add(candidate);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    issuers.Dispose();
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    m_logger.FailedToReadIssuerStore(ex, identifier.StorePath);
+                }
+            }
+            return issuers;
         }
 
         /// <summary>
@@ -2994,8 +3179,8 @@ namespace Opc.Ua.Gds.Server
                 // find it even when the publication never completes.
                 await RecordIssuedCertificateAsync(applicationId, certificate).ConfigureAwait(false);
 
-                result.IssuerCertificates = BuildIssuerCertificateChain(
-                    certificate, certificateGroup, certificateTypeNodeId);
+                result.IssuerCertificates = await BuildIssuerCertificateChainAsync(
+                    certificate, certificateGroup, certificateTypeNodeId, cancellationToken).ConfigureAwait(false);
                 return result;
             }
             finally
@@ -4001,5 +4186,12 @@ namespace Opc.Ua.Gds.Server
             this ILogger logger,
             Exception exception,
             NodeId certificateGroupId);
+
+        [LoggerMessage(EventId = GdsServerCommonEventIds.ApplicationsNodeManager + 23, Level = LogLevel.Warning,
+            Message = "Failed to read the issuer certificates from {StorePath}.")]
+        public static partial void FailedToReadIssuerStore(
+            this ILogger logger,
+            Exception exception,
+            [FilePath] string? storePath);
     }
 }
