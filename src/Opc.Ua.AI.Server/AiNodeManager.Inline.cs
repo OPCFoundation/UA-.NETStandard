@@ -51,7 +51,8 @@ namespace Opc.Ua.AI.Server
             {
                 return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
             }
-            long started = exactPair || holdLast is not null ? InlineHoldLastClock.GetTimestamp() : 0;
+            long started = exactPair || holdLast is not null || m_modelAdoptions is not null
+                ? InlineHoldLastClock.GetTimestamp() : 0;
 
             ServiceResult authorization = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
                 .ConfigureAwait(false);
@@ -137,10 +138,15 @@ namespace Opc.Ua.AI.Server
                 ? null
                 : await OfferRetainedInferenceModelAsync(context, method, deployment, model, ct)
                     .ConfigureAwait(false);
+            if (retainedInvocation is not null &&
+                InlineHoldLastClock.GetElapsedTime(started).TotalMilliseconds >= TimeoutOrDefault(timeout))
+            {
+                return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadTimeout };
+            }
             RecordAttempt(
                 deployment, result.FinishReason is not (FinishReasonEnum.Error or FinishReasonEnum.Cancelled));
             InvokeMethodStateResult response = ProjectInlineResult(result, model);
-            retainedInvocation?.Commit();
+            retainedInvocation?.Commit(context);
             return response;
         }
 
@@ -284,17 +290,29 @@ namespace Opc.Ua.AI.Server
                 var key = (deploymentNodeId, target);
                 if (m_answeringModels.TryGetValue(key, out RetainedInferenceModel? model))
                 {
-                    if (ResolvePublishedModel(model) is null)
+                    if (ResolvePublishedModel(model) is not null)
+                    {
+                        return model;
+                    }
+
+                    m_answeringModels.Remove(key);
+                    m_retainedModels.Remove(model.ModelNodeId);
+                    // A consumer must not adopt a different instance on this stale invocation.
+                    if (m_definition.RetainedModelConsumer is not null)
                     {
                         throw new ServiceResultException(StatusCodes.BadInvalidState);
                     }
-                    return model;
                 }
 
+                if (m_root?.Models is not { } models ||
+                    !ReferenceEquals(FindPredefinedNode<FolderState>(models.NodeId), models))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
                 InferenceModelIdentity identity = target.CopyIdentity();
-                string browseName = FormattableString.Invariant($"AnsweringModel_{m_answeringModels.Count + 1}");
-                ModelState node = CreateModel(target.Model, browseName, identity);
-                AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false });
+                string browseName = FormattableString.Invariant($"AnsweringModel_{++m_answeringModelSequence}");
+                ModelState node = CreateDetachedModel(target.Model, browseName, identity);
+                AddressSpace.AddNode(node, new AddNodeOptions { ParentId = models.NodeId, EmitModelChange = false });
 
                 model = new RetainedInferenceModel(deploymentNodeId, target.DeploymentId, node, identity);
                 m_answeringModels.Add(key, model);
@@ -362,16 +380,36 @@ namespace Opc.Ua.AI.Server
 
             public RetainedInferenceModelInvocation Invocation { get; }
 
-            public void Commit()
+            public void Commit(ISystemContext context, HeldInlineReceipt? receipt = null)
             {
+                if (context is CallResultContext call)
+                {
+                    m_receipt = receipt;
+                    call.Completion = CompleteResponse;
+                    m_deferred = true;
+                    return;
+                }
                 Invocation.Complete(accepted: true);
+                receipt?.Commit();
             }
 
             public void Dispose()
             {
+                if (!m_deferred)
+                {
+                    CompleteResponse(accepted: false);
+                }
+            }
+
+            private void CompleteResponse(bool accepted)
+            {
                 try
                 {
-                    Invocation.Dispose();
+                    Invocation.Complete(accepted);
+                    if (accepted)
+                    {
+                        m_receipt?.Commit();
+                    }
                 }
                 finally
                 {
@@ -380,9 +418,12 @@ namespace Opc.Ua.AI.Server
             }
 
             private readonly GenerationGate.Lease m_lease;
+            private HeldInlineReceipt? m_receipt;
+            private bool m_deferred;
         }
 
         private readonly Dictionary<(NodeId, InferenceAnsweringTarget), RetainedInferenceModel> m_answeringModels = [];
         private readonly Dictionary<NodeId, RetainedInferenceModel> m_retainedModels = [];
+        private long m_answeringModelSequence;
     }
 }

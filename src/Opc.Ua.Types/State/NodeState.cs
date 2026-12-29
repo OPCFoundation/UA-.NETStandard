@@ -6291,6 +6291,7 @@ namespace Opc.Ua
         /// live tree wants.
         /// </param>
         /// <returns>The child if available. Null otherwise.</returns>
+        /// <exception cref="InvalidOperationException">The parent is being removed.</exception>
         public virtual BaseInstanceState? CreateChild(
             ISystemContext context,
             QualifiedName browseName,
@@ -6301,6 +6302,7 @@ namespace Opc.Ua
                 return null;
             }
 
+            using var attachment = new ChildAttachment(this);
             return FindChild(context, browseName, true, null, assignInstanceNodeIds);
         }
 
@@ -6310,6 +6312,7 @@ namespace Opc.Ua
         /// <param name="context">The context to use.</param>
         /// <param name="child">The child to add or replace.</param>
         /// <exception cref="ArgumentException"></exception>
+        /// <exception cref="InvalidOperationException">The parent is being removed.</exception>
         public virtual void ReplaceChild(ISystemContext context, BaseInstanceState child)
         {
             if (child == null || child.BrowseName.IsNull)
@@ -6317,6 +6320,7 @@ namespace Opc.Ua
                 throw new ArgumentException("Cannot replace child without a browse name.");
             }
 
+            using var attachment = new ChildAttachment(this);
             FindChild(context, child.BrowseName, true, child);
         }
 
@@ -6359,6 +6363,7 @@ namespace Opc.Ua
             adopted = null;
             explicitSlotFound = false;
 
+            using var attachment = new ChildAttachment(this);
             BaseInstanceState? existing = FindChild(
                 context,
                 replacement.BrowseName,
@@ -6490,8 +6495,10 @@ namespace Opc.Ua
         /// <summary>
         /// Adds a child to the node.
         /// </summary>
+        /// <exception cref="InvalidOperationException">The parent is being removed.</exception>
         public void AddChild(BaseInstanceState child)
         {
+            using var attachment = new ChildAttachment(this);
             if (!ReferenceEquals(child.Parent, this))
             {
                 child.Parent = this;
@@ -6513,6 +6520,32 @@ namespace Opc.Ua
                     index.OnAdded(m_children, child);
                 }
             }
+        }
+
+        /// <summary>
+        /// Excludes direct child additions while a manager validates and removes a captured subtree.
+        /// </summary>
+        internal bool TrySuspendChildAttachments() => m_childAttachments.TryClose();
+
+        /// <summary>
+        /// Releases the manager's reservation after removal or failed validation.
+        /// </summary>
+        internal void ResumeChildAttachments() => m_childAttachments.Reopen();
+
+        private readonly struct ChildAttachment : IDisposable
+        {
+            public ChildAttachment(NodeState parent)
+            {
+                if (!parent.m_childAttachments.TryEnter())
+                {
+                    throw new InvalidOperationException("Cannot attach a child while its parent is being removed.");
+                }
+                m_parent = parent;
+            }
+
+            public void Dispose() => m_parent.m_childAttachments.Exit();
+
+            private readonly NodeState m_parent;
         }
 
         /// <summary>
@@ -7908,6 +7941,7 @@ namespace Opc.Ua
         /// having no children without taking any lock.
         /// </remarks>
         private Lock? m_childrenLock;
+        private NodeAdditionGate m_childAttachments;
 
         /// <summary>Lazily published; see <see cref="GetOrCreateBrowseLock"/>.</summary>
         private Lock? m_browseLock;

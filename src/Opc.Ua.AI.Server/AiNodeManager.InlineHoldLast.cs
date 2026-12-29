@@ -118,6 +118,7 @@ namespace Opc.Ua.AI.Server
                     provider.GetCurrentHoldLastTarget(deployment.NodeId), receipt.Target);
                 CheckInlineOperation(operation, ct);
                 if (!matchesTarget ||
+                    deployment.FallbackPolicy?.Value != FallbackPolicyEnum.HoldLast ||
                     clock.GetElapsedTime(started).TotalMilliseconds >= timeout ||
                     clock.GetElapsedTime(receipt.Issued).TotalMilliseconds >= k_inlineHoldLastWindowMs ||
                     !HasCurrentInlineIdentity(operation) ||
@@ -127,7 +128,7 @@ namespace Opc.Ua.AI.Server
                 }
 
                 RecordAttempt(deployment, succeeded: false);
-                heldRetainedInvocation?.Commit();
+                heldRetainedInvocation?.Commit(context);
                 return held;
             }
 
@@ -189,11 +190,18 @@ namespace Opc.Ua.AI.Server
                 return FailInlineHoldLast(deployment, clock);
             }
             RecordAttempt(deployment, succeeded: true);
-            if (issued is not null && HasCurrentInlineIdentity(operation) && IsOwner(context, issued.Owner))
+            if (issued is not null && (!HasCurrentInlineIdentity(operation) || !IsOwner(context, issued.Owner)))
             {
-                issued.Commit();
+                issued = null;
             }
-            freshRetainedInvocation?.Commit();
+            if (freshRetainedInvocation is not null)
+            {
+                freshRetainedInvocation.Commit(context, issued);
+            }
+            else
+            {
+                issued?.Commit();
+            }
             return fresh;
         }
 

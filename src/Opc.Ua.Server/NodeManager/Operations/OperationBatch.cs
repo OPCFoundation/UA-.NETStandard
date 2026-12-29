@@ -135,6 +135,7 @@ namespace Opc.Ua.Server
             MonitoredItems = null;
             m_indexRanges = null;
             m_methods = null;
+            m_callCompletions = null;
 
             OperationBatch<TRequest, TResult>?[] pool = s_pool;
             uint start = (uint)Environment.CurrentManagedThreadId;
@@ -216,6 +217,25 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Gets deferred completions in request order, only for Calls that staged a dependent result.
+        /// </summary>
+        internal Action<bool>?[]? CallCompletions => m_callCompletions;
+
+        /// <summary>
+        /// Each owner writes only its own indices. Owners may run concurrently.
+        /// </summary>
+        internal void DeferCallCompletion(int index, Action<bool> completion)
+        {
+            Action<bool>?[]? completions = Volatile.Read(ref m_callCompletions);
+            if (completions is null)
+            {
+                var created = new Action<bool>?[Requests.Count];
+                completions = Interlocked.CompareExchange(ref m_callCompletions, created, null) ?? created;
+            }
+            completions[index] = completion;
+        }
+
+        /// <summary>
         /// Gets the handle of an operation.
         /// </summary>
         /// <param name="index">The index of the operation in the request.</param>
@@ -270,5 +290,6 @@ namespace Opc.Ua.Server
 
         private NumericRange[]? m_indexRanges;
         private MethodState?[]? m_methods;
+        private Action<bool>?[]? m_callCompletions;
     }
 }

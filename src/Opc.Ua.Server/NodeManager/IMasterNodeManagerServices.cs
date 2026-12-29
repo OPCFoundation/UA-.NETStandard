@@ -16,6 +16,11 @@ namespace Opc.Ua.Server
     internal interface IManagedNodeHost
     {
         /// <summary>
+        /// Gets the server's reservation table for direct writes to a hosted predefined node index.
+        /// </summary>
+        NodeIdReservations NodeIds { get; }
+
+        /// <summary>
         /// Retains the exact indexed node and serving generation if they still own the route.
         /// </summary>
         IDisposable? TryAcquireRetainedNodeDependency(AsyncCustomNodeManager owner, NodeState node);

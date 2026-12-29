@@ -299,10 +299,16 @@ not return stale instances already retired through the lifecycle API.
 to the exact node and manager generation. The server checks NodeId overrides and earlier namespace
 owners before granting a hold. It declines a hold if a custom lookup could intercept the request.
 Installing a custom master lookup while a hold is live fails with `BadResourceUnavailable`.
-Route publication and competing index writes cannot shadow a held node. Both `DeleteNodes` and
-editor removal reserve the subtree before releasing monitored-item sources. A held descendant
-blocks removal with `BadInvalidState`, and new children cannot be attached through either API
-until the reservation ends.
+Route publication and competing writes, including direct `PredefinedNodes` updates, cannot
+shadow a held node. A failed routing clear leaves the existing holds in place.
+
+Both `DeleteNodes` and editor removal reserve the subtree before releasing monitored-item
+sources. A held descendant blocks removal with `BadInvalidState`. A typed property and an
+explicit child link to the same instance count as one node. After validating the topology,
+removal blocks direct child attachment through the last asynchronous removal callback.
+If a resource callback deregisters a child of a root already removed from the index, the
+original traversal finishes that child's removal. A routed manager closes hold admission
+and excludes additions before taking its teardown snapshot.
 
 A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
 

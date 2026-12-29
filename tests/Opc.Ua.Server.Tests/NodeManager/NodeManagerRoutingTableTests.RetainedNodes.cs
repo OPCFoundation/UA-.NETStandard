@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.Historian;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -225,6 +226,52 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A failed historian withdrawal leaves the serving node protected. Releasing its original
+        /// lease must not consume another lease acquired on the same generation after the failure.
+        /// </summary>
+        [TestCase(false, 2)]
+        [TestCase(true, 1)]
+        public async Task FailedClearPreservesRetainedNodesUntilRetryAsync(bool releaseOriginal, int outstanding)
+        {
+            var failure = new InvalidOperationException("Historian retirement failed.");
+            var historian = new Mock<IHistorianProviderRegistry>();
+            historian.As<IHistorianOwnedProviderRegistry>()
+                .SetupSequence(value => value.RemoveOwnedRegistrations(It.IsAny<object>()))
+                .Throws(failure)
+                .Pass();
+            IAsyncNodeManager owner = await CreateHistorianOwnerAsync(historian.Object).ConfigureAwait(false);
+            await using ChangePreparer.StagingServer staging = ChangePreparer.GetServer(owner)!;
+            ((IHistorianRegistryProvider)staging).HistorianRegistry.RegisterDefault(
+                new Mock<IHistorianProvider>().Object);
+            ChangePreparer.Bind(owner);
+            Assert.That(ChangePreparer.PublishHistorianRegistrations(owner), Is.True);
+
+            var table = new NodeManagerRoutingTable();
+            table.Add(owner, BatchNamespaceIndexes);
+            NodeManagerRoutingTable.RoutingSnapshot serving = table.Revision;
+            var node = new BaseObjectState(null) { NodeId = new NodeId(1u, 2) };
+            using IDisposable? original = table.TryAcquireRetainedNodeDependency(owner, node, () => node);
+            Assert.That(original, Is.Not.Null);
+
+            Assert.That(Assert.Throws<InvalidOperationException>(() => table.Clear()), Is.SameAs(failure));
+            Assert.That(table.Revision, Is.SameAs(serving));
+            Assert.That(() => table.BeginOwnedNodeMutation(owner, [node.NodeId]),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+
+            using IDisposable? current = table.TryAcquireRetainedNodeDependency(owner, node, () => node);
+            Assert.That(current, Is.Not.Null);
+            if (releaseOriginal)
+            {
+                original!.Dispose();
+            }
+            Assert.That(() => table.Remove(owner), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResourceUnavailable));
+            Assert.That(table.Clear(), Is.EqualTo(outstanding));
+            Assert.That(table, Is.Empty);
+        }
+
+        /// <summary>
         /// The shutdown warning counts leases, not distinct nodes, and late release cannot affect a new owner.
         /// </summary>
         [Test]
@@ -296,6 +343,36 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(table.TryAcquireRetainedNodeDependency(owner, child, () => other), Is.Null);
             using IDisposable? admitted = table.TryAcquireRetainedNodeDependency(owner, child, () => child);
             Assert.That(admitted, Is.Not.Null);
+        }
+
+        private static ValueTask<IAsyncNodeManager> CreateHistorianOwnerAsync(IHistorianProviderRegistry historian)
+        {
+            var server = new Mock<IServerInternal>();
+            server.As<IHistorianRegistryProvider>()
+                .SetupGet(value => value.HistorianRegistry)
+                .Returns(historian);
+            var namespaces = new NamespaceTable();
+            var serverUris = new StringTable();
+            var telemetry = new Mock<ITelemetryContext>().Object;
+            var factory = (EncodeableFactory)EncodeableFactory.Create();
+            server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
+            server.SetupGet(value => value.ServerUris).Returns(serverUris);
+            server.SetupGet(value => value.TypeTree).Returns(new TypeTable(namespaces));
+            server.SetupGet(value => value.Factory).Returns(factory);
+            server.SetupGet(value => value.Telemetry).Returns(telemetry);
+            server.SetupGet(value => value.MessageContext).Returns(new ServiceMessageContext(telemetry, factory)
+            {
+                NamespaceUris = namespaces,
+                ServerUris = serverUris
+            });
+            server.SetupGet(value => value.DefaultSystemContext).Returns(() => new ServerSystemContext(server.Object));
+
+            var manager = new Mock<IAsyncNodeManager>();
+            _ = manager.As<INodeManagerReadinessNotification>();
+            manager.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
+            return new ChangePreparer(server.Object).CreateNodeManagerAsync(
+                NodeManagerLifecycleChangeSetCleanupTests.CreateFactory(manager),
+                new ApplicationConfiguration(), false, _ => false, CancellationToken.None);
         }
 
         private static TestableAsyncCustomNodeManager CreateIndexedOwner(IServerInternal server)

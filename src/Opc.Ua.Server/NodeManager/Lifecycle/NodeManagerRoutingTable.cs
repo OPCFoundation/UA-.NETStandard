@@ -143,13 +143,14 @@ namespace Opc.Ua.Server
         /// Closes the prior view, transitions its removed generations, and publishes the next immutable view.
         /// </summary>
         /// <param name="next">The view to publish.</param>
-        private bool PublishSnapshot(RoutingSnapshot next)
+        /// <param name="clearing">Only shutdown may withdraw routes with outstanding holds.</param>
+        private bool PublishSnapshot(RoutingSnapshot next, bool clearing = false)
         {
             RoutingSnapshot previous = m_snapshot;
             IDisposable? protection;
             try
             {
-                protection = NodeIds.ProtectRetainedRoutes(next);
+                protection = clearing ? null : NodeIds.ProtectRetainedRoutes(next);
             }
             catch
             {
@@ -768,9 +769,9 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 EnsureMutable();
-                int released = NodeIds.DropRetainedNodes();
-                PublishSnapshot(RoutingSnapshot.Empty);
-                return released;
+                // Keep the serving nodes protected until historian withdrawal and publication succeed.
+                PublishSnapshot(RoutingSnapshot.Empty, clearing: true);
+                return NodeIds.DropRetainedNodes();
             }
         }
 

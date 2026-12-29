@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.AI.Client;
 using Opc.Ua.AI.Inference;
@@ -20,6 +21,159 @@ namespace Opc.Ua.AI.Tests
 {
     public sealed partial class AiTransferLiveTests
     {
+        /// <summary>
+        /// A required output in the same or a later operation can invalidate the entire Call.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelCallOverflowAbortsAdoptionAsync(bool later)
+        {
+            var consumer = new RecordingRetainedModelConsumer();
+            var backend = new Mock<IInlineInferenceBackend>();
+            backend.SetupGet(p => p.Site).Returns(InferenceSite.OnServer);
+            backend.Setup(p => p.ValidateInlineRequest(It.IsAny<InlineInferenceRequest>()))
+                .Returns(ServiceResult.Good);
+            int calls = 0;
+            InferenceAnsweringTarget target = HoldLastActor.CreateTarget("primary", 1);
+            backend.Setup(p => p.InvokeInlineAsync(It.IsAny<InlineInferenceRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    calls++;
+                    return new InlineInferenceExecution(new InvokeMethodStateResult
+                    {
+                        ServiceResult = ServiceResult.Good,
+                        ResponsePayload = !later || calls == 2
+                            ? ByteString.From(new byte[16 * 1024]) : ByteString.Empty,
+                        ResponseContentType = "application/octet-stream",
+                        ResultTimestamp = DateTime.UtcNow,
+                        Usage = new UsageDataType(),
+                        FinishReason = FinishReasonEnum.Stop,
+                        SafetyAssessment = []
+                    }, target);
+                });
+            return WithOwnedAiSessionsAsync(async (session, _, server, telemetry, ct) =>
+            {
+                var client = new AIClient(session, telemetry);
+                NodeId id = (await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false))[0];
+                IAsyncNodeManager? manager = (await ((IServerInternal)server).NodeManager
+                    .GetManagerHandleAsync(id, ct).ConfigureAwait(false)).nodeManager;
+                var producer = (AINodeManager)manager!;
+                DeploymentState deployment = producer.FindPredefinedNode<DeploymentState>(id);
+                var fixture = new HoldLastEndpoint(deployment, deployment.Invoke!, default, client.Deployment(id));
+                CallMethodRequest request = fixture.Request(
+                    s_holdLastBody, k_holdLastMedia, HoldLastParameters(), 9_000);
+                ArrayOf<CallMethodRequest> requests = later ? [request, request] : [request];
+                var context = (ServiceMessageContext)server.MessageContext;
+                int previous = context.MaxMessageSize;
+                try
+                {
+                    context.MaxMessageSize = 8192;
+                    ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                        async () => await session.CallAsync(null, requests, ct).ConfigureAwait(false));
+                    Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                }
+                finally
+                {
+                    context.MaxMessageSize = previous;
+                }
+                Assert.That(calls, Is.EqualTo(requests.Count));
+                Assert.That(consumer.Outcomes.Single(), Is.False);
+                Assert.That(await producer.AddressSpace.RemoveNodeAsync(consumer.Invocation!.Model.ModelNodeId, ct)
+                    .ConfigureAwait(false), Is.True);
+            }, services =>
+            {
+                services.AddSingleton(new InferenceBackends(backend.Object));
+                services.AddSingleton<IRetainedInferenceModelConsumer>(consumer);
+            });
+        }
+
+        /// <summary>
+        /// A consumer can decline an already acquired hold without rejecting the inference result.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelConsumerDisposalDeclinesAdoptionAsync()
+        {
+            var consumer = new RecordingRetainedModelConsumer();
+            consumer.AfterAcquisition = () => consumer.Invocation!.Dispose();
+            return ExerciseHostedInlineFallbackAsync(consumer, async (session, _, fixture, _, _, ct) =>
+            {
+                CallMethodResult result = await fixture.CallAsync(session, ct).ConfigureAwait(false);
+                Assert.That(result.OutputArguments, Has.Count.EqualTo(12));
+                Assert.That(consumer.Outcomes.Single(), Is.False);
+                NodeId id = result.OutputArguments[2].GetNodeId();
+                await fixture.Manager.AddressSpace.RemoveNodeAsync(id, ct).ConfigureAwait(false);
+                await AssertUnknownModelAsync(session, id, ct).ConfigureAwait(false);
+            });
+        }
+
+        /// <summary>
+        /// Recheck policy after the provider and consumer callbacks for a held answer.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelHoldLastPolicyChangeAbortsAdoptionAsync()
+        {
+            var backend = new HoldLastActor();
+            var consumer = new RecordingRetainedModelConsumer { Decline = true };
+            return WithOwnedAiSessionsAsync(async (session, _, server, telemetry, ct) =>
+            {
+                HoldLastEndpoint fixture = await FindHoldLastEndpointAsync(session, server, telemetry, ct)
+                    .ConfigureAwait(false);
+                await SeedHoldLastAsync(fixture, session, backend, ct).ConfigureAwait(false);
+                consumer.Decline = false;
+                consumer.AfterAcquisition = () => fixture.Deployment.FallbackPolicy!.Value = FallbackPolicyEnum.Fail;
+                AssertHoldLastFailure(await fixture.CallAsync(session, ct).ConfigureAwait(false),
+                    "HoldLast disabled during adoption");
+                Assert.That(consumer.Outcomes.Single(), Is.False);
+            }, services =>
+            {
+                services.AddSingleton(new InferenceBackends(backend));
+                services.AddSingleton<TimeProvider>(backend.Clock);
+                services.AddSingleton<IRetainedInferenceModelConsumer>(consumer);
+            });
+        }
+
+        /// <summary>
+        /// The Invoke timeout also bounds the consumer on the ordinary Fail policy.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelPlainInvokeTimeoutAbortsAdoptionAsync()
+        {
+            var clock = new HoldLastClock();
+            var consumer = new RecordingRetainedModelConsumer { AfterAcquisition = () => clock.Advance(5_000) };
+            var backend = new Mock<IInlineInferenceBackend>();
+            backend.SetupGet(p => p.Site).Returns(InferenceSite.OnServer);
+            backend.Setup(p => p.ValidateInlineRequest(It.IsAny<InlineInferenceRequest>()))
+                .Returns(ServiceResult.Good);
+            backend.Setup(p => p.InvokeInlineAsync(It.IsAny<InlineInferenceRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateFallbackAnswer(FinishReasonEnum.Stop, HoldLastActor.CreateTarget("primary", 1)));
+            return WithOwnedAiSessionsAsync(async (session, _, server, telemetry, ct) =>
+            {
+                var client = new AIClient(session, telemetry);
+                NodeId id = (await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false))[0];
+                IAsyncNodeManager? manager = (await ((IServerInternal)server).NodeManager
+                    .GetManagerHandleAsync(id, ct).ConfigureAwait(false)).nodeManager;
+                var producer = (AINodeManager)manager!;
+                DeploymentState deployment = producer.FindPredefinedNode<DeploymentState>(id);
+                Assert.That(deployment.FallbackPolicy!.Value, Is.EqualTo(FallbackPolicyEnum.Fail));
+                var fixture = new HoldLastEndpoint(deployment, deployment.Invoke!, default, client.Deployment(id));
+                CallMethodResult denied = await fixture.CallAsync(session, ct, expected: StatusCodes.BadTimeout)
+                    .ConfigureAwait(false);
+                Assert.That(denied.OutputArguments, Is.Empty);
+                Assert.That(consumer.Outcomes.Single(), Is.False);
+                Assert.That(await producer.AddressSpace.RemoveNodeAsync(consumer.Invocation!.Model.ModelNodeId, ct)
+                    .ConfigureAwait(false), Is.True);
+            }, services =>
+            {
+                services.AddSingleton(new InferenceBackends(backend.Object));
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddSingleton<IRetainedInferenceModelConsumer>(consumer);
+            });
+        }
+
         /// <summary>
         /// An exact C5 invocation hold survives replacement refusal and route withdrawals until release.
         /// </summary>
@@ -189,6 +343,17 @@ namespace Opc.Ua.AI.Tests
                         .ConfigureAwait(false);
                     Assert.That(stale.OutputArguments, Is.Empty);
                     Assert.That(consumer.Calls, Is.EqualTo(1));
+
+                    CallMethodResult recovered = await fixture.CallAsync(session, ct).ConfigureAwait(false);
+                    NodeId freshId = recovered.OutputArguments[2].GetNodeId();
+                    Assert.That(freshId, Is.Not.EqualTo(modelId));
+                    Assert.That(producer.FindPredefinedNode<ModelState>(modelId), Is.SameAs(replacement));
+                    Assert.That(producer.TryGetRetainedInferenceModel(freshId, out RetainedInferenceModel? fresh),
+                        Is.True);
+                    Assert.That(consumer.Calls, Is.EqualTo(2));
+                    Assert.That(consumer.Invocations[1].Model, Is.SameAs(fresh));
+                    AssertIdentity(fresh!.CopyIdentity(), answer.ModelUsedIdentity);
+                    await AssertModelTypeAsync(session, freshId, ct).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -495,7 +660,7 @@ namespace Opc.Ua.AI.Tests
                 Calls++;
                 Invocation ??= invocation;
                 Invocations.Add(invocation);
-                if (Hold is not null)
+                if (Decline || Hold is not null)
                 {
                     return default;
                 }
@@ -509,6 +674,8 @@ namespace Opc.Ua.AI.Tests
             }
 
             public Action? AfterAcquisition { get; set; }
+
+            public bool Decline { get; set; }
 
             public List<bool> Outcomes { get; } = [];
 

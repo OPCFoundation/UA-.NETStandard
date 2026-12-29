@@ -630,6 +630,28 @@ namespace Opc.Ua.Server
             return new EditScope(this);
         }
 
+        /// <summary>
+        /// Admits an addition for its whole lifetime, including any work outside the edit gate.
+        /// Direct writes to the predefined-node index also enter here.
+        /// </summary>
+        internal AddressSpaceAddition BeginAddressSpaceAddition()
+        {
+            if (!m_addressSpaceAdditions.TryEnter())
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+            return new AddressSpaceAddition(this);
+        }
+
+        /// <summary>
+        /// Keeps teardown from capturing a partially registered subtree.
+        /// </summary>
+        internal readonly struct AddressSpaceAddition(AsyncCustomNodeManager manager) : IDisposable
+        {
+            /// <inheritdoc/>
+            public void Dispose() => manager.m_addressSpaceAdditions.Exit();
+        }
+
         private void ThrowIfReentrantEdit()
         {
             // also for another manager: the callback runs inside an edit of its own manager,
@@ -830,6 +852,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(node));
             }
 
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             using var lease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
             return await EditorAddNodeCoreAsync(node, options, lease, cancellationToken).ConfigureAwait(false);
         }
@@ -933,6 +956,7 @@ namespace Opc.Ua.Server
             SubtreeAddition addition,
             Exception addError)
         {
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             // removing a node takes it out of its parent and drops its children.
             var links = new List<(NodeState Parent, BaseInstanceState Child)>();
             foreach ((NodeState node, NodeState? _) in addition.Indexed)
@@ -1128,6 +1152,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(node));
             }
 
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             using var lease = new EditLease(EnterEdit());
             ServerSystemContext context = SystemContext;
             if (node is not BaseInstanceState)
@@ -1383,6 +1408,7 @@ namespace Opc.Ua.Server
 
             // the gate is taken before the parent changes: a rejected or cancelled call
             // links nothing, and no other edit sees the unregistered child.
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             using var lease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
             ThrowIfDeleting(instance);
             NodeState? parent = null;
@@ -1770,6 +1796,7 @@ namespace Opc.Ua.Server
         }
 
         private static readonly AsyncLocal<EditCallback?> s_editCallback = new();
+        private NodeAdditionGate m_addressSpaceAdditions;
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Usage",
             "CA2213:Disposable fields should be disposed",

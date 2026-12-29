@@ -194,7 +194,7 @@ namespace Opc.Ua.AI.Server
                 RecordAttempt(answering,
                     exact.FinishReason is not (FinishReasonEnum.Error or FinishReasonEnum.Cancelled));
                 InvokeMethodStateResult response = ProjectInlineResult(exact, model);
-                retainedInvocation?.Commit();
+                retainedInvocation?.Commit(context);
                 return response;
             }
 

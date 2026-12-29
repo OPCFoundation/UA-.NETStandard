@@ -2982,6 +2982,7 @@ namespace Opc.Ua.Server
             var partition = OwnerPartition.Create(count);
             CallOperation[]? operations = null;
             OperationBatch<CallMethodRequest, CallMethodResult>? batch = null;
+            bool responseFits = false;
             try
             {
                 for (int ii = 0; ii < count; ii++)
@@ -3086,7 +3087,7 @@ namespace Opc.Ua.Server
                         "The results of the Call exceed the response size limit.");
                 }
 
-                bool requiresSizing = false;
+                bool requiresSizing = batch?.CallCompletions != null;
                 for (int ii = 0; ii < count; ii++)
                 {
                     // set an error code for calls that were not handled by their owner.
@@ -3124,11 +3125,13 @@ namespace Opc.Ua.Server
                     MethodCallResultBuilder.FitResponse(
                         context, Server.MessageContext, responseLimit, results, methods, diagnostics, m_logger);
                 }
+                responseFits = true;
                 return (results, diagnostics);
             }
             finally
             {
                 // every node manager call has completed: none of them uses the batch any more.
+                Action<bool>?[]? completions = batch?.CallCompletions;
                 batch?.Return();
                 OwnerPartition.ReturnOperations(operations);
                 partition.Return();
@@ -3136,6 +3139,31 @@ namespace Opc.Ua.Server
                 ArrayPool<NodeState?>.Shared.Return(nodes, clearArray: true);
                 ArrayPool<MethodState?>.Shared.Return(methods, clearArray: true);
                 ArrayPool<ServiceResult>.Shared.Return(errors, clearArray: true);
+                if (completions is not null)
+                {
+                    CompleteCallResults(completions, results, responseFits);
+                }
+            }
+        }
+
+        private static void CompleteCallResults(
+            Action<bool>?[] completions, CallMethodResult[] results, bool responseFits)
+        {
+            List<Exception>? failures = null;
+            for (int i = 0; i < completions.Length; i++)
+            {
+                try
+                {
+                    completions[i]?.Invoke(responseFits && StatusCode.IsGood(results[i].StatusCode));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    (failures ??= []).Add(ex);
+                }
+            }
+            if (failures is not null)
+            {
+                throw new AggregateException("One or more method result completions failed.", failures);
             }
         }
 

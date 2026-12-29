@@ -13,6 +13,40 @@ namespace Opc.Ua.Server.Tests
     public partial class AsyncCustomNodeManagerTests
     {
         /// <summary>
+        /// MethodState exposes its typed property and an explicit child link to the same instance.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DeleteSubtreeVisitsTypedAndExplicitChildOnceAsync(bool service)
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            ushort ns = manager.NamespaceIndex;
+            var method = new MethodState(null)
+            {
+                NodeId = new NodeId(1u, ns),
+                BrowseName = new QualifiedName("Method", ns)
+            };
+            var input = new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+            {
+                NodeId = new NodeId(2u, ns),
+                BrowseName = new QualifiedName(BrowseNames.InputArguments),
+                ReferenceTypeId = ReferenceTypeIds.HasProperty
+            };
+            method.InputArguments = input;
+            method.AddChild(input);
+            await manager.AddPredefinedNodePublicAsync(manager.SystemContext, method).ConfigureAwait(false);
+            var children = new List<BaseInstanceState>();
+            method.GetChildren(manager.SystemContext, children);
+            Assert.That(children, Has.Count.EqualTo(2));
+            Assert.That(children[0], Is.SameAs(children[1]));
+
+            await DeleteTestNodeAsync(manager, method.NodeId, service).ConfigureAwait(false);
+            Assert.That(manager.Find(method.NodeId), Is.Null);
+            Assert.That(manager.Find(input.NodeId), Is.Null);
+        }
+
+        /// <summary>
         /// The final routing clear cannot strand unrelated managers when an application leaks a hold.
         /// </summary>
         [Test]

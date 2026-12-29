@@ -202,7 +202,7 @@ namespace Opc.Ua.AI
         }
 
         /// <summary>
-        /// Aborts a provisional adoption. Does not release an accepted dependent's hold.
+        /// Declines a provisional adoption without failing the inference. Does not release an accepted hold.
         /// </summary>
         public void Dispose()
         {
@@ -231,10 +231,6 @@ namespace Opc.Ua.AI
             {
                 if (m_completed)
                 {
-                    if (accepted)
-                    {
-                        throw new InvalidOperationException("The retained-model invocation is already completed.");
-                    }
                     return;
                 }
                 m_completed = true;

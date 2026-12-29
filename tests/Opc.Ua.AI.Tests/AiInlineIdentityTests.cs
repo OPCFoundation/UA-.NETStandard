@@ -122,6 +122,73 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task MetadataOnlyInvocationRepublishesStaleAnsweringModelAsync(bool replace)
+        {
+            var actor = new InlineActor { Target = CreateTarget("primary", "v1", []) };
+            using AINodeManager manager = await CreateAsync(actor).ConfigureAwait(false);
+            (ServiceResult status, List<Variant> outputs) = await InvokeAsync(manager).ConfigureAwait(false);
+            RetainedInferenceModel first = GetRetainedModel(manager, status, outputs);
+            var original = manager.FindPredefinedNode<ModelState>(first.ModelNodeId);
+            var models = manager.FindPredefinedNode<AiRootState>(manager.RootId).Models!;
+            ModelState? replacement = null;
+            if (replace)
+            {
+                replacement = (ModelState)original.Clone();
+                await manager.AddressSpace.ReplaceInstanceAsync(original, replacement).ConfigureAwait(false);
+            }
+            else
+            {
+                Assert.That(await manager.AddressSpace.RemoveNodeAsync(first.ModelNodeId).ConfigureAwait(false),
+                    Is.True);
+            }
+
+            (status, outputs) = await InvokeAsync(manager).ConfigureAwait(false);
+            RetainedInferenceModel fresh = GetRetainedModel(manager, status, outputs);
+            Assert.That(fresh.ModelNodeId, Is.Not.EqualTo(first.ModelNodeId));
+            Assert.That(fresh.CopyIdentity(), Is.EqualTo(first.CopyIdentity()));
+            Assert.That(manager.TryGetRetainedInferenceModel(first.ModelNodeId, out _), Is.False);
+            Assert.That(manager.IndexedNode(first.ModelNodeId), Is.SameAs(replacement));
+            var node = manager.FindPredefinedNode<ModelState>(fresh.ModelNodeId);
+            Assert.That(node.BrowseName, Is.Not.EqualTo(original.BrowseName));
+            Assert.That(models.FindChild(manager.SystemContext, node.BrowseName), Is.SameAs(node));
+
+            (status, outputs) = await InvokeAsync(manager).ConfigureAwait(false);
+            Assert.That(GetRetainedModel(manager, status, outputs), Is.SameAs(fresh));
+        }
+
+        [Test]
+        public async Task RejectedAnswerDuringModelsDeletionLeavesNoChildAsync()
+        {
+            var actor = new InlineActor { Target = CreateTarget("primary", "v1", []) };
+            using AINodeManager manager = await CreateAsync(actor).ConfigureAwait(false);
+            var root = manager.FindPredefinedNode<AiRootState>(manager.RootId);
+            FolderState models = root.Models!;
+            var before = new List<BaseInstanceState>();
+            models.GetChildren(manager.SystemContext, before);
+            var during = new List<BaseInstanceState>();
+            // The root's deletion callback runs while Models is reserved but still indexed.
+            root.OnStateChangedAsync = async (_, _, changes, ct) =>
+            {
+                if ((changes & NodeStateChangeMasks.Deleted) != 0)
+                {
+                    Assert.That(manager.IndexedNode(models.NodeId), Is.SameAs(models));
+                    (ServiceResult status, List<Variant> outputs) = await InvokeAsync(manager, ct: ct)
+                        .ConfigureAwait(false);
+                    Assert.That(status.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                    Assert.That(outputs, Is.Empty);
+                    models.GetChildren(manager.SystemContext, during);
+                }
+            };
+
+            Assert.That(await manager.AddressSpace.RemoveNodeAsync(root.NodeId).ConfigureAwait(false), Is.True);
+            Assert.That(during, Is.EqualTo(before));
+            var remaining = new List<BaseInstanceState>();
+            models.GetChildren(manager.SystemContext, remaining);
+            Assert.That(remaining, Is.Empty);
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public async Task UnattributedSuccessDoesNotPublishAnAnswerAsync(bool foreign)

@@ -328,6 +328,11 @@ producer. Pass the accepted result's `ModelUsed` to `TryGetRetainedInferenceMode
 handle with the consuming result, and use `CopyIdentity()` for the five captured facts. An
 unknown NodeId is not evidence; do not fall back to looking up the current `UsesModel`.
 
+If an unheld answering node was deleted or replaced, the producer discards the stale cache
+entry. Without a consumer it publishes the answer under a fresh NodeId on the same call. With
+a registered consumer it rejects that first stale call with `BadInvalidState` rather than offer
+the replacement for adoption. The next call can publish a fresh instance.
+
 The handle is a metadata snapshot, not evidence that a specific caller owns a result. The producer
 can return the same handle for multiple calls that used the same target. Keeping the handle does
 not keep its `ModelType` published: the host must retire dependent results before removing or
@@ -343,8 +348,11 @@ An in-process consumer that must outlive one accepted synchronous call registers
 `FallBackTo` and `HoldLast` producers invoke it only after the exact operation is authorized
 and its immutable answering target has been published. Stage the dependent inside that callback.
 When `TryAcquireHold` succeeds, its completion callback runs once. Publish the dependent only
-on acceptance. On abort, retire the staged dependent before the producer releases its hold.
-The completion callback must finish synchronously and must not throw.
+on acceptance. For a dispatched Call, acceptance waits until the entire response fits the byte
+budget. An oversized result, even from a later method in the batch, aborts the adoption. On
+abort, retire the staged dependent before the producer releases its hold. The completion callback
+must finish synchronously and must not throw. Disposing the invocation inside the consumer
+declines adoption without rejecting the inference result.
 
 ```csharp
 public ValueTask OnRetainedInferenceModelAsync(
@@ -380,9 +388,10 @@ public ValueTask RetireRetainedInferenceModelsAsync()
 ```
 
 The producer seals the one-shot capability when the callback returns. It then rechecks the
-session, Call permissions, method executability and host policy. For `FallBackTo`, both the
-original and answering methods must still be authorized and the Invoke budget must not have
-expired. Raw `ModelUsed` NodeIds, copied metadata, stale callbacks and the public source
+session, Call permissions, method executability and host policy. The Invoke timeout includes
+time spent in the consumer. For `FallBackTo`, both the original and answering methods must still
+be authorized. A held answer is discarded if the deployment no longer permits `HoldLast`.
+Raw `ModelUsed` NodeIds, copied metadata, stale callbacks and the public source
 interface cannot create holds. The server checks that requests resolve to the original producer
 and the exact published `ModelType` instance. Reusing its NodeId does not transfer that identity.
 
@@ -397,8 +406,8 @@ and disposes all managers before reporting accumulated preparation and disposal 
 Disposing a hold afterwards has no effect.
 
 A held `HoldLast` answer offers a hold only while its original `ModelType` node still resolves.
-Ordinary authorized inline
-calls from the system context or a Sign-only session remain metadata-only. So do hosts without
+Ordinary authorized inline calls from the system context or a Sign-only session remain
+metadata-only. So do hosts without
 a registered consumer or the server's managed-node capability. Stock providers and async job
 inference do not offer holds.
 

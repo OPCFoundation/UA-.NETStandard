@@ -104,6 +104,7 @@ namespace Opc.Ua.AI.Server
             if (definition.RetainedModelConsumer is not null)
             {
                 m_modelAdoptions = new GenerationGate(NodeManagerGenerationState.Live);
+                DeferCallCompletion = true;
             }
             m_options = m_definition.Settings;
             m_logger = logger ?? (ILogger)NullLogger<AINodeManager>.Instance;

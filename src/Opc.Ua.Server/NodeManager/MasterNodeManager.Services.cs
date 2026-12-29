@@ -15,6 +15,8 @@ namespace Opc.Ua.Server
     /// </summary>
     public partial class MasterNodeManager : IMasterNodeManagerServices
     {
+        NodeIdReservations IManagedNodeHost.NodeIds => m_nodeManagers.NodeIds;
+
         IDisposable? IManagedNodeHost.TryAcquireRetainedNodeDependency(AsyncCustomNodeManager owner, NodeState node)
         {
             return TryAcquireRetainedNodeDependency(owner, node);

@@ -168,11 +168,12 @@ namespace Opc.Ua.Server
                     }
                     allowReplacement = false;
                 }
+                var writer = new PredefinedNodeDictionary.GuardedWriter(dictionary);
                 if (allowReplacement)
                 {
-                    return dictionary.AddOrReplace(node.NodeId, node);
+                    return writer.AddOrReplace(node.NodeId, node);
                 }
-                else if (!dictionary.TryAdd(node.NodeId, node) &&
+                else if (!writer.TryAdd(node.NodeId, node) &&
                     (serviceReservation == node.NodeId ||
                         !dictionary.TryGetValue(node.NodeId, out NodeState? existing) ||
                         !ReferenceEquals(existing, node)))
@@ -191,12 +192,50 @@ namespace Opc.Ua.Server
             IAsyncNodeManager owner,
             PredefinedNodeDictionary dictionary,
             NodeState node,
-            Func<PredefinedNodeDictionary, NodeState, TResult> mutate)
+            Func<PredefinedNodeDictionary.GuardedWriter, NodeState, TResult> mutate)
         {
             lock (m_lock)
             {
                 CheckRetainedNode(owner, node.NodeId);
-                return mutate(dictionary, node);
+                return mutate(new PredefinedNodeDictionary.GuardedWriter(dictionary), node);
+            }
+        }
+
+        /// <summary>
+        /// Serializes direct writes with first admission using the dictionary key, which need not
+        /// equal the supplied node's NodeId. Only the prepared index operation runs under the gate.
+        /// </summary>
+        /// <typeparam name="TState">The already prepared value or conditional update.</typeparam>
+        /// <typeparam name="TResult">The result of the dictionary operation.</typeparam>
+        internal TResult Mutate<TState, TResult>(
+            IAsyncNodeManager owner,
+            PredefinedNodeDictionary.GuardedWriter writer,
+            NodeId key,
+            TState state,
+            Func<PredefinedNodeDictionary.GuardedWriter, NodeId, TState, TResult> mutate)
+        {
+            lock (m_lock)
+            {
+                CheckRetainedNode(owner, key);
+                return mutate(writer, key, state);
+            }
+        }
+
+        /// <summary>
+        /// A clear cannot introduce a shadow, but it must not remove a retained owner's entries.
+        /// </summary>
+        internal void Clear(IAsyncNodeManager owner, PredefinedNodeDictionary.GuardedWriter writer)
+        {
+            lock (m_lock)
+            {
+                foreach (NodeManagerGeneration generation in m_retained.Keys)
+                {
+                    if (generation.Represents(owner))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadInvalidState, RetainedNodeMessage);
+                    }
+                }
+                writer.Clear();
             }
         }
 
