@@ -572,6 +572,24 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A provider does not get a reference on a node it does not have. The host remembers it, so a
+        /// replacement that has the node gets it.
+        /// </summary>
+        [Test]
+        public async Task ReferenceOnAMissingNodeReachesAReplacementThatHasItAsync()
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync("Tools").ConfigureAwait(false);
+            (IAsyncNodeManager next, DictionaryNodeProvider replacement) = await HostAsync().ConfigureAwait(false);
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
+            Assert.That(provider.ReferenceSources, Is.Empty);
+
+            await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next).ConfigureAwait(false);
+
+            ExpandedNodeId[] expected = [InMemoryId("Plant.Line")];
+            Assert.That(await EventSourcesAsync(replacement).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
         /// A target can name a node of this server with the URI of its namespace. It is the same
         /// reference as the one with the namespace index.
         /// </summary>

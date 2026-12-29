@@ -526,14 +526,16 @@ of the manager. It takes precedence over the historian registry of the server.
 historian that exists only once the server has started or that differs between
 nodes.
 
-The server includes the historian of `UseHistorian(historian)` in its
-`HistoryServerCapabilities` while the manager is part of the address space, and
-`new HistorianConformanceContributor(server)` claims its profiles. It is not added
-to the registry. A historian selected per node is used for the requests of its
-nodes only, so register it with the server as well when the capabilities have to
-include it. `Historize()` of the fluent builder captures values into the historian
-of the manager, which has to exist when `Historize()` runs; another provider for a
-variable of the manager throws an `InvalidOperationException`.
+The server adds the capabilities of the historian of `UseHistorian(historian)` to
+those it configures itself in `HistoryServerCapabilities` while the manager is part
+of the address space, and `new HistorianConformanceContributor(server)` claims its
+profiles. It is not added to the registry. A historian selected per node is used for
+the requests of its nodes only, so register it with the server as well when the
+capabilities have to include it. `Historize()` of the fluent builder captures values
+into the historian of the manager, which has to exist when `Historize()` runs; another
+provider for a variable of the manager throws an `InvalidOperationException`. An
+`InMemoryHistorianProvider` gets the historized nodes and their capabilities when the
+manager is published, so a reload that fails leaves the historian unchanged.
 
 ### Which override becomes what
 
@@ -615,10 +617,12 @@ the methods of the condition find the branch by the EventId.
 - The outputs of a call count towards the size limit of the response. When a
   result exceeds it, `CallOperation.Error` is `Bad_ResponseTooLarge` and the whole
   Call fails, so stop running the remaining methods.
-- A client may call the method of an object by the declaration on its type, also
-  when another node manager owns the type. `CallOperation.Method` is then the
-  component of the object with the name of the declaration, and its permissions
-  count. The provider validates that the method belongs to the object.
+- A method that can be called is a `HasComponent` target of the object in
+  `GetReferencesAsync`, or of its type or a supertype. The host answers
+  `Bad_MethodInvalid` for any other method. A client may call the method of an object
+  by the declaration on the type, also when another node manager owns the type.
+  `CallOperation.Method` is then the component of the object with the name of the
+  declaration, and its permissions count.
 - The host owns the data change monitored items. It samples the nodes with
   `ReadAsync` at the sampling rates and queue limits of the server configuration,
   in one call for all items with the same rate, and applies deadbands. It restores the
@@ -657,7 +661,9 @@ the methods of the condition find the branch by the EventId.
   their order: the filter, the sampling interval and the discard policy of the item
   apply as if there were no wait, so no more values wait than its queue holds. The
   filter compares a value with the last one the subscriber was allowed to see. The
-  client gets the status of a denied access once, not for every value. Pass the
+  client gets the status of a denied access once, not for every value, and the
+  sampling starts anew after it, so the first value it may see again is not delayed.
+  Pass the
   cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
   when the item is disabled or deleted. The result of an operation has to be the item
   the factory created for it: the host refuses any other one with `Bad_NotSupported`
@@ -684,6 +690,8 @@ the methods of the condition find the branch by the EventId.
   of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
   removal of the provider fails with a `NotSupportedException` while clients
   monitor its nodes.
+- `IExternalReferenceTarget.AddReferencesAsync` gets the references on the nodes for
+  which `ResolveAsync` returns a handle, and no others.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
   existed. The host treats a reference that is already gone as removed; throw when
   it exists and cannot be removed.

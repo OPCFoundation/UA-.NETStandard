@@ -230,6 +230,41 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The access of the method of the object also counts when the provider owns the declaration,
+        /// whose modelling rule it may leave out.
+        /// </summary>
+        [Test]
+        public async Task CallOfADeclarationOfTheProviderUsesTheMethodOfTheObjectAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            NodeId declaration = raw.Id("ToolsType.Echo");
+            raw.Overlays["Tools"] = metadata => metadata.TypeDefinition = raw.Id("ToolsType");
+            raw.ForgetReceived();
+            try
+            {
+                CallMethodResult called = await CallAsync(tools, declaration, Variant.From(7)).ConfigureAwait(false);
+                Assert.That(called.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(raw.Received, Is.EqualTo(s_calledEcho));
+
+                raw.ForgetReceived();
+                raw.Overlays["Tools.Echo"] = metadata => metadata.Executable = false;
+                CallMethodResult disabled = await CallAsync(tools, declaration).ConfigureAwait(false);
+                Assert.That(disabled.StatusCode, Is.EqualTo(StatusCodes.BadNotExecutable));
+
+                raw.Overlays["Tools.Echo"] =
+                    metadata => metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+                CallMethodResult denied = await CallAsync(tools, declaration).ConfigureAwait(false);
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(raw.Received, Is.Empty);
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
         /// Another node manager can replace the method of an object, so its rules apply.
         /// </summary>
         [Test]
@@ -237,8 +272,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider raw = m_server.RawProvider;
-            NodeId declaration = CallbackId("Add");
-            var name = new QualifiedName("Add", declaration.NamespaceIndex);
+            NodeId declaration = MethodIds.FileType_Open;
+            var name = new QualifiedName(BrowseNames.Open);
+            raw.Overlays["Tools"] = metadata => metadata.TypeDefinition = ObjectTypeIds.FileType;
             raw.Overlays["Tools.Echo"] = metadata => metadata.BrowseName = name;
             raw.ForgetReceived();
             LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
@@ -247,7 +283,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     {
                         NodeId = nodeId,
                         BrowseName = name,
-                        DisplayName = LocalizedText.From("Add"),
+                        DisplayName = LocalizedText.From("Open"),
                         Executable = false,
                         UserExecutable = false
                     }))
@@ -547,6 +583,89 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await m_server.NodeManagerLifecycle
                     .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
                     .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A replacement that fails after it historized its variables leaves the historian, which the
+        /// serving node manager uses too, as it was.
+        /// </summary>
+        [Test]
+        public async Task FailedReplacementLeavesTheHistorianUnchangedAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var historian = new InMemoryHistorianProvider();
+            var before = new HistorianNodeCapabilities { ReadRawData = true, Definition = "before" };
+            var after = new HistorianNodeCapabilities { ReadRawData = true, Definition = "after" };
+            NodeId level = default;
+            NodeId added = default;
+            LifecycleResult result = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Add(CreateFactory(before, addsVariable: false, fails: false))],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                Assert.That(await DefinitionAsync(level).ConfigureAwait(false), Is.EqualTo("before"));
+
+                Assert.That(
+                    async () => await m_server.NodeManagerLifecycle.ApplyAsync(
+                        [
+                            LifecycleChange.Remove(result.Registrations[0].Slot),
+                            LifecycleChange.Add(CreateFactory(after, addsVariable: true, fails: true))
+                        ],
+                        timeout.Token).ConfigureAwait(false),
+                    Throws.Exception);
+                Assert.That(added.IsNull, Is.False);
+                Assert.That(await DefinitionAsync(level).ConfigureAwait(false), Is.EqualTo("before"));
+                Assert.That(
+                    await historian.IsHistorizingAsync(added, timeout.Token).ConfigureAwait(false), Is.False);
+
+                result = await m_server.NodeManagerLifecycle.ApplyAsync(
+                    [
+                        LifecycleChange.Remove(result.Registrations[0].Slot),
+                        LifecycleChange.Add(CreateFactory(after, addsVariable: true, fails: false))
+                    ],
+                    timeout.Token).ConfigureAwait(false);
+                Assert.That(await DefinitionAsync(level).ConfigureAwait(false), Is.EqualTo("after"));
+                Assert.That(
+                    await historian.IsHistorizingAsync(added, timeout.Token).ConfigureAwait(false), Is.True);
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(result.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+
+            IAsyncNodeManagerFactory CreateFactory(
+                HistorianNodeCapabilities capabilities, bool addsVariable, bool fails)
+            {
+                return new FluentNodeManagerFactory(
+                    definition => definition
+                        .UseHistorian(historian)
+                        .ConfigureFluent(nodes =>
+                        {
+                            IVariableBuilder<double> variable = nodes.AddVariable<double>("Level");
+                            variable.Historize(capabilities: capabilities, autoCapture: false);
+                            level = variable.Node.NodeId;
+                            if (addsVariable)
+                            {
+                                IVariableBuilder<double> other = nodes.AddVariable<double>("Added");
+                                other.Historize(capabilities: capabilities);
+                                added = other.Node.NodeId;
+                            }
+                            if (fails)
+                            {
+                                throw new InvalidOperationException("The configuration fails.");
+                            }
+                        }),
+                    "urn:opcfoundation.org:tests:providers:reloadedhistory");
+            }
+
+            async Task<string?> DefinitionAsync(NodeId nodeId)
+            {
+                HistorianNodeCapabilities capabilities = await historian
+                    .GetCapabilitiesAsync(nodeId, timeout.Token).ConfigureAwait(false);
+                return capabilities.Definition;
             }
         }
 

@@ -35,6 +35,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The schedule that makes the next value a sample, whenever it comes.
+        /// </summary>
+        public SampleSchedule Restart()
+        {
+            return this with { NextSampleTime = 0 };
+        }
+
+        /// <summary>
         /// The schedule with another sampling interval.
         /// </summary>
         /// <remarks>

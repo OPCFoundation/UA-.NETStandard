@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Server.Historian.InMemory;
 
 namespace Opc.Ua.Server.Historian
 {
@@ -311,6 +312,51 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
+        /// Registers a node with an in-memory historian when the candidate becomes part of the address
+        /// space. Another generation can use the historian until then, and keeps it unchanged if the
+        /// activation of the candidate fails.
+        /// </summary>
+        /// <param name="provider">The historian, which can be the one that is serving.</param>
+        /// <param name="nodeId">The node to register.</param>
+        /// <param name="capabilities">The capabilities, or null for the default of the historian.</param>
+        internal void RegisterWhenPublished(
+            InMemoryHistorianProvider provider,
+            NodeId nodeId,
+            HistorianNodeCapabilities? capabilities)
+        {
+            lock (m_lock)
+            {
+                EnsureMutable();
+                Action registration = provider.PrepareRegistration(nodeId, capabilities);
+                if (m_nodesPublished)
+                {
+                    registration();
+                }
+                else
+                {
+                    m_nodeRegistrations[(provider, nodeId)] = registration;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Registers the nodes with their historians when the candidate enters the address space, so
+        /// its readiness callback finds them there.
+        /// </summary>
+        internal void PublishNodes()
+        {
+            lock (m_lock)
+            {
+                m_nodesPublished = true;
+                foreach (Action registration in m_nodeRegistrations.Values)
+                {
+                    registration();
+                }
+                m_nodeRegistrations.Clear();
+            }
+        }
+
+        /// <summary>
         /// Publishes the complete candidate registration set after readiness succeeds.
         /// </summary>
         internal void Publish()
@@ -385,6 +431,7 @@ namespace Opc.Ua.Server.Historian
                 }
                 m_published = false;
                 m_retired = true;
+                m_nodeRegistrations.Clear();
                 m_candidateRegistry.ExcludeSharedProviderOwnership(m_servingRegistry, m_owner);
                 m_candidateRegistry.Dispose();
                 m_disposed = true;
@@ -922,6 +969,16 @@ namespace Opc.Ua.Server.Historian
         /// Node scopes retained from the serving registry during candidate configuration.
         /// </summary>
         private readonly HashSet<NodeId> m_retainedNodeIds = [];
+
+        /// <summary>
+        /// The nodes to register with their historian when the candidate enters the address space.
+        /// </summary>
+        private readonly Dictionary<(InMemoryHistorianProvider Provider, NodeId NodeId), Action> m_nodeRegistrations = [];
+
+        /// <summary>
+        /// Whether the candidate entered the address space, so its nodes are registered at once.
+        /// </summary>
+        private bool m_nodesPublished;
 
         /// <summary>
         /// Namespace scopes retained from the serving registry during candidate configuration.

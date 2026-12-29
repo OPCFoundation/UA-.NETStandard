@@ -725,6 +725,13 @@ See [Provider tiers](../../NodeManagers.md#provider-tiers).
   `Good`. It used to report `Bad_WaitingForInitialData` without a value until
   something was stored in the variable. A handler that has no data yet returns a
   bad `ServiceResult` or a status of its own.
+- `Historize()` and `HistorizeEventsAsync()` register a node and its capabilities with an
+  `InMemoryHistorianProvider` when the manager becomes part of the address space, not while
+  it is configured. A reload that fails no longer changes the historian. Read the
+  capabilities of a node from the historian in `OnServerReadyAsync` or later.
+- The capabilities of the historians are added to the values a server sets on
+  `HistoryServerCapabilities` itself, and only their part goes when a historian is
+  removed. They used to replace the values of the server.
 - In a manager that overrides `GetHistorianProvider`, `Historize()` registers and
   captures a variable with the provider the override returns. It used to capture into
   the provider of the server's historian registry, or into a new in-memory one, while

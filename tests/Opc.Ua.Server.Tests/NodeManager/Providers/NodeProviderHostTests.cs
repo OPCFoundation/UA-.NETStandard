@@ -351,6 +351,46 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A provider gets the references on the nodes it resolves. Another node manager can own
+        /// nodes of the same namespace.
+        /// </summary>
+        [Test]
+        public async Task ProviderGetsTheDeclaredReferencesOnItsOwnNodesAsync()
+        {
+            var sharedNamespaceId = new NodeId("Other", s_nodeId.NamespaceIndex);
+            Mock<INodeProvider> provider = CreateProvider();
+            provider.Setup(p => p.ResolveAsync(s_nodeId, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<NodeHandle?>(new NodeHandle { NodeId = s_nodeId }));
+            var received = new List<ExternalReferences>();
+            provider.As<IExternalReferenceTarget>()
+                .Setup(t => t.AddReferencesAsync(It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                .Returns((ExternalReferences references, CancellationToken _) =>
+                {
+                    received.Add(references);
+                    return default;
+                });
+            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager publisher = Mock.Of<IAsyncNodeManager>();
+            var foreign = new ExternalReferences(publisher);
+            foreign.Add(s_foreignId, ReferenceTypeIds.Organizes, true, s_nodeId);
+            foreign.Add(sharedNamespaceId, ReferenceTypeIds.Organizes, true, s_nodeId);
+
+            await host.AddReferencesAsync(foreign).ConfigureAwait(false);
+            Assert.That(received, Is.Empty);
+
+            foreign.Add(s_nodeId, ReferenceTypeIds.Organizes, false, s_foreignId);
+            foreign.Add(s_nodeId, ReferenceTypeIds.Organizes, false, sharedNamespaceId);
+            await host.AddReferencesAsync(foreign).ConfigureAwait(false);
+
+            ExternalReferences own = received.Single();
+            Assert.That(own.Publisher, Is.SameAs(publisher));
+            Assert.That(own.Sources, Is.EqualTo(new[] { s_nodeId }));
+            Assert.That(
+                own.Declared.Select(reference => reference.TargetId),
+                Is.EqualTo(new ExpandedNodeId[] { s_foreignId, sharedNamespaceId }));
+        }
+
+        /// <summary>
         /// An attribute the node does not have, or a node that is gone, does not reach the provider.
         /// </summary>
         [Test]

@@ -447,6 +447,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             UserOverlays.Clear();
         }
 
+        /// <summary>The nodes for which the host passed on references of other node managers.</summary>
+        public ConcurrentQueue<NodeId> ReferenceSources { get; } = new();
+
         /// <summary>The operations the host passed on, as "service path".</summary>
         public ConcurrentQueue<string> Received { get; } = new();
 
@@ -513,6 +516,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 m_nodes["Tools.Level"].References.Add(
                     new ProviderReference(ReferenceTypeIds.HasProperty, false, ForeignRange));
             }
+            Add("ToolsType", NodeClass.ObjectType, NodeId.Null, default);
+            Add("ToolsType.Echo", NodeClass.Method, NodeId.Null, default);
+            Link("ToolsType", ReferenceTypeIds.HasComponent, "ToolsType.Echo");
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(
@@ -740,6 +746,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             foreach (ExternalReference reference in references.Declared)
             {
+                ReferenceSources.Enqueue(reference.SourceId);
                 if (reference.SourceId.NamespaceIndex == NamespaceIndex &&
                     reference.SourceId.TryGetValue(out string path) &&
                     m_nodes.TryGetValue(path, out Node? node))

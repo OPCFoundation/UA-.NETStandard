@@ -32,6 +32,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private static readonly string[] s_allowedReads = ["Read Plant.Line.Station", "Read Plant.Line.Station.Speed"];
         private static readonly string[] s_allowedWrites = ["Write Plant.Line.Station.Speed"];
+        private static readonly string[] s_calledEcho = ["Call Tools.Echo"];
 
         private string m_pkiRoot = null!;
         private ServerFixture<ProviderTierTestServer> m_fixture = null!;
@@ -287,6 +288,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// A provider that is no <see cref="IExternalReferenceTarget"/> cannot keep a reference, so
         /// adding one fails, and the other end does not keep its half. An alias goes without it.
         /// </summary>
+        /// <summary>
+        /// The server passes the references of all node managers to every host, a provider gets
+        /// those on its own nodes only.
+        /// </summary>
+        [Test]
+        public void ProviderGetsTheReferencesOnItsOwnNodesOnly()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            Assert.That(raw.ReferenceSources.Any(id => id.NamespaceIndex != raw.NamespaceIndex), Is.False);
+        }
+
         [Test]
         public async Task ReferencesToAProviderThatKeepsNoneAreRefusedAsync()
         {
@@ -749,25 +761,29 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// A client may name the declaration of a method, which can be a node of another provider.
-        /// The access of the method of the object counts, not the one of the declaration.
+        /// A client may name the declaration of a method on the type or a supertype, which can be
+        /// nodes of another provider. The access of the method of the object counts, not the one of
+        /// the declaration.
         /// </summary>
-        [Test]
-        public async Task CallOfADeclarationOfAnotherProviderUsesTheMethodOfTheObjectAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CallOfADeclarationOfAnotherProviderUsesTheMethodOfTheObjectAsync(bool inherited)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             NodeId tools = raw.Id("Tools");
-            NodeId declaration = CallbackId("Add");
-            var name = new QualifiedName("Add", declaration.NamespaceIndex);
+            NodeId declaration = MethodIds.FileType_Open;
+            var name = new QualifiedName(BrowseNames.Open);
             raw.ForgetReceived();
             try
             {
-                // the object has no such method: the provider decides.
-                CallMethodResult unrelated = await CallAsync(tools, declaration).ConfigureAwait(false);
-                Assert.That(unrelated.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
-                Assert.That(raw.Received, Has.Count.EqualTo(1));
-
+                // the name alone does not make a method of another type one of the object.
                 raw.Overlays["Tools.Echo"] = metadata => metadata.BrowseName = name;
+                CallMethodResult unrelated = await CallAsync(tools, declaration, Variant.From(7)).ConfigureAwait(false);
+                Assert.That(unrelated.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+                Assert.That(raw.Received, Is.Empty);
+
+                raw.Overlays["Tools"] = metadata => metadata.TypeDefinition =
+                    inherited ? ObjectTypeIds.TrustListType : ObjectTypeIds.FileType;
                 CallMethodResult called = await CallAsync(tools, declaration, Variant.From(7)).ConfigureAwait(false);
                 Assert.That(called.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(raw.Received.Last(), Is.EqualTo("Call Tools.Echo"));
