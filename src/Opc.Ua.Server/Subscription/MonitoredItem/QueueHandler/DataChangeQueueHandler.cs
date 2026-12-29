@@ -136,14 +136,14 @@ namespace Opc.Ua.Server
             m_queueErrors = queueErrors;
 
             // copy existing values.
-            List<DataValue>? existingValues = null;
+            List<(DataValue Value, bool Optional)>? existingValues = null;
             List<ServiceResult>? existingErrors = null;
             ServiceResult? requiredError = m_requiredError;
             int requiredIndex = -1;
 
             if (ItemsInQueue > 0)
             {
-                existingValues = new List<DataValue>((int)queueSize);
+                existingValues = new List<(DataValue, bool)>((int)queueSize);
                 existingErrors = new List<ServiceResult>((int)queueSize);
 
                 while (PublishSingleValue(
@@ -157,12 +157,13 @@ namespace Opc.Ua.Server
                     {
                         requiredIndex = existingValues.Count;
                     }
-                    existingValues.Add(value);
+                    existingValues.Add((value, LastDequeuedWasOptional));
                     existingErrors.Add(error);
                 }
             }
 
             m_dataValueQueue.ResetQueue(queueSize, queueErrors);
+            m_optionalPositions?.Clear();
 
             m_overflowIndex = -1;
             m_required = default;
@@ -176,7 +177,7 @@ namespace Opc.Ua.Server
                 {
                     if (ii == requiredIndex)
                     {
-                        DataValue requiredValue = existingValues[ii];
+                        DataValue requiredValue = existingValues[ii].Value;
                         ServiceResult requeueError =
                             requiredError ?? existingErrors![ii];
                         if (requiredValue.StatusCode.Overflow)
@@ -192,7 +193,7 @@ namespace Opc.Ua.Server
                     }
                     else
                     {
-                        Enqueue(existingValues[ii], existingErrors![ii]);
+                        Enqueue(existingValues[ii].Value, existingErrors![ii], existingValues[ii].Optional);
                     }
                 }
             }
@@ -218,6 +219,7 @@ namespace Opc.Ua.Server
         internal void Clear()
         {
             m_dataValueQueue.ResetQueue(m_dataValueQueue.QueueSize, m_queueErrors);
+            m_optionalPositions?.Clear();
             m_overflowIndex = -1;
             m_required = default;
             m_requiredError = null;
@@ -233,13 +235,21 @@ namespace Opc.Ua.Server
         /// <returns>true of overflow occured</returns>
         public bool QueueValue(in DataValue value, ServiceResult error)
         {
+            return QueueValue(value, error, optional: false);
+        }
+
+        /// <summary>
+        /// Queues a sample with the overflow policy of the source that produced it.
+        /// </summary>
+        internal bool QueueValue(in DataValue value, ServiceResult error, bool optional)
+        {
             long now = Now;
             bool tooSoon = Schedule.IsTooSoon(now);
             if (!tooSoon)
             {
                 Schedule = Schedule.After(now);
             }
-            return QueueSample(value, error, tooSoon);
+            return QueueSample(value, error, tooSoon, optional);
         }
 
         /// <summary>
@@ -261,12 +271,13 @@ namespace Opc.Ua.Server
         /// Whether the value came before the next sample was due, so it replaces the last one when
         /// that is still in the queue.
         /// </param>
+        /// <param name="optional">Whether this sample's payload may be omitted on overflow.</param>
         /// <returns>True if the queue overflowed.</returns>
-        internal bool QueueSample(in DataValue value, ServiceResult error, bool tooSoon)
+        internal bool QueueSample(in DataValue value, ServiceResult error, bool tooSoon, bool optional)
         {
             if (!tooSoon || m_dataValueQueue.ItemsInQueue == 0)
             {
-                return Enqueue(value, error);
+                return Enqueue(value, error, optional);
             }
             if (!m_dataValueQueue.TryPeekLastValue(out DataValue overwrittenValue) ||
                 m_requiredIndex == m_dataValueQueue.ItemsInQueue - 1)
@@ -298,6 +309,7 @@ namespace Opc.Ua.Server
             // is sampling, not a queue overflow: it is not counted as a discard
             // (Part 5 12.15 MonitoringQueueOverflowCount).
             m_dataValueQueue.OverwriteLastValue(replacement, error);
+            RecordTailPolicy(optional);
 
             return false;
         }
@@ -309,12 +321,13 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="value">The value.</param>
         /// <param name="error">The error.</param>
+        /// <param name="optional">Whether this sample's payload may be omitted on overflow.</param>
         /// <returns>True if the queue overflowed.</returns>
-        internal bool QueueUnsampledValue(in DataValue value, ServiceResult error)
+        internal bool QueueUnsampledValue(in DataValue value, ServiceResult error, bool optional = false)
         {
             // the next sample must not replace this value.
             Schedule = Schedule.Restart();
-            return Enqueue(value, error);
+            return Enqueue(value, error, optional);
         }
 
         /// <summary>
@@ -342,6 +355,11 @@ namespace Opc.Ua.Server
         /// Whether the next value would displace one or be dropped.
         /// </summary>
         internal bool IsFull => m_dataValueQueue.ItemsInQueue == m_dataValueQueue.QueueSize;
+
+        /// <summary>
+        /// The recorded source policy of the last sample removed from this item queue.
+        /// </summary>
+        internal bool LastDequeuedWasOptional { get; private set; }
 
         /// <summary>
         /// Deques the last item
@@ -436,7 +454,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <returns>true of overflow occured</returns>
         /// <exception cref="ServiceResultException">A full queue cannot discard its oldest value.</exception>
-        private bool Enqueue(DataValue value, ServiceResult error)
+        private bool Enqueue(DataValue value, ServiceResult error, bool optional = false)
         {
             // check for empty queue.
             if (m_dataValueQueue.ItemsInQueue == 0)
@@ -444,6 +462,7 @@ namespace Opc.Ua.Server
                 m_logger.ENQUEUEVALUEValueValue(value.WrappedValue);
 
                 m_dataValueQueue.Enqueue(value, error);
+                RecordTailPolicy(optional);
 
                 return false;
             }
@@ -455,6 +474,7 @@ namespace Opc.Ua.Server
             {
                 // overwrite the last value
                 m_dataValueQueue.OverwriteLastValue(value, error);
+                RecordTailPolicy(optional);
 
                 return false;
             }
@@ -482,6 +502,7 @@ namespace Opc.Ua.Server
 
                     // overwrite last value
                     m_dataValueQueue.OverwriteLastValue(value, error);
+                    RecordTailPolicy(optional);
 
                     return true;
                 }
@@ -507,6 +528,7 @@ namespace Opc.Ua.Server
                 }
 
                 m_dataValueQueue.Enqueue(value, error);
+                RecordTailPolicy(optional);
 
                 return true;
             }
@@ -514,8 +536,25 @@ namespace Opc.Ua.Server
             m_logger.ENQUEUEVALUEValueValue(value.WrappedValue);
 
             m_dataValueQueue.Enqueue(value, error);
+            RecordTailPolicy(optional);
 
             return false;
+        }
+
+        private void RecordTailPolicy(bool optional)
+        {
+            if (optional || m_optionalPositions != null)
+            {
+                long tail = m_headPosition + m_dataValueQueue.ItemsInQueue - 1;
+                if (optional)
+                {
+                    (m_optionalPositions ??= []).Add(tail);
+                }
+                else
+                {
+                    m_optionalPositions?.Remove(tail);
+                }
+            }
         }
 
         /// <summary>
@@ -561,7 +600,7 @@ namespace Opc.Ua.Server
             DataValue value,
             ServiceResult error)
         {
-            var existingValues = new List<DataValue>(
+            var existingValues = new List<(DataValue Value, bool Optional)>(
                 Math.Max(m_dataValueQueue.ItemsInQueue - 1, 0));
             var existingErrors = new List<ServiceResult>(
                 existingValues.Capacity);
@@ -581,14 +620,14 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    existingValues.Add(existingValue);
+                    existingValues.Add((existingValue, LastDequeuedWasOptional));
                     existingErrors.Add(existingError);
                 }
             }
 
             for (int ii = 0; ii < existingValues.Count; ii++)
             {
-                Enqueue(existingValues[ii], existingErrors[ii]);
+                Enqueue(existingValues[ii].Value, existingErrors[ii], existingValues[ii].Optional);
             }
             Enqueue(value, error);
             m_required = value;
@@ -626,6 +665,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
+            LastDequeuedWasOptional = m_optionalPositions?.Remove(m_headPosition++) == true;
             if (m_requiredIndex >= 0)
             {
                 m_requiredIndex--;
@@ -726,6 +766,11 @@ namespace Opc.Ua.Server
         private bool m_discardOldest;
         private bool m_queueErrors;
         private readonly Action m_discardedValueHandler;
+
+        // Queue entries can outlive a source rebind. Only items that queue optional
+        // payloads need a side table; unknown provenance after restore is required.
+        private HashSet<long>? m_optionalPositions;
+        private long m_headPosition;
 
         /// <summary>The FIFO position carrying pending overflow, or -1 when none is pending.</summary>
         private int m_overflowIndex = -1;

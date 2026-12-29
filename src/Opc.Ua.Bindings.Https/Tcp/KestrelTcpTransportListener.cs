@@ -983,16 +983,8 @@ namespace Opc.Ua.Bindings
             using TcpListenerChannel.PendingRequestScope usage = channel.TrackPendingRequest();
             try
             {
-                var context = new SecureChannelContext(
-                    channel.GlobalChannelId,
-                    channel.EndpointDescription,
-                    RequestEncoding.Binary,
-                    channel.ClientCertificateRawData,
-                    channel.ServerCertificateRawData,
-                    channel.ChannelThumbprint,
-                    (channel.Transport?.RemoteEndpoint as IPEndPoint)?.Address);
                 IServiceResponse response = await m_callback
-                    .ProcessRequestAsync(context, request, channel.RequestCancellationToken)
+                    .ProcessRequestAsync(channel.GetRequestContext(), request, channel.RequestCancellationToken)
                     .ConfigureAwait(false);
                 if (!await ((TcpServerChannel)channel).SendResponseAsync(requestId, response).ConfigureAwait(false))
                 {

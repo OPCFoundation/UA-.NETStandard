@@ -639,6 +639,7 @@ namespace Opc.Ua.Types.Tests.State
                 UserAccessLevel = AccessLevels.CurrentRead,
                 MinimumSamplingInterval = 500.0,
                 Historizing = true,
+                OmitValueOnResponseOverflow = true,
                 ArrayDimensions = new uint[] { 10 }.ToArrayOf(),
                 StatusCode = StatusCodes.Good
             };
@@ -655,6 +656,7 @@ namespace Opc.Ua.Types.Tests.State
             Assert.That(clone.MinimumSamplingInterval,
                 Is.EqualTo(variable.MinimumSamplingInterval));
             Assert.That(clone.Historizing, Is.EqualTo(variable.Historizing));
+            Assert.That(clone.OmitValueOnResponseOverflow, Is.True);
             Assert.That(clone.ArrayDimensions.Count,
                 Is.EqualTo(variable.ArrayDimensions.Count));
             Assert.That(clone.StatusCode, Is.EqualTo(variable.StatusCode));
@@ -689,6 +691,7 @@ namespace Opc.Ua.Types.Tests.State
                 AccessLevel = AccessLevels.CurrentReadOrWrite,
                 UserAccessLevel = AccessLevels.CurrentReadOrWrite,
                 MinimumSamplingInterval = 250.0,
+                OmitValueOnResponseOverflow = true,
                 Historizing = true
             };
 
@@ -707,6 +710,7 @@ namespace Opc.Ua.Types.Tests.State
             Assert.That(target.MinimumSamplingInterval,
                 Is.EqualTo(source.MinimumSamplingInterval));
             Assert.That(target.Historizing, Is.EqualTo(source.Historizing));
+            Assert.That(target.OmitValueOnResponseOverflow, Is.True);
         }
 
         [Test]

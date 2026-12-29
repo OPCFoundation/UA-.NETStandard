@@ -333,6 +333,11 @@ namespace Opc.Ua
         public const int ValueMonitoring = 760;
 
         /// <summary>
+        /// Event identifier offset for notification batch creation.
+        /// </summary>
+        public const int NotificationBatch = 790;
+
+        /// <summary>
         /// Event identifier offset for the historian registrations of a staged node manager.
         /// </summary>
         public const int StagedHistorianProviderRegistry = 800;
