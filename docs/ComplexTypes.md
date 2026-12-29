@@ -419,6 +419,11 @@ definition of `Vector` and its fields, not the full catalogue. A recorder forwar
 value might never need a definition. See the [implementation map](#implementation-map) for the
 service path and [subscription recovery](#subscription-recovery) for what happens after a reconnect.
 
+For a structure, the decoder looks up the type in the type factory (`IEncodeableFactory`) by DataType
+or encoding ID. The factory returns an `IEncodeableType` that creates an instance of the structure.
+The structure implements `IEncodeable`. Its `Encode` and `Decode` methods specify which fields to write
+and read. The codec is the `IEncoder` and `IDecoder` pair for a wire format such as Binary, XML or JSON.
+
 Select one `ComplexTypeMode` per client session. The policy applies to application structures in service results,
 history pages, events and monitored values. The stack still interprets the service message and its control
 structures. For example, a `DataChangeNotification` is a container; the structured value inside each monitored
@@ -426,8 +431,8 @@ item is application data.
 
 | Mode | Discovery | Application receives |
 |---|---|---|
-| `Manual` | None unless the application loads definitions. | Normal decoding with registered codecs. Unknown types can remain encoded. |
-| `Full` | Attempt to load the server's type system before returning the connected session. | Normal decoding with the loaded codecs. |
+| `Manual` | None unless the application loads definitions. | Decoded values for registered types. Unknown types can remain encoded. |
+| `Full` | Attempt to load the server's type system before returning the connected session. | Decoded values for registered and successfully loaded types. |
 | `OnDemand` | Fetch missing definitions and dependencies as needed. | Decoded structures, or a delivery error with the original result. |
 | `Explicit` | Fetch missing definitions when `ResolveAsync` needs them. | Encoded bodies even for registered types. |
 
@@ -435,8 +440,8 @@ Unconfigured sessions and `AddClient()` use `Manual` unless the session factory 
 `WithComplexTypes()` and `AddManagedClient()` default to `OnDemand`. Use
 `WithComplexTypes(ComplexTypeMode.Manual)` to turn off automatic discovery, or
 `WithComplexTypes(ComplexTypeMode.Full)` to [preload the model](#1-loading-all-custom-types-from-a-server).
-Full loading is best effort: if only part of the model loads, the client logs a warning and keeps the
-available codecs. Manual calls to `ComplexTypeSystem.LoadAsync()` and `LoadTypeAsync()` remain available.
+If only part of the model loads in `Full` mode, the client logs a warning and keeps the types it loaded.
+You can still call `ComplexTypeSystem.LoadAsync()` and `LoadTypeAsync()` directly.
 
 Each `WithComplexTypes` call replaces the previous selection and its limits. An explicitly configured
 session and its factory must agree. The session exposes the effective policy as `ComplexTypes`.
@@ -521,23 +526,24 @@ Explicit callers should use `DataValue`, `Variant` and `ExtensionObject` rather 
 decoded CLR type. `TryGetAsBinary`, `TryGetAsJson` and `TryGetAsXml` expose encoded bodies. A typed probe is not
 a request to resolve. `ResolveAsync` returns a separate instance; reuse it when reading multiple fields. An unbound
 raw body has no session from which to discover its definition. A stale body cannot be resolved against a successor.
-Register application codecs before opening the session when possible. If a companion client registers codecs
+
+Register application types before opening the session when possible. If a companion client registers types
 later, the next lookup rebuilds the private cache from the new registrations. `ModelChangeTracker` also clears
 the private definitions when supplied with the session, its built-in node cache or a redundant session with
 an active leader. If a custom cache or stream does not identify a session, the application must refresh its
 own definitions. When the cache changes during conversion, the client starts again from the received value
 within the original timeout. It does not repeat the service request or invalidate open file handles.
-Discovery never publishes types to the shared channel
-factory. OnDemand decodes even registered application bodies after receipt, so a codec failure cannot
-hide a completed service response. Handwritten codecs that
-contain nested application bodies must implement `IVisitableEncodeable` or `IStructure`. Otherwise a nested
-capture fails resolution with `BadNotSupported` rather than returning a partially resolved object.
+Discovery never registers types with the shared channel's type factory. OnDemand decodes application
+values after receipt, even for registered types. If decoding fails, the original service response remains
+available. Handwritten `IEncodeable` types that contain nested application bodies must implement
+`IVisitableEncodeable` or `IStructure`. Otherwise a nested capture fails resolution with `BadNotSupported`
+rather than returning a partially resolved object.
 The same applies when a generated `[DataType]` derives from an older assembly without a traversal helper.
 If decoding the base captures a nested body, regenerate the base assembly and rebuild the derived type.
 An inherited scalar or a nested body declared only by the derived type does not require that helper.
 
-In Explicit mode, node reads still decode standard role permissions and structure and enum definitions
-using registered codecs. Application values remain encoded. Generated proxies reject calls with typed
+In Explicit mode, node reads still use the registered types to decode standard role permissions and
+structure and enum definitions. Application values remain encoded. Generated proxies reject calls with typed
 structure outputs before sending the request.
 This includes scalar, array and matrix outputs backed by the `OptionSet` structure. Integer-backed
 flags and outputs returned as raw `Variant` values do not trigger this check.
@@ -622,10 +628,10 @@ fails rather than silently discarding a possible default instance. Eager decodin
   recreating subscriptions solely because header conversion failed. V2 applies completed monitoring-mode and
   triggering changes before retrying any outstanding work.
 - Resolution is bounded by `ResolutionTimeout`, cancellation and decoder limits. One unknown body that exceeds the
-  byte-string limit may be impossible to retain, even when a compiled codec could decode the corresponding structure
-  directly. Delivery is not a persistence or lossless replay mechanism.
+  byte-string limit may be impossible to retain, even if the decoder could read the structure directly
+  into an instance of a registered type. Delivery is not a persistence or lossless replay mechanism.
 - `TypeIdleTimeout` expires unused roots. `MaxCachedTypes` bounds distinct discovered types, including dependencies,
-  not bytes or aliases. Set either to `null` to disable that policy. Eviction never unregisters a generated codec
+  not bytes or aliases. Set either to `null` to disable that policy. Eviction never unregisters a generated type
   or invalidates a delivered instance. A cold resolution can fetch metadata again. `MaxPendingTypes` and
   `MaxTypesPerLoad` bound discovery independently of cache capacity. Lazy discovery supports up to 16 encoding
   targets per DataType, including vendor encodings. Full and manual loading do not impose this limit.
@@ -646,8 +652,8 @@ These `ClientComplexTypeOptions` settings apply to `OnDemand` and `Explicit`.
 | `TypeIdleTimeout` | 5 minutes | Sliding expiry for roots not used again. |
 | `MaxCachedTypes` | `null` | Optional capacity. Set it to bound retained registrations independently of time. |
 
-The client reuses a registered codec from the first read and a discovered codec while it stays cached.
-Neither case requires a Browse, a metadata Read or a new type builder to decode that type. A nested value
+The client can use a registered type on the first read. It reuses a discovered type while it remains cached.
+Neither case requires a Browse, a metadata Read or a new type builder to decode the value. A nested value
 can still introduce a different, unknown type. Monitored-item prefetch can also read the variable's `DataType`
 attribute to find out which type it declares.
 
@@ -688,7 +694,7 @@ CPU is client process time; bytes are managed allocations, not retained memory.
 
 OnDemand saves 83% of first-cycle allocations by skipping unused definitions. On a warm read, full
 loading decodes the new value directly from the response. OnDemand first retains the encoded body,
-then decodes it into a private result so a codec failure leaves the original response available. Matching
+then decodes it into a private result so the original response remains available if decoding fails. Matching
 binary results share a cache lookup and reuse the thread's decoder, but each still needs its own value.
 Explicit avoids conversion only if the application does not resolve the body.
 
@@ -699,9 +705,11 @@ resolution saves 93% of first-cycle allocations but does not give the applicatio
 
 #### Example: registered BuildInfo values
 
-If all required codecs are **already registered**, leave lazy discovery off. No full load is needed.
+If all required types are **already registered** in the session's type factory, use `ComplexTypeMode.Manual`.
+The client needs neither automatic discovery nor a full load.
+
 The following control uses the same measurement settings as the `Vector` example. Each request reads
-the same registered `BuildInfo` variable 1, 10 or 100 times. The client does not need to discover its type.
+the same variable 1, 10 or 100 times. Its type, `BuildInfo`, is already registered.
 
 | Delivery | Bytes for 1 | Bytes for 10 | Bytes for 100 | CPU for 1 (us) | CPU for 10 (us) | CPU for 100 (us) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -735,7 +743,7 @@ request across more results, but it does not eliminate the cost of retaining eac
    the metadata response.
 2. `ComplexTypeCoordinator` decodes matching cached binary results into a private result array. Each replay
    gets its own decoder state. A batch can share a template only when its factory, mappings, policy and
-   effective limits match. A leaf codec has no child values to visit. A runtime `Structure` with only
+   effective limits match. A leaf structure has no child values to visit. A runtime `Structure` with only
    primitive fields also qualifies. `ResolveAsync` returns these values without building a wrapper.
    Otherwise `ComplexValueWalker` collects the next set of opaque bodies under the same deadline and body
    count as the outer decode. Generated visitors follow the active fields, including nested structures,
