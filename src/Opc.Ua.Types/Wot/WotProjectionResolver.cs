@@ -2361,9 +2361,9 @@ namespace Opc.Ua.Wot
             var encoded = new StringBuilder();
             foreach (byte value in Encoding.UTF8.GetBytes(name))
             {
-                if (value is >= (byte)'A' and <= (byte)'Z' or
-                    >= (byte)'a' and <= (byte)'z' or
-                    >= (byte)'0' and <= (byte)'9' or
+                if (value is (>= (byte)'A' and <= (byte)'Z') or
+                    (>= (byte)'a' and <= (byte)'z') or
+                    (>= (byte)'0' and <= (byte)'9') or
                     (byte)'-' or (byte)'.' or (byte)'_' or (byte)'~')
                 {
                     encoded.Append((char)value);

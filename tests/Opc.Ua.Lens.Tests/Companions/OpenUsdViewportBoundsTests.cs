@@ -176,7 +176,7 @@ namespace UaLens.Tests.Companions
         [TestCase(true)]
         public async Task PresentedFramesKeepTheRetainedStagePumpAliveAsync(bool backendContinues)
         {
-            CompositionFrameSynchronization synchronization =
+            var synchronization =
                 CompositionFrameSynchronization.TimelineSemaphores(11, 12, 13, 14);
             var inner = new TestPresenter
             {
@@ -354,7 +354,10 @@ namespace UaLens.Tests.Companions
             }
 
             public ValueTask<CompositionFrameRenderResult> RenderAsync(
-                ICompositionPresentationFrame frame, CancellationToken cancellationToken) => Render(cancellationToken);
+                ICompositionPresentationFrame frame, CancellationToken cancellationToken)
+            {
+                return Render(cancellationToken);
+            }
 
             public ValueTask DisposeAsync()
             {
@@ -396,14 +399,21 @@ namespace UaLens.Tests.Companions
             public IReadOnlyList<CompositionExternalSemaphore> Semaphores => [];
 
             public ValueTask<ICompositionExternalHandleLease> LeaseImageHandleAsync(
-                CancellationToken cancellationToken) =>
+                CancellationToken cancellationToken)
+            {
                 throw new NotSupportedException("This allocation-free test never imports native handles.");
+            }
 
             public ValueTask<ICompositionExternalHandleLease> LeaseSemaphoreHandleAsync(
-                long resourceId, CancellationToken cancellationToken) =>
+                long resourceId, CancellationToken cancellationToken)
+            {
                 throw new NotSupportedException("This allocation-free test never imports native handles.");
+            }
 
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+            public ValueTask DisposeAsync()
+            {
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

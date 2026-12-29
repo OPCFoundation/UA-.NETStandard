@@ -142,7 +142,7 @@ namespace Opc.Ua.MachineTool.Server
                 if (!m_channels.TryGetValue(channel.Name, out ChannelMonitoringState? state) ||
                     channel.RapidOverride.HasValue != (state.RapidOverride != null) ||
                     channel.Modifiers.HasValue != (state.ChannelModifiers != null) ||
-                    (channel.CombinedChannels.Count != 0) != (state is CombinedChannelMonitoringState))
+                    channel.CombinedChannels.Count != 0 != (state is CombinedChannelMonitoringState))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState,
                         "A refresh cannot change the selected channel topology.");

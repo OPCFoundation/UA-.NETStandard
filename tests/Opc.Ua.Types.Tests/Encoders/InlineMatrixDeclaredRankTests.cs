@@ -119,7 +119,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 d => d.ReadVariantValue("M", type));
             Assert.That(nullArray.GetDoubleMatrix().IsNull, Is.True);
 
-            Variant full = Variant.From(new double[] { 1, 2, 3, 4, 5, 6 }.ToArrayOf().ToMatrix(2, 3));
+            var full = Variant.From(new double[] { 1, 2, 3, 4, 5, 6 }.ToArrayOf().ToMatrix(2, 3));
             Variant decodedFull = RoundTrip(
                 codec,
                 e => e.WriteInlineMatrixValue("M", full),
@@ -240,7 +240,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             for (int ii = 0; ii < values.Length; ii++)
             {
-                var variable = imported
+                BaseVariableState variable = imported
                     .OfType<BaseVariableState>()
                     .Single(v => v.NodeId == new NodeId((uint)(7100 + ii), 1));
                 AssertSameContent(values[ii], variable.Value);

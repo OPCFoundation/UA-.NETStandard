@@ -95,7 +95,7 @@ namespace OnboardingDevice
             PhysicalReset = bool.TryParse(reset, out bool enabled) && enabled;
             string? pullEndpoint = configuration["pullRegistrarEndpoint"];
             string? pullApplication = configuration["pullRegistrarApplicationUri"];
-            if ((pullEndpoint == null) != (pullApplication == null))
+            if (pullEndpoint == null != (pullApplication == null))
             {
                 throw new ArgumentException(
                     "--pullRegistrarEndpoint and --pullRegistrarApplicationUri must be supplied together.");

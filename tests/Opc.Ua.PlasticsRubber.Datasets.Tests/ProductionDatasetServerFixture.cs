@@ -286,7 +286,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                 ParentId = Opc.Ua.ObjectIds.ObjectsFolder,
                 ReferenceTypeId = ReferenceTypeIds.Organizes
             }, cancellationToken).ConfigureAwait(false);
-            var node = SystemContext.CreateInstanceOfProductionDatasetManagementType(
+            ProductionDatasetManagementState node = SystemContext.CreateInstanceOfProductionDatasetManagementType(
                 root, new QualifiedName("Datasets", index));
             m_select?.Invoke(node, SystemContext);
             root.AddChild(node);

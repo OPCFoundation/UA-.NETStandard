@@ -398,7 +398,7 @@ public sealed class PerformanceTargetDialogWorkflowTests
     {
         public TargetProtocol()
         {
-            ServiceMessageContext messages = ServiceMessageContext.Create(
+            var messages = ServiceMessageContext.Create(
                 new UaLens.Telemetry.AppTelemetryContext(new UaLens.Telemetry.LogRingBuffer(32)));
             Session.SetupGet(s => s.NamespaceUris).Returns(messages.NamespaceUris);
             Session.SetupGet(s => s.MessageContext).Returns(messages);

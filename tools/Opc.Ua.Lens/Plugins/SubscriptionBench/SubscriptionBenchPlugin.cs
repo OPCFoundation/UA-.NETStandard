@@ -303,7 +303,10 @@ internal sealed partial class SubscriptionBenchPlugin : ObservableObject, IPlugi
     /// <summary>
     /// Drains one chart sample for the view to plot.
     /// </summary>
-    public bool TryDequeueChartSample(out ChartSample sample) => m_chartQueue.TryDequeue(out sample);
+    public bool TryDequeueChartSample(out ChartSample sample)
+    {
+        return m_chartQueue.TryDequeue(out sample);
+    }
 
     [RelayCommand]
     private async Task PickVariablesAsync()
@@ -535,9 +538,15 @@ internal sealed partial class SubscriptionBenchPlugin : ObservableObject, IPlugi
     }
 
     [RelayCommand]
-    private void Clear() => ClearCounters();
+    private void Clear()
+    {
+        ClearCounters();
+    }
 
-    private bool CanApplySavedSize() => HasSavedSize && IsConnected;
+    private bool CanApplySavedSize()
+    {
+        return HasSavedSize && IsConnected;
+    }
 
     [RelayCommand(CanExecute = nameof(CanApplySavedSize))]
     private void ApplySavedSize()

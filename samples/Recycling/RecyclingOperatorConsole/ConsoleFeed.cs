@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Opc.Ua.Client;
+using Opc.Ua.Client.Subscriptions;
 
 namespace Opc.Ua.Recycling.OperatorConsole;
 
@@ -80,8 +82,10 @@ internal sealed class ConsoleFeed(
 
     /// <inheritdoc/>
     public ValueTask<RecyclingCommandOutcome> ExecuteAsync(
-        RecyclingCommand command, CancellationToken cancellationToken) =>
-        (Client ?? throw new IOException("Coordinator unavailable.")).ExecuteAsync(command, cancellationToken);
+        RecyclingCommand command, CancellationToken cancellationToken)
+    {
+        return (Client ?? throw new IOException("Coordinator unavailable.")).ExecuteAsync(command, cancellationToken);
+    }
 
     /// <inheritdoc/>
     public async ValueTask<ArrayOf<MaterialExecution>> ReadHistoryAsync(
@@ -113,7 +117,7 @@ internal sealed class ConsoleFeed(
                 ManagedSession session = await connect(stoppingToken).ConfigureAwait(false);
                 using var health = new SessionHealth(session, timeProvider ?? TimeProvider.System);
                 var client = new RecyclingCoordinatorClient(session, telemetry);
-                await using var clientScope = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable clientScope = client.ConfigureAwait(false);
                 Volatile.Write(ref m_client, client);
                 ushort model = checked((ushort)session.NamespaceUris.GetIndex(RecyclingModelMapping.NamespaceUri));
                 DataValue line = await session.ReadValueAsync(new NodeId(
@@ -130,7 +134,7 @@ internal sealed class ConsoleFeed(
                 using var watchStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 IAsyncEnumerator<CoordinatorNotification> notifications = client.WatchAsync(watchStop.Token)
                     .GetAsyncEnumerator(watchStop.Token);
-                await using var notificationScope = notifications.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable notificationScope = notifications.ConfigureAwait(false);
                 while (!stoppingToken.IsCancellationRequested)
                 {
                     Task<bool> next = notifications.MoveNextAsync().AsTask();
@@ -345,21 +349,30 @@ internal sealed class ConsoleFeed(
     /// <summary>
     /// Converts exact mass without floating-point arithmetic.
     /// </summary>
-    internal static MassDto Mass(MaterialMass mass) => new(
+    internal static MassDto Mass(MaterialMass mass)
+    {
+        return new(
         Text(mass.NaturalPolymer), Text(mass.ColoredPolymer), Text(mass.DensePolymer), Text(mass.Labels),
         Text(mass.Dirt), Text(mass.Water), Text(mass.Dry), Text(mass.Total));
+    }
 
     /// <summary>
     /// Produces invariant transport integers.
     /// </summary>
-    internal static string Text(long value) => value.ToString(CultureInfo.InvariantCulture);
+    internal static string Text(long value)
+    {
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
 
     /// <summary>
     /// Converts a retained disposition without losing identifiers or its revision.
     /// </summary>
-    internal static HoldDto ProjectHold(QualityHold hold) => new(
+    internal static HoldDto ProjectHold(QualityHold hold)
+    {
+        return new(
         Text(hold.Id), Text(hold.Tick), hold.Stage, hold.Reason, hold.Disposition.ToString(),
         hold.DisposedBy, Text(hold.DispositionRevision));
+    }
 
     /// <summary>
     /// Keeps the live preview focused on recent outstanding inspections; retained history is paged separately.
@@ -412,11 +425,14 @@ internal sealed class ConsoleFeed(
     /// <summary>
     /// Constructs an honestly unavailable initial state.
     /// </summary>
-    private ConsoleState Empty() => new(
+    private ConsoleState Empty()
+    {
+        return new(
         "Connecting", "Waiting for an authenticated encrypted coordinator connection.", false, null, null,
         "BadWaitingForInitialData", options.LineId, string.Empty, string.Empty, string.Empty,
         "0", "0", "0", "Unavailable", string.Empty,
         new SummaryDto(null, null, null, null, null, null, null), [], [], [], []);
+    }
 
     /// <summary>
     /// Shares one immutable projection among bounded latest-state channels.
@@ -442,7 +458,7 @@ internal sealed class ConsoleFeed(
         {
             m_session = session;
             m_clock = clock;
-            m_subscriptions = session.TryGetSubscriptionManager(out var manager) ? manager : null;
+            m_subscriptions = session.TryGetSubscriptionManager(out ISubscriptionManager? manager) ? manager : null;
             m_initialPublishFailures = m_subscriptions?.BadPublishRequestCount ?? 0;
             session.ChannelStateChanged += ChannelChanged;
             session.KeepAlive += KeepAliveChanged;

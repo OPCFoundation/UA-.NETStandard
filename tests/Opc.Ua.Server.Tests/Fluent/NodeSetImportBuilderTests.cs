@@ -34,7 +34,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void ImportedNodesResolveBeforeTheyAreRegistered()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.Builder.Import(ReadNodeSet(
                 """
                   <UAObject NodeId="ns=1;i=100" BrowseName="1:Imported">
@@ -54,7 +54,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task CompleteRegistersImportedRootsAndAttachedSubtreesAsync()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.Builder.Import(ReadNodeSet(
                 """
                   <UAObject NodeId="ns=1;i=100" BrowseName="1:Root">
@@ -89,7 +89,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task DocumentsOfOneBatchLinkAcrossEachOtherAsync()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.Builder.Import(ReadNodeSet(
                 """
                   <UAObject NodeId="ns=1;i=100" BrowseName="1:Root">
@@ -122,7 +122,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task ImportedChildAttachesToANodeTheManagerAlreadyOwnsAsync()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.AddExisting(
                 new BaseObjectState(null)
                 {
@@ -162,7 +162,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void ImportUsesTheFactoriesTheManagerProvides()
         {
-            Harness harness = Harness.Create(
+            var harness = Harness.Create(
                 new ManualFactoryProvider(
                     new ManualImportFactory(
                         NodeClass.Object,
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void ImportAcceptsAFactoryProviderPerCall()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
 
             harness.Builder.Import(
                 ReadNodeSet(
@@ -213,7 +213,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void OneBatchRejectsASecondFactoryProvider()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.Builder.Import(
                 ReadNodeSet(
                     """
@@ -239,7 +239,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task ImportedChildReplacesAGeneratedPlaceholderAsync()
         {
-            Harness harness = Harness.Create(CreateTypedValueProvider());
+            var harness = Harness.Create(CreateTypedValueProvider());
             var parent = new GeneratedLikeObjectState(null!)
             {
                 NodeId = new NodeId(500u, kNs),
@@ -297,7 +297,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task ReplacingAConfiguredPlaceholderIsRejected()
         {
-            Harness harness = Harness.Create(CreateTypedValueProvider());
+            var harness = Harness.Create(CreateTypedValueProvider());
             var parent = new GeneratedLikeObjectState(null!)
             {
                 NodeId = new NodeId(500u, kNs),
@@ -333,7 +333,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task ImportIsRejectedAfterTheBatchCompletedAsync()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.Builder.Import(ReadNodeSet(
                 """
                   <UAObject NodeId="ns=1;i=100" BrowseName="1:Root">
@@ -356,7 +356,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task SealingWithAnUnregisteredImportBatchIsRejectedAsync()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.Builder.Import(ReadNodeSet(
                 """
                   <UAObject NodeId="ns=1;i=100" BrowseName="1:Root">
@@ -373,7 +373,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task ImportIsRejectedAfterTheBuilderIsSealedAsync()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             await harness.Builder.SealAsync().ConfigureAwait(false);
 
             ServiceResultException exception = Assert.Throws<ServiceResultException>(
@@ -390,7 +390,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void ImportRejectsANullDocument()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
 
             Assert.Throws<ArgumentNullException>(() => harness.Builder.Import(null!));
         }
@@ -398,7 +398,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void ImportRejectsANodeIdOwnedByAnExistingRoot()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.AddExisting(
                 new BaseObjectState(null)
                 {
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void ImportedInstancesAreFoundByTypeDefinition()
         {
-            Harness harness = Harness.Create();
+            var harness = Harness.Create();
             harness.Builder.Import(ReadNodeSet(
                 """
                   <UAObject NodeId="ns=1;i=100" BrowseName="1:Typed">

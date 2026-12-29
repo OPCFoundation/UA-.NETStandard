@@ -407,7 +407,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"properties\":{\"Colour\":{\"type\":\"string\"}}}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -443,7 +443,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 TankTypeId +
                 "\"}]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -463,7 +463,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task TheCompositeUsesTheFirstSourceThatHoldsTheTypeAsync()
         {
-            using WotDocument sibling = WotDocument.Parse(MandatorySpeedModel()[0]);
+            using var sibling = WotDocument.Parse(MandatorySpeedModel()[0]);
             var composite = new WotCompositeNodeResolver(
                 new WotDocumentNodeResolver([sibling]),
                 new FallbackDeclarationResolver());
@@ -521,9 +521,9 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task ACyclicSupertypeChainReportsAnIncompleteClosureAsync()
         {
-            using WotDocument first = WotDocument.Parse(TypeModel(
+            using var first = WotDocument.Parse(TypeModel(
                 TankTypeId, "TankType", "\"Speed\":{\"type\":\"number\"}", BaseTypeId));
-            using WotDocument second = WotDocument.Parse(TypeModel(
+            using var second = WotDocument.Parse(TypeModel(
                 BaseTypeId, "BaseType", "\"Serial\":{\"type\":\"string\"}", TankTypeId));
             var resolver = new WotDocumentNodeResolver([first, second]);
 
@@ -549,7 +549,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task AnUnheldSupertypeReportsAnIncompleteClosureAsync()
         {
-            using WotDocument only = WotDocument.Parse(TypeModel(
+            using var only = WotDocument.Parse(TypeModel(
                 TankTypeId, "TankType", "\"Speed\":{\"type\":\"number\"}", BaseTypeId));
             var resolver = new WotDocumentNodeResolver([only]);
 
@@ -700,7 +700,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task AConversionWithNoLocalContextOffersNoDeclarationsAsync()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 InstanceJson("\"Speed\":{\"type\":\"number\"}", null, null, string.Empty));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
@@ -754,8 +754,8 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task TheDirectScopeIsTheTypesOwnDeclarationsAsync()
         {
-            using WotDocument derived = WotDocument.Parse(InheritingModels()[0]);
-            using WotDocument baseModel = WotDocument.Parse(InheritingModels()[1]);
+            using var derived = WotDocument.Parse(InheritingModels()[0]);
+            using var baseModel = WotDocument.Parse(InheritingModels()[1]);
             var resolver = new WotDocumentNodeResolver([derived, baseModel]);
 
             WotTypeDeclarationSet? set = await resolver
@@ -780,7 +780,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task ATypeThatAlreadyListsInheritedMembersIsNotWalkedAsync()
         {
-            using WotDocument derived = WotDocument.Parse(TypeModel(
+            using var derived = WotDocument.Parse(TypeModel(
                 TankTypeId,
                 "TankType",
                 "\"Speed\":{\"type\":\"number\"}",
@@ -809,7 +809,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task ADeclarationCarriesItsFullMetadataAsync()
         {
-            using WotDocument model = WotDocument.Parse(MandatorySpeedModel()[0]);
+            using var model = WotDocument.Parse(MandatorySpeedModel()[0]);
             var resolver = new WotDocumentNodeResolver([model]);
 
             WotTypeDeclarationSet? set = await resolver
@@ -943,7 +943,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void AThingDescriptionContributesNoDeclarations()
         {
             var index = new WotDocumentDeclarationIndex();
-            using WotDocument instance = WotDocument.Parse(
+            using var instance = WotDocument.Parse(
                 InstanceJson("\"Speed\":{\"type\":\"number\"}", null, null, string.Empty));
 
             index.Add(instance);
@@ -1203,7 +1203,7 @@ namespace Opc.Ua.Types.Tests.Wot
             string extraRootTerms,
             IWotNodeResolver resolver)
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 InstanceJson(properties, actions, events, extraRootTerms));
             return await WotNodeSetConverter.ToNodeSetResultAsync(
                 document, null, null, null, resolver).ConfigureAwait(false);

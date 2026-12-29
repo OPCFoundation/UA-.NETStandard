@@ -177,7 +177,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     throw new ServiceResultException(
                         StatusCodes.BadDecodingError, "The source event does not match its captured selection.");
                 }
-                WotCapturedEvent captured = WotCapturedEvent.Capture(
+                var captured = WotCapturedEvent.Capture(
                     source, captureClauses, captureIndexes.ConvertAll(index => fields.EventFields[index]));
                 return BuildEventNotification(selection, fields, source.Context, captured).WithCapturedEvent(captured);
             }

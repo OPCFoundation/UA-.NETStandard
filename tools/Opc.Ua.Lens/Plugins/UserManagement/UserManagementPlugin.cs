@@ -14,6 +14,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
+using Opc.Ua.Client;
 using Opc.Ua.Client.UserManagement;
 using UaLens.ViewModels;
 
@@ -102,7 +103,9 @@ internal sealed partial class UserManagementPlugin : ObservableObject, IPlugin
     }
 
     private static MenuItem CreateMenuItem(string header, System.Windows.Input.ICommand cmd)
-        => new() { Header = header, Command = cmd };
+    {
+        return new() { Header = header, Command = cmd };
+    }
 
     public ValueTask DisposeAsync()
     {
@@ -134,7 +137,10 @@ internal sealed partial class UserManagementPlugin : ObservableObject, IPlugin
     /// <see cref="PasswordRestrictionsText"/>.
     /// </summary>
     [RelayCommand]
-    public Task RefreshAsync() => RefreshCoreAsync(CancellationToken.None);
+    public Task RefreshAsync()
+    {
+        return RefreshCoreAsync(CancellationToken.None);
+    }
 
     private async Task RefreshCoreAsync(CancellationToken cancellationToken)
     {
@@ -373,7 +379,7 @@ internal sealed partial class UserManagementPlugin : ObservableObject, IPlugin
     /// </summary>
     private UserManagementClient? TryCreateClient()
     {
-        var session = m_host.Connection.CurrentSession;
+        ISession? session = m_host.Connection.CurrentSession;
         if (session is null)
         {
             Status = "● Not connected — connect a session first.";

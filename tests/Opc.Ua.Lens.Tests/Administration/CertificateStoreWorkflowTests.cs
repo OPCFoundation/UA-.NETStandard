@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -30,10 +31,10 @@ public sealed partial class CertificateStoreWorkflowTests
     {
         using Certificate certificate =
             TemporaryCertificateStores.CreateCertificate("CN=Row candidate,O=Fixture", validity);
-        using var x509 = certificate.AsX509Certificate2();
+        using X509Certificate2 x509 = certificate.AsX509Certificate2();
 
-        CertItemRow workbench = CertItemRow.From(x509);
-        CertRow modal = CertRow.From(x509);
+        var workbench = CertItemRow.From(x509);
+        var modal = CertRow.From(x509);
 
         Assert.That(workbench.Subject, Is.EqualTo("Row candidate"));
         Assert.That(workbench.Issuer, Is.EqualTo("Row candidate"));
@@ -68,7 +69,7 @@ public sealed partial class CertificateStoreWorkflowTests
         Assert.That(unspecified.Description, Is.EqualTo("relative-store"));
         Assert.That(unspecified.Glyph, Is.EqualTo("dir"));
         using Certificate certificate = TemporaryCertificateStores.CreateCertificate("O=No common name");
-        using var x509 = certificate.AsX509Certificate2();
+        using X509Certificate2 x509 = certificate.AsX509Certificate2();
         Assert.That(CertItemRow.From(x509).Subject, Is.EqualTo("O=No common name"));
         Assert.That(CertRow.From(x509).Issuer, Is.EqualTo("O=No common name"));
     }

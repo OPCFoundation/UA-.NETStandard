@@ -2611,7 +2611,7 @@ namespace Opc.Ua.Server
             }
 
             // the authenticator already parsed this certificate to validate it.
-            using Certificate? userCertificate = Certificate.FromRawData(x509Token.CertificateData);
+            using var userCertificate = Certificate.FromRawData(x509Token.CertificateData);
             if (userCertificate != null)
             {
                 m_server.ReportAuditCertificateEvent(
@@ -3927,7 +3927,7 @@ namespace Opc.Ua.Server
                 case X509IdentityToken token:
                     if (!token.CertificateData.IsEmpty && RequiresUserCertificateSignature(session, policy))
                     {
-                        using Certificate certificate = Certificate.FromRawData(token.CertificateData);
+                        using var certificate = Certificate.FromRawData(token.CertificateData);
                         account = certificate.RawData;
                     }
                     break;

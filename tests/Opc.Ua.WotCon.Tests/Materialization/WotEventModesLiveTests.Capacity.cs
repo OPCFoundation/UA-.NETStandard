@@ -54,7 +54,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 NodeId descriptor = await CapacityDescriptorAsync(destination, "condition", ct).ConfigureAwait(false);
                 var provenance = new WoTEventBindingTypeClient(
                     destination.Session, descriptor, NUnitTelemetryContext.Create());
-                ByteString mainId = ByteString.From(new byte[] { 0xD3, 0xC2, 0x10, 0x01 });
+                var mainId = ByteString.From(new byte[] { 0xD3, 0xC2, 0x10, 0x01 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", false, true, mainId, ct)
                     .ConfigureAwait(false);
                 ProjectionObservation first = await publisher.ReadAsync(ct).ConfigureAwait(false);
@@ -171,7 +171,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 NodeId descriptor = await CapacityDescriptorAsync(destination, "event", ct).ConfigureAwait(false);
                 var provenance = new WoTEventBindingTypeClient(
                     destination.Session, descriptor, NUnitTelemetryContext.Create());
-                ByteString original = ByteString.From(new byte[] { 0xD3, 0xC2, 0x20, 0x01 });
+                var original = ByteString.From(new byte[] { 0xD3, 0xC2, 0x20, 0x01 });
                 await source.ReportAsync(original, ct).ConfigureAwait(false);
                 Assert.That((await publisher.ReadAsync(ct).ConfigureAwait(false)).Status, Is.EqualTo(StatusCodes.Good));
                 ArrayOf<Variant> first = await retained.ReadAsync(ct).ConfigureAwait(false);
@@ -216,7 +216,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(drainingRead.IsCompleted, Is.False);
                 await using NativeEvents replacement = await NativeEvents.OpenAsync(destination.Session, ct, owner)
                     .ConfigureAwait(false);
-                ByteString nextSourceId = ByteString.From(new byte[] { 0xD3, 0xC2, 0x20, 0x03 });
+                var nextSourceId = ByteString.From(new byte[] { 0xD3, 0xC2, 0x20, 0x03 });
                 await source.ReportAsync(nextSourceId, ct).ConfigureAwait(false);
                 ProjectionObservation next = await publisher.ReadAsync(ct).ConfigureAwait(false);
                 Assert.That(next.Status, Is.EqualTo(StatusCodes.Good),

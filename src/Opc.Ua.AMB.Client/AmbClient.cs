@@ -119,7 +119,7 @@ namespace Opc.Ua.AMB.Client
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported, "A local AMB target is required.");
             }
-            NodeId local = ExpandedNodeId.ToNodeId(nodeId, Session.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(nodeId, Session.NamespaceUris);
             if (strict &&
                 !nodeId.IsNull &&
                 (local.IsNull || local.NamespaceIndex >= Session.NamespaceUris.Count))

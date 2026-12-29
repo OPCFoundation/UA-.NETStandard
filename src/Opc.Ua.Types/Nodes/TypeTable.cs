@@ -537,7 +537,7 @@ namespace Opc.Ua
                     .Find(ReferenceTypeIds.HasEncoding, false, false, null);
                 for (int ii = 0; ii < encodings.Count; ii++)
                 {
-                    NodeId encodingId = ExpandedNodeId.ToNodeId(
+                    var encodingId = ExpandedNodeId.ToNodeId(
                         encodings[ii].TargetId, m_namespaceUris);
                     if (m_encodings.TryGetValue(encodingId, out TypeInfo? encodingOwner) &&
                         encodingOwner.NodeId != node.NodeId &&

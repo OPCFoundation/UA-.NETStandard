@@ -621,7 +621,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         {
             // the constructor converts local times to UTC, Equals must too. A local zone
             // other than UTC is forced, otherwise raw and converted ticks are equal.
-            using LocalTimeZoneScope scope = LocalTimeZoneScope.Create();
+            using var scope = LocalTimeZoneScope.Create();
             var local = new DateTime(2023, 1, 1, 12, 0, 0, DateTimeKind.Local);
             DateTimeUtc dateTimeUtc = local;
 

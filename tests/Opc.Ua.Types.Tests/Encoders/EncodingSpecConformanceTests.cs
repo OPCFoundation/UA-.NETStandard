@@ -47,7 +47,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void XmlMatrixFieldIsOfMatrixType([Values] bool useParser)
         {
-            Variant value = Variant.From(s_sixDoubles.ToArrayOf().ToMatrix(2, 3));
+            var value = Variant.From(s_sixDoubles.ToArrayOf().ToMatrix(2, 3));
             string xml = EncodeXml(e => e.WriteInlineMatrixValue("M", value));
 
             System.Xml.XmlElement field = FindField(xml, "M");
@@ -65,7 +65,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void XmlVariantMatrixFieldIsOfMatrixType([Values] bool useParser)
         {
-            Variant value = Variant.From(new Variant[]
+            var value = Variant.From(new Variant[]
             {
                 Variant.From(1), Variant.From("a"), Variant.From(2.5), Variant.From(true)
             }.ToArrayOf().ToMatrix(2, 2));
@@ -149,7 +149,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         public void BinaryEmptyMatrixVariantIsEmptyArray()
         {
             ServiceMessageContext context = CreateContext();
-            Variant value = Variant.From(Array.Empty<double>().ToArrayOf().ToMatrix(2, 0));
+            var value = Variant.From(Array.Empty<double>().ToArrayOf().ToMatrix(2, 0));
             byte[] buffer;
             using (var encoder = new BinaryEncoder(context))
             {
@@ -175,7 +175,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         public void TextEmptyMatrixVariantIsEmptyArray([Values("Json", "Xml", "XmlParser")] string codec)
         {
             ServiceMessageContext context = CreateContext();
-            Variant value = Variant.From(Array.Empty<int>().ToArrayOf().ToMatrix(0, 3));
+            var value = Variant.From(Array.Empty<int>().ToArrayOf().ToMatrix(0, 3));
             Variant decoded;
             if (codec == "Json")
             {
@@ -225,7 +225,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             }
             Assert.That(buffer, Is.EqualTo(new byte[] { 0x00, 0x44, 0x33, 0x22, 0x11 }));
 
-            Structure decoded = (Structure)structure.CreateInstance();
+            var decoded = (Structure)structure.CreateInstance();
             using (var decoder = new BinaryDecoder(buffer, context))
             {
                 decoded.Decode(decoder);
@@ -306,7 +306,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void MoreThanThirtyTwoOptionalFieldsAreRejected()
         {
-            (string, NodeId, BuiltInType, bool)[] Fields(int count)
+            static (string, NodeId, BuiltInType, bool)[] Fields(int count)
             {
                 return [.. Enumerable.Range(0, count).Select(
                     i => ("F" + i, DataTypeIds.Int32, BuiltInType.Int32, true))];
@@ -548,7 +548,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 ]
             };
             var xmlName = new XmlQualifiedName("TestStructure", Namespaces.OpcUaXsd);
-            var fieldTypes = fields.ToDictionary(f => f.Name, f => f.BuiltInType);
+            Dictionary<string, BuiltInType> fieldTypes = fields.ToDictionary(f => f.Name, f => f.BuiltInType);
             return structureType switch
             {
                 StructureType.Union => new Opc.Ua.Encoders.Union(

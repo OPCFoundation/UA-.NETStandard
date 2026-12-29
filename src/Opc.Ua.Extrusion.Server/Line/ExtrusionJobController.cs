@@ -75,7 +75,7 @@ namespace Opc.Ua.Extrusion.Server
             CancellationToken cancellationToken = default)
         {
             ValidateGroup(definition);
-            using var pending = Link(cancellationToken);
+            using ExtrusionOperationLifetime.Operation pending = Link(cancellationToken);
             await m_gate.WaitAsync(pending.Token).ConfigureAwait(false);
             try
             {
@@ -85,7 +85,7 @@ namespace Opc.Ua.Extrusion.Server
                     throw Error(StatusCodes.BadEntryExists, "The job-group identifier already exists.");
                 }
                 int index = NextIndex(Node, "JobGroup_");
-                var node = m_runtime.SystemContext.CreateInstanceOfJobGroupType(
+                JobGroupState node = m_runtime.SystemContext.CreateInstanceOfJobGroupType(
                     Node, new QualifiedName("JobGroup_" + index.ToString("D3", CultureInfo.InvariantCulture),
                         Node.BrowseName.NamespaceIndex));
                 m_materializer.MaterializeChild(node, "JobGroups/JobGroup_<Nr>",
@@ -137,7 +137,7 @@ namespace Opc.Ua.Extrusion.Server
             CancellationToken cancellationToken = default)
         {
             ValidateJob(definition);
-            using var pending = Link(cancellationToken);
+            using ExtrusionOperationLifetime.Operation pending = Link(cancellationToken);
             await m_gate.WaitAsync(pending.Token).ConfigureAwait(false);
             try
             {
@@ -156,7 +156,7 @@ namespace Opc.Ua.Extrusion.Server
                     group.Parameters, definition.ParameterSetting);
                 definition = definition with { ParameterSetting = effective };
                 int index = NextIndex(group.Node, "Job_");
-                var node = m_runtime.SystemContext.CreateInstanceOfJobType(group.Node,
+                JobState node = m_runtime.SystemContext.CreateInstanceOfJobType(group.Node,
                     new QualifiedName("Job_" + index.ToString("D3", CultureInfo.InvariantCulture),
                         Node.BrowseName.NamespaceIndex));
                 m_materializer.MaterializeChild(node, "JobGroups/JobGroup_<Nr>/Job_<Nr>",
@@ -203,7 +203,7 @@ namespace Opc.Ua.Extrusion.Server
                 throw new ArgumentException("Use the typed add operation to supply its required metadata.",
                     nameof(operation));
             }
-            using var pending = Link(cancellationToken);
+            using ExtrusionOperationLifetime.Operation pending = Link(cancellationToken);
             await m_gate.WaitAsync(pending.Token).ConfigureAwait(false);
             try
             {
@@ -265,7 +265,7 @@ namespace Opc.Ua.Extrusion.Server
             CancellationToken cancellationToken = default)
         {
             ValidateProduction(snapshot);
-            using var pending = Link(cancellationToken);
+            using ExtrusionOperationLifetime.Operation pending = Link(cancellationToken);
             await m_gate.WaitAsync(pending.Token).ConfigureAwait(false);
             try
             {

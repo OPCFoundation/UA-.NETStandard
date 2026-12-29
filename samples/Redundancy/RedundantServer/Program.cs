@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Crdt;
 using Microsoft.Extensions.Configuration;
@@ -158,10 +159,10 @@ static async Task RunAsync(string[] args)
             IPAddress.Parse(Read("HA_GOSSIP_BIND") ?? (allowInsecure || localDemo ? "127.0.0.1" : "0.0.0.0")),
             int.Parse(Read("HA_GOSSIP_PORT") ?? "4840", CultureInfo.InvariantCulture))
         : null;
-    var gossipPeers = gossipBind != null && !allowInsecure
+    List<(IPEndPoint Address, string Pin)> gossipPeers = gossipBind != null && !allowInsecure
         ? SampleCluster.ReadGossip(Read, "HA", gossipBind)
         : [];
-    var localGossipPeers = gossipBind != null && allowInsecure
+    List<IPEndPoint> localGossipPeers = gossipBind != null && allowInsecure
         ? SampleCluster.ReadList(Read("HA_GOSSIP_PEERS")).Select(peer => SampleCluster.ParseEndpoint(peer)).ToList()
         : [];
     if (gossipBind != null &&
@@ -301,7 +302,7 @@ static async Task RunAsync(string[] args)
     builder.Services.AddSingleton<IServerStartupTask>(
         static _ => new HaSampleSimulationStartupTask());
     IHost application = builder.Build();
-    await using var applicationLifetime = ((IAsyncDisposable)application).ConfigureAwait(false);
+    await using ConfiguredAsyncDisposable applicationLifetime = ((IAsyncDisposable)application).ConfigureAwait(false);
     if (externalRaft &&
         await SampleFreshness.VerifyOrEnrollAsync(application.Services, Read, "HA")
             .ConfigureAwait(false))

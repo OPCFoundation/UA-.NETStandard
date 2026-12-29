@@ -256,7 +256,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private static byte[] GetRsaModulus(ByteString rawCertificate)
         {
-            using Certificate certificate = Certificate.FromRawData(rawCertificate);
+            using var certificate = Certificate.FromRawData(rawCertificate);
             using RSA key = certificate.GetRSAPublicKey() ??
                 throw new AssertionException("The application certificate must use RSA.");
             return key.ExportParameters(false).Modulus ??
@@ -314,7 +314,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 string? applicationUri = application.ApplicationUri;
                 if (application.ApplicationId != applicationId ||
                     applicationUri == null ||
-                    !m_providers.TryGetValue(applicationUri, out var provider))
+                    !m_providers.TryGetValue(applicationUri, out IPullDcaCredentialProvider? provider))
                 {
                     throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
                 }

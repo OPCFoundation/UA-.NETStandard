@@ -149,7 +149,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     Assert.That(response.Results[i].ContinuationPoint.IsEmpty, Is.True);
                 }
 
-                List<ReferenceDescription> resources = response.Results[0].References.ToList();
+                var resources = response.Results[0].References.ToList();
                 ReferenceDescription device = FindByName(resources, "ProvisionableDevice");
                 Assert.Multiple(() =>
                 {
@@ -205,7 +205,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     Assert.That(parent.IsForward, Is.False);
                 });
 
-                List<ReferenceDescription> children = response.Results[4].References.ToList();
+                var children = response.Results[4].References.ToList();
                 ReferenceDescription singleton = FindByName(children, "IsSingleton");
                 ReferenceDescription requestTickets = FindByName(children, "RequestTickets");
                 Assert.Multiple(() =>
@@ -937,13 +937,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             BrowseResult result = response.Results[0];
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(result.ContinuationPoint.IsEmpty, Is.True);
-            List<ReferenceDescription> references = result.References.ToList();
+            var references = result.References.ToList();
             QualifiedName expectedBrowseName = new("ProvisionableDevice", 0);
             ExpandedNodeId expectedTarget = new(deviceId);
-            List<ReferenceDescription> byName = references
+            var byName = references
                 .Where(reference => reference.BrowseName == expectedBrowseName)
                 .ToList();
-            List<ReferenceDescription> byTarget = references
+            var byTarget = references
                 .Where(reference => reference.NodeId == expectedTarget)
                 .ToList();
 
@@ -1080,7 +1080,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private static ReferenceDescription FindByName(List<ReferenceDescription> references, string name)
         {
-            List<ReferenceDescription> matches = references
+            var matches = references
                 .Where(reference => reference.BrowseName.Name == name)
                 .ToList();
             Assert.That(

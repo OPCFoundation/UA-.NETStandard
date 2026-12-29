@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,7 +47,7 @@ namespace RedundantPubSub
         private static async Task<int> RunAsync(string[] args)
         {
             Func<string, string?> read = SampleOptions.CreateSettingsReader(args, Environment.GetEnvironmentVariable);
-            SampleOptions options = SampleOptions.Parse(read);
+            var options = SampleOptions.Parse(read);
             if (!Uri.TryCreate(options.Endpoint, UriKind.Absolute, out Uri? endpoint) ||
                 !string.Equals(endpoint.Scheme, "opc.udp", StringComparison.Ordinal) ||
                 endpoint.Port <= 0)
@@ -155,7 +158,7 @@ namespace RedundantPubSub
             }
 
             IHost host = builder.Build();
-            await using var lifetime = ((IAsyncDisposable)host).ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = ((IAsyncDisposable)host).ConfigureAwait(false);
             if (options.Distributed)
             {
                 if (await SampleFreshness.VerifyOrEnrollAsync(host.Services, read, "HA", ct).ConfigureAwait(false))

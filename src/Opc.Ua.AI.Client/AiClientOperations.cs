@@ -102,9 +102,9 @@ namespace Opc.Ua.AI.Client
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ReferenceDescription reference = references[ii];
-                NodeId typeDef = ExpandedNodeId.ToNodeId(
+                var typeDef = ExpandedNodeId.ToNodeId(
                     reference.TypeDefinition, Session.NamespaceUris);
-                NodeId child = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                var child = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                 if (typeDef.IsNull || child.IsNull)
                 {
                     continue;
@@ -241,7 +241,7 @@ namespace Opc.Ua.AI.Client
             {
                 return ArrayOf<DataValue>.Empty;
             }
-            ArrayOf<ReadValueId> nodesToRead = reads.ToArrayOf();
+            var nodesToRead = reads.ToArrayOf();
             ReadResponse response = await Session.ReadAsync(
                 null, 0, TimestampsToReturn.Both, nodesToRead, cancellationToken)
                 .ConfigureAwait(false);

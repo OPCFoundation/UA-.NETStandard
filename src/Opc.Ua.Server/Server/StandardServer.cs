@@ -1413,7 +1413,7 @@ namespace Opc.Ua.Server
                         // the results are a pooled buffer that the response returns once the
                         // transport has encoded it (see PooledReadResponse).
                         // ValidateOperationLimits rejected an empty request.
-                        ReadResultBuffer buffer = ReadResultBuffer.Rent(request.nodesToRead.Count);
+                        var buffer = ReadResultBuffer.Rent(request.nodesToRead.Count);
                         (_, ArrayOf<DiagnosticInfo> pooledDiagnostics) = await pooledRead.ReadPooledAsync(
                             context,
                             request.maxAge,

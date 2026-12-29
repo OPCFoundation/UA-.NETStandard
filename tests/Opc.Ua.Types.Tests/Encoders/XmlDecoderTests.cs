@@ -1723,7 +1723,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             XmlElement value = decoder.ReadXmlElement("Field");
 
-            System.Xml.Linq.XElement element = value.ToXElement();
+            var element = value.ToXElement();
             Assert.That(
                 element.Attribute(System.Xml.Linq.XName.Get("a", "urn:p"))?.Value,
                 Is.EqualTo("1"));
@@ -2186,7 +2186,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 """;
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
 
-            Variant variant = Variant.FromXml(stream, messageContext);
+            var variant = Variant.FromXml(stream, messageContext);
             ExtensionObject result = variant.GetExtensionObject();
 
             Assert.Multiple(() =>
@@ -2216,7 +2216,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 """;
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
 
-            Variant variant = Variant.FromXml(stream, messageContext);
+            var variant = Variant.FromXml(stream, messageContext);
             ExtensionObject result = variant.GetExtensionObject();
 
             Assert.Multiple(() =>
@@ -2378,7 +2378,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [TestCase(true)]
         public void ReadRegisteredCoreEncodeableArrayUsesXsdNamespace(bool useParser)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             var value = new BuildInfo { ProductName = "XML array regression" };
             using var encoder = new XmlEncoder(context);
             encoder.PushNamespace(Namespaces.OpcUaXsd);

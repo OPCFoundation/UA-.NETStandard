@@ -129,7 +129,7 @@ namespace Opc.Ua.Tools.Tests
         internal async Task<CallToolResult> CallAsync(
             string name, JsonObject? arguments = null, CancellationToken cancellationToken = default)
         {
-            using JsonDocument document = JsonDocument.Parse(arguments?.ToJsonString() ?? "{}");
+            using var document = JsonDocument.Parse(arguments?.ToJsonString() ?? "{}");
             var parameters = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             foreach (JsonProperty property in document.RootElement.EnumerateObject())
             {
@@ -145,7 +145,7 @@ namespace Opc.Ua.Tools.Tests
         /// </summary>
         internal static JsonElement Json(CallToolResult value)
         {
-            using JsonDocument document = JsonDocument.Parse(value.Content.OfType<TextContentBlock>().Single().Text);
+            using var document = JsonDocument.Parse(value.Content.OfType<TextContentBlock>().Single().Text);
             return document.RootElement.Clone();
         }
 

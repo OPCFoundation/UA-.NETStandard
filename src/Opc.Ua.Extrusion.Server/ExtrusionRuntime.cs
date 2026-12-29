@@ -24,7 +24,7 @@ namespace Opc.Ua.Extrusion.Server
         private ExtrusionRuntime(DiNodeManager manager)
         {
             Manager = manager;
-            NodeId type = ExpandedNodeId.ToNodeId(Extrusion.ObjectTypeIds.ExtrusionDeviceType,
+            var type = ExpandedNodeId.ToNodeId(Extrusion.ObjectTypeIds.ExtrusionDeviceType,
                 manager.SystemContext.NamespaceUris);
             if (manager.FindPredefinedNode(type) == null)
             {

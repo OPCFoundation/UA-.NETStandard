@@ -105,7 +105,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             {
                 throw new ArgumentNullException(nameof(streaming));
             }
-            NodeId declared = NodeId.Create(eventType, Namespaces.PlasticsRubber, Session.NamespaceUris);
+            var declared = NodeId.Create(eventType, Namespaces.PlasticsRubber, Session.NamespaceUris);
             return PlasticsRubberEventStream.ObserveAsync<T>(
                 Session, notifier, declared, registry, filter, streaming, options, ct);
         }

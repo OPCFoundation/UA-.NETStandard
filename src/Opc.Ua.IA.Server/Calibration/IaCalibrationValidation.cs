@@ -284,7 +284,7 @@ namespace Opc.Ua.IA.Server
             IaCalibrationTargetFields field,
             bool present)
         {
-            if (((fields & field) != 0) != present)
+            if ((fields & field) != 0 != present)
             {
                 throw new ArgumentException("Snapshot property presence must match the fixed target configuration.");
             }

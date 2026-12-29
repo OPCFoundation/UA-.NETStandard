@@ -239,7 +239,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         {
             byte[] buffer = new byte[kHeaderSize + plainText.Length];
 
-            using Aes aes = Aes.Create();
+            using var aes = Aes.Create();
 
             aes.Mode = CipherMode.CBC;
             aes.Padding = PaddingMode.None;

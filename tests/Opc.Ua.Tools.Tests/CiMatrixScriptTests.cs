@@ -63,10 +63,10 @@ namespace Opc.Ua.Tools.Tests
                 Is.False,
                 "-ExcludeMacOS must drop every macOS entry.");
 
-            Dictionary<string, string> expected = withMac.Tests
+            var expected = withMac.Tests
                 .Where(entry => entry.Os != "macos")
                 .ToDictionary(entry => entry.Id, entry => entry.Projects);
-            Dictionary<string, string> actual = withoutMac.Tests
+            var actual = withoutMac.Tests
                 .ToDictionary(entry => entry.Id, entry => entry.Projects);
 
             Assert.That(actual, Is.EqualTo(expected));
@@ -82,7 +82,7 @@ namespace Opc.Ua.Tools.Tests
         {
             MatrixResult matrix = await RunMatrixAsync("full").ConfigureAwait(false);
 
-            HashSet<string> scheduled = matrix.Tests
+            var scheduled = matrix.Tests
                 .SelectMany(entry => entry.Projects.Split(';', StringSplitOptions.RemoveEmptyEntries))
                 .ToHashSet(StringComparer.Ordinal);
 
@@ -132,7 +132,7 @@ namespace Opc.Ua.Tools.Tests
         {
             MatrixResult matrix = await RunMatrixAsync(scope).ConfigureAwait(false);
 
-            HashSet<string> mainline = matrix.Tests
+            var mainline = matrix.Tests
                 .Where(entry => entry.Tier == "mainline")
                 .SelectMany(entry => entry.Projects.Split(';', StringSplitOptions.RemoveEmptyEntries))
                 .ToHashSet(StringComparer.Ordinal);
@@ -231,14 +231,14 @@ namespace Opc.Ua.Tools.Tests
             string root = FindRepositoryRoot();
             string table = await File.ReadAllTextAsync(Path.Combine(root, ".github", "ci-test-durations.json"))
                 .ConfigureAwait(false);
-            using JsonDocument document = JsonDocument.Parse(table);
+            using var document = JsonDocument.Parse(table);
 
             var options = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true
             };
-            HashSet<string> onDisk = Directory.EnumerateFiles(root, "*.Tests.csproj", options)
+            var onDisk = Directory.EnumerateFiles(root, "*.Tests.csproj", options)
                 .Select(Path.GetFileNameWithoutExtension)
                 .OfType<string>()
                 .ToHashSet(StringComparer.Ordinal);

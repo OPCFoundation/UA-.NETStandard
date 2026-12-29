@@ -368,7 +368,7 @@ namespace Opc.Ua.Server.Tests
                 item => item.TokenType == UserTokenType.UserName)
                 ?? throw new AssertionException("The endpoint must advertise a Username token policy.");
             policy.SecurityPolicyUri = SecurityPolicies.None;
-            IPAddress peer = IPAddress.Parse("192.0.2.1");
+            var peer = IPAddress.Parse("192.0.2.1");
             SecureChannelContext first = CreateSecureChannelContext(sessionName, endpoint, peer);
             SecureChannelContext second = CreateSecureChannelContext(sessionName + "2", endpoint, peer);
             var firstHeader = new RequestHeader

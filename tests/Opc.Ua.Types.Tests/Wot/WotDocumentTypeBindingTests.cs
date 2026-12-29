@@ -122,7 +122,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument explicitType = CreateTypeDocument(property ? "uav:variableType" : "uav:objectType");
             JsonObject authored = JsonNode.Parse(explicitType.Utf8Json.Span)!.AsObject();
             authored.Remove("uav:id");
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(authored.ToJsonString()));
+            using var type = WotDocument.Parse(WotTestData.Utf8(authored.ToJsonString()));
             WotConversionResult<UANodeSet> projectedType = WotNodeSetConverter.ToNodeSetResult(type);
             Assert.That(projectedType.Success, Is.True,
                 string.Join("; ", projectedType.Diagnostics.Select(item => item.Message)));
@@ -166,7 +166,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject authored = JsonNode.Parse(exported.Utf8Json.Span)!.AsObject();
             authored.Remove("uav:id");
             authored["id"] = kTypeDocument;
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(authored.ToJsonString()));
+            using var type = WotDocument.Parse(WotTestData.Utf8(authored.ToJsonString()));
             Assert.That(WotNodeSetConverter.TakesRestorePath(type), Is.True);
             WotConversionResult<UANodeSet> restored = WotNodeSetConverter.ToNodeSetResult(type);
             Assert.That(restored.Success, Is.True, string.Join("; ", restored.Diagnostics));

@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await lifecycle.CaptureChanges().BeginAsync().ConfigureAwait(false);
             Assert.That(publication, Is.InstanceOf<ILifecycleWriter>());
             ILifecycleWriter validation = publication;
-            ArrayOf<string> namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
+            var namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
             NodeState objects = await GetObjectsReferenceOwnerAsync(CancellationToken.None).ConfigureAwait(false);
             int inspections = 0;
 
@@ -79,7 +79,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var host = (IDynamicNodeManagerBatchHost)m_server.CurrentInstance.NodeManager;
             NodeManagerRoutingTable.RoutingSnapshot routingBeforeValidation = host.RoutingRevision;
             long lifecycleRevision = lifecycle.Revision;
-            ArrayOf<string> namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
+            var namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
             int decisions = 0;
 
             await validation.ValidateAsync([LifecycleChange.Add(factory)], async (batch, token) =>
@@ -125,7 +125,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManagerFactory factory = CreateTrackingNodeManagementFactory(
                 kFirstRegistrationValue, created => manager = created);
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
-            ArrayOf<string> namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
+            var namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
             await using (ILifecycleWriter publication =
                 await lifecycle.CaptureChanges().BeginAsync().ConfigureAwait(false))
             {

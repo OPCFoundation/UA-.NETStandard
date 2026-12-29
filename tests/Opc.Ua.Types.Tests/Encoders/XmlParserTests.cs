@@ -1112,7 +1112,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             using var decoder = new XmlParser(xml, ctx);
             decoder.PushNamespace(Namespaces.OpcUaXsd);
 
-            System.Xml.Linq.XElement element = decoder.ReadXmlElement("XmlElement").ToXElement();
+            var element = decoder.ReadXmlElement("XmlElement").ToXElement();
 
             Assert.That(
                 element.Attribute(System.Xml.Linq.XName.Get("a", "urn:p"))?.Value,

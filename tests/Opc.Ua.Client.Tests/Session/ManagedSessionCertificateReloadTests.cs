@@ -77,7 +77,7 @@ namespace Opc.Ua.Client.Tests
 
             string applicationUri = ClientFixture.Config.ApplicationUri ??
                 throw new AssertionException("The client must have an application URI.");
-            X509SignatureGenerator generator = X509SignatureGenerator.CreateForRSA(
+            var generator = X509SignatureGenerator.CreateForRSA(
                 privateKey, RSASignaturePadding.Pkcs1);
             using Certificate issued = CertificateBuilder.Create(original.Certificate.SubjectName)
                 .AddExtension(new X509SubjectAltNameExtension(

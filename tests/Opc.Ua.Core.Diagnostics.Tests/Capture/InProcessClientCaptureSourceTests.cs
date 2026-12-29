@@ -218,7 +218,7 @@ namespace Opc.Ua.Pcap.Tests.Capture
             var registry = new ChannelCaptureRegistry();
             TaskCompletionSource<object?> queueGate = CreateSignal();
             TaskCompletionSource<object?> firstFrameProcessed = CreateSignal();
-            var source = CreateTestSource(
+            InProcessClientCaptureSource source = CreateTestSource(
                 registry,
                 frameQueueCapacity: 1,
                 queueGate: queueGate,

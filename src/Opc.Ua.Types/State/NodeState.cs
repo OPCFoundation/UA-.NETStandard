@@ -1349,7 +1349,7 @@ namespace Opc.Ua
         /// </remarks>
         protected BaseInstanceState? UpdateChild(ISystemContext context, BinaryDecoder decoder)
         {
-            using var childScope = decoder.EnterChildNode();
+            using BinaryDecoder.ChildNodeScope childScope = decoder.EnterChildNode();
             var attributesToLoad = (AttributesToSave)decoder.ReadUInt32(null);
             AttributesToSave encodedAttributes = attributesToLoad;
             string? symbolicName = null;
@@ -2832,7 +2832,7 @@ namespace Opc.Ua
             }
 
             // propagate monitoring flag to children and target notifiers.
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.Push(this);
@@ -3278,7 +3278,7 @@ namespace Opc.Ua
         {
             if (includeChildren)
             {
-                SubtreeWalk walk = SubtreeWalk.Rent();
+                var walk = SubtreeWalk.Rent();
                 try
                 {
                     walk.PushChildren(context, this, revisit: false);
@@ -3464,7 +3464,7 @@ namespace Opc.Ua
         {
             if (includeChildren)
             {
-                SubtreeWalk walk = SubtreeWalk.Rent();
+                var walk = SubtreeWalk.Rent();
                 if (walk.PushChildren(context, this, revisit: false))
                 {
                     return ClearSubtreeChangeMasksAsync(walk, context, cancellationToken);
@@ -3755,7 +3755,7 @@ namespace Opc.Ua
                 return true;
             }
 
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.PushChildren(context, this, revisit: false);
@@ -3784,7 +3784,7 @@ namespace Opc.Ua
             bool force,
             CancellationToken ct)
         {
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.Push(this);
@@ -3815,7 +3815,7 @@ namespace Opc.Ua
         {
             OnBeforeAssignNodeIds(context);
 
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.PushChildren(this, children, revisit: false);
@@ -3842,7 +3842,7 @@ namespace Opc.Ua
         {
             ct.ThrowIfCancellationRequested();
 
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 if (children == null)
@@ -3920,7 +3920,7 @@ namespace Opc.Ua
         {
             OnBeforeDelete(context);
 
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.PushChildren(context, this, revisit: false);

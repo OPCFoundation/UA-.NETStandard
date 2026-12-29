@@ -471,7 +471,7 @@ namespace Opc.Ua.Encoders
         /// <inheritdoc/>
         public virtual IEncodeable CreateInstance()
         {
-            return new Structure(this, default(TypeInstance));
+            return new Structure(this, default);
         }
 
         /// <inheritdoc/>

@@ -34,11 +34,11 @@ internal sealed partial class ConfirmDialog : Window
     private void WireUp(string title, string message, string okText)
     {
         Title = title;
-        var label = this.RequiredControl<TextBlock>("MessageLabel");
+        TextBlock label = this.RequiredControl<TextBlock>("MessageLabel");
         label.Text = message;
-        var ok = this.RequiredControl<Button>("OkButton");
+        Button ok = this.RequiredControl<Button>("OkButton");
         ok.Content = okText;
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         ok.Click += (_, _) => Close(true);
         cancel.Click += (_, _) => Close(false);

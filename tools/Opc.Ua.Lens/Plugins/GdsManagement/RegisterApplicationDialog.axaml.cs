@@ -66,38 +66,38 @@ internal sealed partial class RegisterApplicationDialog : Window
 
     private void WireUp(RegisteredApplicationContext? prefill)
     {
-        var typeBox = this.RequiredControl<ComboBox>("RegistrationTypeBox");
-        var nameBox = this.RequiredControl<TextBox>("NameBox");
-        var uriBox = this.RequiredControl<TextBox>("UriBox");
-        var productUriBox = this.RequiredControl<TextBox>("ProductUriBox");
-        var discoveryBox = this.RequiredControl<TextBox>("DiscoveryBox");
-        var capsBox = this.RequiredControl<TextBox>("CapabilitiesBox");
+        ComboBox typeBox = this.RequiredControl<ComboBox>("RegistrationTypeBox");
+        TextBox nameBox = this.RequiredControl<TextBox>("NameBox");
+        TextBox uriBox = this.RequiredControl<TextBox>("UriBox");
+        TextBox productUriBox = this.RequiredControl<TextBox>("ProductUriBox");
+        TextBox discoveryBox = this.RequiredControl<TextBox>("DiscoveryBox");
+        TextBox capsBox = this.RequiredControl<TextBox>("CapabilitiesBox");
 
-        var pullPanel = this.RequiredControl<StackPanel>("PullPanel");
-        var pushPanel = this.RequiredControl<StackPanel>("PushPanel");
+        StackPanel pullPanel = this.RequiredControl<StackPanel>("PullPanel");
+        StackPanel pushPanel = this.RequiredControl<StackPanel>("PushPanel");
 
-        var certStore = this.RequiredControl<TextBox>("CertStorePathBox");
-        var subject = this.RequiredControl<TextBox>("SubjectNameBox");
-        var publicKey = this.RequiredControl<TextBox>("PublicKeyPathBox");
-        var privateKey = this.RequiredControl<TextBox>("PrivateKeyPathBox");
-        var trustList = this.RequiredControl<TextBox>("TrustListStorePathBox");
-        var issuerList = this.RequiredControl<TextBox>("IssuerListStorePathBox");
-        var domains = this.RequiredControl<TextBox>("DomainsBox");
+        TextBox certStore = this.RequiredControl<TextBox>("CertStorePathBox");
+        TextBox subject = this.RequiredControl<TextBox>("SubjectNameBox");
+        TextBox publicKey = this.RequiredControl<TextBox>("PublicKeyPathBox");
+        TextBox privateKey = this.RequiredControl<TextBox>("PrivateKeyPathBox");
+        TextBox trustList = this.RequiredControl<TextBox>("TrustListStorePathBox");
+        TextBox issuerList = this.RequiredControl<TextBox>("IssuerListStorePathBox");
+        TextBox domains = this.RequiredControl<TextBox>("DomainsBox");
 
-        var httpsPublic = this.RequiredControl<TextBox>("HttpsPublicKeyPathBox");
-        var httpsPrivate = this.RequiredControl<TextBox>("HttpsPrivateKeyPathBox");
-        var httpsTrust = this.RequiredControl<TextBox>("HttpsTrustListStorePathBox");
-        var httpsIssuer = this.RequiredControl<TextBox>("HttpsIssuerListStorePathBox");
+        TextBox httpsPublic = this.RequiredControl<TextBox>("HttpsPublicKeyPathBox");
+        TextBox httpsPrivate = this.RequiredControl<TextBox>("HttpsPrivateKeyPathBox");
+        TextBox httpsTrust = this.RequiredControl<TextBox>("HttpsTrustListStorePathBox");
+        TextBox httpsIssuer = this.RequiredControl<TextBox>("HttpsIssuerListStorePathBox");
 
-        var pushUrl = this.RequiredControl<TextBox>("PushEndpointUrlBox");
-        var pickEndpoint = this.RequiredControl<Button>("PickEndpointButton");
-        var pushSecurity = this.RequiredControl<TextBlock>("PushSecurityLabel");
+        TextBox pushUrl = this.RequiredControl<TextBox>("PushEndpointUrlBox");
+        Button pickEndpoint = this.RequiredControl<Button>("PickEndpointButton");
+        TextBlock pushSecurity = this.RequiredControl<TextBlock>("PushSecurityLabel");
 
-        var loadButton = this.RequiredControl<Button>("LoadButton");
-        var saveButton = this.RequiredControl<Button>("SaveButton");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var err = this.RequiredControl<TextBlock>("ErrorLabel");
+        Button loadButton = this.RequiredControl<Button>("LoadButton");
+        Button saveButton = this.RequiredControl<Button>("SaveButton");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        TextBlock err = this.RequiredControl<TextBlock>("ErrorLabel");
 
         typeBox.SelectedIndex = 0;
         typeBox.SelectionChanged += (_, _) => UpdateModePanels(typeBox, pullPanel, pushPanel);

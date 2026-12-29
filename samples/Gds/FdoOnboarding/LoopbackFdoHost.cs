@@ -78,15 +78,19 @@ namespace FdoOnboarding
         /// Exposes one role binding until both the client and the server finish the exchange.
         /// </summary>
         public Task<T> RunAsync<T>(
-            FdoHttpServerSession binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct) =>
-            RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+            FdoHttpServerSession binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
+        {
+            return RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+        }
 
         /// <summary>
         /// Exposes the version-101 enrollment Owner, including its durable completion gate.
         /// </summary>
         public Task<T> RunAsync<T>(
-            Fdo11OwnerEnrollment binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct) =>
-            RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+            Fdo11OwnerEnrollment binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
+        {
+            return RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+        }
 
         /// <summary>
         /// Exposes a binding's request processing and response handoff as one serialized phase.

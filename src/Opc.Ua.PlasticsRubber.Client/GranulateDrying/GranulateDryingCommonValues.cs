@@ -121,16 +121,20 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Creates a statically typed numeric member.
         /// </summary>
-        private GranulateDryingVariable<double> Number(string name, bool writable = true) =>
-            Value(name, GranulateDryingCodecs.Double, writable);
+        private GranulateDryingVariable<double> Number(string name, bool writable = true)
+        {
+            return Value(name, GranulateDryingCodecs.Double, writable);
+        }
 
         /// <summary>
         /// Creates a common-namespace variable.
         /// </summary>
         /// <typeparam name="T">The declared variable value type.</typeparam>
         private GranulateDryingVariable<T> Value<T>(string name, GranulateDryingCodec<T> codec,
-            bool writable = false) =>
-            m_context.Variable(Proxy.ObjectId, codec, writable, Common(name));
+            bool writable = false)
+        {
+            return m_context.Variable(Proxy.ObjectId, codec, writable, Common(name));
+        }
 
         /// <summary>
         /// The connected-session context.
@@ -225,8 +229,10 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Creates an optional common energy reading.
         /// </summary>
-        private GranulateDryingVariable<double> Number(string member) =>
-            m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false, Common(member));
+        private GranulateDryingVariable<double> Number(string member)
+        {
+            return m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false, Common(member));
+        }
 
         /// <summary>
         /// The connected-session context.

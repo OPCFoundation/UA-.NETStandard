@@ -411,7 +411,7 @@ namespace Robotics
             robot.BlockedBy = null;
 
             double limit = SpeedLimitFor(robot);
-            double braking = (robot.Speed * robot.Speed) / (2.0 * Acceleration);
+            double braking = robot.Speed * robot.Speed / (2.0 * Acceleration);
             robot.Speed = distance <= braking
                 ? Math.Max(0.05, robot.Speed - (Acceleration * dt))
                 : Math.Min(limit, robot.Speed + (Acceleration * dt));

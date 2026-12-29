@@ -40,7 +40,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void AThingDescriptionDescribesNoDeclarations()
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(Instance()));
+            using var document = WotDocument.Parse(WotTestData.Utf8(Instance()));
 
             bool described = WotNodeSetConverter.TryDescribeTypeDeclarations(
                 document,
@@ -300,7 +300,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void ATypeWithNoIdentityIsNotIndexed()
         {
             var index = new WotDocumentDeclarationIndex();
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(string.Empty, "TankType", "\"Speed\":{\"type\":\"number\"}")));
 
             index.Add(document);
@@ -318,9 +318,9 @@ namespace Opc.Ua.Types.Tests.Wot
         public void TheFirstDocumentClaimingAnIdentityKeepsIt()
         {
             var index = new WotDocumentDeclarationIndex();
-            using WotDocument first = WotDocument.Parse(WotTestData.Utf8(
+            using var first = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(TankTypeId, "TankType", "\"Speed\":{\"type\":\"number\"}")));
-            using WotDocument second = WotDocument.Parse(WotTestData.Utf8(
+            using var second = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(TankTypeId, "TankType", "\"Serial\":{\"type\":\"string\"}")));
 
             index.Add(first);
@@ -347,17 +347,17 @@ namespace Opc.Ua.Types.Tests.Wot
         public void AnAliasIsTrimmedOfItsFragmentAndClaimedOnce()
         {
             var index = new WotDocumentDeclarationIndex();
-            using WotDocument super = WotDocument.Parse(WotTestData.Utf8(
+            using var super = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(
                     "nsu=urn:test:declared;i=1000",
                     "BaseType",
                     "\"Serial\":{\"type\":\"string\"}")));
-            using WotDocument other = WotDocument.Parse(WotTestData.Utf8(
+            using var other = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(
                     "nsu=urn:test:declared;i=1001",
                     "OtherType",
                     "\"Colour\":{\"type\":\"string\"}")));
-            using WotDocument sub = WotDocument.Parse(WotTestData.Utf8(
+            using var sub = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(
                     TankTypeId,
                     "TankType",
@@ -404,7 +404,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 {
                     string id = Level(level);
                     string? supertype = level + 1 < depth ? Level(level + 1) : null;
-                    WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+                    var document = WotDocument.Parse(WotTestData.Utf8(
                         TypeModel(
                             id,
                             "Level" + level.ToString(CultureInfo.InvariantCulture),
@@ -466,7 +466,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static WotTypeDeclaration Single(string properties)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(TankTypeId, "TankType", properties)));
 
             bool described = WotNodeSetConverter.TryDescribeTypeDeclarations(

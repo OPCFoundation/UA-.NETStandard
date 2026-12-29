@@ -214,7 +214,9 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
     /// Callers can await this to observe completed document delivery.
     /// </summary>
     public Task SynchronizeConnectionAsync(CancellationToken cancellationToken = default)
-        => QueueConnectionDeliveryAsync(m_synchronizeConnection, includeClosing: false, cancellationToken);
+    {
+        return QueueConnectionDeliveryAsync(m_synchronizeConnection, includeClosing: false, cancellationToken);
+    }
 
     /// <summary>
     /// Cancels pending binding work and releases session-dependent resources before

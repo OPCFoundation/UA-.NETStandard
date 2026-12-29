@@ -71,7 +71,7 @@ public sealed class IndustrialWotCompanionProviderTests
         session.AddObject(asset, ObjectTypeIds.BaseObjectType, "Asset");
         session.AddObject(file, Wot.ObjectTypeIds.WoTAssetFileType);
         session.AddChild(asset, file, Wot.Namespaces.WotCon, "WoTFile");
-        ByteString uploaded = default(ByteString);
+        var uploaded = default(ByteString);
         using var cancellation = new CancellationTokenSource();
         session.CallHandler = (request, token) =>
         {
@@ -106,7 +106,7 @@ public sealed class IndustrialWotCompanionProviderTests
 
         Assert.That(uploaded.IsNull, Is.False);
         Assert.That(uploaded.Length, Is.InRange(1, 1024));
-        using JsonDocument document = JsonDocument.Parse(uploaded.Span.ToArray());
+        using var document = JsonDocument.Parse(uploaded.Span.ToArray());
         Assert.That(document.RootElement.GetProperty("id").GetString(), Is.EqualTo("urn:ualens:sample:asset"));
         Assert.That(document.RootElement.TryGetProperty("base", out _), Is.False);
         Assert.That(document.RootElement.TryGetProperty("forms", out _), Is.False);

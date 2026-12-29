@@ -281,7 +281,7 @@ namespace Opc.Ua.WotCon.Tests
                     .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(opened.ServiceResult), Is.True, opened.ServiceResult.ToString());
                 uint handle = opened.FileHandle;
-                ByteString content = ByteString.From(Encoding.UTF8.GetBytes(
+                var content = ByteString.From(Encoding.UTF8.GetBytes(
                     "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\"," +
                     "\"@type\":\"tm:ThingModel\",\"id\":\"urn:model-titles\"," +
                     "\"title\":\"" +

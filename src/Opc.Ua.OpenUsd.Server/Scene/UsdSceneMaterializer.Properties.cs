@@ -177,7 +177,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             List<(UsdAttributeState Node, UsdAttribute Source)> pending,
             Dictionary<string, UsdAttributeState> attributes)
         {
-            NodeId connectionTypeId = ExpandedNodeId.ToNodeId(
+            var connectionTypeId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdConnection, context.NamespaceUris);
             foreach ((UsdAttributeState node, UsdAttribute source) in pending)
             {
@@ -714,11 +714,11 @@ namespace Opc.Ua.OpenUsd.Server.Scene
     internal sealed class UsdMaterializationRecorder
     {
         private readonly Dictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>> _samplesByNode =
-            new Dictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>>();
+            new();
 
 
         private readonly Dictionary<UsdAttributeState, IReadOnlyList<string>> _connectionsByNode =
-            new Dictionary<UsdAttributeState, IReadOnlyList<string>>();
+            new();
 
         public UsdMaterializationRecorder(DateTime? epochUtc, double? timeCodesPerSecond)
         {

@@ -179,7 +179,7 @@ namespace Opc.Ua.GranulateDrying.Server
             }
             foreach (KeyValuePair<int, MaintenanceAlarmState> entry in m_maintenanceErrors)
             {
-                GranulateDryingTarget target = GranulateDryingTarget.Maintenance(entry.Key);
+                var target = GranulateDryingTarget.Maintenance(entry.Key);
                 MaintenanceAlarmState alarm = entry.Value;
                 DataValue status = next.Values[Maintenance(entry.Key).Status!.NodeId];
                 bool known = StatusCode.IsGood(status.StatusCode) &&

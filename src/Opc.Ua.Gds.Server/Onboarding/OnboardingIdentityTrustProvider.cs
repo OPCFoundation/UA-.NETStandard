@@ -155,7 +155,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
         {
             try
             {
-                using Certificate certificate = Certificate.FromRawData(encoded.ToArray());
+                using var certificate = Certificate.FromRawData(encoded.ToArray());
                 return certificate.RawData.AsSpan().SequenceEqual(encoded.Span);
             }
             catch (CryptographicException)

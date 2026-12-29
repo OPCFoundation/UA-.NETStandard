@@ -36,7 +36,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             var optedIn = new ServiceMessageContext(eager, eager.Telemetry) { ExtensionObjectCapturePolicy = policy };
             var copy = new ServiceMessageContext(optedIn, eager.Telemetry);
             optedIn.ExtensionObjectCapturePolicy = null;
-            ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(eager.Telemetry);
+            var unknown = ServiceMessageContext.CreateEmpty(eager.Telemetry);
             unknown.ExtensionObjectCapturePolicy = policy;
             Argument argument = CreateArgument();
             byte[] wire = Encode(encoding, eager, e => e.WriteExtensionObject("F", new ExtensionObject(argument)));
@@ -272,7 +272,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext context = CreateContext();
             byte[] wire = Encode(
                 encoding, context, e => e.WriteExtensionObject("F", new ExtensionObject(CreateArgument())));
-            ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(context.Telemetry);
+            var unknown = ServiceMessageContext.CreateEmpty(context.Telemetry);
             unknown.ExtensionObjectCapturePolicy = new Policy { VariantsOnly = true };
             using IDecoder decoder = Open(encoding, unknown, wire, parser);
             ServiceResultException? failure = Assert.Throws<ServiceResultException>(
@@ -498,7 +498,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         public void CompactJsonRetainsDefaultInstanceBeforeDiscovery()
         {
             ServiceMessageContext known = CreateContext();
-            ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(known.Telemetry);
+            var unknown = ServiceMessageContext.CreateEmpty(known.Telemetry);
             var policy = new Policy();
             known.ExtensionObjectCapturePolicy = policy;
             unknown.ExtensionObjectCapturePolicy = policy;
@@ -606,7 +606,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void UnvisitableParentCannotHideANestedCapture()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.Factory.AddEncodeableType(typeof(JsonAuditRegressionTests.Wrapper));
             context.ExtensionObjectCapturePolicy = new Policy();
             using var decoder = new JsonDecoder(
@@ -742,7 +742,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             var budget = new DecoderRecoveries();
             int limit = BinaryDecoder.GetEncodeableLimit(context, bytes.Length);
             Assert.That(budget.TryCountEncodeables(limit - 1, limit), Is.True);
-            ExtensionObject body = ExtensionObject.FromCapture(new BinaryDecoder.ExtensionObjectCapture(
+            var body = ExtensionObject.FromCapture(new BinaryDecoder.ExtensionObjectCapture(
                 argument.BinaryEncodingId, ByteString.From(bytes), new Policy(), recoveries: budget));
             var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<IEncodeable?> first = ResolveAsync();

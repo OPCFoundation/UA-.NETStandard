@@ -106,7 +106,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         private static ServiceMessageContext CreateContext(
             System.Action<IEncodeableFactoryBuilder> register)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris.Append(ModelUri);
             IEncodeableFactoryBuilder builder = context.Factory.Builder;
             register(builder);
@@ -129,7 +129,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
         private IEncodeable Decode(bool json, ServiceMessageContext context, object payload)
         {
-            var typeId = ((IEncodeable)System.Activator.CreateInstance(m_looseType)!).TypeId;
+            ExpandedNodeId typeId = ((IEncodeable)System.Activator.CreateInstance(m_looseType)!).TypeId;
             if (json)
             {
                 using var decoder = new JsonDecoder((string)payload, context);

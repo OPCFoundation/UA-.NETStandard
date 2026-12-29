@@ -100,7 +100,7 @@ public sealed class ValueDialogWorkflowTests
             NodeId dataType = DataTypeIds.Int32;
             DataTypeDefinition? definition = null;
             IEncodeable? structure = null;
-            Variant initial = Variant.From(-3);
+            var initial = Variant.From(-3);
             int rank = ValueRanks.Scalar;
             ArrayOf<uint> dimensions = [];
             if (kind == "Matrix")
@@ -111,7 +111,7 @@ public sealed class ValueDialogWorkflowTests
             }
             if (kind == "Structure")
             {
-                var type = context.Register("WriteDesktop", StructureType.Structure,
+                StructuredValueTestContext.NativeType type = context.Register("WriteDesktop", StructureType.Structure,
                 [
                     StructuredValueTestContext.Field("Number", DataTypeIds.Int32),
                     StructuredValueTestContext.Field("Caption", DataTypeIds.String)

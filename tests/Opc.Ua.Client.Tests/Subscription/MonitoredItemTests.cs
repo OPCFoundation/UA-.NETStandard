@@ -141,7 +141,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 }
                 return DataTypeIds.DataChangeFilter;
             });
-            Task transfer = Task.Run(() => item.SetTransferResult(42, 9), deadline.Token);
+            var transfer = Task.Run(() => item.SetTransferResult(42, 9), deadline.Token);
             ArrayOf<MonitoredItemModifyRequest> requests;
             try
             {

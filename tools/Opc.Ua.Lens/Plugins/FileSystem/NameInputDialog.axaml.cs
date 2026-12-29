@@ -18,10 +18,10 @@ internal sealed partial class NameInputDialog : Window
     {
         InitializeComponent();
         Title = title;
-        var promptLabel = this.RequiredControl<TextBlock>("PromptLabel");
-        var nameBox = this.RequiredControl<TextBox>("NameBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        TextBlock promptLabel = this.RequiredControl<TextBlock>("PromptLabel");
+        TextBox nameBox = this.RequiredControl<TextBox>("NameBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         promptLabel.Text = prompt;
         nameBox.Text = defaultValue;

@@ -140,7 +140,7 @@ namespace Opc.Ua.PADIM.Client
         public ValueTask<ArrayOf<PadimEntry>> DiscoverDevicesAsync(
             CancellationToken cancellationToken = default)
         {
-            NodeId root = NodeId.Create(Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, Session.NamespaceUris);
+            var root = NodeId.Create(Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, Session.NamespaceUris);
             return DiscoverAsync(root, ObjectTypeIds.PADIMType, cancellationToken);
         }
 
@@ -232,7 +232,7 @@ namespace Opc.Ua.PADIM.Client
             CancellationToken cancellationToken)
         {
             RequireNode(root);
-            NodeId typeId = ExpandedNodeId.ToNodeId(requiredType, Session.NamespaceUris);
+            var typeId = ExpandedNodeId.ToNodeId(requiredType, Session.NamespaceUris);
             RequireNode(typeId);
             var pending = new Queue<NodeId>();
             var visited = new HashSet<NodeId> { root };
@@ -312,7 +312,7 @@ namespace Opc.Ua.PADIM.Client
                 throw new ServiceResultException(
                     StatusCodes.BadNotSupported, "Cross-server PA-DIM references require another session.");
             }
-            NodeId local = ExpandedNodeId.ToNodeId(nodeId, Session.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(nodeId, Session.NamespaceUris);
             RequireNode(local);
             return local;
         }

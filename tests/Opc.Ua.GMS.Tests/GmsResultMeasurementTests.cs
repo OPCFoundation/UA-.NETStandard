@@ -609,7 +609,7 @@ namespace Opc.Ua.GMS.Tests
                 Ua.ObjectTypeIds.BaseEventType);
             types.AddSubtype(Ua.VariableTypeIds.BaseVariableType, NodeId.Null);
             types.AddSubtype(Ua.VariableTypeIds.BaseDataVariableType, Ua.VariableTypeIds.BaseVariableType);
-            NodeId resultType = NodeId.Create(Machinery.Result.VariableTypes.ResultType,
+            var resultType = NodeId.Create(Machinery.Result.VariableTypes.ResultType,
                 Machinery.Result.Namespaces.MachineryResult, context.NamespaceUris);
             types.AddSubtype(resultType, Ua.VariableTypeIds.BaseDataVariableType);
             types.AddSubtype(NodeId.Create(VariableTypes.GMSResultType, GmsModel.NamespaceUri, context.NamespaceUris),

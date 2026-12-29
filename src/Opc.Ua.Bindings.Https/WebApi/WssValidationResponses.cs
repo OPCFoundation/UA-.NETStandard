@@ -34,17 +34,21 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Whether a challenge or forbid is currently writing the final policy denial.
         /// </summary>
-        internal static bool IsDenialResponse(HttpContext context) =>
-            context.Features.Get<IHttpResponseFeature>() is DenialResponse;
+        internal static bool IsDenialResponse(HttpContext context)
+        {
+            return context.Features.Get<IHttpResponseFeature>() is DenialResponse;
+        }
 
         /// <summary>
         /// Identifies header authentication on a companion upgrade, including startup filters
         /// that run before WebSocket middleware. Nested calls already share the discarded response.
         /// </summary>
-        internal static bool ShouldDiscardHeaderResponse(HttpContext context) =>
-            context.Features.Get<IHttpResponseFeature>() is not (ScratchResponse or DenialResponse) &&
+        internal static bool ShouldDiscardHeaderResponse(HttpContext context)
+        {
+            return context.Features.Get<IHttpResponseFeature>() is not (ScratchResponse or DenialResponse) &&
             (context.Features.Get<WssRequestItemsSnapshot>() != null ||
                 HttpsTransportListener.IsWssBearerUpgrade(context));
+        }
 
         /// <summary>
         /// Keeps authentication side effects off the wire until the actual companion denial.
@@ -126,8 +130,10 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Discards preliminary authentication output if middleware continued instead of terminating.
         /// </summary>
-        internal static void ContinuePipeline(HttpContext context) =>
+        internal static void ContinuePipeline(HttpContext context)
+        {
             context.Features.Get<StartupBoundary>()?.Continue();
+        }
 
         /// <summary>
         /// Restores the original service provider once startup filters have run.
@@ -165,7 +171,10 @@ namespace Opc.Ua.Bindings.WebApi
                 m_handler ??= new BufferedResponse(context, retainBody: true);
             }
 
-            public Task PublishDenialAsync() => m_handler?.PublishAsync() ?? Task.CompletedTask;
+            public Task PublishDenialAsync()
+            {
+                return m_handler?.PublishAsync() ?? Task.CompletedTask;
+            }
 
             public void Continue()
             {
@@ -182,7 +191,10 @@ namespace Opc.Ua.Bindings.WebApi
                 }
             }
 
-            public void Dispose() => RestoreServices();
+            public void Dispose()
+            {
+                RestoreServices();
+            }
 
             private void BeginDirectHandler(Type serviceType)
             {
@@ -276,7 +288,7 @@ namespace Opc.Ua.Bindings.WebApi
                 PrepareReplay?.Invoke(scratch.Features);
             }
             // A forwarding caller may register callbacks both before and after the target.
-            while (m_starting.TryPop(out var entry))
+            while (m_starting.TryPop(out (ScratchResponse Response, Func<object, Task> Callback, object State) entry))
             {
                 if (selected.Contains(entry.Response))
                 {
@@ -401,8 +413,10 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private IDisposable? EnterNested(HttpContext context) =>
-            ReferenceEquals(context, tokenContext) ? null : EnterContext!(context);
+        private IDisposable? EnterNested(HttpContext context)
+        {
+            return ReferenceEquals(context, tokenContext) ? null : EnterContext!(context);
+        }
 
         private static bool IsUpgradeHeader(string name)
         {
@@ -533,9 +547,12 @@ namespace Opc.Ua.Bindings.WebApi
 
             public bool HasStarted => response.HasStarted;
 
-            public DenialResponse ForContext(HttpContext current) => ReferenceEquals(current, context)
+            public DenialResponse ForContext(HttpContext current)
+            {
+                return ReferenceEquals(current, context)
                 ? this
                 : new DenialResponse(owner, current, response, () => owner.EnterContext!(current));
+            }
 
             [Obsolete("Use IHttpResponseBodyFeature.Stream instead.")]
             public Stream Body
@@ -556,8 +573,10 @@ namespace Opc.Ua.Bindings.WebApi
                 }, state);
             }
 
-            public void OnCompleted(Func<object, Task> callback, object state) =>
+            public void OnCompleted(Func<object, Task> callback, object state)
+            {
                 owner.m_completions.Push((context, context.Features, null, callback, state));
+            }
         }
 
         /// <summary>
@@ -586,8 +605,10 @@ namespace Opc.Ua.Bindings.WebApi
 
             IResponseCookies IResponseCookiesFeature.Cookies => this;
 
-            void IResponseCookies.Append(string key, string value) =>
+            void IResponseCookies.Append(string key, string value)
+            {
                 RecordCookie(writer => writer.Append(key, value));
+            }
 
             void IResponseCookies.Append(string key, string value, CookieOptions options)
             {
@@ -595,7 +616,10 @@ namespace Opc.Ua.Bindings.WebApi
                 RecordCookie(writer => writer.Append(key, value, snapshot));
             }
 
-            void IResponseCookies.Delete(string key) => RecordCookie(writer => writer.Delete(key));
+            void IResponseCookies.Delete(string key)
+            {
+                RecordCookie(writer => writer.Delete(key));
+            }
 
             void IResponseCookies.Delete(string key, CookieOptions options)
             {
@@ -639,12 +663,16 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             /// <inheritdoc/>
-            public override void OnStarting(Func<object, Task> callback, object state) =>
+            public override void OnStarting(Func<object, Task> callback, object state)
+            {
                 owner.m_starting.Push((this, callback, state));
+            }
 
             /// <inheritdoc/>
-            public override void OnCompleted(Func<object, Task> callback, object state) =>
+            public override void OnCompleted(Func<object, Task> callback, object state)
+            {
                 owner.m_completions.Push((Context, Features, this, callback, state));
+            }
         }
     }
 }

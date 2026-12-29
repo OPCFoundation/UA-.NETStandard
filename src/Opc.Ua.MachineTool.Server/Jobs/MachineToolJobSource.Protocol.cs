@@ -126,8 +126,8 @@ namespace Opc.Ua.MachineTool.Server
                     foreach (MachineToolProductionJob active in m_jobs.Values)
                     {
                         if (active.Identifier != jobOrderId &&
-                            active.Phase is (
-                                MachineToolProductionPhase.Running or MachineToolProductionPhase.Interrupted))
+                            active.Phase is
+                                MachineToolProductionPhase.Running or MachineToolProductionPhase.Interrupted)
                         {
                             return Refused(Isa95JobReturnStatus.UnableToAccept,
                                 "This single-machine simulator already has an executing job.");
@@ -334,8 +334,8 @@ namespace Opc.Ua.MachineTool.Server
         {
             m_jobs.TryGetValue(id, out MachineToolProductionJob? job);
             if (job == null &&
-                operation is (
-                    Isa95JobOrderOperationV2.Store or Isa95JobOrderOperationV2.StoreAndStart))
+                operation is
+                    Isa95JobOrderOperationV2.Store or Isa95JobOrderOperationV2.StoreAndStart)
             {
                 MachineToolJobSourceDescriptor descriptor = m_descriptors[id];
                 return new MachineToolProductionJob
@@ -408,19 +408,25 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Preserves the standard return-status bitmap semantics for adapter policy refusals.
         /// </summary>
-        private static Isa95JobOrderReceiptV2 Refused(ulong returnStatus, string message) => new()
+        private static Isa95JobOrderReceiptV2 Refused(ulong returnStatus, string message)
         {
-            ReturnStatus = returnStatus,
-            Result = new ServiceResult(StatusCodes.Uncertain, new LocalizedText(message))
-        };
+            return new()
+            {
+                ReturnStatus = returnStatus,
+                Result = new ServiceResult(StatusCodes.Uncertain, new LocalizedText(message))
+            };
+        }
 
         /// <summary>
         /// Reports a refused explicit response without mutating either representation.
         /// </summary>
-        private static Isa95JobResponseReceiptV2 RefusedResponse(ulong returnStatus, string message) => new()
+        private static Isa95JobResponseReceiptV2 RefusedResponse(ulong returnStatus, string message)
         {
-            ReturnStatus = returnStatus,
-            Result = new ServiceResult(StatusCodes.Uncertain, new LocalizedText(message))
-        };
+            return new()
+            {
+                ReturnStatus = returnStatus,
+                Result = new ServiceResult(StatusCodes.Uncertain, new LocalizedText(message))
+            };
+        }
     }
 }

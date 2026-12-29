@@ -46,7 +46,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
             var linksToAdd = new List<uint>([.. Enumerable.Repeat(1u, 15)]);
             var linksToRemove = new List<uint>([.. Enumerable.Repeat(2u, 2)]);
 
-            using SessionMock sessionMock = SessionMock.Create();
+            using var sessionMock = SessionMock.Create();
             sessionMock.OperationLimits.MaxMonitoredItemsPerCall = 10;
 
             sessionMock.Channel
@@ -87,11 +87,11 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public void SessionStateSnapshotRoundTripsThroughRestore()
         {
-            using SessionMock source = SessionMock.Create();
+            using var source = SessionMock.Create();
             source.Restore(SeedConfiguration());
             source.Snapshot(out SessionState state);
 
-            using SessionMock target = SessionMock.Create();
+            using var target = SessionMock.Create();
             Assert.That(
                 () => target.Restore(state),
                 Throws.Nothing,
@@ -110,7 +110,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public void SessionStateSnapshotKeepsSessionScopedMembers()
         {
-            using SessionMock source = SessionMock.Create();
+            using var source = SessionMock.Create();
             source.Restore(SeedConfiguration());
 
             source.Snapshot(out SessionState state);
@@ -155,7 +155,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public void EqualsComparesConfiguredEndpoints()
         {
-            using SessionMock template = SessionMock.Create();
+            using var template = SessionMock.Create();
 
             // The clone carries the same configured endpoint instance, the same
             // session name and the same (unassigned) session id, so it must
@@ -179,7 +179,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task ReadValuesWithExpectedTypesReportsTheRealPerNodeErrorAsync()
         {
-            using SessionMock sessionMock = SessionMock.Create();
+            using var sessionMock = SessionMock.Create();
 
             sessionMock.Channel
                 .Setup(c => c.SendRequestAsync(

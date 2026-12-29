@@ -381,7 +381,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                         NodeId.Null);
                 }
 
-                ByteString content = ByteString.From(
+                var content = ByteString.From(
                     JsonSerializer.SerializeToUtf8Bytes(td, ThingDescriptionJsonContext.Default.ThingDescription));
                 var candidate = new AssetEntry(assetName, new IWoTAssetState(null)
                 {
@@ -924,7 +924,7 @@ namespace Opc.Ua.WotCon.Server.Assets
             bool mapped = WotPropertyMapper.TryMap(property, out NodeId dataType, out int valueRank);
             ushort ns = m_manager.AssetNamespaceIndex;
             NodeId nodeId = m_manager.AllocateChildNodeId(entry.Name, "props", name);
-            NodeId hasWotComponent = ExpandedNodeId.ToNodeId(
+            var hasWotComponent = ExpandedNodeId.ToNodeId(
                 ReferenceTypeIds.HasWoTComponent,
                 m_manager.Server.NamespaceUris);
 

@@ -466,7 +466,7 @@ namespace Opc.Ua.Types.Tests.State
             byte[] expectedBytes = (byte[])sourceBytes.Clone();
             ByteString inputByteString = new(sourceBytes.AsMemory());
             ByteString[] input = [inputByteString];
-            Variant requestedValue = Variant.From(new ArrayOf<ByteString>(input.AsMemory()));
+            var requestedValue = Variant.From(new ArrayOf<ByteString>(input.AsMemory()));
             variable.Timestamp = s_initialTimestamp;
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
             int calls = 0;
@@ -521,7 +521,7 @@ namespace Opc.Ua.Types.Tests.State
             ByteString[] input = [inputByteString];
             MatrixOf<ByteString> requestedMatrix =
                 new ArrayOf<ByteString>(input.AsMemory()).ToMatrix(1, 1);
-            Variant requestedValue = Variant.From(requestedMatrix);
+            var requestedValue = Variant.From(requestedMatrix);
             variable.Timestamp = s_initialTimestamp;
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
             int calls = 0;

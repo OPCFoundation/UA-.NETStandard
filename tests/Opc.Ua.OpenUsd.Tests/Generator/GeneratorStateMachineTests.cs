@@ -64,7 +64,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
         [Test]
         public void LegalTransitionsAndModelTransitionsAgree()
         {
-            var states = Enum.GetValues(typeof(GeneratorRunState))
+            GeneratorRunState[] states = Enum.GetValues(typeof(GeneratorRunState))
                 .Cast<GeneratorRunState>()
                 .ToArray();
 

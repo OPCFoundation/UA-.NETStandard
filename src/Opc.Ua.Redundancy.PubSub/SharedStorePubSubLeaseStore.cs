@@ -343,8 +343,8 @@ namespace Opc.Ua.PubSub.Redundancy
             if (fencingToken <= 0 ||
                 expiryTicks < DateTimeOffset.MinValue.UtcTicks ||
                 expiryTicks > maximumExpiry ||
-                (ownerLength == 0) != (expiryTicks == DateTimeOffset.MinValue.UtcTicks) ||
-                (version == s_encodingVersion && (ownerLength == 0) != (incarnation == Guid.Empty)))
+                ownerLength == 0 != (expiryTicks == DateTimeOffset.MinValue.UtcTicks) ||
+                (version == s_encodingVersion && ownerLength == 0 != (incarnation == Guid.Empty)))
             {
                 throw InvalidLease();
             }

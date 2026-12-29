@@ -742,7 +742,10 @@ namespace Opc.Ua.Server.FileSystem
         /// <summary>
         /// Requests cancellation and waits up to the configured lifecycle deadline.
         /// </summary>
-        public ValueTask CloseSessionAsync(NodeId sessionId) => WaitForCleanupAsync(BeginShutdown(sessionId));
+        public ValueTask CloseSessionAsync(NodeId sessionId)
+        {
+            return WaitForCleanupAsync(BeginShutdown(sessionId));
+        }
 
         /// <inheritdoc/>
         public void Dispose()
@@ -751,12 +754,18 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         /// <inheritdoc/>
-        public ValueTask DisposeAsync() => WaitForCleanupAsync(BeginShutdown(default, all: true));
+        public ValueTask DisposeAsync()
+        {
+            return WaitForCleanupAsync(BeginShutdown(default, all: true));
+        }
 
         /// <summary>
         /// Requests shutdown without invoking arbitrary provider disposal on the lifecycle caller's thread.
         /// </summary>
-        internal Task RequestShutdown() => BeginShutdown(default, all: true);
+        internal Task RequestShutdown()
+        {
+            return BeginShutdown(default, all: true);
+        }
 
         private OpenFile? Find(NodeId session, uint id, byte mode)
         {

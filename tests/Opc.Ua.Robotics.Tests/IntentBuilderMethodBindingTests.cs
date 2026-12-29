@@ -29,7 +29,7 @@ namespace Opc.Ua.Robotics.Tests
         public void SetUp()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(true);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.Append(RiNamespaces.RobotIntent);
             messageContext.Factory.Builder.AddOpcUaRobotIntent().Commit();
             m_context = new SystemContext(telemetry)

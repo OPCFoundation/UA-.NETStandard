@@ -146,7 +146,7 @@ namespace Opc.Ua.Scales.Server.Runtime
             {
                 throw new ArgumentException("The condition source is not registered.", nameof(thresholdId));
             }
-            DateTime timestamp = (DateTime)value.SourceTimestamp;
+            var timestamp = (DateTime)value.SourceTimestamp;
             DateTime now = m_conditionClock.GetUtcNow().UtcDateTime;
             bool ordered = !source.HasObservation || timestamp > source.Timestamp;
             bool gap = hasGap ||
@@ -718,7 +718,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                     ? analogTarget.WrappedValue
                     : Variant.Null;
                 wait.Mode = (int)(analog.ConditionMode?.Value ?? (EqualityAndRelationalOperator)(-1));
-                BaseVariableState? units = analog.TargetThresholdValue?.FindChild(
+                var units = analog.TargetThresholdValue?.FindChild(
                     m_owner.Services.Context, new QualifiedName(Ua.BrowseNames.EngineeringUnits)) as
                     BaseVariableState;
                 EUInformation? targetUnits = units != null &&
@@ -808,7 +808,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                         (wait.Timeout.Value - m_conditionClock.GetElapsedTime(wait.Started)).TotalMilliseconds);
                 }
             }
-            TimeSpan interval = TimeSpan.FromMilliseconds(Math.Max(1, milliseconds));
+            var interval = TimeSpan.FromMilliseconds(Math.Max(1, milliseconds));
             bool active = m_conditionWaits.Values.Any(w => !w.Intervention);
             m_conditionTimer?.Change(
                 active ? interval : Timeout.InfiniteTimeSpan,

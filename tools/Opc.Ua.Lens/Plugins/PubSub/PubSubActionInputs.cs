@@ -94,7 +94,7 @@ internal static class PubSubActionInputs
 
     public static bool IsSupportedType(BuiltInType type)
     {
-        return type is >= BuiltInType.Boolean and <= BuiltInType.ByteString or
+        return type is (>= BuiltInType.Boolean and <= BuiltInType.ByteString) or
             BuiltInType.NodeId or BuiltInType.QualifiedName or BuiltInType.LocalizedText;
     }
 

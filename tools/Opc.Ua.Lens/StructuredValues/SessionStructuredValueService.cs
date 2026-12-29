@@ -111,7 +111,7 @@ internal sealed class SessionStructuredValueService : IStructuredValueService, I
                     return await OpenOptionSetAsync(
                         dataTypeId, enumeration, value, generation, cancellationToken).ConfigureAwait(false);
                 }
-                IEnumeratedType? enumType = FindType(dataTypeId, generation) as IEnumeratedType;
+                var enumType = FindType(dataTypeId, generation) as IEnumeratedType;
                 enumType ??= new DefaultComplexTypeFactory()
                     .Create(generation.NamespaceUris.GetString(dataTypeId.NamespaceIndex) ?? string.Empty,
                         dataTypeId.NamespaceIndex)

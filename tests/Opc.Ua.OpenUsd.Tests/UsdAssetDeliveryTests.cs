@@ -298,7 +298,7 @@ namespace Opc.Ua.OpenUsd.Server.Tests
             (ServiceResult read, ByteString json) = await ReadAsync(capabilities, context, metadataHandle, 1024)
                 .ConfigureAwait(false);
             Assert.That(read, Is.EqualTo(ServiceResult.Good));
-            using JsonDocument document = JsonDocument.Parse(json.Memory);
+            using var document = JsonDocument.Parse(json.Memory);
             JsonElement declaration = document.RootElement;
             Assert.That(declaration.GetProperty("available").GetProperty("entities").GetProperty("mutable").GetBoolean(),
                 Is.False);

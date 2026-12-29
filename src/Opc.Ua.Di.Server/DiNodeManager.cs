@@ -466,7 +466,7 @@ namespace Opc.Ua.Di.Server
                     {
                         continue;
                     }
-                    NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, SystemContext.NamespaceUris);
+                    var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, SystemContext.NamespaceUris);
                     NodeState? next = FindPredefinedNode(targetId);
                     if (next != null)
                     {
@@ -911,7 +911,7 @@ namespace Opc.Ua.Di.Server
             device.SymbolicName = browseName.Name ?? string.Empty;
             device.BrowseName = browseName;
             device.DisplayName = new LocalizedText(browseName.Name);
-            NodeId deviceSetId = NodeId.Create(
+            var deviceSetId = NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNamespaceUri,
                 Context.NamespaceUris);
@@ -1383,7 +1383,7 @@ namespace Opc.Ua.Di.Server
 
         private bool HasDeviceSet()
         {
-            NodeId deviceSetId = NodeId.Create(
+            var deviceSetId = NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNamespaceUri,
                 Context.NamespaceUris);

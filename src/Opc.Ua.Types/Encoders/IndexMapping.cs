@@ -132,9 +132,9 @@ namespace Opc.Ua
             {
                 while (reader.Read())
                 {
-                    if (reader.TokenType == JsonTokenType.String && StartsWithIndex(reader.GetString()!) ||
-                        reader.TokenType == JsonTokenType.PropertyName &&
-                        reader.ValueTextEquals(JsonProperties.UaEncoding))
+                    if ((reader.TokenType == JsonTokenType.String && StartsWithIndex(reader.GetString()!)) ||
+                        (reader.TokenType == JsonTokenType.PropertyName &&
+                        reader.ValueTextEquals(JsonProperties.UaEncoding)))
                     {
                         return true;
                     }

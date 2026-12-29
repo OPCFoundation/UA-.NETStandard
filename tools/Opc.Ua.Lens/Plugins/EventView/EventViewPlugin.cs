@@ -80,7 +80,7 @@ internal sealed partial class EventSourceVm : ObservableObject
             State = "○ offline";
             return;
         }
-        var st = item.Status;
+        MonitoredItemStatus st = item.Status;
         if (st.Error is { } err && ServiceResult.IsBad(err))
         {
             State = $"BAD: {err.StatusCode}";
@@ -284,7 +284,10 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         return [addSrc, removeSrc, editFilter, clear, pause];
     }
 
-    public ValueTask DisposeAsync() => new(m_disposal ??= DisposeCoreAsync());
+    public ValueTask DisposeAsync()
+    {
+        return new(m_disposal ??= DisposeCoreAsync());
+    }
 
     private async Task DisposeCoreAsync()
     {
@@ -536,8 +539,7 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         {
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = id,
                     BrowseDirection = BrowseDirection.Forward,
                     ReferenceTypeId = ReferenceTypeIds.GeneratesEvent,
@@ -714,7 +716,8 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
 
     private ClassicMonitoredItem CreateMonitoredItem(
         ITelemetryContext telemetry, NodeId nodeId, string displayName)
-        => new(telemetry, new ClassicMonitoredItemOptions
+    {
+        return new(telemetry, new ClassicMonitoredItemOptions
         {
             DisplayName = $"event:{displayName}",
             StartNodeId = nodeId,
@@ -725,6 +728,7 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
             DiscardOldest = true,
             Filter = BuildEventFilter(m_selectClauses, m_whereClause)
         });
+    }
 
     /// <summary>
     /// Seeds the tab with an initial event source. Used by the address-space "Show
@@ -732,7 +736,9 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
     /// right-clicked node. The subscription is created on demand under the gate.
     /// </summary>
     public Task SeedSourceAsync(NodeId nodeId, string displayName)
-        => AddSourceCoreAsync(nodeId, displayName);
+    {
+        return AddSourceCoreAsync(nodeId, displayName);
+    }
 
     private async Task AddSourceCoreAsync(NodeId nodeId, string displayName)
     {

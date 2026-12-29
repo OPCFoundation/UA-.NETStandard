@@ -33,16 +33,24 @@ internal sealed class GdsPushClientAdapter : IGdsPushClient
 
     public ValueTask<TrustListDataType> ReadTrustListAsync(
         TrustListMasks masks, CancellationToken cancellationToken)
-        => m_client.ReadTrustListAsync(masks, 0, cancellationToken);
+    {
+        return m_client.ReadTrustListAsync(masks, 0, cancellationToken);
+    }
 
     public ValueTask<CertificateCollection> GetRejectedListAsync(CancellationToken cancellationToken)
-        => m_client.GetRejectedListAsync(cancellationToken);
+    {
+        return m_client.GetRejectedListAsync(cancellationToken);
+    }
 
     public ValueTask AddCertificateAsync(Certificate certificate, bool trusted, CancellationToken cancellationToken)
-        => m_client.AddCertificateAsync(certificate, trusted, cancellationToken);
+    {
+        return m_client.AddCertificateAsync(certificate, trusted, cancellationToken);
+    }
 
     public ValueTask RemoveCertificateAsync(string thumbprint, bool trusted, CancellationToken cancellationToken)
-        => m_client.RemoveCertificateAsync(thumbprint, trusted, cancellationToken);
+    {
+        return m_client.RemoveCertificateAsync(thumbprint, trusted, cancellationToken);
+    }
 
     private readonly IServerPushConfigurationClient m_client;
 }

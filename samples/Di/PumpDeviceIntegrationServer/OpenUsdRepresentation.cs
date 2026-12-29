@@ -257,8 +257,8 @@ namespace Pumps
         {
             return new List<ServedAsset>
             {
-                new ServedAsset("Plant.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Plant.usda")),
-                new ServedAsset("pump.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("pump.usda"))
+                new("Plant.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Plant.usda")),
+                new("pump.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("pump.usda"))
             };
         }
 

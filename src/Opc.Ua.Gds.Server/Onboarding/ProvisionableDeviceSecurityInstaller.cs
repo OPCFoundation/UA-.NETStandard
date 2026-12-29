@@ -303,7 +303,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 throw new ArgumentException("A pull attempt is required.", nameof(attemptId));
             }
             certificate = CopyByteString(certificate);
-            using Certificate publicCertificate = Certificate.FromRawData(certificate);
+            using var publicCertificate = Certificate.FromRawData(certificate);
             ValidateCertificate(publicCertificate);
             using Certificate paired = await CreatePullCertificateWithPrivateKeyAsync(
                 attemptId, publicCertificate, cancellationToken).ConfigureAwait(false);
@@ -362,7 +362,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                using Certificate expected = Certificate.FromRawData(certificate);
+                using var expected = Certificate.FromRawData(certificate);
                 using CertificateEntry? current = m_certificates
                     .AcquireApplicationCertificateByType(ApplicationCertificateType);
                 if (current == null ||
@@ -494,7 +494,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             Guid? attemptId,
             CancellationToken ct)
         {
-            using Certificate publicCertificate = Certificate.FromRawData(credentials.Certificate);
+            using var publicCertificate = Certificate.FromRawData(credentials.Certificate);
             ValidateCertificate(publicCertificate);
             ValidateTrustList(credentials.TrustList);
             if (m_softwareUpdates != null)
@@ -909,7 +909,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 foreach (ByteString value in encoded)
                 {
-                    using Certificate certificate = Certificate.FromRawData(value);
+                    using var certificate = Certificate.FromRawData(value);
                     certificates.Add(certificate);
                 }
                 return certificates;

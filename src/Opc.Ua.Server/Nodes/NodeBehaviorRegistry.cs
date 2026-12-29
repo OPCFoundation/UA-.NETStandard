@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Nodes
                     "namespace URI.");
             }
 
-            NodeId resolved = ExpandedNodeId.ToNodeId(typeDefinitionId, namespaceUris);
+            var resolved = ExpandedNodeId.ToNodeId(typeDefinitionId, namespaceUris);
             if (resolved.IsNull)
             {
                 throw new InvalidOperationException(

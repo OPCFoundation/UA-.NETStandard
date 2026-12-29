@@ -1081,7 +1081,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     StringComparer.Ordinal);
             WotDependencyClosure ordered = BuildClosure(
                 members, edges, members.ToDictionary(member => member.Xid, StringComparer.Ordinal));
-            ArrayOf<WotResource> active = closures.SelectMany(closure => closure.ActivationMembers.ToList())
+            var active = closures.SelectMany(closure => closure.ActivationMembers.ToList())
                 .GroupBy(member => member.Xid, StringComparer.Ordinal).Select(group => group.First())
                 .OrderBy(member => member.Xid, StringComparer.Ordinal).ToArrayOf();
             return new WotDependencyClosure(

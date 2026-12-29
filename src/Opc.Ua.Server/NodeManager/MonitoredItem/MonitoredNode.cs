@@ -979,13 +979,13 @@ namespace Opc.Ua.Server
                     EventSnapshot? next = eventSnapshot;
                     while (next is not null)
                     {
-                        using var emission = next.SourceEmission;
+                        using NodeManagerEventSources.SourceEmissionAdmission? emission = next.SourceEmission;
                         next = await ProcessEventSnapshotAsync(next, cancellationToken).ConfigureAwait(false);
                     }
                 }
                 else
                 {
-                    using var emission = notification.SourceEmission;
+                    using NodeManagerEventSources.SourceEmissionAdmission? emission = notification.SourceEmission;
                     if (notification is DataChangeSnapshot dataChangeSnapshot)
                     {
                         try
@@ -1275,7 +1275,7 @@ namespace Opc.Ua.Server
         {
             // the delivery was retained, so the instance its items saw may have been replaced.
             EventSourceLookup? sourceLookup = CreateEventSourceLookup(delivery.EventTypeId, delivery.SourceNodeId);
-            Task[] pending = new Task[items.Length];
+            var pending = new Task[items.Length];
             for (int ii = 0; ii < items.Length; ii++)
             {
                 EventItemDelivery item = items[ii];
@@ -2045,7 +2045,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                NotificationAuthorization? notificationAuthorization = NotificationAuthorization.Capture(
+                var notificationAuthorization = NotificationAuthorization.Capture(
                     authorization.Session);
                 ServiceResult result;
                 ServiceResult restrictions = await ValidateEventRestrictionsAsync(
@@ -2494,7 +2494,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            DataValue value = DataValue.FromStatusCode(
+            var value = DataValue.FromStatusCode(
                 error.StatusCode, m_timeProvider.GetUtcNow().UtcDateTime);
             if (context != null)
             {
@@ -2689,8 +2689,8 @@ namespace Opc.Ua.Server
                 return;
             }
             bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
-                m_server, NodeManager, Generation, out var emission);
-            using var emissionLease = emission;
+                m_server, NodeManager, Generation, out NodeManagerEventSources.SourceEmissionAdmission? emission);
+            using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
             if (!admitted)
             {
                 return;

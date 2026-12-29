@@ -531,7 +531,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
         private static ServiceMessageContext CreateContext(string[] namespaces)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Ua.Namespaces.OpcUa, .. namespaces]);
             return context;
         }
@@ -565,7 +565,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
         private static ServiceMessageContext CreateSource(out Variant value)
         {
-            ServiceMessageContext source = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var source = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             var nodes = new NodeId[100];
             for (int i = 0; i < nodes.Length; i++)
             {

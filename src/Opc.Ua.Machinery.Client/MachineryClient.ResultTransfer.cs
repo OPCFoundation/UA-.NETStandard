@@ -181,7 +181,7 @@ namespace Opc.Ua.Machinery.Client
                     StatusCodes.BadUnexpectedError,
                     "ResultTransfer must resolve to exactly one complete local target.");
             }
-            NodeId transfer = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, Session.NamespaceUris);
+            var transfer = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, Session.NamespaceUris);
             if (transfer.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);

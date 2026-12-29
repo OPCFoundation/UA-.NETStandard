@@ -528,12 +528,15 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Gets the actual type of an object or variable included in a topology change.
         /// </summary>
-        private static NodeId TypeOf(BaseInstanceState node) => node switch
+        private static NodeId TypeOf(BaseInstanceState node)
         {
-            BaseObjectState value => value.TypeDefinitionId,
-            BaseVariableState value => value.TypeDefinitionId,
-            _ => NodeId.Null
-        };
+            return node switch
+            {
+                BaseObjectState value => value.TypeDefinitionId,
+                BaseVariableState value => value.TypeDefinitionId,
+                _ => NodeId.Null
+            };
+        }
 
         /// <summary>
         /// Releases a subtree and each transferred resource, including nested multitool members.
@@ -691,7 +694,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Creates a consistent invalid-observation error.
         /// </summary>
-        internal static ServiceResultException Invalid(string message) => new(StatusCodes.BadInvalidState, message);
+        internal static ServiceResultException Invalid(string message)
+        {
+            return new(StatusCodes.BadInvalidState, message);
+        }
 
         /// <summary>
         /// Owns one admission and the reversible batch supplied to the containing runtime.
@@ -719,7 +725,10 @@ namespace Opc.Ua.MachineTool.Server
             /// <summary>
             /// Checks cancellation before the containing runtime crosses its coherent commit boundary.
             /// </summary>
-            internal void ValidateCommit() => m_cancellationToken.ThrowIfCancellationRequested();
+            internal void ValidateCommit()
+            {
+                m_cancellationToken.ThrowIfCancellationRequested();
+            }
 
             /// <summary>
             /// Commits without awaiting or introducing a second cancellation boundary between sibling modules.

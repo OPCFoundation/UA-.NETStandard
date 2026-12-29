@@ -200,7 +200,7 @@ internal sealed class HistoryReader
             // being annotated (per Part 11 §5.4.5); the inner
             // Annotation.AnnotationTime is when the annotation itself
             // was created, which is not what we want to match on.
-            DateTime key = (DateTime)dv.SourceTimestamp;
+            var key = (DateTime)dv.SourceTimestamp;
             if (key.Kind != DateTimeKind.Utc)
             {
                 key = key.ToUniversalTime();
@@ -242,7 +242,7 @@ internal sealed class HistoryReader
             {
                 return NodeId.Null;
             }
-            NodeId mapped = ExpandedNodeId.ToNodeId(targets[0].TargetId, m_session.NamespaceUris);
+            var mapped = ExpandedNodeId.ToNodeId(targets[0].TargetId, m_session.NamespaceUris);
             return mapped;
         }
         catch (OperationCanceledException)

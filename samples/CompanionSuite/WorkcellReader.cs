@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
@@ -38,9 +39,9 @@ namespace CompanionSuite
                 "SignAndEncrypt was not negotiated.");
             Console.WriteLine($"CONNECTED security={session.ConfiguredEndpoint.Description.SecurityMode}");
             var tools = new MachineToolClient(session, telemetry);
-            await using var toolsLifetime = tools.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable toolsLifetime = tools.ConfigureAwait(false);
             var gms = new GmsClient(session, telemetry);
-            await using var gmsLifetime = gms.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable gmsLifetime = gms.ConfigureAwait(false);
             var cranes = new CranesHoistsClient(session, telemetry);
             var vision = new MachineVisionClient(session, telemetry);
             ArrayOf<MachineToolDeviceEntry> allMachines = await tools.DiscoverAsync(cancellationToken: ct)
@@ -176,7 +177,7 @@ namespace CompanionSuite
                 active[0] == equipment.Sensors[0].Inherited.NodeId,
                 "The GMS active sensor reference escaped its own inventory.");
             GmsResultClient results = client.GetResults(node);
-            var result = await results.GetLatestAsync(ct).ConfigureAwait(false);
+            Opc.Ua.Machinery.Result.ResultDataType result = await results.GetLatestAsync(ct).ConfigureAwait(false);
             Require(result.ResultMetaData!.ResultId == "Result" + number &&
                 result.ResultContent[0].TryGetValue(out double value) &&
                 value == 100.0 + number,

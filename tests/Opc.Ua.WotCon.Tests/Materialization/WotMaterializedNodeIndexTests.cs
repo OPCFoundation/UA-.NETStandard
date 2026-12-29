@@ -220,8 +220,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [TestCase("s=Sources/A", "s=DetachedMember")]
         public async Task CapturedMembershipHonorsEveryAuthoredIdentifierKind(string rootId, string memberId)
         {
-            NodeId root = NodeId.Parse("ns=3;" + rootId);
-            NodeId member = NodeId.Parse("ns=3;" + memberId);
+            var root = NodeId.Parse("ns=3;" + rootId);
+            var member = NodeId.Parse("ns=3;" + memberId);
             WotMaterializedNodeIndex index = await IndexAsync(root, [member]).ConfigureAwait(false);
 
             NodeId located = index.Locate(Reference(new ExpandedNodeId(member)));

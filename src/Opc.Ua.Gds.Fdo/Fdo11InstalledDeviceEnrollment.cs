@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Fdo.Enrollment;
@@ -45,7 +46,7 @@ namespace Opc.Ua.Gds.Fdo
             csr = ByteString.From(csr.Span);
             ct.ThrowIfCancellationRequested();
             IFdo11InitialProvisioningLease lease = await m_provisioning.OpenAsync(recordId, ct).ConfigureAwait(false);
-            await using var lifetime = lease.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = lease.ConfigureAwait(false);
             Fdo11InitialDeviceCredentialOptions input = lease.Credential;
             if (input.ProvisioningRecordId != recordId)
             {

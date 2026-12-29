@@ -300,7 +300,7 @@ namespace Opc.Ua.GranulateDrying.Tests
                 ]
             };
             var authority = new DryingAuthority();
-            GranulateDryingTarget binTarget = GranulateDryingTarget.Bin(1);
+            var binTarget = GranulateDryingTarget.Bin(1);
             authority.Current = authority.Current with
             {
                 Values = authority.Current.Values.Span.ToArray()
@@ -366,7 +366,7 @@ namespace Opc.Ua.GranulateDrying.Tests
             MonitoredParameterSetting setting,
             string member)
         {
-            GranulateDryingTarget target = GranulateDryingTarget.Bin(1);
+            var target = GranulateDryingTarget.Bin(1);
             string path = "Temperature/" + member;
             GranulateDryingDeviceOptions options = GranulateDryingTestHost.BasicOptions(Name()) with
             {
@@ -415,7 +415,7 @@ namespace Opc.Ua.GranulateDrying.Tests
         {
             var authority = new DryingAuthority(full: true);
             var provider = new Mock<IMachineConfigurationProvider>(MockBehavior.Strict);
-            ByteString image = ByteString.From(new byte[] { 0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10 });
+            var image = ByteString.From(new byte[] { 0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10 });
             provider.Setup(value => value.GetPageAsync(It.IsAny<PlasticsRubberRequestContext>(), "status",
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ByteString>(image));
@@ -560,7 +560,7 @@ namespace Opc.Ua.GranulateDrying.Tests
                 await values.HardwareRevision.ReadAsync(cancellation.Token).ConfigureAwait(false));
             await ReadValueAsync(peer, values.Location, identification, peer.Machinery("Location"),
                 Variant.From("Hall 3 / line 7"), "Hall 3 / line 7").ConfigureAwait(false);
-            DateTimeUtc initial = (DateTimeUtc)new DateTime(2021, 6, 15, 12, 30, 0, DateTimeKind.Utc);
+            var initial = (DateTimeUtc)new DateTime(2021, 6, 15, 12, 30, 0, DateTimeKind.Utc);
             await ReadValueAsync(peer, values.InitialOperationDate, identification,
                 peer.Machinery("InitialOperationDate"),
                 Variant.From(initial), initial).ConfigureAwait(false);
@@ -1196,7 +1196,7 @@ namespace Opc.Ua.GranulateDrying.Tests
             await ReadAndWriteAsync(peer, bin.AirSource, binId, peer.Gdd("AirSource"),
                 Variant.From(AirSourceEnumeration.FRESH_AIR), AirSourceEnumeration.FRESH_AIR,
                 AirSourceEnumeration.RETURN_AIR, Variant.From(AirSourceEnumeration.RETURN_AIR)).ConfigureAwait(false);
-            DateTimeUtc resetTime = (DateTimeUtc)new DateTime(2024, 3, 5, 7, 11, 13, DateTimeKind.Utc);
+            var resetTime = (DateTimeUtc)new DateTime(2024, 3, 5, 7, 11, 13, DateTimeKind.Utc);
             await ReadValueAsync(peer, bin.ResetDryingTimeResponseStatus, binId,
                 peer.Gdd("ResetDryingTimeResponseStatus"),
                 Variant.From(resetTime), resetTime).ConfigureAwait(false);

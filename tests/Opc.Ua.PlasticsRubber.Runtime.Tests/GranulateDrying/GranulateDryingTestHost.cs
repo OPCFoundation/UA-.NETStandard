@@ -452,8 +452,10 @@ namespace Opc.Ua.GranulateDrying.Tests
         /// <summary>
         /// Gets a deterministic UTC instant.
         /// </summary>
-        internal static DateTimeUtc Time(int seconds) =>
-            (DateTimeUtc)new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(seconds);
+        internal static DateTimeUtc Time(int seconds)
+        {
+            return (DateTimeUtc)new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(seconds);
+        }
 
         /// <summary>
         /// Defines known initial values independently of the runtime's selection implementation.
@@ -461,7 +463,7 @@ namespace Opc.Ua.GranulateDrying.Tests
         private static GranulateDryingCommit Initial(bool full)
         {
             GranulateDryingTarget device = GranulateDryingTarget.Device;
-            GranulateDryingTarget bin = GranulateDryingTarget.Bin(1);
+            var bin = GranulateDryingTarget.Bin(1);
             var values = new List<GranulateDryingValue>
             {
                 Value(device, "Operation/DeviceMappingNumber", Variant.From(17u)),

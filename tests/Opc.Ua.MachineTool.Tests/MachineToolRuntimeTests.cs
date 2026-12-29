@@ -252,7 +252,7 @@ namespace Opc.Ua.MachineTool.Tests
             Assert.That(stacklight!.StacklightMode!.Value, Is.EqualTo(IA.StacklightOperationMode.Segmented));
             var children = new List<BaseInstanceState>();
             stacklight.GetChildren(fixture.Context.Context, children);
-            var lights = children.FindAll(static child => child is IA.StackElementLightState);
+            List<BaseInstanceState> lights = children.FindAll(static child => child is IA.StackElementLightState);
             Assert.That(lights, Has.Count.EqualTo(2));
             var first = (IA.StackElementLightState)lights[0];
             Assert.That(first.NumberInList!.WrappedValue.TryGetValue(out ushort order), Is.True);

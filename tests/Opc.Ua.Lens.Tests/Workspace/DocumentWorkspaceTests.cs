@@ -809,10 +809,14 @@ public sealed class DocumentWorkspaceTests
     }
 
     private Task<TestDocument> OpenAsync(string title)
-        => m_workspace.OpenAsync(() => new TestDocument(title));
+    {
+        return m_workspace.OpenAsync(() => new TestDocument(title));
+    }
 
     private static TaskCompletionSource NewSignal()
-        => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    {
+        return new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     private sealed class TestDocument : IWorkspaceDocument
     {
@@ -832,7 +836,10 @@ public sealed class DocumentWorkspaceTests
         public Action? DeactivationAction { get; set; }
         public Func<ValueTask>? AsyncDisposalAction { get; set; }
 
-        public void OnActivated() => ActivationCount++;
+        public void OnActivated()
+        {
+            ActivationCount++;
+        }
 
         public void OnDeactivated()
         {

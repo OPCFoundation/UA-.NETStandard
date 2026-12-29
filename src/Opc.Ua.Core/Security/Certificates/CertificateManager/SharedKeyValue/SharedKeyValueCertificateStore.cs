@@ -503,7 +503,7 @@ namespace Opc.Ua
                 throw InvalidRecord();
             }
 
-            Certificate certificate = Certificate.FromRawData(data[(keyOffset + keyLength)..].ToArray());
+            var certificate = Certificate.FromRawData(data[(keyOffset + keyLength)..].ToArray());
             try
             {
                 if (!string.Equals(recordKey, CertKey(certificate.Thumbprint), StringComparison.Ordinal))

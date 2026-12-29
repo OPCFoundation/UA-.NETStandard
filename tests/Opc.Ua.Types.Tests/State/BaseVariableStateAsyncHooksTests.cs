@@ -533,7 +533,7 @@ namespace Opc.Ua.Types.Tests.State
                 typeof(NodeState).GetMethod(nameof(NodeState.WriteAttributeAsync))!.IsVirtual,
                 Is.False);
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
@@ -578,7 +578,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task WriteAttributeAsyncGuardsCoreOverrideWithoutBaseCallAsync()
         {
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.SkipBaseCore = true;
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
             var coreEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -621,7 +621,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task WriteAttributeAsyncDispatchesNonValueAttributesToCoreAsync()
         {
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.WriteMask = AttributeWriteMask.DisplayName;
             variable.UserWriteMask = AttributeWriteMask.DisplayName;
             int asyncAdmissions = 0;
@@ -652,7 +652,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task CoreOverrideSameNodePublicWriteCancellationReleasesAdmissionAsync()
         {
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
@@ -744,7 +744,7 @@ namespace Opc.Ua.Types.Tests.State
         {
             SystemContext context = CreateSystemContext();
             var originalTimestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 3);
-            var variable = CreateReadableVariable();
+            BaseDataVariableState variable = CreateReadableVariable();
             variable.Value = new Variant(1.0);
             variable.StatusCode = StatusCodes.Uncertain;
             variable.Timestamp = originalTimestamp;
@@ -1166,7 +1166,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task BoundCoreOverrideCallingBaseCommitsAndReleasesAdmissionAsync()
         {
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
 
             ServiceResult result = await variable.WriteAttributeAsync(

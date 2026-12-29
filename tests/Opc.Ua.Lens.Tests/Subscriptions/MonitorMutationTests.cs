@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -45,8 +46,8 @@ public sealed class MonitorMutationTests
     [Test]
     public async Task AlreadyCancelledAttachmentStillDisposesTheSuppliedAdapter()
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync().ConfigureAwait(false);
         var adapter = new DeferredAdapter();
@@ -61,8 +62,8 @@ public sealed class MonitorMutationTests
     [Test]
     public async Task AlreadyCancelledConfigurationDoesNotChangeLocalIntent()
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
         MonitoredItemConfig original = model.Items[0];
         using var cancellation = new CancellationTokenSource();
@@ -77,8 +78,8 @@ public sealed class MonitorMutationTests
     [Test]
     public async Task OfflineEditsRetainIdentityAndNeverReuseRemovedIds()
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
         await model.AddItemAsync(Item("B")).ConfigureAwait(false);
         MonitoredItemConfig first = model.Items[0];
@@ -95,8 +96,8 @@ public sealed class MonitorMutationTests
     [Test]
     public async Task DeferredConfigurationCannotOverwriteAnotherItemsShiftedIndex()
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
         await model.AddItemAsync(Item("B")).ConfigureAwait(false);
         var adapter = new DeferredAdapter();
@@ -143,8 +144,8 @@ public sealed class MonitorMutationTests
     [TestCase("mode", "replace")]
     public async Task LifetimeCancelsAndDrainsEveryDirectMutationBeforeDisposal(string operation, string transition)
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
         await model.AddItemAsync(Item("B")).ConfigureAwait(false);
         var old = new DeferredAdapter();
@@ -227,8 +228,8 @@ public sealed class MonitorMutationTests
     [Test]
     public async Task CancellationSignalsBelongToTheCurrentMutationAfterAnEarlierCallCompletes()
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
         var adapter = new DeferredAdapter();
         await model.AttachAdapterAsync(adapter.Adapter).ConfigureAwait(false);
@@ -280,8 +281,8 @@ public sealed class MonitorMutationTests
     [Test]
     public async Task ReplacementCancelsAndDrainsAnInProgressAttachmentWithoutLosingOfflineEdits()
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
         var old = new DeferredAdapter();
         HeldMutation held = old.HoldNext("publishing");
@@ -317,8 +318,8 @@ public sealed class MonitorMutationTests
     [TestCase(false)]
     public async Task QueuedMutationsAreCancelledWithoutCallingTheOldAdapter(bool awaitCancellation)
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
         var old = new DeferredAdapter();
         await model.AttachAdapterAsync(old.Adapter).ConfigureAwait(false);
@@ -360,8 +361,8 @@ public sealed class MonitorMutationTests
     [Test]
     public async Task EditsAcceptedDuringAttachmentAreNotReplacedByItsInitialSnapshot()
     {
-        var model = CreateModel();
-        await using var lifetime = model.ConfigureAwait(false);
+        SubscriptionViewModel model = CreateModel();
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
         await model.AddItemAsync(Item("B")).ConfigureAwait(false);
         var adapter = new DeferredAdapter();

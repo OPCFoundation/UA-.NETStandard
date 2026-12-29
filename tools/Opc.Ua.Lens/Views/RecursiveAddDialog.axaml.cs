@@ -31,7 +31,7 @@ internal sealed partial class RecursiveAddDialog : Window
         this.RequiredControl<TextBlock>("StartingNodeLabel").Text = startingNodeDescription;
         this.RequiredControl<Button>("OkButton").Click += (_, _) =>
         {
-            var err = this.RequiredControl<TextBlock>("ErrorLabel");
+            TextBlock err = this.RequiredControl<TextBlock>("ErrorLabel");
             err.IsVisible = false;
             bool inclVars = this.RequiredControl<CheckBox>("IncludeVariablesCheck").IsChecked == true;
             bool inclEvts = this.RequiredControl<CheckBox>("IncludeEventsCheck").IsChecked == true;

@@ -2100,7 +2100,7 @@ namespace Opc.Ua.RobotIntent.Server
             int startIndex,
             HashSet<string>? reservedIds)
         {
-            var assigned = reservedIds == null
+            HashSet<string> assigned = reservedIds == null
                 ? new HashSet<string>(StringComparer.Ordinal)
                 : new HashSet<string>(reservedIds, StringComparer.Ordinal);
             var generatedIds = new string[steps.Count];
@@ -3607,7 +3607,7 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return pumpTask.IsCompleted;
             }
-            Task delay = Task.Delay(TimeSpan.FromMilliseconds(timeoutMs));
+            var delay = Task.Delay(TimeSpan.FromMilliseconds(timeoutMs));
             Task completed = await Task.WhenAny(pumpTask, delay).ConfigureAwait(false);
             if (!ReferenceEquals(completed, pumpTask))
             {

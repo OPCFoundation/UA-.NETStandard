@@ -105,7 +105,7 @@ public sealed class OpenApiWebSocketConnectionTests
             }
             Assert.That(anonymousPolicy, Is.Not.Null);
             UserTokenPolicy anonymous = anonymousPolicy!;
-            ConnectionProfile profile = ConnectionProfile.Create(
+            var profile = ConnectionProfile.Create(
                 endpoint,
                 anonymous,
                 SubscriptionEngineKind.Classic);

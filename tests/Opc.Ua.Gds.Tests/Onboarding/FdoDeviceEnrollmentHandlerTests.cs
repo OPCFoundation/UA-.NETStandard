@@ -40,8 +40,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     install.Setup(callback => callback(s_leafBytes, default))
                         .Returns(() => ValueTask.FromException(failure));
                 }
-                ByteString device = ByteString.From(s_deviceGuid.Span);
-                ByteString csr = ByteString.From(s_csr.Span);
+                var device = ByteString.From(s_deviceGuid.Span);
+                var csr = ByteString.From(s_csr.Span);
                 Mock<Func<ByteString, CancellationToken, ValueTask>> validate = CreateCallback();
                 FdoDeviceEnrollment enrollment = CreateEnrollment();
                 using (var store = new FileFdoEnrollmentReceiptStore(directory))

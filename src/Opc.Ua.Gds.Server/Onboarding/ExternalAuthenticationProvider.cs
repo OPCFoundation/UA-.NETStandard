@@ -84,7 +84,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
             }
-            using Certificate certificate = Certificate.FromRawData(channelCertificate.ToArray());
+            using var certificate = Certificate.FromRawData(channelCertificate.ToArray());
             if (!certificate.RawData.AsSpan().SequenceEqual(channelCertificate.Span) ||
                 X509Utils.IsCertificateAuthority(certificate))
             {

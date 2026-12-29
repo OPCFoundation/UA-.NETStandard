@@ -631,7 +631,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             FakeTransportHarness harness,
             Uri url)
         {
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             while (!harness.Listeners.Any(l => l.OpenedUrl == url && l.IsOpen))
             {
                 if (DateTime.UtcNow >= deadline)

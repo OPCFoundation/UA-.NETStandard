@@ -1394,7 +1394,7 @@ namespace Opc.Ua.Server
         private async Task<DeferredReferenceDrainOutcome> ApplyDeferredReferenceChangesAsync(
             CancellationToken cancellationToken)
         {
-            var outcome = DeferredReferenceDrainOutcome.Completed;
+            DeferredReferenceDrainOutcome outcome = DeferredReferenceDrainOutcome.Completed;
             var removals = new List<DeferredServingRemoval>();
             using (await AcquireDynamicMutationAdmissionAsync(null, cancellationToken).ConfigureAwait(false))
             {

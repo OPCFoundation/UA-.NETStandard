@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.LogicalTree;
@@ -31,7 +32,7 @@ public sealed partial class GdsPushWorkflowTests
             context.Workspace.Object.EndpointUrl = "opc.tcp://primary-intent.test:4840";
             await using var plugin = new GdsPushPlugin(context.Host);
             using Certificate certificate = TemporaryCertificateStores.CreateCertificate("CN=Cached certificate");
-            using var x509 = certificate.AsX509Certificate2();
+            using X509Certificate2 x509 = certificate.AsX509Certificate2();
             var row = new GdsCertItem
             {
                 Certificate = x509,

@@ -270,7 +270,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             OnboardingDeviceCredentials credentials = CreateJournaled(m_namespaces);
             await PrepareAndStartAsync(credentials, m_binding).ConfigureAwait(false);
-            ByteString staleCsr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(m_identity));
+            var staleCsr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(m_identity));
             PullDcaCredentials stale = CreateCredentials(Issue(staleCsr, kApplicationUri));
 
             ServiceResultException? recovery = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -439,7 +439,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             OnboardingDeviceCredentials credentials = CreateJournaled(m_namespaces);
             ByteString csr = await credentials.CreateSigningRequestAsync(m_binding.ApplicationId, m_binding.Profile)
                 .ConfigureAwait(false);
-            ByteString other = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(m_identity));
+            var other = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(m_identity));
 
             ServiceResultException? mismatch = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await credentials.OnSigningRequestStartedAsync(
@@ -637,7 +637,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task StaleAssignmentAfterLostFinishResponseIsRejectedThenRecoveredAfterRestartAsync()
         {
-            ByteString staleCsr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(m_identity));
+            var staleCsr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(m_identity));
             var first = new RecoveringConnection(this, _ => Issue(staleCsr, kApplicationUri));
             first.FinishFailures.Enqueue(StatusCodes.BadInvalidArgument);
 

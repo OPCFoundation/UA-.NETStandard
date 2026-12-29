@@ -215,7 +215,10 @@ namespace GmsSample.Server
         /// <summary>
         /// Stamps simulation inputs separately from eventual server and client receipt.
         /// </summary>
-        private DateTimeUtc AcquiredAt() => new(m_clock.GetUtcNow().UtcDateTime);
+        private DateTimeUtc AcquiredAt()
+        {
+            return new(m_clock.GetUtcNow().UtcDateTime);
+        }
 
         /// <summary>
         /// Couples only one native handle to each pair of application-owned providers.

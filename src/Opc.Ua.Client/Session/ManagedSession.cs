@@ -1979,7 +1979,7 @@ namespace Opc.Ua.Client
         /// </summary>
         private ValueTask<AsyncReaderWriterLock.Releaser> RecoveryWriterLockAsync(CancellationToken ct)
         {
-            TimeSpan drainTimeout = TimeSpan.FromMilliseconds(
+            var drainTimeout = TimeSpan.FromMilliseconds(
                 Math.Max(m_session?.KeepAliveInterval ?? 0, MinRecoveryDrainTimeoutMs));
             return m_serviceLock.WriterLockAsync(drainTimeout, m_timeProvider, IsChannelUnhealthy, ct);
         }

@@ -134,15 +134,18 @@ namespace GmsSample.Client
         /// <summary>
         /// Supplies explicit independent result response, placeholder and file bounds.
         /// </summary>
-        internal static GmsResultLimits Limits(GmsClientArguments options) => new()
+        internal static GmsResultLimits Limits(GmsClientArguments options)
         {
-            MaximumResults = 64,
-            MaximumMetadataBytes = 128 * 1024,
-            MaximumFileBytes = options.MaximumFileBytes,
-            MaximumCharacteristics = 1,
-            MaximumCorrections = 16,
-            MaximumUsedTools = 16
-        };
+            return new()
+            {
+                MaximumResults = 64,
+                MaximumMetadataBytes = 128 * 1024,
+                MaximumFileBytes = options.MaximumFileBytes,
+                MaximumCharacteristics = 1,
+                MaximumCorrections = 16,
+                MaximumUsedTools = 16
+            };
+        }
 
         /// <summary>
         /// Selects an explicitly advertised file within the bounded page, not a guessed final-result identifier.

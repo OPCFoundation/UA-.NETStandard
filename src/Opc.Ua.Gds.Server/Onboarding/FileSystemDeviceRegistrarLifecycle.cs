@@ -297,7 +297,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             try
             {
-                using JsonDocument document = JsonDocument.Parse(buffer.ToArray());
+                using var document = JsonDocument.Parse(buffer.ToArray());
                 JsonElement root = document.RootElement;
                 RequireUniqueObject(root);
                 int version = root.GetProperty("version").GetInt32();
@@ -496,7 +496,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
         private NodeId DecodeId(string encoded)
         {
             NamespaceTable namespaces = RequireNamespaceTable();
-            ExpandedNodeId expanded = ExpandedNodeId.Parse(encoded);
+            var expanded = ExpandedNodeId.Parse(encoded);
             if (expanded.ServerIndex != 0 ||
                 (expanded.NamespaceIndex != 0 && string.IsNullOrEmpty(expanded.NamespaceUri)))
             {
@@ -506,7 +506,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 namespaces.GetIndexOrAppend(expanded.NamespaceUri);
             }
-            NodeId id = ExpandedNodeId.ToNodeId(expanded, namespaces);
+            var id = ExpandedNodeId.ToNodeId(expanded, namespaces);
             if (id.IsNull)
             {
                 throw new InvalidDataException("A lifecycle application identifier cannot be null.");

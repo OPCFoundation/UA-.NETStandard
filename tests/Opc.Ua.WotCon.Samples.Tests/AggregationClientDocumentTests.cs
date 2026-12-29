@@ -40,7 +40,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
             byte[] output = AggregationClientRunner.EnsureDocumentIdentity(content, "model/type");
 
-            using JsonDocument document = JsonDocument.Parse(output);
+            using var document = JsonDocument.Parse(output);
             Assert.That(document.RootElement.GetProperty("id").GetString(),
                 Is.EqualTo("urn:opcfoundation.org:UA:WotAggregation:document:model%2Ftype"));
             Assert.That(document.RootElement.GetProperty("uav:id").GetString(), Is.EqualTo("nsu=urn:model;i=42"));
@@ -84,7 +84,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
             byte[] output = AggregationClientRunner.RewriteDocumentReferences(content, identities);
 
-            using JsonDocument document = JsonDocument.Parse(output);
+            using var document = JsonDocument.Parse(output);
             JsonElement root = document.RootElement;
             Assert.That(root.GetProperty("links")[0].GetProperty("href").GetString(),
                 Is.EqualTo("urn:published:source#/schemaDefinitions/Reading"));
@@ -128,7 +128,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 """;
             var options = new AggregationClientOptions();
             byte[] output = AggregationClientRunner.SubstituteEndpoints(input, options);
-            using JsonDocument document = JsonDocument.Parse(output);
+            using var document = JsonDocument.Parse(output);
             JsonElement root = document.RootElement;
             Assert.That(root.GetProperty("forms")[0].GetProperty("href").GetString(),
                 Is.EqualTo(options.SourceAEndpoint));
@@ -167,7 +167,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 """;
             var options = new AggregationClientOptions();
             byte[] output = AggregationClientRunner.SubstituteEndpoints(input, options);
-            using JsonDocument document = JsonDocument.Parse(output);
+            using var document = JsonDocument.Parse(output);
             Assert.That(document.RootElement.GetProperty("forms")[0].GetProperty("href").GetString(),
                 Is.EqualTo(options.SourceAEndpoint));
             Assert.That(document.RootElement.GetProperty(name)

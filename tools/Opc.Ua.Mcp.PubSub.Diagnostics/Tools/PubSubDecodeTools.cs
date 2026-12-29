@@ -91,7 +91,7 @@ namespace Opc.Ua.Mcp.Tools
             string allowedRoot = GetPcapAllowedRoot(services);
             string ownerKey = PubSubDiagnosticsCaller.GetOwnerKey(services);
             pcapPath = McpCapturePath.ResolveAndValidate(pcapPath, allowedRoot);
-            PubSubCaptureSessionManager? manager =
+            var manager =
                 services.GetService(typeof(PubSubCaptureSessionManager)) as PubSubCaptureSessionManager;
             using CapturedKeyLogKeyResolver? resolver = await CreateKeyResolverAsync(
                 manager, ownerKey, keyLogPath, allowedRoot, ct)

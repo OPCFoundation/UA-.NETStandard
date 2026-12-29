@@ -241,7 +241,7 @@ namespace Opc.Ua.Di.Tests
             var service = new Mock<ILockService>(MockBehavior.Strict);
             service.Setup(value => value.GetState(s_elementId))
                 .Returns(new LockState(true, "client", "user", 1));
-            var state = CreateLockingStateWithProperties();
+            LockingServicesState state = CreateLockingStateWithProperties();
             ISystemContext context = Mock.Of<ISystemContext>();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -288,7 +288,7 @@ namespace Opc.Ua.Di.Tests
             service.Setup(value => value.InitLock(context, s_elementId, "tag")).Returns(42);
             service.Setup(value => value.GetState(s_elementId))
                 .Returns(new LockState(true, "client", "user", 1));
-            var state = CreateLockingStateWithProperties();
+            LockingServicesState state = CreateLockingStateWithProperties();
             var initLock = new InitLockMethodState(state);
             state.InitLock = initLock;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

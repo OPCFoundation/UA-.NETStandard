@@ -29,7 +29,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             try
             {
-                using JsonDocument json = JsonDocument.Parse(
+                using var json = JsonDocument.Parse(
                     payload.Memory, new JsonDocumentOptions { MaxDepth = 128 });
                 JsonElement root = json.RootElement;
                 if (root.ValueKind != JsonValueKind.Object ||

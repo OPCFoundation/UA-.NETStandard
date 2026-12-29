@@ -27,7 +27,7 @@ namespace Opc.Ua.CranesHoists.Tests
         public async Task DiscoveryFollowsContinuationsAndVendorSubtypes()
         {
             var harness = new Harness();
-            ByteString continuation = ByteString.From(new byte[] { 1 });
+            var continuation = ByteString.From(new byte[] { 1 });
             ReferenceDescription first = harness.Reference("First", harness.StandardType);
             ReferenceDescription second = harness.Reference("Second", harness.VendorType);
             harness.Browse(new BrowseResult { References = [first], ContinuationPoint = continuation });
@@ -55,7 +55,7 @@ namespace Opc.Ua.CranesHoists.Tests
         public async Task DiscoveryOverflowReleasesTheOutstandingContinuation()
         {
             var harness = new Harness();
-            ByteString continuation = ByteString.From(new byte[] { 2 });
+            var continuation = ByteString.From(new byte[] { 2 });
             harness.Browse(new BrowseResult
             {
                 References =
@@ -94,7 +94,7 @@ namespace Opc.Ua.CranesHoists.Tests
         {
             var harness = new Harness();
             using var cancellation = new CancellationTokenSource();
-            ByteString continuation = ByteString.From(new byte[] { 3 });
+            var continuation = ByteString.From(new byte[] { 3 });
             harness.Browse(new BrowseResult { References = [], ContinuationPoint = continuation });
             harness.Session.Setup(session => session.BrowseNextAsync(It.IsAny<RequestHeader>(), false,
                 It.IsAny<ArrayOf<ByteString>>(), It.IsAny<CancellationToken>()))
@@ -116,7 +116,7 @@ namespace Opc.Ua.CranesHoists.Tests
         public async Task EmptyContinuationPagesRespectThePageBound()
         {
             var harness = new Harness();
-            ByteString continuation = ByteString.From(new byte[] { 4 });
+            var continuation = ByteString.From(new byte[] { 4 });
             var page = new BrowseResult { References = [], ContinuationPoint = continuation };
             harness.Browse(page);
             harness.Session.Setup(session => session.BrowseNextAsync(It.IsAny<RequestHeader>(), false,

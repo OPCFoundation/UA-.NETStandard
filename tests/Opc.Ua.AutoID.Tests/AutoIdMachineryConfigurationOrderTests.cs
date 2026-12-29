@@ -142,7 +142,7 @@ namespace Opc.Ua.AutoID.Tests
                 ApplicationUri = "urn:tests:autoid-machinery-order",
                 ServerConfiguration = new ServerConfiguration()
             };
-            MachineryNodeManager manager = (MachineryNodeManager)await provider
+            var manager = (MachineryNodeManager)await provider
                 .GetRequiredService<MachineryNodeManagerFactory>()
                 .CreateAsync(server.Object.AsNodeProviderContext(), configuration)
                 .ConfigureAwait(false);

@@ -81,7 +81,7 @@ namespace Opc.Ua.Redundancy.Server
             {
                 long ticks = Math.Max(TimeSpan.TicksPerMillisecond,
                     Math.Min(m_options.StalenessWindow.Ticks / 2, TimeSpan.TicksPerDay));
-                TimeSpan interval = TimeSpan.FromTicks(ticks);
+                var interval = TimeSpan.FromTicks(ticks);
                 m_refreshTimer = m_timeProvider.CreateTimer(OnRefreshTick, null, interval, interval);
             }
 

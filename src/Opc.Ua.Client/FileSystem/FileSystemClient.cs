@@ -1156,7 +1156,7 @@ namespace Opc.Ua.Client.FileSystem
             {
                 browsePathList.Add(CreateChildBrowsePath(parent, input));
             }
-            ArrayOf<BrowsePath> browsePaths = browsePathList.ToArrayOf();
+            var browsePaths = browsePathList.ToArrayOf();
 
             TranslateBrowsePathsToNodeIdsResponse response = await Session
                 .TranslateBrowsePathsToNodeIdsAsync(null, browsePaths, ct)

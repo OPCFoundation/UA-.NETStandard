@@ -477,7 +477,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             }).ConfigureAwait(false);
             Assert.That(created.Changed, Is.True, created.Message);
             WotRegistrySnapshot before = registry.Current;
-            var registrations = m_server.NodeManagerLifecycle.Registrations;
+            ArrayOf<NodeManagerRegistration> registrations = m_server.NodeManagerLifecycle.Registrations;
             using var coordinator = new WotMaterializationCoordinator(
                 registry, new LifecycleWotProjectionHost(m_server.NodeManagerLifecycle), documentConverter: m_converter);
 

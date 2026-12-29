@@ -2594,7 +2594,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         public async Task OnlyFinalPolicyPathsContributeToWssExpiryAsync(bool shortenTicket)
         {
             const string target = "FinalJwt";
-            DateTimeOffset jwtExpiry = DateTimeOffset.FromUnixTimeSeconds(
+            var jwtExpiry = DateTimeOffset.FromUnixTimeSeconds(
                 DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
             DateTimeOffset? ticketExpiry = shortenTicket ? jwtExpiry.AddMinutes(-2) : null;
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member", jwtExpiry.UtcDateTime);
@@ -3261,7 +3261,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
             {
                 var identity = new ClaimsIdentity([new Claim("transformed", "true")], "Transform");
-                var clone = principal.Clone();
+                ClaimsPrincipal clone = principal.Clone();
                 clone.AddIdentity(identity);
                 return Task.FromResult(clone);
             }
@@ -3309,7 +3309,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         {
             Task<AuthorizationPolicy> IAuthorizationPolicyProvider.GetDefaultPolicyAsync()
             {
-                var policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser();
+                AuthorizationPolicyBuilder policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser();
                 if (accessor.HttpContext?.User.HasClaim(ClaimTypes.NameIdentifier, "member") != true)
                 {
                     policy.RequireClaim("permission", "allowed");
@@ -3357,8 +3357,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             public Task<PolicyAuthorizationResult> AuthorizeAsync(
                 AuthorizationPolicy policy, AuthenticateResult authenticationResult,
-                HttpContext context, object? resource) =>
-                m_inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+                HttpContext context, object? resource)
+            {
+                return m_inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+            }
         }
 
         private sealed class SwitchingPolicyProvider(
@@ -3378,7 +3380,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                     "limited" when behavior == "replacement" => ReplacementScheme,
                     _ => GuestScheme
                 };
-                var policy = new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser();
+                AuthorizationPolicyBuilder policy = new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser();
                 if (subject == "guest" && behavior == "requirements")
                 {
                     policy.RequireClaim("permission", "allowed");
@@ -3437,7 +3439,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 set => m_inner.HttpContext = value;
             }
 
-            public IDisposable? Enter(HttpContext context) => m_inner.Enter(context);
+            public IDisposable? Enter(HttpContext context)
+            {
+                return m_inner.Enter(context);
+            }
         }
 
         private sealed class RejectingAuthenticationHandlerProvider(

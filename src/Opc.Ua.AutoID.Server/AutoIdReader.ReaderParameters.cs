@@ -61,8 +61,8 @@ namespace Opc.Ua.AutoID.Server
                 parameters.RfPower.HasValue != supported.SupportsRfPower ||
                 parameters.MinRssi.HasValue != supported.SupportsMinRssi ||
                 parameters.EnableAntennas.HasValue != supported.ConfiguredAntennas.HasValue ||
-                (parameters.TemplateName != null) != !supported.TemplateNames.IsNull ||
-                (parameters.MatchCode != null) != supported.SupportsMatchCode)
+                parameters.TemplateName != null != !supported.TemplateNames.IsNull ||
+                parameters.MatchCode != null != supported.SupportsMatchCode)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,

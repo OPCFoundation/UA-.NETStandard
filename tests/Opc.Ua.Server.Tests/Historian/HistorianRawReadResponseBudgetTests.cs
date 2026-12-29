@@ -359,7 +359,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var h = new Harness(maxEncodingNestingLevels: 300);
             NodeId nodeId = h.SeedValues(3, ii =>
             {
-                Variant value = Variant.From(ii);
+                var value = Variant.From(ii);
                 for (int level = 0; level < depth; level++)
                 {
                     ArrayOf<Variant> elements = [value];

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
@@ -32,7 +33,7 @@ public static class OperatorConsoleHost
             WebRootPath = Path.Combine(contentRoot, "wwwroot")
         });
         configureBuilder?.Invoke(builder);
-        ConsoleOptions options = ConsoleOptions.Read(builder.Configuration);
+        var options = ConsoleOptions.Read(builder.Configuration);
         builder.WebHost.UseUrls(options.ContainerBind ? $"http://0.0.0.0:{options.Port}" : options.Origin);
         builder.WebHost.ConfigureKestrel(static server => server.Limits.MaxRequestBodySize = 8192);
         // Framework request-start messages include query strings, including the local bootstrap credential.
@@ -208,7 +209,7 @@ public static class OperatorConsoleHost
         using var expiry = new CancellationTokenSource(lifetime, timeProvider);
         using var streamStop = CancellationTokenSource.CreateLinkedTokenSource(
             context.RequestAborted, expiry.Token, applicationLifetime.ApplicationStopping);
-        var channel = feed.Subscribe();
+        Channel<ConsoleState>? channel = feed.Subscribe();
         if (channel == null)
         {
             await ErrorAsync(context, 429, "Maximum live browser consumers reached.").ConfigureAwait(false);
@@ -437,17 +438,22 @@ public static class OperatorConsoleHost
     /// <summary>
     /// Projects exact retained material genealogy.
     /// </summary>
-    private static MaterialDto Material(MaterialParcel parcel, long tick, string kind) => new(
+    private static MaterialDto Material(MaterialParcel parcel, long tick, string kind)
+    {
+        return new(
         ConsoleFeed.Text(parcel.Id), ConsoleFeed.Text(tick), kind, parcel.Stage, parcel.Form.ToString(),
         ConsoleFeed.Mass(parcel.Mass), parcel.HoldIds.Span.ToArray().Select(ConsoleFeed.Text).ToArray(),
         parcel.Contributions.Span.ToArray().Select(static contribution => new SourceDto(
             contribution.SourceId, contribution.SourceZone, ConsoleFeed.Mass(contribution.Mass))).ToArray());
+    }
 
     /// <summary>
     /// Creates an explicit generated-JSON failure.
     /// </summary>
-    private static IResult Failure(int status, string detail) =>
-        Results.Json(new ErrorDto(detail), ConsoleJsonContext.Default.ErrorDto, statusCode: status);
+    private static IResult Failure(int status, string detail)
+    {
+        return Results.Json(new ErrorDto(detail), ConsoleJsonContext.Default.ErrorDto, statusCode: status);
+    }
 
     /// <summary>
     /// Writes a guarded middleware failure without reflection serialization.

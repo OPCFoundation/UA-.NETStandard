@@ -445,14 +445,18 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Counts only the quality categories explicitly named in section 8.4.3.
         /// </summary>
-        private static bool GoodPart(PartQuality quality) =>
-            quality is PartQuality.Good or PartQuality.CapabilityUnavailable or PartQuality.WillNotBeMeasured;
+        private static bool GoodPart(PartQuality quality)
+        {
+            return quality is PartQuality.Good or PartQuality.CapabilityUnavailable or PartQuality.WillNotBeMeasured;
+        }
 
         /// <summary>
         /// Tests whether an operation has a final observable state.
         /// </summary>
-        private static bool Terminal(MachineToolProductionPhase phase) =>
-            phase is MachineToolProductionPhase.Ended or MachineToolProductionPhase.Aborted;
+        private static bool Terminal(MachineToolProductionPhase phase)
+        {
+            return phase is MachineToolProductionPhase.Ended or MachineToolProductionPhase.Aborted;
+        }
 
         /// <summary>
         /// Tests all known reasons rather than only the interruption that first stopped the job.

@@ -726,13 +726,19 @@ namespace Opc.Ua.Server.Tests
             public bool HasOpenTrustListWriter => m_inner.HasOpenTrustListWriter;
 
             public void ValidateSessionCanParticipate(NodeId sessionId)
-                => m_inner.ValidateSessionCanParticipate(sessionId);
+            {
+                m_inner.ValidateSessionCanParticipate(sessionId);
+            }
 
             public void Stage(NodeId sessionId, PushConfigurationOperation operation)
-                => m_inner.Stage(sessionId, operation);
+            {
+                m_inner.Stage(sessionId, operation);
+            }
 
             public void SetTrustListWriteOpen(NodeId trustListId, bool isOpen)
-                => m_inner.SetTrustListWriteOpen(trustListId, isOpen);
+            {
+                m_inner.SetTrustListWriteOpen(trustListId, isOpen);
+            }
 
             public void OpenConfigurationFileWrite(NodeId configurationFileId, NodeId sessionId)
             {
@@ -748,12 +754,16 @@ namespace Opc.Ua.Server.Tests
             }
 
             public ArrayOf<PushConfigurationOperation> GetStagedOperations()
-                => m_inner.GetStagedOperations();
+            {
+                return m_inner.GetStagedOperations();
+            }
 
             public ValueTask<ServiceResult> ApplyChangesAsync(
                 NodeId sessionId,
                 CancellationToken cancellationToken = default)
-                => ApplyChangesAsync(sessionId, new PushConfigurationApplyEffects(), cancellationToken);
+            {
+                return ApplyChangesAsync(sessionId, new PushConfigurationApplyEffects(), cancellationToken);
+            }
 
             public async ValueTask<ServiceResult> ApplyChangesAsync(
                 NodeId sessionId,
@@ -768,14 +778,24 @@ namespace Opc.Ua.Server.Tests
             }
 
             public ServiceResult CancelChanges(NodeId sessionId)
-                => m_inner.CancelChanges(sessionId);
+            {
+                return m_inner.CancelChanges(sessionId);
+            }
 
             public void CancelForSessionClose(NodeId sessionId)
-                => m_inner.CancelForSessionClose(sessionId);
+            {
+                m_inner.CancelForSessionClose(sessionId);
+            }
 
-            public void Reset() => m_inner.Reset();
+            public void Reset()
+            {
+                m_inner.Reset();
+            }
 
-            public PushConfigurationTransactionSnapshot GetSnapshot() => m_inner.GetSnapshot();
+            public PushConfigurationTransactionSnapshot GetSnapshot()
+            {
+                return m_inner.GetSnapshot();
+            }
 
             private readonly IPushConfigurationTransactionCoordinator m_inner;
             private readonly Action m_afterApply;

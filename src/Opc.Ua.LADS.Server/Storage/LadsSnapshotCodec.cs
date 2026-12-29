@@ -27,7 +27,7 @@ namespace Opc.Ua.LADS.Server
             }
             Validate(data, identity);
             using var buffer = new LadsSnapshotBuffer(maxBytes);
-            using (XmlWriter writer = XmlWriter.Create(buffer, new XmlWriterSettings
+            using (var writer = XmlWriter.Create(buffer, new XmlWriterSettings
             {
                 Encoding = new UTF8Encoding(false, true),
                 CloseOutput = false,
@@ -60,7 +60,7 @@ namespace Opc.Ua.LADS.Server
                 throw new InvalidDataException("The LADS snapshot exceeds the configured byte limit.");
             }
             using var buffer = new MemoryStream(content, writable: false);
-            using XmlReader reader = XmlReader.Create(buffer, new XmlReaderSettings
+            using var reader = XmlReader.Create(buffer, new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,

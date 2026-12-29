@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
@@ -69,7 +70,7 @@ namespace OnboardingDevice
             ManagedSession session = await m_sessionAccessor(cancellationToken).ConfigureAwait(false);
             SessionRequestContext context = await SessionRequestContext.CaptureConfidentialAsync(
                 session, cancellationToken).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             DevicePullJournalCheckpoint original = await RequireRecoveryAsync(
                 context, registrar, applicationId, requestId, profile, cancellationToken).ConfigureAwait(false);
             ByteString digest = m_journal.DigestDispatchBinding(original.Binding);

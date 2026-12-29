@@ -128,7 +128,7 @@ internal sealed class EnvironmentConnectionConfiguration : IDisposable
             return false;
         }
 
-        if ((securityMode == MessageSecurityMode.None) !=
+        if (securityMode == MessageSecurityMode.None !=
             string.Equals(securityPolicyUri, SecurityPolicies.None, StringComparison.Ordinal))
         {
             error = "UALENS_SECURITY_MODE and UALENS_SECURITY_POLICY describe an inconsistent security profile.";
@@ -214,7 +214,7 @@ internal sealed class EnvironmentConnectionConfiguration : IDisposable
                 StatusCodes.BadIdentityTokenRejected,
                 $"The selected endpoint does not advertise a {tokenType} identity policy.");
         }
-        ConnectionProfile profile = ConnectionProfile.Create(endpoint, policy, engine, Username);
+        var profile = ConnectionProfile.Create(endpoint, policy, engine, Username);
         if (Username is null)
         {
             return new ConnectionSelection(endpoint, profile, new AnonymousIdentityProvider());

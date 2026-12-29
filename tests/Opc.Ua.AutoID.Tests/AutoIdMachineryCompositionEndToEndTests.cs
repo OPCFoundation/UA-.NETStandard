@@ -145,8 +145,8 @@ namespace Opc.Ua.AutoID.Tests
         [Test]
         public async Task TheReadersShareTheDeviceSetWithThePumpAndStayOutOfTheMachinesFolderAsync()
         {
-            NodeId deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session!.NamespaceUris);
-            NodeId machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, m_session.NamespaceUris);
+            var deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session!.NamespaceUris);
+            var machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, m_session.NamespaceUris);
 
             string[] objects = await BrowseNamesAsync(Opc.Ua.ObjectIds.ObjectsFolder).ConfigureAwait(false);
             string[] devices = await BrowseNamesAsync(deviceSet).ConfigureAwait(false);

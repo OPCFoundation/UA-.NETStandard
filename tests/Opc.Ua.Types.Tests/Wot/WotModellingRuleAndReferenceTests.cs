@@ -39,7 +39,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 {"rel":"ua:OrganizedBy","href":"nsu=urn:test:graph;i=2"}
                 """;
             string links = reverseOrder ? organizes + "," + component : component + "," + organizes;
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -117,7 +117,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject readable = JsonNode.Parse(document.Utf8Json.Span)!.AsObject();
             readable.Remove("uav:nodes");
             readable.Remove("uav:nodeSet");
-            using WotDocument readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            using var readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
             WotConversionResult<UANodeSet> restored = WotNodeSetConverter.ToNodeSetResult(readableDocument);
             Assert.That(restored.Success, Is.True, string.Join("; ", restored.Diagnostics.Select(d => d.Message)));
             foreach (UANode child in restored.Value!.Items!.Where(n => n is UAVariable or UAMethod))
@@ -147,7 +147,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject readable = JsonNode.Parse(document.Utf8Json.Span)!.AsObject();
             readable.Remove("uav:nodes");
             readable.Remove("uav:nodeSet");
-            using WotDocument readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            using var readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
             WotConversionResult<UANodeSet> restored = WotNodeSetConverter.ToNodeSetResult(readableDocument);
 
             Assert.That(restored.Success, Is.True, string.Join("; ", restored.Diagnostics.Select(d => d.Message)));
@@ -186,7 +186,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject readable = JsonNode.Parse(document.Utf8Json.Span)!.AsObject();
             readable.Remove("uav:nodes");
             readable.Remove("uav:nodeSet");
-            using WotDocument readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            using var readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
             WotConversionResult<UANodeSet> restored = WotNodeSetConverter.ToNodeSetResult(readableDocument);
 
             Assert.That(restored.Success, Is.True, string.Join("; ", restored.Diagnostics.Select(d => d.Message)));
@@ -205,7 +205,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("Aggregates", "i=44")]
         public void AbstractReferenceTypesCannotBeInstantiated(string name, string referenceId)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -274,7 +274,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject readable = JsonNode.Parse(document.Utf8Json.Span)!.AsObject();
             readable.Remove("uav:nodes");
             readable.Remove("uav:nodeSet");
-            using WotDocument readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            using var readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
             WotConversionResult<UANodeSet> restored = await WotNodeSetConverter.ToNodeSetResultAsync(
                 readableDocument, null, null, null, new WotDocumentNodeResolver([definition])).ConfigureAwait(false);
 
@@ -537,7 +537,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("MandatoryPlaceholder")]
         public void ModellingRuleSurvivesAFullRoundTrip(string rule)
         {
-            using WotDocument first = WotDocument.Parse(
+            using var first = WotDocument.Parse(
                 WotTestData.Utf8(ThingModelWithRule(rule)));
             UANodeSet nodeSet = WotNodeSetConverter.ToNodeSet(first);
 
@@ -658,7 +658,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ANameDisagreeingWithItsRefIdIsReported()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 WotTestData.Utf8(ThingModelWithLink(
                     "ua:OrderedComponentOf",
                     "\"uav:refId\":\"i=47\"")));
@@ -698,14 +698,14 @@ namespace Opc.Ua.Types.Tests.Wot
             resolver.Inverse["MaterialOf"] =
                 "nsu=http://example.com/demo/pump;i=5001";
 
-            using WotDocument forward = WotDocument.Parse(
+            using var forward = WotDocument.Parse(
                 WotTestData.Utf8(ThingModelWithLink(
                     "pump:MaterialReference", "\"uav:refName\":\"Material\"")));
             WotConversionResult<UANodeSet> forwardResult = await WotNodeSetConverter
                 .ToNodeSetResultAsync(forward, null, null, null, resolver)
                 .ConfigureAwait(false);
 
-            using WotDocument inverse = WotDocument.Parse(
+            using var inverse = WotDocument.Parse(
                 WotTestData.Utf8(ThingModelWithLink(
                     "pump:MaterialOf", "\"uav:refName\":\"Material\"")));
             WotConversionResult<UANodeSet> inverseResult = await WotNodeSetConverter
@@ -766,7 +766,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 ParentNodeId +
                 "\"}]}";
 
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(json));
+            using var document = WotDocument.Parse(WotTestData.Utf8(json));
             var resolver = new StubParentResolver();
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)

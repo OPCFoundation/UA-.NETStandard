@@ -858,7 +858,7 @@ namespace Opc.Ua.Machinery.Tests
         {
             var fixture = new MachineryServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
-            MachineryBuildCoordinator coordinator = MachineryBuildCoordinator.Get(fixture.Manager);
+            var coordinator = MachineryBuildCoordinator.Get(fixture.Manager);
             try
             {
                 await fixture.CreateBuildContext()

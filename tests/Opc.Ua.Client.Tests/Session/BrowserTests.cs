@@ -31,8 +31,8 @@ namespace Opc.Ua.Client.Tests
         [TestCase(true)]
         public async Task DeliveryFailureAfterBrowseNextDoesNotReleaseTheConsumedPointAgainAsync(bool useIterator)
         {
-            await using SessionMock session = SessionMock.Create();
-            ByteString point = ByteString.From(1, 2, 3);
+            await using var session = SessionMock.Create();
+            var point = ByteString.From(1, 2, 3);
             session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new BrowseResponse
                 {
@@ -76,9 +76,9 @@ namespace Opc.Ua.Client.Tests
         [TestCase(false)]
         public async Task TruncatedBrowseNextReleasesOnlyUnansweredPointsAsync(bool stream)
         {
-            await using SessionMock session = SessionMock.Create();
-            ByteString first = ByteString.From(1);
-            ByteString second = ByteString.From(2);
+            await using var session = SessionMock.Create();
+            var first = ByteString.From(1);
+            var second = ByteString.From(2);
             session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new BrowseResponse
                 {
@@ -128,7 +128,7 @@ namespace Opc.Ua.Client.Tests
         [TestCase(64u)]
         public async Task BrowseStreamHonorsConfiguredReferenceLimitAsync(uint maximumReferences)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.Channel
                 .Setup(channel => channel.SendRequestAsync(
                     It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
@@ -484,7 +484,7 @@ namespace Opc.Ua.Client.Tests
         [TestCase(true, true)]
         public async Task ManagedBrowseRejectsPreCancelledTokenAsync(bool empty, bool useSessionExtension)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
             ArrayOf<NodeId> nodes = empty ? [] : [ObjectIds.RootFolder];
@@ -534,7 +534,7 @@ namespace Opc.Ua.Client.Tests
         [TestCase(true, true)]
         public async Task ManagedBrowsePropagatesRequestFailuresAsync(bool browseNext, bool cancel)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var cancellation = new CancellationTokenSource();
             var release = new TaskCompletionSource<IServiceResponse>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -617,7 +617,7 @@ namespace Opc.Ua.Client.Tests
             StatusCode expectedStatus = nextBad
                 ? StatusCodes.BadNodeIdUnknown
                 : firstUncertain || nextUncertain ? StatusCodes.UncertainNotAllNodesAvailable : StatusCodes.Good;
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.Channel
                 .Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IServiceResponse>(new BrowseResponse

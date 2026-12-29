@@ -11,10 +11,10 @@ internal sealed partial class CredentialsDialog : Window
     public CredentialsDialog(string? defaultUsername = null)
     {
         InitializeComponent();
-        var u = this.RequiredControl<TextBox>("UsernameBox");
-        var p = this.RequiredControl<TextBox>("PasswordBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        TextBox u = this.RequiredControl<TextBox>("UsernameBox");
+        TextBox p = this.RequiredControl<TextBox>("PasswordBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         u.Text = defaultUsername ?? string.Empty;
 

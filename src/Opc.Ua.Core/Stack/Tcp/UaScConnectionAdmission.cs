@@ -157,7 +157,7 @@ namespace Opc.Ua.Bindings
                             {
                                 if (m_deadlineTimer == null)
                                 {
-                                    TimeSpan period = TimeSpan.FromMilliseconds(
+                                    var period = TimeSpan.FromMilliseconds(
                                         Math.Max(1, Math.Min(1000, m_handshakeTimeout.TotalMilliseconds / 2)));
                                     m_deadlineTimer = m_timeProvider.CreateTimer(CheckDeadlines, null, period, period);
                                 }

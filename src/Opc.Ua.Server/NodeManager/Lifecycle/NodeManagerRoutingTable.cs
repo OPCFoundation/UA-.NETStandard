@@ -85,7 +85,9 @@ namespace Opc.Ua.Server
         /// <param name="nodeManager">The manager present in the current view.</param>
         /// <returns>The exact generation identity.</returns>
         internal NodeManagerGeneration GetGeneration(IAsyncNodeManager nodeManager)
-            => ReadSnapshot.GetGeneration(nodeManager);
+        {
+            return ReadSnapshot.GetGeneration(nodeManager);
+        }
 
         /// <summary>
         /// Resolves an unregistered source against publication before creating its legacy generation.
@@ -1595,7 +1597,7 @@ namespace Opc.Ua.Server
                     }
                 }
                 IEqualityComparer<IAsyncNodeManager> ownerComparer = RefEqualityComparer.Default;
-                Dictionary<IAsyncNodeManager, INodeManagerReadImage> images =
+                var images =
                     current.ReadImages.ToDictionary(
                         entry => entry.Key, entry => entry.Value, ownerComparer);
                 var imageOwners = new HashSet<IAsyncNodeManager>(RefEqualityComparer.Default);

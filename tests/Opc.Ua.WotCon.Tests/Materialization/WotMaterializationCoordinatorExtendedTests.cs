@@ -418,7 +418,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             await m_coordinator.RefreshAsync(new WotRefreshRequest());
 
-            List<WotMaterializationEventArgs> failures = events
+            var failures = events
                 .Where(e => e.Kind == WotMaterializationEventKind.LoadFailure)
                 .ToList();
             Assert.That(failures, Has.Count.EqualTo(2),

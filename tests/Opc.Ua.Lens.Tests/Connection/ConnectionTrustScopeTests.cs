@@ -115,7 +115,7 @@ public sealed class ConnectionTrustScopeTests
             ServerCertificate = ByteString.From(certificate.RawData),
             UserIdentityTokens = [new UserTokenPolicy(UserTokenType.Anonymous) { PolicyId = "anonymous" }]
         };
-        ConnectionProfile profile = ConnectionProfile.Create(
+        var profile = ConnectionProfile.Create(
             endpoint, endpoint.UserIdentityTokens[0], SubscriptionEngineKind.ChannelV2);
         return (endpoint, profile);
     }

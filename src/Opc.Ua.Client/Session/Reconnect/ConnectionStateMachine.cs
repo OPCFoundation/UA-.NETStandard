@@ -1180,7 +1180,7 @@ namespace Opc.Ua.Client
                     ? policy.MaxDelay
                     : ReconnectPolicy.DefaultMaxDelay;
             TimeSpan minimum = m_recoveryNotBefore.HasValue ? TimeSpan.Zero : ReconnectPolicy.DefaultInitialDelay;
-            TimeSpan maximum = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+            var maximum = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
             m_recoveryTimer.Change(
                 delay < minimum ? minimum : delay > maximum ? maximum : delay,
                 Timeout.InfiniteTimeSpan);

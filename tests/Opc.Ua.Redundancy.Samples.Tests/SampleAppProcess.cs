@@ -379,7 +379,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
                     throw new FileNotFoundException(
                         $"The sample '{assemblyName}' is not built for this test output pivot.", artifactsAssembly);
                 }
-                using JsonDocument runtime = JsonDocument.Parse(
+                using var runtime = JsonDocument.Parse(
                     File.ReadAllText(Path.ChangeExtension(artifactsAssembly, ".runtimeconfig.json")));
                 if (runtime.RootElement.GetProperty("runtimeOptions").GetProperty("tfm").GetString() != pivot[1])
                 {

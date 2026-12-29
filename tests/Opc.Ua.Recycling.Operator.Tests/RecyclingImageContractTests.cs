@@ -29,7 +29,7 @@ namespace Opc.Ua.Recycling.Operator.Tests
                 .ConfigureAwait(false);
             int start = workflow.IndexOf("IMAGES: >-", StringComparison.Ordinal) + "IMAGES: >-".Length;
             int end = workflow.IndexOf("\njobs:", start, StringComparison.Ordinal);
-            using JsonDocument matrix = JsonDocument.Parse(workflow[start..end]);
+            using var matrix = JsonDocument.Parse(workflow[start..end]);
             JsonElement[] entries = matrix.RootElement.EnumerateArray()
                 .Where(entry => entry.GetProperty("image").GetString() == image)
                 .ToArray();
@@ -52,7 +52,7 @@ namespace Opc.Ua.Recycling.Operator.Tests
         {
             string dockerfile = await ReadRepositoryFileAsync("samples", "Recycling", project, "Dockerfile")
                 .ConfigureAwait(false);
-            using JsonDocument global = JsonDocument.Parse(
+            using var global = JsonDocument.Parse(
                 await ReadRepositoryFileAsync("global.json").ConfigureAwait(false));
             string sdk = global.RootElement.GetProperty("sdk").GetProperty("version").GetString()
                 ?? throw new InvalidOperationException("The repository SDK version is required.");

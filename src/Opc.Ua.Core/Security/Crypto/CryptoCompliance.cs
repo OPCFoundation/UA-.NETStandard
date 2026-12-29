@@ -199,10 +199,10 @@ namespace Opc.Ua
             // The platform performing the platform's work is not a shortfall.
             // Only a provider that was put in front of the platform and then
             // hands part of the work back to it is worth reporting.
-            var symmetric = IsPlatform(symmetricProvider)
+            ISymmetricCryptoProvider? symmetric = IsPlatform(symmetricProvider)
                 ? null
                 : symmetricProvider as ISymmetricCryptoProvider;
-            var derivation = IsPlatform(derivationProvider)
+            IKeyDerivationProvider? derivation = IsPlatform(derivationProvider)
                 ? null
                 : derivationProvider as IKeyDerivationProvider;
 

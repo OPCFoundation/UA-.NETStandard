@@ -571,7 +571,7 @@ namespace OpcUaPubSubJsonTests
             Assert.That(
                 result.DataSetMessages[0].Fields[0].Value.TryGetValue(out ArrayOf<ExtensionObject> items),
                 Is.True);
-            ExpandedNodeId expected = NodeId.ToExpandedNodeId(dataType, ctx.MessageContext.NamespaceUris);
+            var expected = NodeId.ToExpandedNodeId(dataType, ctx.MessageContext.NamespaceUris);
             Assert.Multiple(() =>
             {
                 // Copying the 60 KB type id into 2000 elements allocated about 1 GB.

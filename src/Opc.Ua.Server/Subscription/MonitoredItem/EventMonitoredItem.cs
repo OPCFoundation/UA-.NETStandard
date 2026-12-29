@@ -1038,7 +1038,7 @@ namespace Opc.Ua.Server
                     out emission,
                     Generation,
                     isGlobalServerEventSink: MonitoringAllEvents);
-            using var emissionLease = emission;
+            using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
             if (!admitted)
             {
                 return;
@@ -1178,7 +1178,7 @@ namespace Opc.Ua.Server
                     out emission,
                     Generation,
                     isGlobalServerEventSink: MonitoringAllEvents);
-            using var emissionLease = emission;
+            using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
             if (!admitted)
             {
                 return;

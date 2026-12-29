@@ -42,7 +42,7 @@ public sealed class ConsoleCommandsTests
     public async Task AdministratorCannotInvokeMembership(string kind)
     {
         Mock<IOperatorPlantFeed> feed = Feed();
-        var commands = Administrator(feed);
+        ConsoleCommands commands = Administrator(feed);
         var result = await commands.SubmitAsync(Request(kind), CancellationToken.None).ConfigureAwait(false);
         Assert.That(result.Status, Is.EqualTo(400));
         feed.Verify(item => item.ExecuteAsync(
@@ -56,7 +56,7 @@ public sealed class ConsoleCommandsTests
     public async Task FutureRevisionIsVisibleAndDoesNotCallCoordinator()
     {
         Mock<IOperatorPlantFeed> feed = Feed();
-        var commands = Administrator(feed);
+        ConsoleCommands commands = Administrator(feed);
         var result = await commands.SubmitAsync(Request("Pause") with { ExpectedRevision = "8" },
             CancellationToken.None).ConfigureAwait(false);
         Assert.That(result.Status, Is.EqualTo(409));
@@ -75,7 +75,7 @@ public sealed class ConsoleCommandsTests
         feed.Setup(item => item.ExecuteAsync(It.IsAny<RecyclingCommand>(), It.IsAny<CancellationToken>()))
             .Returns(() => ValueTask.FromException<RecyclingCommandOutcome>(
                 new ServiceResultException(StatusCodes.BadInvalidState)));
-        var commands = Administrator(feed);
+        ConsoleCommands commands = Administrator(feed);
         var result = await commands.SubmitAsync(Request("Pause") with { ExpectedRevision = "6" },
             CancellationToken.None).ConfigureAwait(false);
         Assert.That(result.Result!.State, Is.EqualTo("Rejected"));
@@ -96,7 +96,7 @@ public sealed class ConsoleCommandsTests
         string kind, string process, string disposition, string holdId)
     {
         Mock<IOperatorPlantFeed> feed = Feed();
-        var commands = Administrator(feed);
+        ConsoleCommands commands = Administrator(feed);
         CommandRequest request = Request(kind) with { Process = process, Disposition = disposition, HoldId = holdId };
         var result = await commands.SubmitAsync(request, CancellationToken.None).ConfigureAwait(false);
         Assert.That(result.Status, Is.EqualTo(400));
@@ -127,7 +127,7 @@ public sealed class ConsoleCommandsTests
                 return ValueTask.FromResult(new RecyclingCommandOutcome(command.RequestId, "run", 8, 4,
                     StatusCodes.Good.Code, "Paused."));
             });
-        var commands = Administrator(feed);
+        ConsoleCommands commands = Administrator(feed);
         CommandRequest request = Request("Pause");
         var unknown = await commands.SubmitAsync(request, CancellationToken.None).ConfigureAwait(false);
         Assert.That(unknown.Result!.State, Is.EqualTo("Unknown"));
@@ -172,7 +172,7 @@ public sealed class ConsoleCommandsTests
                 return ValueTask.FromResult(new RecyclingCommandOutcome(
                     command.RequestId, "run", 8, 4, StatusCodes.Good.Code, "Original durable outcome."));
             });
-        var commands = Administrator(feed);
+        ConsoleCommands commands = Administrator(feed);
         CommandRequest request = Request("Checkpoint");
         var ambiguous = await commands.SubmitAsync(request, CancellationToken.None).ConfigureAwait(false);
         Assert.That(ambiguous.Result!.State, Is.EqualTo("Unknown"));
@@ -198,7 +198,7 @@ public sealed class ConsoleCommandsTests
             TaskCreationOptions.RunContinuationsAsynchronously);
         feed.Setup(item => item.ExecuteAsync(It.IsAny<RecyclingCommand>(), It.IsAny<CancellationToken>()))
             .Returns(() => new ValueTask<RecyclingCommandOutcome>(completion.Task));
-        var commands = Administrator(feed);
+        ConsoleCommands commands = Administrator(feed);
         CommandRequest request = Request("Pause");
         Task<(CommandResult? Result, int Status, string Error)> pending = commands.SubmitAsync(
             request, CancellationToken.None);
@@ -230,7 +230,7 @@ public sealed class ConsoleCommandsTests
         Mock<IOperatorPlantFeed> feed = Feed();
         feed.Setup(item => item.ExecuteAsync(It.IsAny<RecyclingCommand>(), It.IsAny<CancellationToken>()))
             .Returns(() => ValueTask.FromException<RecyclingCommandOutcome>(new ServiceResultException(status)));
-        var commands = Administrator(feed);
+        ConsoleCommands commands = Administrator(feed);
         var result = await commands.SubmitAsync(Request("Pause"), CancellationToken.None).ConfigureAwait(false);
         Assert.That(result.Result!.State, Is.EqualTo("Rejected"));
         Assert.That(result.Result.Status, Is.EqualTo(symbolicStatus));
@@ -239,15 +239,21 @@ public sealed class ConsoleCommandsTests
     /// <summary>
     /// One fixture request is run/revision scoped and never contains process credentials.
     /// </summary>
-    private static CommandRequest Request(string kind) => new(
+    private static CommandRequest Request(string kind)
+    {
+        return new(
         Guid.NewGuid().ToString("D"), "run", "7", kind);
+    }
 
     /// <summary>
     /// Creates the maximum permitted host ceiling for command validation tests.
     /// </summary>
-    private static ConsoleCommands Administrator(Mock<IOperatorPlantFeed> feed) => new(
+    private static ConsoleCommands Administrator(Mock<IOperatorPlantFeed> feed)
+    {
+        return new(
         feed.Object, new ConsoleOptions { Role = "SimulatorAdministrator", LineId = "line" },
         Mock.Of<ITelemetryContext>(context => context.LoggerFactory == NullLoggerFactory.Instance));
+    }
 
     /// <summary>
     /// Creates a coherent transport substitute without introducing a runtime simulation mode.

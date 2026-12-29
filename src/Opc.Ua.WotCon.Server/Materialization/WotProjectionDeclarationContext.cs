@@ -105,7 +105,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 try
                 {
-                    using WotDocument document = WotDocument.Parse(content.Memory, options);
+                    using var document = WotDocument.Parse(content.Memory, options);
                     if (!document.TryGetNativeProjection(out _) && !document.TryGetEnvelope(out _))
                     {
                         continue;

@@ -499,7 +499,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         /// </summary>
         private static Mock<IServerInternal> CreateMinimalServerMock()
         {
-            var mockLoggerFactory = LoggerFactory.Create(b => b.AddDebug());
+            ILoggerFactory mockLoggerFactory = LoggerFactory.Create(b => b.AddDebug());
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockTelemetry.SetupGet(t => t.LoggerFactory).Returns(mockLoggerFactory);
 
@@ -516,7 +516,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         /// </summary>
         private static Mock<IServerInternal> BuildMockServer()
         {
-            var mockLoggerFactory = LoggerFactory.Create(b => b.AddDebug());
+            ILoggerFactory mockLoggerFactory = LoggerFactory.Create(b => b.AddDebug());
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockTelemetry.SetupGet(t => t.LoggerFactory).Returns(mockLoggerFactory);
 

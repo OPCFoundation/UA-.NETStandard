@@ -127,8 +127,10 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Creates an inherited common maintenance number.
         /// </summary>
-        private GranulateDryingVariable<double> Number(string member) =>
-            m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false, Common(member));
+        private GranulateDryingVariable<double> Number(string member)
+        {
+            return m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false, Common(member));
+        }
 
         /// <summary>
         /// The connected-session context.

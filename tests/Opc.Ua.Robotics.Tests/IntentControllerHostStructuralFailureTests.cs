@@ -26,7 +26,7 @@ namespace Opc.Ua.Robotics.Tests
         public void SetUp()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(true);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.Append(RiNamespaces.RobotIntent);
             m_context = new SystemContext(telemetry)
             {
@@ -278,7 +278,7 @@ namespace Opc.Ua.Robotics.Tests
                 m_context,
                 new QualifiedName(nameof(IntentResultDataType.Failure), mission.BrowseName.NamespaceIndex));
             Assert.That(child, Is.InstanceOf<BaseDataVariableState>());
-            BaseDataVariableState failure = (BaseDataVariableState)child!;
+            var failure = (BaseDataVariableState)child!;
             Assert.That(failure, Is.Not.Null);
             Assert.That(failure.Value, Is.TypeOf<Variant>());
             var value = (Variant)failure.Value;

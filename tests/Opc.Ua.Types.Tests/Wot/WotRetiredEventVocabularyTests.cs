@@ -359,7 +359,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 members +
                 "}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return options is null
                 ? WotNodeSetConverter.ToNodeSetResult(document)
                 : WotNodeSetConverter.ToNodeSetResult(document, options);

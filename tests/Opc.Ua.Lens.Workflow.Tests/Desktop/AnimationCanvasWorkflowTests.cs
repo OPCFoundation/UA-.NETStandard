@@ -27,7 +27,7 @@ public sealed class AnimationCanvasWorkflowTests
     {
         return AvaloniaDesktopTestHost.RunAsync(() =>
         {
-            Channel<NotificationEvent> channel = Channel.CreateUnbounded<NotificationEvent>();
+            var channel = Channel.CreateUnbounded<NotificationEvent>();
             var recorder = new NotificationRecorder();
             var canvas = new AnimationCanvas();
             canvas.Bind(channel.Reader, new SubscriptionCounters(), recorder);
@@ -67,7 +67,7 @@ public sealed class AnimationCanvasWorkflowTests
     {
         return AvaloniaDesktopTestHost.RunAsync(() =>
         {
-            Channel<NotificationEvent> channel = Channel.CreateUnbounded<NotificationEvent>();
+            var channel = Channel.CreateUnbounded<NotificationEvent>();
             var recorder = new NotificationRecorder();
             var canvas = new AnimationCanvas();
             canvas.Bind(channel.Reader, null, recorder);
@@ -103,7 +103,7 @@ public sealed class AnimationCanvasWorkflowTests
     {
         return AvaloniaDesktopTestHost.RunAsync(() =>
         {
-            Channel<NotificationEvent> channel = Channel.CreateUnbounded<NotificationEvent>();
+            var channel = Channel.CreateUnbounded<NotificationEvent>();
             var canvas = new AnimationCanvas();
             canvas.Bind(channel.Reader, null);
             for (int i = 1; i <= count; i++)
@@ -129,8 +129,8 @@ public sealed class AnimationCanvasWorkflowTests
     {
         return AvaloniaDesktopTestHost.RunAsync(() =>
         {
-            Channel<NotificationEvent> oldChannel = Channel.CreateUnbounded<NotificationEvent>();
-            Channel<NotificationEvent> newChannel = Channel.CreateUnbounded<NotificationEvent>();
+            var oldChannel = Channel.CreateUnbounded<NotificationEvent>();
+            var newChannel = Channel.CreateUnbounded<NotificationEvent>();
             var oldRecorder = new NotificationRecorder();
             var newRecorder = new NotificationRecorder();
             var canvas = new AnimationCanvas();
@@ -162,7 +162,7 @@ public sealed class AnimationCanvasWorkflowTests
     {
         return AvaloniaDesktopTestHost.RunAsync(() =>
         {
-            Channel<NotificationEvent> channel = Channel.CreateUnbounded<NotificationEvent>();
+            var channel = Channel.CreateUnbounded<NotificationEvent>();
             var canvas = new AnimationCanvas
             {
                 GetItems = () =>
@@ -281,7 +281,7 @@ public sealed class AnimationCanvasWorkflowTests
                 ScottPlotPumpTests.Event(4, 2, 30) with { ReceivedAtUtc = now.AddSeconds(-4) },
                 ScottPlotPumpTests.Event(4, 3, -10) with { ReceivedAtUtc = now.AddSeconds(-1) }
             ];
-            Channel<NotificationEvent> channel = Channel.CreateUnbounded<NotificationEvent>();
+            var channel = Channel.CreateUnbounded<NotificationEvent>();
             foreach (NotificationEvent notification in events)
             {
                 channel.Writer.TryWrite(notification);
@@ -306,7 +306,7 @@ public sealed class AnimationCanvasWorkflowTests
             Assert.That(step.Geometry.StrokeContains(step.Pen!,
                 new Point(step.Geometry.Bounds.Left + 11.25, 138)), Is.False);
 
-            Channel<NotificationEvent> replacement = Channel.CreateUnbounded<NotificationEvent>();
+            var replacement = Channel.CreateUnbounded<NotificationEvent>();
             foreach (NotificationEvent notification in events)
             {
                 replacement.Writer.TryWrite(notification);
@@ -346,8 +346,8 @@ public sealed class AnimationCanvasWorkflowTests
             ];
             var plain = new AnimationCanvas { GetItems = () => [ScottPlotPumpTests.Item(4, "Temperature")] };
             var counted = new AnimationCanvas { GetItems = plain.GetItems };
-            Channel<NotificationEvent> first = Channel.CreateUnbounded<NotificationEvent>();
-            Channel<NotificationEvent> second = Channel.CreateUnbounded<NotificationEvent>();
+            var first = Channel.CreateUnbounded<NotificationEvent>();
+            var second = Channel.CreateUnbounded<NotificationEvent>();
             foreach (NotificationEvent notification in events)
             {
                 first.Writer.TryWrite(notification);

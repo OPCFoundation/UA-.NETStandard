@@ -29,7 +29,7 @@ namespace Opc.Ua.ECM.Tests
         [Test]
         public void CatalogueDeclaresPublishedProfileMembers()
         {
-            Dictionary<string, EcmProfileDefinition> profiles = EcmMeasurementProfiles.All
+            var profiles = EcmMeasurementProfiles.All
                 .ToDictionary(profile => profile.Name, StringComparer.Ordinal);
 
             string[] expectedProfiles = ["E0", "E1", "E2", "E3", "D0", "D1"];
@@ -188,7 +188,7 @@ namespace Opc.Ua.ECM.Tests
         public void OwnRejectsAcPeSubclassWithoutVirtualCalls()
         {
             var hostile = new HostileAcPe { L1 = 1f };
-            Variant value = Variant.FromStructure(hostile);
+            var value = Variant.FromStructure(hostile);
             hostile.Arm();
 
             Assert.That(() => EcmOwnership.Own(value), Throws.TypeOf<ArgumentException>());
@@ -216,7 +216,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var started = new DateTime(2026, 8, 14, 8, 0, 0, DateTimeKind.Utc);
@@ -268,7 +268,7 @@ namespace Opc.Ua.ECM.Tests
             Assert.That(provider.ResetCount, Is.EqualTo(1));
             Assert.That(startTime.WrappedValue.TryGetValue(out DateTimeUtc after), Is.True);
             Assert.That(after, Is.EqualTo((DateTimeUtc)new DateTime(2026, 8, 14, 9, 30, 0, DateTimeKind.Utc)));
-            EnergyMeasurementValueState export = (EnergyMeasurementValueState)point.FindChild(
+            var export = (EnergyMeasurementValueState)point.FindChild(
                 context, new QualifiedName(nameof(BrowseNames.AcActiveEnergyTotalExportLp), ecmNamespace))!;
             Assert.That(export.WrappedValue.TryGetValue(out float exported), Is.True);
             Assert.That(exported, Is.Zero);
@@ -283,7 +283,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, acquired, acquired),
@@ -325,7 +325,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var started = new DateTime(2026, 8, 14, 8, 0, 0, DateTimeKind.Utc);
@@ -375,7 +375,7 @@ namespace Opc.Ua.ECM.Tests
             Assert.That(argument.FormatCount, Is.Zero);
             Assert.That(startTime.WrappedValue.TryGetValue(out DateTimeUtc retained), Is.True);
             Assert.That(retained, Is.EqualTo((DateTimeUtc)started));
-            EnergyMeasurementValueState export = (EnergyMeasurementValueState)point.FindChild(
+            var export = (EnergyMeasurementValueState)point.FindChild(
                 context, new QualifiedName(nameof(BrowseNames.AcActiveEnergyTotalExportLp), ecmNamespace))!;
             Assert.That(export.WrappedValue.TryGetValue(out float exported), Is.True);
             Assert.That(exported, Is.EqualTo(100f));
@@ -390,7 +390,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, acquired, acquired),
@@ -521,7 +521,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
@@ -572,7 +572,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
@@ -609,7 +609,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, acquired, acquired),
@@ -667,7 +667,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             EcmMeasurementSnapshot snapshot = E2Snapshot(10f, 100f, 200f, acquired, acquired);
@@ -703,7 +703,7 @@ namespace Opc.Ua.ECM.Tests
             Mock<IServerInternal> server = CreateServer(telemetry, queues);
             IAsyncNodeManager created = await new EcmNodeManagerFactory().CreateAsync(
                 server.Object.AsNodeProviderContext(), CreateConfiguration(), CancellationToken.None);
-            await using EcmNodeManager manager = (EcmNodeManager)created;
+            await using var manager = (EcmNodeManager)created;
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, acquired, acquired),
@@ -733,9 +733,9 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
-            var second = first.AddMinutes(1);
+            DateTime second = first.AddMinutes(1);
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, first, first),
                 new EcmStatisticsSnapshot((DateTimeUtc)first, default));
@@ -785,9 +785,9 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
-            var second = first.AddMinutes(1);
+            DateTime second = first.AddMinutes(1);
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, first, first),
                 new EcmStatisticsSnapshot(
@@ -849,7 +849,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             EcmMeasurementReading unknownExport = Float(
                 nameof(BrowseNames.AcActiveEnergyTotalExportLp), 0f, acquired) with
@@ -899,7 +899,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, first, first),
@@ -938,9 +938,9 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
-            var second = first.AddMinutes(1);
+            DateTime second = first.AddMinutes(1);
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, first, first),
                 new EcmStatisticsSnapshot((DateTimeUtc)first, default));
@@ -975,7 +975,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             BaseObjectState parent = await AddParentAsync(manager);
             EnergyMeasurementState point = context.CreateInstanceOfEnergyMeasurementType(
@@ -1017,7 +1017,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             BaseObjectState parent = await AddParentAsync(manager);
             var point = new StickyMeasurementState(parent);
@@ -1065,7 +1065,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             BaseObjectState parent = await AddParentAsync(manager);
             EnergyMeasurementState point = context.CreateInstanceOfEnergyMeasurementType(
@@ -1106,7 +1106,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             EcmMeasurementSnapshot snapshot = E3Snapshot(acquired);
             var provider = new StatisticsProvider(
@@ -1153,10 +1153,10 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
-            var second = first.AddMinutes(1);
-            EcmMeasurementSnapshot WithCurrent(EcmMeasurementSnapshot e2, AcPeDataType phases, DateTime at)
+            DateTime second = first.AddMinutes(1);
+            static EcmMeasurementSnapshot WithCurrent(EcmMeasurementSnapshot e2, AcPeDataType phases, DateTime at)
             {
                 var current = new EcmMeasurementReading(
                     nameof(BrowseNames.AcCurrentPe),
@@ -1206,7 +1206,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
                 E3Snapshot(acquired),
@@ -1246,7 +1246,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             var first = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var phases = new AcPeDataType { L1 = 1f, L2 = 2f, L3 = 3f };
             EcmMeasurementSnapshot e2 = E2Snapshot(10f, 100f, 200f, first, first);

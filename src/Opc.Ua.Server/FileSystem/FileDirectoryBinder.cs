@@ -399,7 +399,7 @@ namespace Opc.Ua.Server.FileSystem
                     {
                         cleanup.Add(handle.RequestShutdown());
                     }
-                    Task all = Task.WhenAll(cleanup);
+                    var all = Task.WhenAll(cleanup);
                     Exception? cleanupError = null;
                     try
                     {

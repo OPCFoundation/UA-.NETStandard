@@ -25,7 +25,7 @@ namespace Opc.Ua.Server
             var claims = new Dictionary<(string NamespaceUri, NodeId Identifier), Claim>();
             foreach (NodeId nodeId in nodeIds)
             {
-                var key = GetKey(namespaces, nodeId);
+                (string NamespaceUri, NodeId Identifier) key = GetKey(namespaces, nodeId);
                 NodeState? node = null;
                 nodes?.TryGetValue(nodeId, out node);
                 if (claims.ContainsKey(key))
@@ -47,7 +47,7 @@ namespace Opc.Ua.Server
                 NodeManagerGeneration? predecessor = state == NodeManagerGenerationState.Prepared
                     ? generation.Slot.Current
                     : null;
-                foreach (var key in claims.Keys)
+                foreach ((string NamespaceUri, NodeId Identifier) key in claims.Keys)
                 {
                     if (!m_claims.TryGetValue(key, out List<Claim>? owners))
                     {
@@ -61,7 +61,7 @@ namespace Opc.Ua.Server
                         }
                     }
                 }
-                foreach (var entry in claims)
+                foreach (KeyValuePair<(string NamespaceUri, NodeId Identifier), Claim> entry in claims)
                 {
                     if (!m_claims.TryGetValue(entry.Key, out List<Claim>? owners))
                     {
@@ -87,7 +87,7 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
                 var empty = new List<(string NamespaceUri, NodeId Identifier)>();
-                foreach (var entry in m_claims)
+                foreach (KeyValuePair<(string NamespaceUri, NodeId Identifier), List<Claim>> entry in m_claims)
                 {
                     entry.Value.RemoveAll(owner => ReferenceEquals(owner.Generation, generation));
                     if (entry.Value.Count == 0)
@@ -95,7 +95,7 @@ namespace Opc.Ua.Server
                         empty.Add(entry.Key);
                     }
                 }
-                foreach (var key in empty)
+                foreach ((string NamespaceUri, NodeId Identifier) key in empty)
                 {
                     m_claims.Remove(key);
                 }
@@ -125,7 +125,7 @@ namespace Opc.Ua.Server
                     if (!owners.Exists(claim => ReferenceEquals(claim.Node, node) &&
                         ReferenceEquals(claim.Resource, resource) &&
                         claim.Generation.Gate.State is
-                            (NodeManagerGenerationState.Prepared or NodeManagerGenerationState.Live)))
+                            NodeManagerGenerationState.Prepared or NodeManagerGenerationState.Live))
                     {
                         throw new ServiceResultException(StatusCodes.BadNodeIdExists);
                     }
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            var key = (uri, node.NodeId.WithNamespaceIndex(0));
+            (string uri, NodeId) key = (uri, node.NodeId.WithNamespaceIndex(0));
             IAsyncNodeManager resource = NodeManagerGenerationRegistry.GetIdentity(manager);
             lock (m_lock)
             {
@@ -190,7 +190,7 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                foreach (var key in keys)
+                foreach ((string NamespaceUri, NodeId Identifier) key in keys)
                 {
                     if (m_claims.TryGetValue(key, out List<Claim>? owners))
                     {

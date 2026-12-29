@@ -326,7 +326,7 @@ namespace Opc.Ua.Server.Network
 
                 foreach ((string key, EntityDefinition definition) in desired)
                 {
-                    Dictionary<NodeId, NodeState> retained = CollectNodes(m_entities[key].Root)
+                    var retained = CollectNodes(m_entities[key].Root)
                         .ToDictionary(node => node.NodeId, NodeIdComparer.Default);
                     foreach (NodeState source in CollectNodes(definition.Root))
                     {
@@ -494,7 +494,7 @@ namespace Opc.Ua.Server.Network
         /// </summary>
         private BaseObjectState BuildInterface(NetworkInterfaceSnapshot networkInterface, NetworkModelSnapshot snapshot)
         {
-            var node = CreateObject(
+            BaseObjectState node = CreateObject(
                 "interface",
                 networkInterface.Id,
                 networkInterface.IfName,
@@ -568,7 +568,7 @@ namespace Opc.Ua.Server.Network
                 throw new ServiceResultException(StatusCodes.BadInvalidArgument,
                     "Priority mapping entries must have unique non-empty keys and valid PCP/DSCP values.");
             }
-            var node = CreateObject(
+            BaseObjectState node = CreateObject(
                 "mapping",
                 table.Id,
                 table.Id,
@@ -654,7 +654,7 @@ namespace Opc.Ua.Server.Network
                     StatusCodes.BadInvalidArgument,
                     "Stream interface identifiers must be non-empty and unique within a stream.");
             }
-            var node = CreateObject(
+            BaseObjectState node = CreateObject(
                 stream.IsTalker ? "talker" : "listener",
                 stream.Id,
                 stream.Name,
@@ -1308,7 +1308,7 @@ namespace Opc.Ua.Server.Network
             bool standardName = false)
         {
             var qualifiedName = new QualifiedName(browseName, standardName ? (ushort)0 : NamespaceIndex);
-            BaseObjectState? generated = parent.CreateChild(
+            var generated = parent.CreateChild(
                 SystemContext, qualifiedName, assignInstanceNodeIds: false) as BaseObjectState;
             BaseObjectState child = generated ?? new BaseObjectState(parent);
             child.NodeId = nodeId;
@@ -1335,9 +1335,9 @@ namespace Opc.Ua.Server.Network
             source.GetChildren(SystemContext, sourceChildren);
             var targetChildren = new List<BaseInstanceState>();
             target.GetChildren(SystemContext, targetChildren);
-            Dictionary<NodeId, BaseInstanceState> desired = sourceChildren
+            var desired = sourceChildren
                 .ToDictionary(node => node.NodeId, NodeIdComparer.Default);
-            Dictionary<NodeId, BaseInstanceState> existing = targetChildren
+            var existing = targetChildren
                 .ToDictionary(node => node.NodeId, NodeIdComparer.Default);
 
             foreach (BaseInstanceState child in targetChildren)
@@ -1367,7 +1367,7 @@ namespace Opc.Ua.Server.Network
         /// </summary>
         private void CopyValues(NodeState source, NodeState target)
         {
-            Dictionary<NodeId, NodeState> targetNodes = CollectNodes(target)
+            var targetNodes = CollectNodes(target)
                 .ToDictionary(node => node.NodeId, NodeIdComparer.Default);
             foreach (NodeState sourceNode in CollectNodes(source))
             {
@@ -1446,7 +1446,7 @@ namespace Opc.Ua.Server.Network
                 foreach (IReference reference in desired)
                 {
                     target.AddReferenceIfMissing(referenceTypeId, false, reference.TargetId);
-                    NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
+                    var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
                     if (PredefinedNodes.TryGetValue(targetId, out NodeState? local))
                     {
                         local.AddReferenceIfMissing(referenceTypeId, true, target.NodeId);

@@ -3,6 +3,7 @@
 
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -225,7 +226,7 @@ namespace Opc.Ua.Server
                 IPreparedChanges batch,
                 CancellationToken cancellationToken)
             {
-                await using var lifetime = batch.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = batch.ConfigureAwait(false);
                 return await batch.CommitAsync(
                     decideAsync: null,
                     () => m_published.TrySetResult(true),

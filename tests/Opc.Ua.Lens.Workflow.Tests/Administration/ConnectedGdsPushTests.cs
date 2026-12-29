@@ -170,7 +170,7 @@ public sealed class ConnectedGdsPushTests
         {
             await using var scenario = new PushScenario();
             await scenario.Context.ConnectAsync().ConfigureAwait(true);
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsPushPlugin plugin = scenario.CreatePlugin();
             plugin.TrustListMasks = masks;
             await plugin.RefreshCommand.ExecuteAsync(null).ConfigureAwait(true);
             Assert.That(scenario.Masks, Is.EqualTo(masks));
@@ -210,7 +210,7 @@ public sealed class ConnectedGdsPushTests
             await using var scenario = new PushScenario();
             scenario.Shutdown = shutdown;
             await scenario.Context.ConnectAsync().ConfigureAwait(true);
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsPushPlugin plugin = scenario.CreatePlugin();
             await DesktopInteraction.ModelChangedAsync(plugin,
                 () => plugin.StatusProductName == "Fixture product", async () =>
                 {
@@ -239,7 +239,7 @@ public sealed class ConnectedGdsPushTests
         {
             await using var scenario = new PushScenario();
             await scenario.Context.ConnectAsync().ConfigureAwait(true);
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsPushPlugin plugin = scenario.CreatePlugin();
             await plugin.RefreshCommand.ExecuteAsync(null).ConfigureAwait(true);
             plugin.ActiveBucket = (TrustListBucket)bucket;
             plugin.SelectedCertificate = bucket == (int)TrustListBucket.Trusted ? plugin.Trusted[0]
@@ -287,7 +287,7 @@ public sealed class ConnectedGdsPushTests
         {
             await using var scenario = new PushScenario();
             await scenario.Context.ConnectAsync().ConfigureAwait(true);
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsPushPlugin plugin = scenario.CreatePlugin();
             await plugin.RefreshCommand.ExecuteAsync(null).ConfigureAwait(true);
             scenario.Client.Setup(client => client.ApplyChangesAsync(CancellationToken.None))
                 .Returns(() => fail
@@ -318,7 +318,7 @@ public sealed class ConnectedGdsPushTests
         {
             await using var scenario = new PushScenario();
             await scenario.Context.ConnectAsync().ConfigureAwait(true);
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsPushPlugin plugin = scenario.CreatePlugin();
             await plugin.RefreshCommand.ExecuteAsync(null).ConfigureAwait(true);
             using Certificate certificate = TemporaryCertificateStores.CreateCertificate("CN=New trusted peer");
             byte[]? received = null;
@@ -367,7 +367,7 @@ public sealed class ConnectedGdsPushTests
             scenario.Client.Setup(client => client.CreateSigningRequestAsync(groups[selected],
                 ObjectTypeIds.RsaSha256ApplicationCertificateType, "CN=Requested", true,
                 It.IsAny<ByteString>(), CancellationToken.None)).ReturnsAsync(new ByteString(csr));
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsPushPlugin plugin = scenario.CreatePlugin();
             await plugin.RefreshCommand.ExecuteAsync(null).ConfigureAwait(true);
             Task requesting = Task.CompletedTask;
             CertificateRequestDialog dialog = await DesktopInteraction.OpenedAsync<CertificateRequestDialog>(
@@ -486,11 +486,14 @@ public sealed class ConnectedGdsPushTests
         public TrustListMasks Masks { get; private set; }
         public bool Shutdown { get; set; }
 
-        public GdsPushPlugin CreatePlugin() => new(Context.Host, _ =>
+        public GdsPushPlugin CreatePlugin()
+        {
+            return new(Context.Host, _ =>
         {
             ClientsCreated++;
             return Client.Object;
         });
+        }
 
         public async ValueTask DisposeAsync()
         {

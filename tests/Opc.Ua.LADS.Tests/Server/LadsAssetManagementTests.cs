@@ -539,7 +539,7 @@ namespace Opc.Ua.LADS.Tests.Server
         /// </summary>
         private static async Task<ArrayOf<AliasNameDataType>> FindAliasesAsync(LadsHostedServer server, string uri)
         {
-            NodeId category = server.ToNodeId(Opc.Ua.AMB.ObjectIds.AssetsByProductInstanceUri);
+            var category = server.ToNodeId(Opc.Ua.AMB.ObjectIds.AssetsByProductInstanceUri);
             CallMethodResult result = await server.CallByNameAsync(
                 category, "FindAlias", Variant.From(uri), Variant.From(NodeId.Null)).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));

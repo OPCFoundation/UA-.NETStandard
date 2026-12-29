@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -122,13 +123,18 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Indicates whether the election can bind mutations to a committed writer grant.
         /// </summary>
-        internal static bool SupportsWriterFence(ILeaderElection election) =>
-            election is ISharedStoreWriteFenceSource;
+        internal static bool SupportsWriterFence(ILeaderElection election)
+        {
+            return election is ISharedStoreWriteFenceSource;
+        }
 
         /// <summary>
         /// Checks whether this synchronizer owns the given node's publication.
         /// </summary>
-        internal bool OwnsNode(NodeId nodeId) => m_ownsNode(nodeId);
+        internal bool OwnsNode(NodeId nodeId)
+        {
+            return m_ownsNode(nodeId);
+        }
 
         /// <summary>
         /// Writes a value-cache update through the same grant and generation used by replication.
@@ -192,7 +198,7 @@ namespace Opc.Ua.Redundancy.Server
                 }
                 hydration = CancellationTokenSource.CreateLinkedTokenSource(ct, m_cts.Token);
             }
-            using var hydrationCleanup = hydration;
+            using CancellationTokenSource hydrationCleanup = hydration;
             ct = hydration.Token;
             await m_applyGate.WaitAsync(ct).ConfigureAwait(false);
             Task? seedEpoch;
@@ -578,7 +584,10 @@ namespace Opc.Ua.Redundancy.Server
         }
 
         /// <inheritdoc/>
-        public void Start() => StartCore(hydrating: false);
+        public void Start()
+        {
+            StartCore(hydrating: false);
+        }
 
         private void StartCore(bool hydrating)
         {
@@ -615,7 +624,10 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Starts replication, but defers live apply and readiness until initial hydration completes.
         /// </summary>
-        internal void StartBeforeHydration() => StartCore(hydrating: true);
+        internal void StartBeforeHydration()
+        {
+            StartCore(hydrating: true);
+        }
 
         /// <summary>
         /// Hands over initial hydration to live replication and waits for its first checkpoint outcome.
@@ -1155,7 +1167,7 @@ namespace Opc.Ua.Redundancy.Server
             IAsyncEnumerator<NodeStateChange> watch = m_store
                 .SubscribeChangesAsync(watchToken)
                 .GetAsyncEnumerator(watchToken);
-            await using var watchCleanup = watch.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable watchCleanup = watch.ConfigureAwait(false);
             Task<bool>? move = null;
             Task? promotionEpoch = null;
             try
@@ -1999,10 +2011,15 @@ namespace Opc.Ua.Redundancy.Server
 
         private bool CanInitializeWriter => m_writerRequested && !m_requiresCheckpoint && !m_disposed;
 
-        private void SetRole(ReplicationRole role) => Volatile.Write(ref m_role, (int)role);
+        private void SetRole(ReplicationRole role)
+        {
+            Volatile.Write(ref m_role, (int)role);
+        }
 
-        private static TaskCompletionSource<bool> NewSignal() =>
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private static TaskCompletionSource<bool> NewSignal()
+        {
+            return new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         private enum ReplicationRole
         {

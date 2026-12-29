@@ -390,7 +390,7 @@ namespace Opc.Ua.PubSub.Security.Sks
                     null,
                     endpoint,
                     EndpointConfiguration.Create(applicationConfiguration));
-                var builder = new ManagedSessionBuilder(
+                ManagedSessionBuilder builder = new ManagedSessionBuilder(
                         applicationConfiguration,
                         telemetry)
                     .UseEndpoint(configuredEndpoint)

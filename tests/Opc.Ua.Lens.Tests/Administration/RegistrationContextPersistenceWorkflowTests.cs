@@ -98,7 +98,7 @@ public sealed class RegistrationContextPersistenceWorkflowTests
 
         RegisteredApplicationContextXml.Save(original, path);
 
-        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         JsonElement payload = document.RootElement;
         Assert.That(payload.GetProperty("applicationId").GetString(), Is.EqualTo("ns=2;s=assembly"));
         Assert.That(payload.GetProperty("registrationType").GetString(), Is.EqualTo("ServerPush"));

@@ -24,7 +24,7 @@ namespace Opc.Ua.Server.Programs
             {
                 return (new ServiceResult(StatusCodes.BadNothingToDo), NodeId.Null);
             }
-            NodeId typeId = ExpandedNodeId.ToNodeId(item.TypeDefinition, Server.NamespaceUris);
+            var typeId = ExpandedNodeId.ToNodeId(item.TypeDefinition, Server.NamespaceUris);
             bool enabled = false;
             foreach (ExpandedNodeId enabledType in m_addNodesTypes)
             {
@@ -48,7 +48,7 @@ namespace Opc.Ua.Server.Programs
             {
                 return (new ServiceResult(StatusCodes.BadNodeIdInvalid), NodeId.Null);
             }
-            NodeId requestedId = ExpandedNodeId.ToNodeId(item.RequestedNewNodeId, Server.NamespaceUris);
+            var requestedId = ExpandedNodeId.ToNodeId(item.RequestedNewNodeId, Server.NamespaceUris);
             if (!item.RequestedNewNodeId.IsNull &&
                 (requestedId.IsNull || requestedId.NamespaceIndex != NamespaceIndex))
             {

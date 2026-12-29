@@ -23,7 +23,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
         public async Task AliasBackgroundRefreshDrainsBeforeDisposedStateIsReleasedAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             var server = new Mock<IServerInternal>();
             var registry = new Mock<IAliasNameStoreRegistry>(MockBehavior.Strict);
             server.As<IAliasNameStoreRegistryProvider>()

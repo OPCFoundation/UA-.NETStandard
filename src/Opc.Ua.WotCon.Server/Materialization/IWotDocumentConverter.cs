@@ -224,7 +224,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             IReadOnlyDictionary<string, ByteString> contents,
             CancellationToken cancellationToken)
         {
-            using var directInputs = contents is IWotDocumentConversionContext
+            using WotDeclarationInputCache? directInputs = contents is IWotDocumentConversionContext
                 ? null : new WotDeclarationInputCache(contents);
             try
             {

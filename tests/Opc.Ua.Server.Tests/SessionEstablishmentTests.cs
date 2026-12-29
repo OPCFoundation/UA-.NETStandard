@@ -32,7 +32,7 @@ namespace Opc.Ua.Server.Tests
         public async Task CreateSessionReturnsTheCreatedSessionAndAuditsItAsync()
         {
             using var fixture = new Fixture();
-            ByteString serverNonce = ByteString.From(new byte[32]);
+            var serverNonce = ByteString.From(new byte[32]);
             fixture.SetupCreateSession(serverNonce);
 
             CreateSessionResponse response = await fixture.CreateSessionAsync().ConfigureAwait(false);
@@ -263,7 +263,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ActivateSessionReturnsTheNonceNotifiesAndAuditsAsync()
         {
             using var fixture = new Fixture();
-            ByteString nonce = ByteString.From(new byte[32]);
+            var nonce = ByteString.From(new byte[32]);
             fixture.SetupActivateSession(identityChanged: true, nonce, ServiceResult.Good);
 
             ActivateSessionResponse response = await fixture.ActivateSessionAsync().ConfigureAwait(false);

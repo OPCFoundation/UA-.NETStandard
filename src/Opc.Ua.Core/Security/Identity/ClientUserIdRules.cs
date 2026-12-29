@@ -253,7 +253,7 @@ namespace Opc.Ua
                     jwt.Substring(
                         firstSeparator + 1,
                         secondSeparator - firstSeparator - 1));
-                using JsonDocument document = JsonDocument.Parse(payloadData);
+                using var document = JsonDocument.Parse(payloadData);
                 JsonElement payload = document.RootElement;
                 if (payload.ValueKind != JsonValueKind.Object ||
                     !payload.TryGetProperty("sub", out JsonElement subjectProperty) ||

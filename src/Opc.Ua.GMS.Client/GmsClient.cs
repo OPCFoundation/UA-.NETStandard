@@ -240,7 +240,7 @@ namespace Opc.Ua.GMS.Client
         {
             GMSTypeClient proxy = GetProxy(nodeId);
             INode node = await Session.NodeCache.GetNodeAsync(nodeId, ct).ConfigureAwait(false);
-            NodeId type = ExpandedNodeId.ToNodeId(node.TypeDefinitionId, Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(node.TypeDefinitionId, Session.NamespaceUris);
             if (node.NodeClass != NodeClass.Object ||
                 !await IsTypeAsync(type, ObjectTypeIds.GMSType, ct)
                     .ConfigureAwait(false))
@@ -254,8 +254,10 @@ namespace Opc.Ua.GMS.Client
         /// <summary>
         /// Resolves vendor inheritance through the standard asynchronous type cache.
         /// </summary>
-        private ValueTask<bool> IsTypeAsync(NodeId type, ExpandedNodeId expected, CancellationToken ct) =>
-            Session.NodeCache.IsTypeOfAsync(type, ExpandedNodeId.ToNodeId(expected, Session.NamespaceUris), ct);
+        private ValueTask<bool> IsTypeAsync(NodeId type, ExpandedNodeId expected, CancellationToken ct)
+        {
+            return Session.NodeCache.IsTypeOfAsync(type, ExpandedNodeId.ToNodeId(expected, Session.NamespaceUris), ct);
+        }
 
         /// <summary>The shared inherited workflows and bounded subscription implementation.</summary>
         private readonly MachineToolClient m_inherited;

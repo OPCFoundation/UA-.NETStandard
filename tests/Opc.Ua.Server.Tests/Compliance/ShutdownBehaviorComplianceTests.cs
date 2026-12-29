@@ -430,7 +430,7 @@ namespace Opc.Ua.Server.Tests.Compliance
             public async Task WaitForShutdownAsync()
             {
                 Assert.That(m_watches, Is.Not.Empty);
-                Task timeout = Task.Delay(s_observeTimeout);
+                var timeout = Task.Delay(s_observeTimeout);
                 foreach (StatusWatch watch in m_watches)
                 {
                     Task completed = await Task.WhenAny(watch.Shutdown, timeout).ConfigureAwait(false);

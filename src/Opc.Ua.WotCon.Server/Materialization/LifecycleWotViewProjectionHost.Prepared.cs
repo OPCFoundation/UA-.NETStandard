@@ -157,7 +157,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             CancellationToken cancellationToken = default)
         {
             _ = committedPublication ?? throw new ArgumentNullException(nameof(committedPublication));
-            WotCanonicalViewState recovered = WotCanonicalViewState.Parse(
+            var recovered = WotCanonicalViewState.Parse(
                 committedPublication.RegistrySnapshot.CanonicalViewGraphState);
             await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -286,7 +286,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     foreach (CanonicalViewSource source in retained.SourceFacts)
                     {
-                        NodeId nodeId = ExpandedNodeId.ToNodeId(ExpandedNodeId.Parse(source.NodeId), namespaces);
+                        var nodeId = ExpandedNodeId.ToNodeId(ExpandedNodeId.Parse(source.NodeId), namespaces);
                         if (nodeId.IsNull)
                         {
                             if (recovered is not null && !source.Available)
@@ -366,7 +366,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     logicalServer, Namespaces.WotCon, namespaces, facts.ToArrayOf());
                 if (recovered is not null)
                 {
-                    WotCanonicalViewState restored = WotCanonicalViewState.Restore(
+                    var restored = WotCanonicalViewState.Restore(
                         recovered.ToByteString(), graphContext);
                     m_preparation = new WotCanonicalViewPreparation(
                         restored, restored.Views.ConvertAll(view => view.ResourceXid), false);

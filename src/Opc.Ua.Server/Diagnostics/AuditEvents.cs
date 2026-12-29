@@ -739,11 +739,11 @@ namespace Opc.Ua.Server
                     break;
                 case UpdateStructureDataDetails updateAnnotation when isAnnotationUpdate:
                     server.ReportAuditHistoryAnnotationUpdateEvent(
-                        systemContext, updateAnnotation, default(ArrayOf<Annotation>), statusCode, logger);
+                        systemContext, updateAnnotation, default, statusCode, logger);
                     break;
                 case UpdateStructureDataDetails updateStructure:
                     server.ReportAuditHistoryValueUpdateEvent(
-                        systemContext, updateStructure, default(ArrayOf<DataValue>), statusCode, logger);
+                        systemContext, updateStructure, default, statusCode, logger);
                     break;
                 case UpdateEventDetails updateEvent:
                     server.ReportAuditHistoryEventUpdateEvent(

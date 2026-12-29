@@ -98,7 +98,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                 return default;
             }
             var intent = new AssetRegistryDeletionIntent(mirror.GroupId, mirror.ResourceId, mirror.Generation);
-            ByteString content = ByteString.From(JsonSerializer.SerializeToUtf8Bytes(
+            var content = ByteString.From(JsonSerializer.SerializeToUtf8Bytes(
                 intent, ThingDescriptionJsonContext.Default.AssetRegistryDeletionIntent));
             if (content.Length > MaximumDeletionIntentBytes)
             {

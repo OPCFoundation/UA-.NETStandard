@@ -72,7 +72,7 @@ namespace OnboardingDevice
                     "Preinstall the actual application certificate and private key in pkiRoot/own.");
             }
             byte[] expectedDer = await ReadBoundedAsync(options.FactoryCertificatePath, ct).ConfigureAwait(false);
-            using Certificate expected = Certificate.FromRawData(expectedDer);
+            using var expected = Certificate.FromRawData(expectedDer);
             if (!expected.RawData.AsSpan().SequenceEqual(expectedDer) ||
                 !CertificateIdentifier.ValidateCertificateType(
                     expected, ObjectTypeIds.RsaSha256ApplicationCertificateType) ||

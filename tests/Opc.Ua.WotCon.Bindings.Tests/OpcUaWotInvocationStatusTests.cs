@@ -961,7 +961,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             out NamespaceTable namespaces,
             string configuredEndpoint = "opc.tcp://source:4840")
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             namespaces = new NamespaceTable();
             namespaces.Append("urn:source");

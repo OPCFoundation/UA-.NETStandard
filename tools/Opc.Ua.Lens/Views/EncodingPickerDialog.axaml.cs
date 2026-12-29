@@ -19,11 +19,11 @@ internal sealed partial class EncodingPickerDialog : Window
     public EncodingPickerDialog(EncodingFormat? initial = null)
     {
         InitializeComponent();
-        var binary = this.RequiredControl<RadioButton>("BinaryRadio");
-        var xml = this.RequiredControl<RadioButton>("XmlRadio");
-        var json = this.RequiredControl<RadioButton>("JsonRadio");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        RadioButton binary = this.RequiredControl<RadioButton>("BinaryRadio");
+        RadioButton xml = this.RequiredControl<RadioButton>("XmlRadio");
+        RadioButton json = this.RequiredControl<RadioButton>("JsonRadio");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         EncodingFormat fmt = initial ?? EncodingFormat.Json;
         switch (fmt)

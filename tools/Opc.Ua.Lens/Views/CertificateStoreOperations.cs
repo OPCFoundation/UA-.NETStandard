@@ -83,14 +83,18 @@ internal sealed partial class CertificateStoreOperations : ObservableObject
 
     public Task DeleteAsync(
         CertStoreKind kind, string thumbprint, CancellationToken cancellationToken = default)
-        => MutateAsync(
-            "Delete", kind, [thumbprint],
-            (item, token) => m_store.DeleteAsync(kind, item, token), false, cancellationToken);
+    {
+        return MutateAsync(
+                "Delete", kind, [thumbprint],
+                (item, token) => m_store.DeleteAsync(kind, item, token), false, cancellationToken);
+    }
 
     public Task TrustAsync(string thumbprint, CancellationToken cancellationToken = default)
-        => MutateAsync(
-            "Trust into Trusted", CertStoreKind.Rejected, [thumbprint],
-            m_store.TrustRejectedAsync, true, cancellationToken);
+    {
+        return MutateAsync(
+                "Trust into Trusted", CertStoreKind.Rejected, [thumbprint],
+                m_store.TrustRejectedAsync, true, cancellationToken);
+    }
 
     public Task AddAsync(
         CertStoreKind kind, X509Certificate2 certificate, CancellationToken cancellationToken = default)
@@ -221,13 +225,16 @@ internal sealed partial class CertificateStoreOperations : ObservableObject
         }
     }
 
-    private ObservableCollection<CertRow> TargetFor(CertStoreKind kind) => kind switch
+    private ObservableCollection<CertRow> TargetFor(CertStoreKind kind)
     {
-        CertStoreKind.Trusted => Trusted,
-        CertStoreKind.Issuer => Issuers,
-        CertStoreKind.Rejected => Rejected,
-        _ => throw new ArgumentOutOfRangeException(nameof(kind))
-    };
+        return kind switch
+        {
+            CertStoreKind.Trusted => Trusted,
+            CertStoreKind.Issuer => Issuers,
+            CertStoreKind.Rejected => Rejected,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+    }
 
     private static void DisposeCertificates(ArrayOf<X509Certificate2> certificates)
     {

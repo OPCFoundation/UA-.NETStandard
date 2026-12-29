@@ -210,11 +210,11 @@ namespace Opc.Ua.IA.Server
                     throw new ArgumentException("The object already contains statistics metadata.", nameof(state));
                 }
             }
-            NodeId interfaceId = ExpandedNodeId.ToNodeId(
+            var interfaceId = ExpandedNodeId.ToNodeId(
                 m_options.Rolling ? ObjectTypeIds.IRollingStatisticsType : ObjectTypeIds.IAggregateStatisticsType,
                 context.NamespaceUris);
             state.AddReference(Opc.Ua.ReferenceTypeIds.HasInterface, false, interfaceId);
-            NodeId statisticReference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
+            var statisticReference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
                 context.NamespaceUris);
             for (int i = 0; i < components.Count; i++)
             {
@@ -374,7 +374,7 @@ namespace Opc.Ua.IA.Server
             CancellationToken cancellationToken)
         {
             var identities = new HashSet<NodeId>();
-            NodeId statisticsType = ExpandedNodeId.ToNodeId(ObjectTypeIds.IStatisticsType, context.NamespaceUris);
+            var statisticsType = ExpandedNodeId.ToNodeId(ObjectTypeIds.IStatisticsType, context.NamespaceUris);
             for (int i = 0; i < groups.Count; i++)
             {
                 BaseObjectState group = groups[i];
@@ -407,7 +407,7 @@ namespace Opc.Ua.IA.Server
                     {
                         if (!reference.IsInverse && reference.ReferenceTypeId == Opc.Ua.ReferenceTypeIds.HasInterface)
                         {
-                            NodeId implemented = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
+                            var implemented = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                             if (implemented == statisticsType ||
                                 context.TypeTable.IsTypeOf(implemented, statisticsType))
                             {
@@ -475,7 +475,7 @@ namespace Opc.Ua.IA.Server
                 {
                     if (!reference.IsInverse && reference.ReferenceTypeId == Opc.Ua.ReferenceTypeIds.HasInterface)
                     {
-                        NodeId implemented = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
+                        var implemented = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                         if (implemented == statisticsType || context.TypeTable.IsTypeOf(implemented, statisticsType))
                         {
                             throw new ArgumentException(
@@ -595,11 +595,11 @@ namespace Opc.Ua.IA.Server
                 value = value.WithWrappedValue(
                     IaValueCopy.Own(value.WrappedValue, m_context, m_options.Composition != null));
                 bool acceptsNull = StatusCode.IsBad(value.StatusCode) ||
-                    m_options.Composition != null && StatusCode.IsUncertain(value.StatusCode);
+                    (m_options.Composition != null && StatusCode.IsUncertain(value.StatusCode));
                 if ((value.WrappedValue.IsNull && !acceptsNull) ||
-                    !value.WrappedValue.IsNull &&
+                    (!value.WrappedValue.IsNull &&
                     TypeInfo.IsInstanceOfDataType(value.WrappedValue, nodes[i].DataType,
-                        nodes[i].ValueRank, m_context.NamespaceUris, m_context.TypeTable).IsUnknown)
+                        nodes[i].ValueRank, m_context.NamespaceUris, m_context.TypeTable).IsUnknown))
                 {
                     throw new ServiceResultException(StatusCodes.BadTypeMismatch);
                 }

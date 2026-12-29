@@ -455,7 +455,7 @@ namespace Opc.Ua.Server.FileSystem
                 cleanup.Add(handle.CloseSessionAsync(sessionId).AsTask());
             }
             cleanup.Add(base.SessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken).AsTask());
-            Task all = Task.WhenAll(cleanup);
+            var all = Task.WhenAll(cleanup);
             try
             {
                 await all.ConfigureAwait(false);
@@ -604,7 +604,7 @@ namespace Opc.Ua.Server.FileSystem
                     cleanup.Add(handle.DisposeAsync().AsTask());
                 }
             }
-            Task all = Task.WhenAll(cleanup);
+            var all = Task.WhenAll(cleanup);
             try
             {
                 await all.ConfigureAwait(false);

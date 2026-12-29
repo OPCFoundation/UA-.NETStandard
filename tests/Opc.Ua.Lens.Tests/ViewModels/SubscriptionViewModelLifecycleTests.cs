@@ -234,7 +234,7 @@ public sealed partial class SubscriptionViewModelLifecycleTests
         Assert.That(await ReadAsync(playback).ConfigureAwait(false), Is.EqualTo(second));
         Assert.That(await ReadAsync(playback).ConfigureAwait(false), Is.EqualTo(third));
 
-        List<NotificationEvent> retained = model.Recorder.Snapshot().ToList();
+        var retained = model.Recorder.Snapshot().ToList();
         Assert.That(retained.Select(value => value.SequenceNumber), Is.EqualTo(new uint[] { 51, 52, 53 }));
         Assert.That(retained.Select(value => value.Kind), Is.EqualTo(new[]
         {

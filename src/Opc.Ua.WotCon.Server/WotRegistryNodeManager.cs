@@ -455,7 +455,7 @@ namespace Opc.Ua.WotCon.Server
                 throw new ServiceResultException(
                     StatusCodes.BadConfigurationError, "SupportedBindings must be a Folder.");
             }
-            var folder = existingFolder as FolderState ??
+            FolderState folder = existingFolder as FolderState ??
                 new FolderState(registry)
                 {
                     NodeId = new NodeId("WoTRegistry/SupportedBindings", ns),
@@ -545,7 +545,7 @@ namespace Opc.Ua.WotCon.Server
                 throw new ServiceResultException(
                     StatusCodes.BadConfigurationError, "SelectedBindings must be a Variable.");
             }
-            var selected = existingSelected as BaseVariableState ??
+            BaseVariableState selected = existingSelected as BaseVariableState ??
                 PropertyState<ArrayOf<WoTBindingCapabilityDataType>>
                 .With<StructureBuilder<WoTBindingCapabilityDataType>>(registry);
             if (existingSelected is null)

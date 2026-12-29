@@ -42,7 +42,7 @@ public sealed class EndpointCredentialsPickerDialogTests
             Assert.That(scope.Window.OwnedWindows, Has.Count.EqualTo(1));
             Window picker = scope.Window.OwnedWindows[0];
             await DesktopWindowScope.FrameAsync(picker).ConfigureAwait(true);
-            var tree = picker.FindControl<TreeView>("Tree")!;
+            TreeView tree = picker.FindControl<TreeView>("Tree")!;
             tree.SelectedItem = tree.Items.OfType<PickerNode>().Single(node => node.Endpoint == endpoint);
             Assert.That(picker.Owner, Is.SameAs(scope.Window));
             Assert.That(picker.TryGetPlatformHandle()?.Handle, Is.Not.EqualTo(System.IntPtr.Zero));

@@ -163,7 +163,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             Machine.LoadByNodeId!.OnCall = async (callContext, _, _, id) =>
             {
                 CancellationToken cancellationToken = callContext.CancellationToken;
-                NodeId nodeId = ExpandedNodeId.ToNodeId(id, Scope.Context.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(id, Scope.Context.NamespaceUris);
                 RoboticsProgramResult result = await InvokeProgramAsync(
                     RoboticsOperationState.Idle,
                     RoboticsOperationState.Ready,
@@ -220,7 +220,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             Machine.UnloadByNodeId!.OnCall = async (callContext, _, _, id) =>
             {
                 CancellationToken cancellationToken = callContext.CancellationToken;
-                NodeId nodeId = ExpandedNodeId.ToNodeId(id, Scope.Context.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(id, Scope.Context.NamespaceUris);
                 RoboticsProgramResult result = await InvokeProgramAsync(
                     RoboticsOperationState.Ready,
                     RoboticsOperationState.Idle,

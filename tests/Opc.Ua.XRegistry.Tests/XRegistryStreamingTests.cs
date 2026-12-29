@@ -88,7 +88,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task ResolveResourceToAsyncUsesContentIdentityNamespaceAndAdvancingRangesAsync()
         {
-            ByteString contentId = ByteString.From([0xA1, 0xB2]);
+            var contentId = ByteString.From([0xA1, 0xB2]);
             m_values.Enqueue(Value(2));
             m_values.Enqueue(Value(3, 4));
             m_values.Enqueue(Value());

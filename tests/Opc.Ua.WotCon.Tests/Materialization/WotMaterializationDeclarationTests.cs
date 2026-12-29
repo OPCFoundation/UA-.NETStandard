@@ -294,7 +294,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WoTDocumentKindEnum kind,
             byte[] document)
         {
-            ByteString bytes = ByteString.From(document);
+            var bytes = ByteString.From(document);
             contents[WotContentDigest.ToHex(WotContentDigest.Compute(bytes))] = bytes;
             await service.UpsertResourceAsync(new WotUpsertResourceRequest
             {

@@ -24,13 +24,15 @@ internal sealed partial class GdsPushPlugin : IWorkspaceState
     /// No certificate material or live session state is included.
     /// </summary>
     public JsonElement CaptureState()
-        => JsonSerializer.SerializeToElement(
-            new GdsPushState
-            {
-                ActiveBucket = this.ActiveBucket.ToString(),
-                TrustListMasks = this.TrustListMasks.ToString()
-            },
-            GdsPushStateJsonContext.Default.GdsPushState);
+    {
+        return JsonSerializer.SerializeToElement(
+                new GdsPushState
+                {
+                    ActiveBucket = ActiveBucket.ToString(),
+                    TrustListMasks = TrustListMasks.ToString()
+                },
+                GdsPushStateJsonContext.Default.GdsPushState);
+    }
 
     /// <summary>
     /// Restores the offline view configuration only. No session is established and

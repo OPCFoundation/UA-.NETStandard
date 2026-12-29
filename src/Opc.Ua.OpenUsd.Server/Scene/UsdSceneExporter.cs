@@ -210,7 +210,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             Dictionary<NodeId, string> attributePaths,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>>? connectionPaths)
         {
-            NodeId connectionTypeId = ExpandedNodeId.ToNodeId(
+            var connectionTypeId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdConnection, context.NamespaceUris);
             var references = new List<IReference>();
             foreach ((UsdAttribute attribute, UsdAttributeState node) in pending)
@@ -250,7 +250,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 var resolved = new List<string>();
                 foreach (IReference reference in references)
                 {
-                    NodeId targetId =
+                    var targetId =
                         ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                     if (!targetId.IsNull &&
                         attributePaths.TryGetValue(targetId, out string? path))

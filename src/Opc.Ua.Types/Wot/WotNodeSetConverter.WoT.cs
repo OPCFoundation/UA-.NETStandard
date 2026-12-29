@@ -2261,8 +2261,7 @@ namespace Opc.Ua.Wot
                 referenceTypeCatalog);
             var references = new List<Reference>
             {
-                new Reference
-                {
+                new() {
                     ReferenceType = "HasTypeDefinition",
                     IsForward = true,
                     Value = typeDefinition ?? WotVocabulary.BaseDataVariableType

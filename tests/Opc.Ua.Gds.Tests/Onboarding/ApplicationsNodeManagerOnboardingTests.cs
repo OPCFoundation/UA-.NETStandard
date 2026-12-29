@@ -37,7 +37,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var database = new LinqApplicationsDatabase();
             var requests = new Mock<ICertificateRequest>(MockBehavior.Strict);
-            using var manager = CreateManager(database, requests.Object);
+            using ApplicationsNodeManager manager = CreateManager(database, requests.Object);
             ApplicationRecordDataType application = CreateTestApplicationRecord("OnboardingGateDenied");
             NodeId applicationId = database.RegisterApplication(application);
             application.ApplicationId = applicationId;
@@ -72,7 +72,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var database = new LinqApplicationsDatabase();
             var requests = new Mock<ICertificateRequest>(MockBehavior.Strict);
-            using var manager = CreateManager(database, requests.Object);
+            using ApplicationsNodeManager manager = CreateManager(database, requests.Object);
             ApplicationRecordDataType application = CreateTestApplicationRecord("OutsideOnboarding");
             NodeId applicationId = database.RegisterApplication(application);
             ServerSystemContext context = CreateContext(Role.AuthenticatedUser);
@@ -103,7 +103,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var database = new LinqApplicationsDatabase();
             var requests = new Mock<ICertificateRequest>(MockBehavior.Strict);
-            using var manager = CreateManager(database, requests.Object);
+            using ApplicationsNodeManager manager = CreateManager(database, requests.Object);
             ServiceResult result = await InvokeAsync(
                 manager, handler, CreateContext(GdsRole.CertificateAuthorityAdmin),
                 new NodeId(Guid.NewGuid(), manager.ApplicationsNamespaceIndex)).ConfigureAwait(false);
@@ -120,7 +120,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var database = new LinqApplicationsDatabase();
             var requests = new Mock<ICertificateRequest>(MockBehavior.Strict);
-            using var manager = CreateManager(database, requests.Object);
+            using ApplicationsNodeManager manager = CreateManager(database, requests.Object);
             NodeId applicationId = database.RegisterApplication(CreateTestApplicationRecord("MissingIssuanceStore"));
             ServerSystemContext context = CreateContext(GdsRole.CertificateAuthorityAdmin);
             var authorization = new Mock<IDeviceRegistrarCertificateAuthorization>(MockBehavior.Strict);
@@ -146,7 +146,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var database = new LinqApplicationsDatabase();
             var requests = new Mock<IClientCertificateBoundCertificateRequestStore>(MockBehavior.Strict);
-            using var manager = CreateManager(database, requests.Object);
+            using ApplicationsNodeManager manager = CreateManager(database, requests.Object);
             NodeId applicationId = database.RegisterApplication(CreateTestApplicationRecord("AcceptedIssuance"));
             NodeId requestId = new("request", 1);
             string? group = null;
@@ -176,7 +176,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task FinishRequestRejectsDifferentInitiatingClientCertificate()
         {
             var database = new LinqApplicationsDatabase();
-            using var manager = CreateManager(database, database);
+            using ApplicationsNodeManager manager = CreateManager(database, database);
             NodeId applicationId = database.RegisterApplication(
                 CreateTestApplicationRecord("DifferentInitiatingCertificate"));
             ServerSystemContext initiatingContext = CreateContext(GdsRole.CertificateAuthorityAdmin, 4);
@@ -213,7 +213,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task FinishRequestAcceptsSameCertificateFromDifferentSessionAndSecureChannel()
         {
             var database = new LinqApplicationsDatabase();
-            using var manager = CreateManager(database, database);
+            using ApplicationsNodeManager manager = CreateManager(database, database);
             NodeId applicationId = database.RegisterApplication(
                 CreateTestApplicationRecord("SameCertificateDifferentChannel"));
             ServerSystemContext initiatingContext = CreateContext(
@@ -253,7 +253,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var legacyRequests = new LinqApplicationsDatabase();
             using Certificate issued = CertificateBuilder.Create("CN=Separate bound store").SetRSAKeySize(2048)
                 .CreateForRSA();
-            ByteString certificate = ByteString.From(issued.RawData);
+            var certificate = ByteString.From(issued.RawData);
             Mock<ICertificateGroup> group = CreateCertificateGroup(path, certificate);
             group.Setup(g => g.NewKeyPairRequestAsync(
                 It.IsAny<ApplicationRecordDataType>(), It.IsAny<NodeId>(), It.IsAny<string>(),
@@ -328,7 +328,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var secrets = new InMemorySecretStore();
                 using Certificate issued = CertificateBuilder.Create("CN=Receipt retry").SetRSAKeySize(2048)
                     .CreateForRSA();
-                ByteString certificate = ByteString.From(issued.RawData);
+                var certificate = ByteString.From(issued.RawData);
                 ByteString privateKey = newKeyPair ? ByteString.From(new byte[] { 5, 6, 7 }) : default;
                 Mock<ICertificateGroup> group = CreateCertificateGroup(path, certificate);
                 char[]? passwordStaging = null;
@@ -530,7 +530,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             try
             {
                 var database = new LinqApplicationsDatabase();
-                ByteString certificate = ByteString.From(new byte[] { 1 });
+                var certificate = ByteString.From(new byte[] { 1 });
                 Mock<ICertificateGroup> group = CreateCertificateGroup(path, certificate);
                 var authorization = new Mock<IDeviceRegistrarCertificateAuthorization>(MockBehavior.Strict);
                 authorization.Setup(g => g.AuthorizeApplicationAsync(
@@ -594,7 +594,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var database = new LinqApplicationsDatabase();
                 using Certificate issued = CertificateBuilder.Create("CN=Concurrent receipt").SetRSAKeySize(2048)
                     .CreateForRSA();
-                ByteString certificate = ByteString.From(issued.RawData);
+                var certificate = ByteString.From(issued.RawData);
                 Mock<ICertificateGroup> group = CreateCertificateGroup(path, certificate);
                 var signing = new TaskCompletionSource<Certificate>(TaskCreationOptions.RunContinuationsAsynchronously);
                 group.Setup(g => g.SigningRequestAsync(
@@ -660,7 +660,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var database = new LinqApplicationsDatabase();
             var requests = new Mock<ICertificateRequest>(MockBehavior.Strict);
-            using var manager = CreateManager(database, requests.Object);
+            using ApplicationsNodeManager manager = CreateManager(database, requests.Object);
             ApplicationRecordDataType application = CreateTestApplicationRecord("AwaitOnboardingGate");
             NodeId applicationId = database.RegisterApplication(application);
             ServerSystemContext context = CreateContext(GdsRole.CertificateAuthorityAdmin);
@@ -690,7 +690,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task OnboardingTrustListReadRequiresAssignedStoreAndCurrentApplicationPolicy(bool assigned)
         {
             var database = new LinqApplicationsDatabase();
-            using var manager = CreateManager(database, Mock.Of<ICertificateRequest>());
+            using ApplicationsNodeManager manager = CreateManager(database, Mock.Of<ICertificateRequest>());
             ApplicationRecordDataType application = CreateTestApplicationRecord("OnboardingTrustList");
             NodeId applicationId = database.RegisterApplication(application);
             database.SetApplicationTrustLists(
@@ -701,7 +701,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .ReturnsAsync(new ArrayOf<DeviceRegistrarApplicationBinding>(
                 new DeviceRegistrarApplicationBinding[]
                 {
-                    new DeviceRegistrarApplicationBinding("urn:device:test", applicationId, false, "urn:protocol:test")
+                    new("urn:device:test", applicationId, false, "urn:protocol:test")
                 }));
             gate.Setup(g => g.AuthorizeApplicationAsync(
                 context, It.Is<ApplicationRecordDataType>(a => a.ApplicationId == applicationId),
@@ -734,7 +734,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task OnboardingTrustListPolicyFailureCannotUseAdministratorFallback()
         {
             var database = new LinqApplicationsDatabase();
-            using var manager = CreateManager(database, Mock.Of<ICertificateRequest>());
+            using ApplicationsNodeManager manager = CreateManager(database, Mock.Of<ICertificateRequest>());
             ApplicationRecordDataType application = CreateTestApplicationRecord("OnboardingTrustListRevoked");
             NodeId applicationId = database.RegisterApplication(application);
             database.SetApplicationTrustLists(
@@ -745,7 +745,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .ReturnsAsync(new ArrayOf<DeviceRegistrarApplicationBinding>(
                 new DeviceRegistrarApplicationBinding[]
                 {
-                    new DeviceRegistrarApplicationBinding("urn:device:test", applicationId, false, "urn:protocol:test")
+                    new("urn:device:test", applicationId, false, "urn:protocol:test")
                 }));
             var failure = new ServiceResultException(StatusCodes.BadRequestNotAllowed);
             gate.Setup(g => g.AuthorizeApplicationAsync(
@@ -803,7 +803,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var lifecycle = new MemoryDeviceRegistrarLifecycle();
                 using Certificate issued = CertificateBuilder.Create("CN=Push Enrollment").SetRSAKeySize(2048)
                     .CreateForRSA();
-                ByteString certificate = ByteString.From(issued.RawData.AsSpan());
+                var certificate = ByteString.From(issued.RawData.AsSpan());
                 Mock<ICertificateGroup> group = CreateCertificateGroup(path, certificate);
                 NodeId selectedType = useOverride
                     ? Ua.ObjectTypeIds.RsaMinApplicationCertificateType
@@ -842,7 +842,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                             CreateTestApplicationRecord("PushEnrollment"), false, null)));
                 await lifecycle.RecordCandidateAsync(
                     identity.ProductInstanceUri, applicationId, certificate, false).ConfigureAwait(false);
-                ByteString csr = ByteString.From(new byte[] { 1, 2, 3 });
+                var csr = ByteString.From(new byte[] { 1, 2, 3 });
                 DeviceRegistrarPushEnrollment? first = null;
                 using (var provider = new SecretStoreDeviceRegistrarPushEnrollmentProvider(
                     manager, journal.Object, "push", ObjectIds.Directory_CertificateGroups_DefaultApplicationGroup,
@@ -950,7 +950,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     NodeId managedId = database.RegisterApplication(CreateTestApplicationRecord("DefaultProfile"));
                     await lifecycle.AssociateApplicationAsync(identity.ProductInstanceUri, managedId, string.Empty)
                         .ConfigureAwait(false);
-                    ByteString managedCsr = ByteString.From(new byte[] { 4, 5, 6 });
+                    var managedCsr = ByteString.From(new byte[] { 4, 5, 6 });
 
                     DeviceRegistrarPushEnrollment defaultEnrollment = await restored.GetOrCreateAsync(
                         identity, managedId, _ => new ValueTask<ByteString>(managedCsr)).ConfigureAwait(false);
@@ -994,7 +994,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             NodeId applicationId = database.RegisterApplication(CreateTestApplicationRecord("UncertainPushCsr"));
             var secrets = new InMemorySecretStore();
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
-            ByteString selected = ByteString.From(new byte[] { 1 });
+            var selected = ByteString.From(new byte[] { 1 });
             var identity = new OnboardingIdentitySelection(
                 selected, new Opc.Ua.Onboarding.DeviceIdentityTicketType(),
                 "urn:device:uncertain-push", "signed-ticket", string.Empty);
@@ -1067,7 +1067,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             NodeId applicationId = database.RegisterApplication(CreateTestApplicationRecord("ChangedPushGroup"));
             var secrets = new InMemorySecretStore();
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
-            ByteString selected = ByteString.From(new byte[] { 1 });
+            var selected = ByteString.From(new byte[] { 1 });
             var identity = new OnboardingIdentitySelection(
                 selected, new Opc.Ua.Onboarding.DeviceIdentityTicketType(),
                 "urn:device:changed-push-group", "signed-ticket", string.Empty);
@@ -1168,7 +1168,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             secrets.Setup(value => value.GetAsync(It.IsAny<SecretIdentifier>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((ISecret?)null);
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
-            ByteString selected = ByteString.From(new byte[] { 1 });
+            var selected = ByteString.From(new byte[] { 1 });
             var identity = new OnboardingIdentitySelection(
                 selected, new Opc.Ua.Onboarding.DeviceIdentityTicketType(),
                 "urn:device:unsupported-push-type", "signed-ticket", string.Empty);
@@ -1208,7 +1208,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using ApplicationsNodeManager manager = CreateManager(database, requests.Object);
             NodeId applicationId = database.RegisterApplication(CreateTestApplicationRecord("BlockedPush"));
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
-            ByteString selected = ByteString.From(new byte[] { 1 });
+            var selected = ByteString.From(new byte[] { 1 });
             var identity = new OnboardingIdentitySelection(
                 selected, new Opc.Ua.Onboarding.DeviceIdentityTicketType(),
                 "urn:device:blocked-push", "signed-ticket", string.Empty);
@@ -1249,8 +1249,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ApplicationRecordDataType original = CreateTestApplicationRecord("ExternalPush");
             NodeId applicationId = database.RegisterApplication(original);
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
-            ByteString selected = ByteString.From(new byte[] { 1 });
-            OnboardingIdentitySelection identity = OnboardingIdentitySelection.FromExternalAuthentication(
+            var selected = ByteString.From(new byte[] { 1 });
+            var identity = OnboardingIdentitySelection.FromExternalAuthentication(
                 selected, "urn:device:external-push");
             await lifecycle.RecordCandidateAsync(identity.ProductInstanceUri, applicationId, selected, false)
                 .ConfigureAwait(false);

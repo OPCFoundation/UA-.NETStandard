@@ -113,7 +113,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
             var diagnostics = new List<WotDiagnostic>();
 
-            WotProjection? parsed = WotProjection.Parse(document, diagnostics);
+            var parsed = WotProjection.Parse(document, diagnostics);
 
             Assert.That(parsed.Required().ResultKind, Is.EqualTo(WotDocumentKind.ThingDescription));
             Assert.That(diagnostics, Is.Empty);
@@ -131,7 +131,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
             var diagnostics = new List<WotDiagnostic>();
 
-            WotProjection? parsed = WotProjection.Parse(document, diagnostics);
+            var parsed = WotProjection.Parse(document, diagnostics);
 
             Assert.That(parsed.Required().ResultKind, Is.EqualTo(expected));
             Assert.That(diagnostics.Any(value => value.Severity == WotDiagnosticSeverity.Error), Is.False);
@@ -231,7 +231,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             JsonObject root = Plan("ThingModel");
             root["uav:projects"]![0]!["type"] = mediaType;
-            JsonObject fetched = (JsonObject)JsonNode.Parse(SourceJson)!;
+            var fetched = (JsonObject)JsonNode.Parse(SourceJson)!;
             fetched["@type"] = new JsonArray(role);
             fetched["id"] = "urn:plan:source";
             var source = new Mock<IWotThingResolver>(MockBehavior.Strict);

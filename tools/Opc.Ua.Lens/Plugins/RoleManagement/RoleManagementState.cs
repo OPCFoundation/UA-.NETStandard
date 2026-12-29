@@ -23,9 +23,11 @@ internal sealed partial class RoleManagementPlugin : IWorkspaceState
     /// versioned envelope.
     /// </summary>
     public JsonElement CaptureState()
-        => JsonSerializer.SerializeToElement(
-            new RoleManagementState(),
-            RoleManagementStateJsonContext.Default.RoleManagementState);
+    {
+        return JsonSerializer.SerializeToElement(
+                new RoleManagementState(),
+                RoleManagementStateJsonContext.Default.RoleManagementState);
+    }
 
     /// <summary>
     /// Restores configuration only. This tool has none, so restore merely

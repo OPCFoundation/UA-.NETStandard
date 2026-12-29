@@ -167,7 +167,7 @@ namespace Opc.Ua.LADS.Tests.Server
         {
             string directory = Path.Combine(
                 Path.GetTempPath(), "LadsInterruptedExecution-" + Guid.NewGuid().ToString("N"));
-            var memoryStore = fileSystem ? null : new InMemoryLadsStore();
+            InMemoryLadsStore? memoryStore = fileSystem ? null : new InMemoryLadsStore();
             var executor = new CountingExecutor();
             string runId;
             string next;
@@ -340,7 +340,7 @@ namespace Opc.Ua.LADS.Tests.Server
         {
             const string identity = "urn:opcua-netstandard:lads:instances#" + LadsIncubator.DeviceName;
             var store = new InMemoryLadsStore();
-            DateTimeUtc created = (DateTimeUtc)new DateTime(2024, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+            var created = (DateTimeUtc)new DateTime(2024, 1, 2, 0, 0, 0, DateTimeKind.Utc);
             await store.SaveAsync(identity, new LadsStoredDeviceData
             {
                 Identity = identity,

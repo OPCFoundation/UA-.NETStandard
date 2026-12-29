@@ -856,7 +856,7 @@ namespace Opc.Ua.Client.Subscriptions
                     .Callback(() => transferCallEntered.TrySetResult(true))
                     .Returns(() => new ValueTask<CallResponse>(transferResponse.Task));
 
-                Task timerCallback = Task.Run(() =>
+                var timerCallback = Task.Run(() =>
                     clock.Advance(TimeSpan.FromMilliseconds(6501)));
                 try
                 {
@@ -934,7 +934,7 @@ namespace Opc.Ua.Client.Subscriptions
                 m_completion, m_options, m_telemetry, 22, timeProvider: clock);
             await using (sut.ConfigureAwait(false))
             {
-                TimeSpan maximumInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1u);
+                var maximumInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1u);
                 sut.OnSubscriptionUpdateComplete(false, 22,
                     maximumInterval, 0, 3, 3, 10, false);
                 sut.ResetPublishStateForTest();

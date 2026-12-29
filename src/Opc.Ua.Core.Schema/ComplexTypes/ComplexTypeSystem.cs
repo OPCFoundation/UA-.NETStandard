@@ -1548,7 +1548,7 @@ namespace Opc.Ua
         {
             if (dictionary != null)
             {
-                var (currentId, binaryId, node) = await m_complexTypeResolver
+                (ExpandedNodeId currentId, ExpandedNodeId binaryId, DataTypeNode? node) = await m_complexTypeResolver
                     .BrowseTypeIdsForDictionaryComponentAsync(dictionary.ComponentId, ct).ConfigureAwait(false);
                 if (currentId != typeId || node == null || !encodings.IsCurrent)
                 {

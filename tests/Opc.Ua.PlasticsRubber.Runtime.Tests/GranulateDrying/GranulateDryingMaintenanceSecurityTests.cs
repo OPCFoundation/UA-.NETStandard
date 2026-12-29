@@ -205,7 +205,7 @@ namespace Opc.Ua.GranulateDrying.Tests
         private static async Task<MachineryNodeManager> CreateOwnerAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext message = ServiceMessageContext.Create(telemetry);
+            var message = ServiceMessageContext.Create(telemetry);
             message.NamespaceUris.GetIndexOrAppend("urn:gdd-security:instances");
             var server = new Mock<IServerInternal>();
             var master = new Mock<IMasterNodeManager>();

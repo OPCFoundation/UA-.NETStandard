@@ -446,7 +446,7 @@ namespace Opc.Ua.WotCon.Server
                         cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsGood(permission))
                     {
-                        var handle = await m_manager.GetManagerHandleAsync(
+                        NodeHandle? handle = await m_manager.GetManagerHandleAsync(
                             nodeId, cancellationToken).ConfigureAwait(false);
                         if (handle is null)
                         {
@@ -520,9 +520,9 @@ namespace Opc.Ua.WotCon.Server
                     continue;
                 }
 
-                NodeId originNodeId = ExpandedNodeId.ToNodeId(
+                var originNodeId = ExpandedNodeId.ToNodeId(
                     origin.RegistryNodeId, m_manager.Server.NamespaceUris);
-                NodeId targetVersionNodeId = ExpandedNodeId.ToNodeId(
+                var targetVersionNodeId = ExpandedNodeId.ToNodeId(
                     target.VersionNodeId, m_manager.Server.NamespaceUris);
                 if (originNodeId.IsNull ||
                     targetVersionNodeId.IsNull ||

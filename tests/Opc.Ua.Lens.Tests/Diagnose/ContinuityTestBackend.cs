@@ -32,9 +32,15 @@ internal sealed class ContinuityTestBackend : IContinuityBackend, IContinuityBac
 
     public int Disposals { get; private set; }
 
-    public IContinuityBackend Create(ContinuityTimeline timeline) => this;
+    public IContinuityBackend Create(ContinuityTimeline timeline)
+    {
+        return this;
+    }
 
-    public ContinuitySetup CheckSetup(ContinuityConfiguration configuration) => Setup;
+    public ContinuitySetup CheckSetup(ContinuityConfiguration configuration)
+    {
+        return Setup;
+    }
 
     public Task StartAsync(ContinuityConfiguration configuration, CancellationToken ct)
     {
@@ -54,7 +60,10 @@ internal sealed class ContinuityTestBackend : IContinuityBackend, IContinuityBac
         return Stop(ct);
     }
 
-    public ArrayOf<DiagnosticMetric> CaptureDiagnostics() => default;
+    public ArrayOf<DiagnosticMetric> CaptureDiagnostics()
+    {
+        return default;
+    }
 
     public ValueTask DisposeAsync()
     {

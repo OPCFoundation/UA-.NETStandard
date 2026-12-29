@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Emit;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
@@ -611,7 +612,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 .Single(method => method.SymbolicId.Name == "StringConvertMethodType");
             Assert.That(stringMethodType.InputArguments, Has.Length.EqualTo(1));
             Assert.That(stringMethodType.OutputArguments, Has.Length.EqualTo(1));
-            MethodDesign mergedMethod = (MethodDesign)derivedType.Hierarchy.Nodes["Convert"].Instance!;
+            var mergedMethod = (MethodDesign)derivedType.Hierarchy.Nodes["Convert"].Instance!;
             Parameter[] inputs =
                 MethodDesignArgumentResolver.ResolveMethodInputs(mergedMethod!);
             Parameter[] outputs =
@@ -1985,7 +1986,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 .Where(file => !file.Key.EndsWith(
                     ".TypeProxies.g.cs",
                     StringComparison.Ordinal));
-            var emitResult = OptimizationLevel.Debug
+            EmitResult emitResult = OptimizationLevel.Debug
                 .CreateCompilation("TypedMethodArguments.Generated")
                 .AddCode(
                     generatedNodeStateFiles.WithOpcUaCoreStubs(),

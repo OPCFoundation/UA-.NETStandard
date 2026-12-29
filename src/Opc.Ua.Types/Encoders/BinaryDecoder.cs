@@ -2518,10 +2518,7 @@ namespace Opc.Ua
         {
             // read the dimensions for variant encoding after the array.
             // see https://reference.opcfoundation.org/Core/Part6/v105/docs/5.2.2.16
-            int[] ReadDims()
-            {
-                return ReadInt32Array(null).ToArray() ?? [];
-            }
+            int[] ReadDims() => ReadInt32Array(null).ToArray() ?? [];
 
             static MatrixOf<T> ToMatrix<T>(
                 ArrayOf<T> values,
@@ -4516,10 +4513,25 @@ namespace Opc.Ua
                 return value;
             }
 
-            public override void Flush() => throw new NotSupportedException();
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override void Flush()
+            {
+                throw new NotSupportedException();
+            }
+
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long value)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
 
             protected override void Dispose(bool disposing)
             {

@@ -295,8 +295,10 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Tests the last accepted provider policy without affecting physical equipment.
         /// </summary>
-        private static bool Allowed(WarningBinding binding, MachineToolConditionOperations operation) =>
-            binding.Observation != null && (binding.Observation.AllowedOperations & operation) != 0;
+        private static bool Allowed(WarningBinding binding, MachineToolConditionOperations operation)
+        {
+            return binding.Observation != null && (binding.Observation.AllowedOperations & operation) != 0;
+        }
 
         /// <summary>Persistent actual native conditions, owned by the root's shared fluent registration.</summary>
         private readonly Dictionary<string, WarningBinding> m_warnings = new(StringComparer.Ordinal);

@@ -54,7 +54,7 @@ namespace MachinerySample
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            TimeSpan cycle = TimeSpan.FromSeconds(PressDatasheet.CycleSeconds);
+            var cycle = TimeSpan.FromSeconds(PressDatasheet.CycleSeconds);
 
             while (!stoppingToken.IsCancellationRequested)
             {

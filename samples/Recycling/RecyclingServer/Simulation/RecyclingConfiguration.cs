@@ -329,7 +329,7 @@ namespace Opc.Ua.Recycling
                     RecyclingEquipmentFault.StrandBreak => window.Stage == "pelletizing",
                     _ => false
                 };
-                var key = (window.Stage, window.Kind);
+                (string Stage, RecyclingEquipmentFault Kind) key = (window.Stage, window.Kind);
                 if (!supported ||
                     window.StartTick < 1 ||
                     window.StartTick < previousStart ||

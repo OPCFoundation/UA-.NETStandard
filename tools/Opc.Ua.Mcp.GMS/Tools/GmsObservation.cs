@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -38,7 +39,7 @@ namespace Opc.Ua.Mcp.Tools
             }
             var streaming = new StreamingSubscription(manager,
                 new SubscriptionOptions { PublishingInterval = TimeSpan.FromMilliseconds(100) });
-            await using var subscriptionLifetime = streaming.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable subscriptionLifetime = streaming.ConfigureAwait(false);
             var events = new JsonArray();
             var json = new GmsJson(client.Session.MessageContext);
             int encodedBytes = 0;

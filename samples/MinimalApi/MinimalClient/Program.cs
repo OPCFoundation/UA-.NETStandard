@@ -207,8 +207,7 @@ static async Task RunClientAsync(IServiceProvider services)
                 TimestampsToReturn.Both,
                 new ReadValueId[]
                 {
-                    new ReadValueId
-                    {
+                    new() {
                         NodeId = VariableIds.Server_ServerStatus_CurrentTime,
                         AttributeId = Attributes.Value
                     }

@@ -504,7 +504,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Tests one explicit feature.
         /// </summary>
-        private bool Has(MachineToolFeatures feature) => (m_options.Features & feature) != 0;
+        private bool Has(MachineToolFeatures feature)
+        {
+            return (m_options.Features & feature) != 0;
+        }
 
         /// <summary>
         /// Adds a scalar write to the transaction without changing the live node.
@@ -618,8 +621,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Creates a consistent validation error.
         /// </summary>
-        private static ServiceResultException Invalid(string message) =>
-            new(StatusCodes.BadInvalidState, message);
+        private static ServiceResultException Invalid(string message)
+        {
+            return new(StatusCodes.BadInvalidState, message);
+        }
 
         /// <summary>
         /// A single admitted update used by the containing runtime to commit monitoring and production together.

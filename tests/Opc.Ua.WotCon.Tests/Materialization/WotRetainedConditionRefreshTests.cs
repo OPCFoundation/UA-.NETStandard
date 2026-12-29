@@ -446,7 +446,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 string mode, bool limitType = true, bool qualifiedProperty = false, bool includeStateProperty = false,
                 string? configurationProperty = null, int capacity = 1, ExpandedNodeId sourceCondition = default)
             {
-                ServiceMessageContext messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+                var messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
                 messageContext.NamespaceUris = new NamespaceTable(
                     [Ua.Namespaces.OpcUa, SourceNamespace, LocalNamespace]);
                 var types = new TypeTable(messageContext.NamespaceUris);
@@ -578,7 +578,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     return Alarm.GetAttributeValue(filter, NodeId.Null, path,
                         clause.IsConditionIdSelection ? Attributes.NodeId : Attributes.Value, default);
                 }
-                WotCapturedEvent captured = WotCapturedEvent.Capture(m_source,
+                var captured = WotCapturedEvent.Capture(m_source,
                     WotCapturedEvent.RequiredSelectClauses,
                     WotCapturedEvent.RequiredSelectClauses.ConvertAll(clause =>
                         clause.BrowsePath == missingCapturedField ? Variant.Null :

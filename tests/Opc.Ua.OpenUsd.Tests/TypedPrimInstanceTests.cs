@@ -177,7 +177,7 @@ namespace Opc.Ua.OpenUsd.Tests
             // The exporter walks prims via ChildrenOfType<UsdPrimState>; the typed subclasses
             // derive from UsdPrimState, so every prim must still be found.
             UsdStage exported = ms.Context.ExportUsdStage(ms.Stage);
-            List<string> exportedPaths = exported.AllPrims().Select(p => p.PathOf()).ToList();
+            var exportedPaths = exported.AllPrims().Select(p => p.PathOf()).ToList();
             Assert.That(
                 exportedPaths,
                 Is.EquivalentTo(s_stringValues2));

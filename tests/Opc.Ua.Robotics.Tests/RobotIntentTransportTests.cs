@@ -33,7 +33,7 @@ namespace Opc.Ua.Robotics.Tests
         [TestCase(nameof(RobotIntentControllerClient.TrackMissionAsync))]
         public async Task ExplicitTrackingRejectsBeforeSubmissionAsync(string method)
         {
-            using TransportHarness harness = TransportHarness.Create(
+            using var harness = TransportHarness.Create(
                 SubmitAccepted("id", OperationNode),
                 typedOutputSession: static () => null);
             RobotIntentControllerClient controller = new(harness.Transport);
@@ -60,7 +60,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task ExplicitAllowsSubmissionWithoutTrackingAsync()
         {
-            using TransportHarness harness = TransportHarness.Create(
+            using var harness = TransportHarness.Create(
                 SubmitAccepted("id", OperationNode),
                 typedOutputSession: static () => null);
             RobotIntentControllerClient controller = new(harness.Transport);
@@ -85,7 +85,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task SubmissionAndTrackingUseCheckedSessionAsync(bool mission)
         {
             NodeId node = mission ? MissionNode : OperationNode;
-            using TransportHarness owner = TransportHarness.Create(SubmitAccepted("id", node));
+            using var owner = TransportHarness.Create(SubmitAccepted("id", node));
             if (mission)
             {
                 owner.SetupChildValue("Mission", new MissionDataType { MissionId = "id" });
@@ -94,7 +94,7 @@ namespace Opc.Ua.Robotics.Tests
             {
                 owner.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "world" });
             }
-            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => owner.Session.Object);
+            using var facade = TransportHarness.Create([], typedOutputSession: () => owner.Session.Object);
             facade.Streaming.Setup(s => s.SubscribeDataChangesAsync(
                 It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>())).Returns(NoChangesAsync());
             RobotIntentControllerClient controller = new(facade.Transport);
@@ -136,8 +136,8 @@ namespace Opc.Ua.Robotics.Tests
         public async Task TrackingFollowsPromotedSessionAsync(bool mission, bool submit)
         {
             NodeId node = mission ? MissionNode : OperationNode;
-            using TransportHarness first = TransportHarness.Create(SubmitAccepted("id", node));
-            using TransportHarness second = TransportHarness.Create([Variant.From(true)]);
+            using var first = TransportHarness.Create(SubmitAccepted("id", node));
+            using var second = TransportHarness.Create([Variant.From(true)]);
             if (mission)
             {
                 first.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 1 });
@@ -149,7 +149,7 @@ namespace Opc.Ua.Robotics.Tests
                 second.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "second" });
             }
             ISession active = first.Session.Object;
-            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => active);
+            using var facade = TransportHarness.Create([], typedOutputSession: () => active);
             facade.Session.Setup(s => s.CallAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns<RequestHeader, ArrayOf<CallMethodRequest>, CancellationToken>(
@@ -196,7 +196,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task SubmitIntentMarshalsDeclaredObjectMethodAndIntentArgument()
         {
-            using TransportHarness harness = TransportHarness.Create(SubmitAccepted("intent-1", OperationNode));
+            using var harness = TransportHarness.Create(SubmitAccepted("intent-1", OperationNode));
             WaitIntentDataType intent = WaitIntent();
 
             IntentSubmissionResult result = await harness.Transport.SubmitIntentAsync(intent);
@@ -220,7 +220,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task SubmitIntentGoodRefusalReturnsFailureInsteadOfThrowing()
         {
-            using TransportHarness harness = TransportHarness.Create(SubmitRefused(IntentFailureEnum.ControlNotOwned));
+            using var harness = TransportHarness.Create(SubmitRefused(IntentFailureEnum.ControlNotOwned));
 
             IntentSubmissionResult result = await harness.Transport.SubmitIntentAsync(WaitIntent());
 
@@ -245,7 +245,7 @@ namespace Opc.Ua.Robotics.Tests
                 Variant.From(IntentFailureEnum.ControlNotOwned),
                 Variant.Null
             ];
-            using TransportHarness harness = TransportHarness.Create(outputs);
+            using var harness = TransportHarness.Create(outputs);
 
             IntentSubmissionResult result = await harness.Transport.SubmitIntentAsync(WaitIntent());
 
@@ -262,7 +262,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public void SubmitIntentBadStatusCodeThrowsServiceFault()
         {
-            using TransportHarness harness = TransportHarness.Create([], StatusCodes.BadUserAccessDenied);
+            using var harness = TransportHarness.Create([], StatusCodes.BadUserAccessDenied);
 
             Assert.That(
                 async () => await harness.Transport.SubmitIntentAsync(WaitIntent()),
@@ -272,7 +272,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task SubmitIntentWithTooFewOutputsPreservesCompletedCallAsync()
         {
-            using TransportHarness harness = TransportHarness.Create([Variant.From(true)]);
+            using var harness = TransportHarness.Create([Variant.From(true)]);
 
             MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(async () =>
                 await harness.Transport.SubmitIntentAsync(WaitIntent()).ConfigureAwait(false)).ConfigureAwait(false);
@@ -297,7 +297,7 @@ namespace Opc.Ua.Robotics.Tests
                 Variant.From((int)IntentFailureEnum.QueueFull),
                 Variant.From(new LocalizedText("queue full"))
             ];
-            using TransportHarness harness = TransportHarness.Create(outputs);
+            using var harness = TransportHarness.Create(outputs);
 
             IntentSubmissionResult result = await harness.Transport.SubmitIntentAsync(WaitIntent());
 
@@ -307,7 +307,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task RetryMarshalsIntentIdAndMapsDeclaredOutputPositions()
         {
-            using TransportHarness harness = TransportHarness.Create(
+            using var harness = TransportHarness.Create(
                 [
                     Variant.From(false),
                     Variant.From(OperationNode),
@@ -336,7 +336,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task SubmitMissionMarshalsMissionAndMapsDeclaredOutputPositions()
         {
             MissionDataType mission = new() { MissionId = "client-mission" };
-            using TransportHarness harness = TransportHarness.Create(
+            using var harness = TransportHarness.Create(
                 [
                     Variant.From(true),
                     Variant.From("server-mission"),
@@ -367,7 +367,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             MissionStepDataType step = new() { StepId = "step-1", SequenceId = 1 };
             ArrayOf<MissionStepDataType> steps = [step];
-            using TransportHarness harness = TransportHarness.CreateQueued(
+            using var harness = TransportHarness.CreateQueued(
                 [
                     CallResult([Variant.From(false)]),
                     CallResult([Variant.From(3u)]),
@@ -413,7 +413,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task ControlAndChannelMethodsMarshalArgumentsInNodeSetOrder()
         {
             DateTimeUtc expiry = new(new DateTime(2026, 8, 5, 20, 0, 0, DateTimeKind.Utc));
-            using TransportHarness harness = TransportHarness.CreateQueued(
+            using var harness = TransportHarness.CreateQueued(
                 [
                     CallResult([Variant.From(true), Variant.From(new NodeId("owner", 2))]),
                     CallResult([]),
@@ -455,7 +455,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task ResolveChildBuildsRelativePathWithSessionRobotIntentNamespaceIndex()
         {
-            using TransportHarness harness = TransportHarness.CreateForTranslate(
+            using var harness = TransportHarness.CreateForTranslate(
                 new BrowsePathTarget { TargetId = new ExpandedNodeId(new NodeId("frames", RobotIntentNamespaceIndex)) });
 
             NodeId nodeId = await harness.Transport.ResolveChildAsync(ControllerNode, "Frames");
@@ -479,7 +479,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task BrowseControllersTranslatesServerRobotIntentControllersWithNonDefaultNamespaceIndex()
         {
-            using TransportHarness harness = TransportHarness.CreateForTranslateSequence(
+            using var harness = TransportHarness.CreateForTranslateSequence(
                 new NodeId("server", 0),
                 NodeId.Null);
 
@@ -507,7 +507,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public void ConstructorAndRequiredArgumentsAreGuarded()
         {
-            using TransportHarness harness = TransportHarness.Create(SubmitAccepted("intent-1", OperationNode));
+            using var harness = TransportHarness.Create(SubmitAccepted("intent-1", OperationNode));
 
             Assert.Multiple(() =>
             {

@@ -80,7 +80,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.True,
                 string.Join("; ", emptyComparison.Differences));
 
-            var missingContainerComparison = WotNodeSetConverter.ComparePreservedDocumentSet(
+            NodeSetComparisonResult missingContainerComparison = WotNodeSetConverter.ComparePreservedDocumentSet(
                 new UANodeSet(), explicitlyEmpty);
             Assert.That(missingContainerComparison.AreEquivalent, Is.False);
 
@@ -1363,7 +1363,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, Describe(result));
 
             using WotDocument generated = WotNodeSetConverter.FromNodeSet(result.Value!);
-            using WotDocument canonical = WotDocument.Parse(generated.ToCanonicalUtf8());
+            using var canonical = WotDocument.Parse(generated.ToCanonicalUtf8());
 
             Assert.That(canonical.Properties["Value"].GetProperty("default").GetRawText(), Is.EqualTo(literal));
         }

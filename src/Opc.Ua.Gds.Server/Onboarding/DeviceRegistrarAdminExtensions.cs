@@ -90,7 +90,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 return false;
             }
 
-            NodeId roleId = ExpandedNodeId.ToNodeId(
+            var roleId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectIds.WellKnownRole_RegistrarAdmin,
                 context.NamespaceUris);
             return !roleId.IsNull && identity.GrantedRoleIds.Contains(roleId);

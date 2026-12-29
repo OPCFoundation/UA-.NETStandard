@@ -301,7 +301,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public CapacityHarness()
             {
                 var session = new Mock<ISessionBinding>();
-                ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+                var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
                 context.NamespaceUris = new NamespaceTable(
                     [Ua.Namespaces.OpcUa, SourceNamespace, "urn:wot:capacity:undeclared"]);
                 session.SetupGet(value => value.MessageContext).Returns(context);

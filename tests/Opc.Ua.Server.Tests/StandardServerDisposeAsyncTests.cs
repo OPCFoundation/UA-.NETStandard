@@ -130,7 +130,7 @@ namespace Opc.Ua.Server.Tests
             {
                 server = await fixture.StartAsync().ConfigureAwait(false);
 
-                Task disposeTask = Task.Run(server.Dispose);
+                var disposeTask = Task.Run(server.Dispose);
                 Task disposeAsyncTask = server.DisposeAsync().AsTask();
 
                 await Task.WhenAll(disposeTask, disposeAsyncTask).ConfigureAwait(false);

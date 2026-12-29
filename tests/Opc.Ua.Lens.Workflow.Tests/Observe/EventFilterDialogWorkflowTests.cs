@@ -271,7 +271,7 @@ public sealed class EventFilterDialogWorkflowTests
                 Assert.That(result.Elements[0].FilterOperands.Count, Is.EqualTo(2));
                 if (kind == "element")
                 {
-                    var element = WorkflowAssertions.GetEncodeable<ElementOperand>(
+                    ElementOperand element = WorkflowAssertions.GetEncodeable<ElementOperand>(
                         result.Elements[0].FilterOperands[0]);
                     Assert.That(element.Index, Is.EqualTo(99));
                 }

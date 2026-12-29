@@ -128,7 +128,7 @@ namespace Opc.Ua.Aot.Tests
                 .IsEqualTo((byte)EcmStandbyStatus.ReadyToOperate);
             await Assert.That(wol.WOLMagicPacket!.Value.Length).IsEqualTo(6);
 
-            var pause = await standby.StartPause!.OnCall!(
+            StartPauseMethodStateResult pause = await standby.StartPause!.OnCall!(
                 new NodeCallbackContext(context), standby.StartPause, standby.NodeId, 10000).ConfigureAwait(false);
             await Assert.That(pause.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(pause.ReturnCode).IsEqualTo((byte)0);
@@ -140,7 +140,7 @@ namespace Opc.Ua.Aot.Tests
                 .IsEqualTo((byte)EcmStandbyStatus.MovingToEnergySavingMode);
             clock.Advance(2000);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var sleep = await wol.SwitchOffWOL!.OnCall!(
+            SwitchOffWOLMethodStateResult sleep = await wol.SwitchOffWOL!.OnCall!(
                 new NodeCallbackContext(context), wol.SwitchOffWOL, wol.NodeId).ConfigureAwait(false);
             await Assert.That(sleep.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(sleep.ReturnCode).IsEqualTo((byte)0);
@@ -162,7 +162,7 @@ namespace Opc.Ua.Aot.Tests
             await binding.RefreshAsync().ConfigureAwait(false);
             await Assert.That(standby.StandbyManagementStatus.Value)
                 .IsEqualTo((byte)EcmStandbyStatus.ReadyToOperate);
-            var rejected = await standby.StartPause.OnCall!(
+            StartPauseMethodStateResult rejected = await standby.StartPause.OnCall!(
                 new NodeCallbackContext(context), standby.StartPause, standby.NodeId, 1).ConfigureAwait(false);
             await Assert.That(rejected.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Uncertain);
             await Assert.That(rejected.ReturnCode).IsEqualTo((byte)0x50);
@@ -182,7 +182,7 @@ namespace Opc.Ua.Aot.Tests
             await using var standaloneBinding = new EcmWolBinding(context, standalone, provider,
                 authorize: static (_, _) => new ValueTask<bool>(true));
             ArgumentNullException.ThrowIfNull(standalone.SwitchOffWOL);
-            var standaloneCall = await standalone.SwitchOffWOL.OnCall!(
+            SwitchOffWOLMethodStateResult standaloneCall = await standalone.SwitchOffWOL.OnCall!(
                 new NodeCallbackContext(context), standalone.SwitchOffWOL, standalone.NodeId).ConfigureAwait(false);
             await Assert.That(standaloneCall.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(standaloneCall.ModeID).IsEqualTo((byte)0xFE);

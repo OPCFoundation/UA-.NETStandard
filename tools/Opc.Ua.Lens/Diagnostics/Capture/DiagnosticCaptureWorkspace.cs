@@ -283,7 +283,7 @@ namespace UaLens.Diagnostics.Capture
                     FileOptions.Asynchronous | FileOptions.SequentialScan);
                 await using (source.ConfigureAwait(false))
                 {
-                    ByteString digest = ByteString.From(await SHA256.HashDataAsync(source, cancellationToken)
+                    var digest = ByteString.From(await SHA256.HashDataAsync(source, cancellationToken)
                         .ConfigureAwait(false));
                     RequireCurrent();
                     if (Convert.ToHexString(digest.Span) != Snapshot().Sha256)
@@ -351,7 +351,7 @@ namespace UaLens.Diagnostics.Capture
                     SetPhase(DiagnosticCapturePhase.Recording,
                         "Recording bounded packet payloads. No decryption keys are collected.");
                     started.TrySetResult();
-                    Task duration = Task.Delay(TimeSpan.FromSeconds(limits.DurationSeconds), m_clock, token);
+                    var duration = Task.Delay(TimeSpan.FromSeconds(limits.DurationSeconds), m_clock, token);
                     Task stopped = await Task.WhenAny(duration, run.Budget.Reached).ConfigureAwait(false);
                     await stopped.ConfigureAwait(false);
                 }

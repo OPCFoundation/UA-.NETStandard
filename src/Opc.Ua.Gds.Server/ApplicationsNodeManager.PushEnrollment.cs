@@ -311,7 +311,7 @@ namespace Opc.Ua.Gds.Server
             ByteString encodedCertificate,
             CancellationToken ct)
         {
-            using Certificate certificate = Certificate.FromRawData(encodedCertificate);
+            using var certificate = Certificate.FromRawData(encodedCertificate);
             var identifier = new CertificateStoreIdentifier(
                 m_globalDiscoveryServerConfiguration.ApplicationCertificatesStorePath!);
             using ICertificateStore store = OpenStore(identifier);
@@ -381,7 +381,7 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         private ICertificateGroup ResolvePushCertificateGroup(ExpandedNodeId groupId, NodeId certificateTypeId)
         {
-            NodeId localId = ExpandedNodeId.ToNodeId(groupId, Server.NamespaceUris);
+            var localId = ExpandedNodeId.ToNodeId(groupId, Server.NamespaceUris);
             if (localId.IsNull ||
                 !m_certificateGroups.TryGetValue(localId, out ICertificateGroup? group) ||
                 !group.CertificateTypes.Contains(certificateTypeId) ||

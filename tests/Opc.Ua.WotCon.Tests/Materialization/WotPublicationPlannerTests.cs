@@ -166,7 +166,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 Options = new WoTRefreshOptionsDataType { Timeout = timeout, MaxParallelism = 1 }
             };
-            WotCapturedRefreshRequest captured = WotCapturedRefreshRequest.Capture(request);
+            var captured = WotCapturedRefreshRequest.Capture(request);
             request.Options.Timeout = -1;
             request.Options.MaxParallelism = 2;
 
@@ -191,7 +191,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             string id, string uri, string? required, Dictionary<string, ByteString> contents)
         {
             string requiredModels = required is null ? "[]" : $$"""[{"modelUri":"{{required}}"}]""";
-            ByteString bytes = ByteString.From(Encoding.UTF8.GetBytes($$$"""
+            var bytes = ByteString.From(Encoding.UTF8.GetBytes($$$"""
                 {"id":"urn:document:{{{id}}}","uav:nodes":{"profileVersion":"1.0",
                   "models":[{"modelUri":"{{{uri}}}","requiredModels":{{{requiredModels}}}}],"nodes":[]}}
                 """));

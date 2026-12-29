@@ -82,7 +82,7 @@ namespace Opc.Ua.ECM.Client
         {
             try
             {
-                var (status, mode, destination, recovery, stay, code) =
+                (StatusCode status, byte mode, double destination, double recovery, double stay, byte code) =
                     await Standby.StartPauseWithStatusAsync(pauseTime, cancellationToken).ConfigureAwait(false);
                 if (StatusCode.IsUncertain(status) && mode != 0)
                 {
@@ -105,7 +105,7 @@ namespace Opc.Ua.ECM.Client
         {
             try
             {
-                var (status, mode, destination, recovery, stay, code) =
+                (StatusCode status, byte mode, double destination, double recovery, double stay, byte code) =
                     await Standby.SwitchToEnergySavingModeWithStatusAsync(modeId, cancellationToken)
                         .ConfigureAwait(false);
                 return DecodeResult(status, code, mode, destination, recovery, stay);
@@ -123,7 +123,7 @@ namespace Opc.Ua.ECM.Client
         {
             try
             {
-                var (status, recovery, code) =
+                (StatusCode status, double recovery, byte code) =
                     await Standby.EndPauseWithStatusAsync(cancellationToken).ConfigureAwait(false);
                 return DecodeResult(status, code, currentTimeToOperate: recovery);
             }
@@ -189,7 +189,7 @@ namespace Opc.Ua.ECM.Client
             ITelemetryContext telemetry,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            NodeId expected = ExpandedNodeId.ToNodeId(ObjectTypeIds.EnergyStandbyManagementType, session.NamespaceUris);
+            var expected = ExpandedNodeId.ToNodeId(ObjectTypeIds.EnergyStandbyManagementType, session.NamespaceUris);
             if (expected.IsNull)
             {
                 yield break;
@@ -200,8 +200,8 @@ namespace Opc.Ua.ECM.Client
             for (int ii = 0; ii < children.Count; ii++)
             {
                 ReferenceDescription child = children[ii];
-                NodeId id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
-                NodeId actual = ExpandedNodeId.ToNodeId(child.TypeDefinition, session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                var actual = ExpandedNodeId.ToNodeId(child.TypeDefinition, session.NamespaceUris);
                 if (!id.IsNull &&
                     !actual.IsNull &&
                     seen.Add(id) &&
@@ -221,12 +221,12 @@ namespace Opc.Ua.ECM.Client
             NodeId standby,
             CancellationToken cancellationToken)
         {
-            NodeId expected = ExpandedNodeId.ToNodeId(ObjectTypeIds.EnergyDevicePowerOffType, session.NamespaceUris);
+            var expected = ExpandedNodeId.ToNodeId(ObjectTypeIds.EnergyDevicePowerOffType, session.NamespaceUris);
             ArrayOf<ReferenceDescription> children = await ClientModelAccess.BrowseAsync(
                 session, standby, (uint)NodeClass.Object, cancellationToken).ConfigureAwait(false);
             for (int ii = 0; ii < children.Count; ii++)
             {
-                NodeId actual = ExpandedNodeId.ToNodeId(children[ii].TypeDefinition, session.NamespaceUris);
+                var actual = ExpandedNodeId.ToNodeId(children[ii].TypeDefinition, session.NamespaceUris);
                 if (!actual.IsNull &&
                     await session.NodeCache.IsTypeOfAsync(actual, expected, cancellationToken).ConfigureAwait(false))
                 {

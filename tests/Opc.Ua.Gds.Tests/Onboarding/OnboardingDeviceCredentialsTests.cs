@@ -218,7 +218,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             SetupActiveKey();
             await m_credentials.RestoreSigningRequestAsync(s_applicationId, s_profile, Encoded(m_identity))
                 .ConfigureAwait(false);
-            var changed = s_profile with { CertificateGroupId = new NodeId("other-group", 0) };
+            PullDcaCertificateProfile changed = s_profile with { CertificateGroupId = new NodeId("other-group", 0) };
 
             ServiceResultException? mismatch = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await m_credentials.CreateSigningRequestAsync(s_applicationId, changed).ConfigureAwait(false));
@@ -835,7 +835,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .ReturnsAsync(() => new TrustListData());
             TrustListDataType expected = CompleteTrustList();
             ByteString certificate = Encoded(m_identity);
-            ByteString crl = ByteString.From(CrlBuilder.Create(m_identity.SubjectName)
+            var crl = ByteString.From(CrlBuilder.Create(m_identity.SubjectName)
                 .SetThisUpdate(DateTime.UtcNow.AddMinutes(-1))
                 .SetNextUpdate(DateTime.UtcNow.AddDays(1))
                 .CreateForRSA(m_identity).RawData.AsSpan());

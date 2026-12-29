@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Server;
@@ -131,7 +132,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 catch (WotRegistryCommitNotCommittedException failure) when (
                     rows.Any(row => row.Outcome is WoTOutcomeEnum.Success or WoTOutcomeEnum.Warning))
                 {
-                    ImmutableArray<WoTResourceLoadResultDataType> rejected = unit.ToList()
+                    var rejected = unit.ToList()
                         .SelectMany(closure => closure.ActivationMembers.ToList())
                         .Select(member => FailResult(member, m_generation, WoTPhaseEnum.Activation,
                             "The store confirmed that this unit did not commit: " + failure.Message))
@@ -328,7 +329,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             bool changed = capture.Changes.Count != 0 ||
                 capture.ViewUpdates.Count != 0 ||
                 capture.ViewRemovals.Count != 0;
-            if (failed || !changed && mutation is null)
+            if (failed || (!changed && mutation is null))
             {
                 if (failed)
                 {
@@ -355,8 +356,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 foreach (WotMaterializationEventArgs change in capture.Events)
                 {
                     if (!dryRun &&
-                        change.Kind is (WotMaterializationEventKind.ValidationFailure or
-                            WotMaterializationEventKind.LoadFailure or WotMaterializationEventKind.BindingFailure))
+                        change.Kind is WotMaterializationEventKind.ValidationFailure or
+                            WotMaterializationEventKind.LoadFailure or WotMaterializationEventKind.BindingFailure)
                     {
                         RaiseEvent(CopyEvent(change, m_generation, request.RequestId));
                     }
@@ -373,7 +374,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 IWotPreparedRegistryPublication metadata = await owner.PrepareMutationAsync(
                     mutation, capture.Projections.ToArrayOf(), snapshot.RefreshGeneration,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
-                await using var metadataLifetime = metadata.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable metadataLifetime = metadata.ConfigureAwait(false);
                 WotRegistryCommitDurabilityUncertainException? warning = null;
                 async ValueTask DecideAsync(CancellationToken token)
                 {
@@ -413,7 +414,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     }
                     IWotPreparedProjectionPublication prepared = await publication.PrepareReadImagesAsync(
                         metadata.ReadImages, cancellationToken).ConfigureAwait(false);
-                    await using var preparedLifetime = prepared.ConfigureAwait(false);
+                    await using ConfiguredAsyncDisposable preparedLifetime = prepared.ConfigureAwait(false);
                     await prepared.CommitAsync(DecideAsync, Publish, cancellationToken).ConfigureAwait(false);
                     if (prepared.CleanupFailure is { } cleanup)
                     {
@@ -486,7 +487,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         IWotPreparedRegistryPublication metadata = await PrepareProjectionMetadataAsync(
                             capture, staged, snapshot, capture.PreviewUnits.ToArrayOf(), prepared,
                             registry, registryPublication, token).ConfigureAwait(false);
-                        await using var metadataLifetime = metadata.ConfigureAwait(false);
+                        await using ConfiguredAsyncDisposable metadataLifetime = metadata.ConfigureAwait(false);
                     }, views, cancellationToken).ConfigureAwait(false);
                     BindDryRunResults(staged, capture, candidate);
                     preview.AcceptPreview(capture);
@@ -501,7 +502,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     : await publication.PrepareAsync(
                         capture.Changes.Select(change => change.Change).ToArrayOf(), views, cancellationToken)
                         .ConfigureAwait(false);
-                await using var preparedLifetime = prepared.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable preparedLifetime = prepared.ConfigureAwait(false);
                 int index = 0;
                 foreach (CapturedProjection change in capture.Changes)
                 {
@@ -521,7 +522,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 IWotPreparedRegistryPublication metadata = await PrepareProjectionMetadataAsync(
                     capture, staged, snapshot, unit, prepared, registry, registryPublication, cancellationToken, mutation)
                     .ConfigureAwait(false);
-                await using var metadataLifetime = metadata.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable metadataLifetime = metadata.ConfigureAwait(false);
                 foreach (ClosureState closure in capture.Closures.Values)
                 {
                     closure.PublishedMetadata = [.. closure.PublishedMetadata.Select(projection =>
@@ -795,7 +796,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static void BindCommittedResolutionInputs(
             PublicationCapture capture, ArrayOf<WotDependencyClosure> unit, WotRegistrySnapshot snapshot)
         {
-            List<WotDependencyClosure> closures = unit.ToList();
+            var closures = unit.ToList();
             for (int index = 0; index < capture.Projections.Count; index++)
             {
                 WotResourceProjection projection = capture.Projections[index];
@@ -919,7 +920,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             IWotPreparedRegistryPublication prepared = await registryPublication.PrepareAsync(
                 snapshot, observations.ToArrayOf(), m_generation, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
-            await using var preparedLifetime = prepared.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable preparedLifetime = prepared.ConfigureAwait(false);
             WotRegistryCommitDurabilityUncertainException? warning = null;
             if (prepared.ReadImages.Count == 0)
             {
@@ -934,7 +935,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 IWotPreparedProjectionPublication readPublication = await publication.PrepareReadImagesAsync(
                     prepared.ReadImages, cancellationToken).ConfigureAwait(false);
-                await using var readLifetime = readPublication.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable readLifetime = readPublication.ConfigureAwait(false);
                 await readPublication.CommitAsync(DecideAsync, Publish, cancellationToken).ConfigureAwait(false);
                 if (readPublication.CleanupFailure is { } cleanup)
                 {
@@ -1517,7 +1518,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             /// Prepares a binding plan on the wrapped binder registry.
             /// </summary>
             /// <param name="request">The WoT binding plan request.</param>
-            public WotBindingPlan Prepare(WotBindingPlanRequest request) => inner.Prepare(request);
+            public WotBindingPlan Prepare(WotBindingPlanRequest request)
+            {
+                return inner.Prepare(request);
+            }
 
             /// <summary>
             /// Captures the binding activation for the pending publication, or forwards it when none is pending.

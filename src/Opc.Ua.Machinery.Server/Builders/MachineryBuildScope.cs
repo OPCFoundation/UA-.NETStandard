@@ -183,7 +183,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                     await PostRegistrationActions[ii](cancellationToken).ConfigureAwait(false);
                 }
 
-                ArrayOf<IAsyncDisposable> resources = RegisteredResources.ToArrayOf();
+                var resources = RegisteredResources.ToArrayOf();
                 RegisteredResources.Clear();
                 await m_buildCoordinator.AdoptResourcesAsync(Root, resources).ConfigureAwait(false);
                 IsRegistered = true;

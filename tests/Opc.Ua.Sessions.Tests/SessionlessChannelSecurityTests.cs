@@ -293,7 +293,7 @@ namespace Opc.Ua.Sessions.Tests
             IServiceResponse response;
             if (transport == Transport.Rest)
             {
-                using WebApiClient client = WebApiClient.Create(
+                using var client = WebApiClient.Create(
                     m_restBase,
                     new WebApiClientOptions
                     {

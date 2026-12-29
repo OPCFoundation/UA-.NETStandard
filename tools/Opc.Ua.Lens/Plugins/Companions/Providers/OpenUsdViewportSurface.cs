@@ -144,7 +144,10 @@ namespace UaLens.Plugins.Companions.Providers
         }
 
         /// <inheritdoc/>
-        public ValueTask DisposeAsync() => m_viewport.DisposeAsync();
+        public ValueTask DisposeAsync()
+        {
+            return m_viewport.DisposeAsync();
+        }
 
         private readonly EmbeddedUsdViewport m_viewport;
     }

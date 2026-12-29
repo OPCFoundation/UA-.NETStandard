@@ -564,7 +564,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 all.AddRange(declarations);
             }
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 WotTestData.Utf8(Instance(properties, actions, events)));
             return await WotNodeSetConverter.ToNodeSetResultAsync(
                 document,

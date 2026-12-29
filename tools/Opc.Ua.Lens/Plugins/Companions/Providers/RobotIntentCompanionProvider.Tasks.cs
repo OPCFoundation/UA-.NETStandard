@@ -240,7 +240,7 @@ internal sealed partial class RobotIntentCompanionProvider
             throw new ServiceResultException(
                 StatusCodes.BadTypeMismatch, "Bounded typed intent capabilities are required.");
         }
-        NodeId waitType = ExpandedNodeId.ToNodeId(RI.DataTypeIds.WaitIntentDataType, context.Session.NamespaceUris);
+        var waitType = ExpandedNodeId.ToNodeId(RI.DataTypeIds.WaitIntentDataType, context.Session.NamespaceUris);
         IntentCapabilityDataType? wait = null;
         foreach (IntentCapabilityDataType capability in supported)
         {

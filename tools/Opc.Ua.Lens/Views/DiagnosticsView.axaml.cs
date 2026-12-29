@@ -218,7 +218,7 @@ internal sealed partial class DiagnosticsView : UserControl
     {
         try
         {
-            TopLevel? topLevel = TopLevel.GetTopLevel(this);
+            var topLevel = TopLevel.GetTopLevel(this);
             if (topLevel?.StorageProvider is not { CanSave: true } storage)
             {
                 return;
@@ -256,7 +256,7 @@ internal sealed partial class DiagnosticsView : UserControl
 
     private async Task OpenCaptureAsync()
     {
-        var button = this.RequiredControl<Button>("CaptureButton");
+        Button button = this.RequiredControl<Button>("CaptureButton");
         button.IsEnabled = false;
         try
         {

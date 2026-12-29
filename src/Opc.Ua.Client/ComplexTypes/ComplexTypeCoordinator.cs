@@ -492,7 +492,7 @@ namespace Opc.Ua.Client
                     else
                     {
                         var groups = Enumerable.Range(0, results.Length).GroupBy(i => GetSource(walker.Bodies[i]));
-                        foreach (var group in groups)
+                        foreach (IGrouping<(ComplexTypeCoordinator Owner, EncodingType Encoding), int> group in groups)
                         {
                             ComplexTypeCoordinator owner = group.Key.Owner;
                             ArrayOf<ExpandedNodeId> ids = [.. group.Select(i => walker.Bodies[i].TypeId).Distinct()];

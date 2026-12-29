@@ -276,8 +276,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(byUri.IsNull, Is.False);
             Assert.That(byUri, Is.EqualTo(byIndex));
 
-            NodeId localByUri = ExpandedNodeId.ToNodeId(byUri, context.NamespaceUris);
-            NodeId localByIndex = ExpandedNodeId.ToNodeId(byIndex, context.NamespaceUris);
+            var localByUri = ExpandedNodeId.ToNodeId(byUri, context.NamespaceUris);
+            var localByIndex = ExpandedNodeId.ToNodeId(byIndex, context.NamespaceUris);
             Assert.That(localByUri.NamespaceIndex, Is.EqualTo((ushort)2));
             Assert.That(localByUri, Is.EqualTo(localByIndex));
         }

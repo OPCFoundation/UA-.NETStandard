@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Di.Server.Builders;
 
 namespace Opc.Ua.PADIM.Server
 {
@@ -63,7 +64,7 @@ namespace Opc.Ua.PADIM.Server
             await RunAsync(async ct =>
             {
                 State.AddSubDevices(Context);
-                var builder = await Manager.CreatePadimDeviceAsync(
+                IDeviceBuilder<PADIMState> builder = await Manager.CreatePadimDeviceAsync(
                     browseName, kind, State.SubDevices, ct).ConfigureAwait(false);
                 child = builder.BindPadim();
                 await Manager.AddressSpace.AddNodeAsync(State, ct).ConfigureAwait(false);

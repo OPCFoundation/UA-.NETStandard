@@ -122,12 +122,12 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 var active = new HashSet<string>(
                     members.Where(member => partition.Root(member.Xid) == root).Select(member => member.Xid),
                     StringComparer.Ordinal);
-                List<WotDependencyClosure> work = closures.ToList().Where(closure =>
+                var work = closures.ToList().Where(closure =>
                         closure.ActivationMembers.Contains(member => active.Contains(member.Xid)))
                     .Select(closure => WotDependencyGraph.PartitionClosure(closure, active)).ToList();
                 foreach (WotPublicationFootprint owner in previous)
                 {
-                    List<WotDependencyClosure> replaced = work.Where(closure =>
+                    var replaced = work.Where(closure =>
                         closure.ActivationMembers.Contains(member => owner.ActivationXids.Contains(member.Xid)))
                         .ToList();
                     if (replaced.Count > 1)
@@ -158,9 +158,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static ArrayOf<WotDependencyComponent> Condense(
             WotResource[] members, ImmutableArray<WotDependency> edges, Partition partition)
         {
-            ImmutableArray<WotResource> roots = members.Where(member => partition.Root(member.Xid) == member.Xid)
+            var roots = members.Where(member => partition.Root(member.Xid) == member.Xid)
                 .ToImmutableArray();
-            ImmutableArray<WotDependency> condensed = edges
+            var condensed = edges
                 .Where(edge => edge.Resolved &&
                     edge.TargetXid is { } target &&
                     partition.Contains(edge.SourceXid) &&

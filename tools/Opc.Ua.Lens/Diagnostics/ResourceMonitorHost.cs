@@ -52,7 +52,9 @@ internal sealed class ResourceMonitorHost : IAsyncDisposable
     }
 
     public static Task<ResourceMonitorHost> StartAsync(CancellationToken ct = default)
-        => StartDefaultHostAsync(NullLogger.Instance, ct);
+    {
+        return StartDefaultHostAsync(NullLogger.Instance, ct);
+    }
 
     public static Task<ResourceMonitorHost> StartAsync(ITelemetryContext telemetry, CancellationToken ct = default)
     {
@@ -297,7 +299,10 @@ internal sealed class ResourceMonitorHost : IAsyncDisposable
             }
         }
 
-        public void Dispose() => m_listener.Dispose();
+        public void Dispose()
+        {
+            m_listener.Dispose();
+        }
 
         private const string kResourceMeter = "Microsoft.Extensions.Diagnostics.ResourceMonitoring";
         private const string kProcessCpu = "process.cpu.utilization";

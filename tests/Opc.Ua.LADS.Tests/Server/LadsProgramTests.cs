@@ -45,10 +45,10 @@ namespace Opc.Ua.LADS.Tests.Server
             var device = (LadsDevice)await server.DeviceAsync().ConfigureAwait(false);
             var unit = (LadsFunctionalUnit)device.GetFunctionalUnit(LadsIncubator.UnitName);
             var programs = (LadsProgramManager)unit.Programs!;
-            var runIdNode = programs.Node.ActiveProgram!.DeviceProgramRunId!;
+            PropertyState<string> runIdNode = programs.Node.ActiveProgram!.DeviceProgramRunId!;
             NodeStateChangedHandler? previousSync = runIdNode.OnStateChanged;
             NodeStateChangedAsyncHandler? previous = runIdNode.OnStateChangedAsync;
-            var syncNotified = LadsNotificationTestSupport.NewSignal();
+            TaskCompletionSource<bool> syncNotified = LadsNotificationTestSupport.NewSignal();
             runIdNode.OnStateChanged = (context, node, masks) =>
             {
                 previousSync?.Invoke(context, node, masks);
@@ -78,7 +78,7 @@ namespace Opc.Ua.LADS.Tests.Server
             };
 
             using var cancellation = new CancellationTokenSource();
-            var returned = LadsNotificationTestSupport.NewSignal();
+            TaskCompletionSource<bool> returned = LadsNotificationTestSupport.NewSignal();
             Task<string>? start = null;
             Task<ILadsResult>? result = null;
             try
@@ -393,8 +393,8 @@ namespace Opc.Ua.LADS.Tests.Server
             ILadsProgramManager programs = unit.Programs!;
 
             string runId = await programs.StartProgramAsync(LadsIncubator.LongTemplate).ConfigureAwait(false);
-            Task stop = Task.Run(async () => await IgnoreInvalidStateAsync(unit.StopAsync()).ConfigureAwait(false));
-            Task abort = Task.Run(async () => await IgnoreInvalidStateAsync(unit.AbortAsync()).ConfigureAwait(false));
+            var stop = Task.Run(async () => await IgnoreInvalidStateAsync(unit.StopAsync()).ConfigureAwait(false));
+            var abort = Task.Run(async () => await IgnoreInvalidStateAsync(unit.AbortAsync()).ConfigureAwait(false));
             await Task.WhenAll(stop, abort).ConfigureAwait(false);
             ILadsResult result = await programs.WaitForResultAsync(runId).ConfigureAwait(false);
 
@@ -489,7 +489,7 @@ namespace Opc.Ua.LADS.Tests.Server
                     new LadsSetpoint("Mode", Variant.From(2u)))
                 .Step("Rest", TimeSpan.FromSeconds(30));
 
-            LadsProgramTemplate parsed = LadsProgramTemplate.Parse("Shake", template.ToContent());
+            var parsed = LadsProgramTemplate.Parse("Shake", template.ToContent());
 
             Assert.That(parsed.Id, Is.EqualTo("Shake"));
             Assert.That(parsed.Steps.Count, Is.EqualTo(2));
@@ -525,11 +525,11 @@ namespace Opc.Ua.LADS.Tests.Server
         [Test]
         public void TemplateContentPreservesLegacyUnquotedRecords()
         {
-            var template = new LadsProgramTemplate("Legacy")
+            LadsProgramTemplate template = new LadsProgramTemplate("Legacy")
                 .Step("Spin", TimeSpan.FromMilliseconds(125), new LadsSetpoint("Mode", Variant.From(2u)));
             Assert.That(Encoding.UTF8.GetString(template.ToContent().ToArray()),
                 Is.EqualTo("step;Spin;125\nset;Mode;u2\n"));
-            LadsProgramTemplate parsed = LadsProgramTemplate.Parse(
+            var parsed = LadsProgramTemplate.Parse(
                 "Legacy", ByteString.From(Encoding.UTF8.GetBytes("\r\nstep;Spin;125\r\nset;Mode;u2\r\n")));
             Assert.That(parsed.Steps.Count, Is.EqualTo(1));
             Assert.That(parsed.Steps[0].Name, Is.EqualTo("Spin"));
@@ -560,7 +560,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 "\n" +
                 "set;Speed;1.5" +
                 ending;
-            LadsProgramTemplate parsed = LadsProgramTemplate.Parse(
+            var parsed = LadsProgramTemplate.Parse(
                 "Legacy", ByteString.From(Encoding.UTF8.GetBytes(text)));
 
             Assert.That(parsed.Steps.Count, Is.EqualTo(1));
@@ -589,7 +589,7 @@ namespace Opc.Ua.LADS.Tests.Server
             ILadsProgramManager programs = (await server.DeviceAsync().ConfigureAwait(false))
                 .GetFunctionalUnit(LadsIncubator.UnitName).Programs!;
             LadsSetpoint[] setpoints = [new("Temperature", Variant.From(20.0))];
-            var template = new LadsProgramTemplate("Detached")
+            LadsProgramTemplate template = new LadsProgramTemplate("Detached")
                 .WithAuthor("Original")
                 .Step(new LadsProgramStep("Submillisecond", TimeSpan.FromTicks(12345), setpoints));
             await programs.AddTemplateAsync(template).ConfigureAwait(false);
@@ -703,7 +703,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 nameof(ProtocolCsvKeepsSpecialStepNameInOneFieldAndRecordAsync)).ConfigureAwait(false);
             ILadsDevice device = await server.DeviceAsync().ConfigureAwait(false);
             ILadsProgramManager programs = device.GetFunctionalUnit(LadsIncubator.UnitName).Programs!;
-            var template = new LadsProgramTemplate("CsvEscaping")
+            LadsProgramTemplate template = new LadsProgramTemplate("CsvEscaping")
                 .Step(stepName, TimeSpan.Zero);
             await programs.AddTemplateAsync(template).ConfigureAwait(false);
 

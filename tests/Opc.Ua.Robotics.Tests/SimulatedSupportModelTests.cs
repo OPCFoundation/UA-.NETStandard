@@ -36,7 +36,7 @@ namespace Opc.Ua.Robotics.Tests
         public void PartReleasedOverAnotherPartStandsOnTopOfIt()
         {
             SimulatedSupportModel model = BenchModel();
-            ArrayOf<SimulatedSupportSolid> standing = ArrayOf.Create<SimulatedSupportSolid>(
+            var standing = ArrayOf.Create<SimulatedSupportSolid>(
                 [new("First", 0.2, 0.1, CubeSize, CubeSize, BenchTop + CubeSize)]);
 
             double z = model.RestingCentreHeight(0.2, 0.1, CubeSize, CubeSize, CubeSize, standing);
@@ -72,7 +72,7 @@ namespace Opc.Ua.Robotics.Tests
         public void PartOffToTheSideIsNotHeldUpByAPartItDoesNotOverlap()
         {
             SimulatedSupportModel model = BenchModel();
-            ArrayOf<SimulatedSupportSolid> standing = ArrayOf.Create<SimulatedSupportSolid>(
+            var standing = ArrayOf.Create<SimulatedSupportSolid>(
                 [new("Elsewhere", 0.5, 0.5, CubeSize, CubeSize, BenchTop + CubeSize)]);
 
             double z = model.RestingCentreHeight(0.2, 0.1, CubeSize, CubeSize, CubeSize, standing);

@@ -314,12 +314,12 @@ internal sealed record SubscriptionDocumentState(
             if (!double.IsFinite(item.SamplingInterval.Milliseconds) ||
                 item.SamplingInterval.Milliseconds < -1 ||
                 !Enum.IsDefined((MonitoringMode)item.MonitoringMode) ||
-                item.Filter is { } filter &&
+                (item.Filter is { } filter &&
                     (!Enum.IsDefined(filter.Trigger) ||
                         filter.DeadbandType > (uint)DeadbandType.Percent ||
                     !double.IsFinite(filter.DeadbandValue) ||
                         filter.DeadbandValue < 0 ||
-                        filter.DeadbandType == (uint)DeadbandType.Percent && filter.DeadbandValue > 100))
+                        (filter.DeadbandType == (uint)DeadbandType.Percent && filter.DeadbandValue > 100))))
             {
                 throw new FormatException("A monitored item has invalid sampling, mode or filter settings.");
             }

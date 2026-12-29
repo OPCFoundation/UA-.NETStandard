@@ -115,7 +115,7 @@ internal sealed class StructuredArrayDraft
                 "Reshaping must retain the element count. Explicitly allow resizing to add or discard elements.");
         }
         var elements = new Variant[count];
-        TypeInfo scalarType = TypeInfo.Create(source.ElementType, ValueRanks.Scalar);
+        var scalarType = TypeInfo.Create(source.ElementType, ValueRanks.Scalar);
         for (int i = 0; i < elements.Length; i++)
         {
             elements[i] = i < source.Elements.Count
@@ -174,7 +174,7 @@ internal sealed class StructuredArrayDraft
                 throw new ServiceResultException(StatusCodes.BadEncodingError,
                     "A null or empty matrix cannot preserve its dimensions in a Variant.");
             }
-            Variant candidate = value.ToVariant(m_context);
+            var candidate = value.ToVariant(m_context);
             using (var encoder = new BinaryEncoder(m_context))
             {
                 if (m_isStructureField)

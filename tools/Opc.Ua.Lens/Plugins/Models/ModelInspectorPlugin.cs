@@ -561,7 +561,7 @@ internal sealed partial class ModelInspectorPlugin : ObservableObject, IPlugin, 
 
     private static string DescribeDefinition(ModelInspection inspection)
     {
-        var text = new StringBuilder()
+        StringBuilder text = new StringBuilder()
             .Append(inspection.Name).Append(" (").Append(inspection.NodeClass).AppendLine(")")
             .Append("Target: ").AppendLine(inspection.PortableTarget);
         if (inspection.NodeClass == NodeClass.Method)

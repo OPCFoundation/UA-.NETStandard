@@ -316,7 +316,7 @@ namespace Opc.Ua.Server.Tests
                 RestoredEventQueue = queue
             };
 
-            using MonitoredItem item = MonitoredItem.Restore(
+            using var item = MonitoredItem.Restore(
                 harness.ServerMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,

@@ -52,7 +52,7 @@ namespace Opc.Ua.PackML.Tests
         public async Task StartAsync()
         {
             m_equipment = new EquipmentProvider();
-            var ready = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> ready = PackMLTestSupport.Signal();
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddOpcUa().AddServer<StandardServer>(ConfigureServer).AddPackML(options =>
@@ -136,8 +136,8 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task PackMLConfigurationCompletesBeforeServerServesRequestsAsync()
         {
-            var configured = PackMLTestSupport.Signal();
-            var release = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> configured = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
             var started = new ServerStartedSignal();
             string fixtureEndpoint = m_endpoint;
             var services = new ServiceCollection();
@@ -213,7 +213,7 @@ namespace Opc.Ua.PackML.Tests
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
-            var speed = m_unit.Node.Status.Required().CurMachSpeed.Required();
+            AnalogItemState<float> speed = m_unit.Node.Status.Required().CurMachSpeed.Required();
             bool verifyCapacity = queuedItemCount == 34;
             int itemCount = verifyCapacity ? 102 : 2;
             uint witnessHandle = (uint)queuedItemCount + 1;
@@ -433,7 +433,7 @@ namespace Opc.Ua.PackML.Tests
                 (PackMLStateCommand.Abort, PackMLStateNumbers.Aborting, PackMLStateNumbers.Aborted),
                 (PackMLStateCommand.Clear, PackMLStateNumbers.Clearing, PackMLStateNumbers.Stopped)
             ];
-            foreach (var step in sequence)
+            foreach ((PackMLStateCommand Command, uint Acting, uint Stable) step in sequence)
             {
                 await m_client.CommandAsync(m_unit.Node.NodeId, step.Command);
                 PackMLStatusSnapshot accepted = await m_client.ReadStatusAsync(m_unit.Node.NodeId);
@@ -580,13 +580,13 @@ namespace Opc.Ua.PackML.Tests
             {
                 PackMLValue<float> speed = await m_client.ReadAsync(m_unit.Node.NodeId, field);
                 Assert.That(speed.IsPresent, Is.True, field.Path);
-                List<ReferenceDescription> properties = (await browser.BrowseAsync(speed.NodeId)).ToList();
+                var properties = (await browser.BrowseAsync(speed.NodeId)).ToList();
                 ReferenceDescription units = properties.Single(reference =>
                     reference.BrowseName.NamespaceIndex == 0 && reference.BrowseName.Name == "EngineeringUnits");
                 ReferenceDescription range = properties.Single(reference =>
                     reference.BrowseName.NamespaceIndex == 0 && reference.BrowseName.Name == "EURange");
-                NodeId unitsNode = ExpandedNodeId.ToNodeId(units.NodeId, m_session.NamespaceUris);
-                NodeId rangeNode = ExpandedNodeId.ToNodeId(range.NodeId, m_session.NamespaceUris);
+                var unitsNode = ExpandedNodeId.ToNodeId(units.NodeId, m_session.NamespaceUris);
+                var rangeNode = ExpandedNodeId.ToNodeId(range.NodeId, m_session.NamespaceUris);
                 Assert.That(unitsNode.IsNull, Is.False, field.Path);
                 Assert.That(rangeNode.IsNull, Is.False, field.Path);
                 ReadResponse response = await m_session.ReadAsync(null, 0, TimestampsToReturn.Neither,
@@ -859,7 +859,7 @@ namespace Opc.Ua.PackML.Tests
                 ExpandedNodeId.ToNodeId(folders[0].TypeDefinition, m_session.NamespaceUris),
                 Is.EqualTo(Ua.ObjectTypeIds.FolderType));
 
-            NodeId folder = ExpandedNodeId.ToNodeId(folders[0].NodeId, m_session.NamespaceUris);
+            var folder = ExpandedNodeId.ToNodeId(folders[0].NodeId, m_session.NamespaceUris);
             Assert.That(folder.IsNull, Is.False);
             ArrayOf<ReferenceDescription> contents = await browser.BrowseAsync(folder);
             Assert.That(
@@ -894,7 +894,7 @@ namespace Opc.Ua.PackML.Tests
                 parent: parent,
                 cancellationToken: ct).ConfigureAwait(false);
 
-            NodeId folder = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
+            var folder = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             Assert.That(folder.IsNull, Is.False);
             Assert.That(
                 await BrowseObjectReferencesAsync(parent.NodeId, Ua.ReferenceTypeIds.HasComponent, ct)
@@ -939,7 +939,7 @@ namespace Opc.Ua.PackML.Tests
             Unit second = await secondRuntime.AddUnitAsync(
                 new QualifiedName("SecondDynamicUnit", namespaceIndex), secondEquipment, cancellationToken: ct)
                 .ConfigureAwait(false);
-            NodeId folder = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
+            var folder = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             Assert.That(folder.IsNull, Is.False);
             NodeId firstId = first.Node.NodeId;
             NodeId secondId = second.Node.NodeId;
@@ -1070,7 +1070,7 @@ namespace Opc.Ua.PackML.Tests
                 .ConfigureAwait(false);
             NodeId unitId = original.Node.NodeId;
             NodeId modeId = original.ModeDataType.NodeId;
-            NodeId folder = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
+            var folder = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             Assert.That(folder.IsNull, Is.False);
             bool configured = false;
 
@@ -1150,7 +1150,7 @@ namespace Opc.Ua.PackML.Tests
                 {
                     return retainedUnits;
                 }
-                List<QualifiedName> units = stoppedRuntime.ConformanceUnits.ToList();
+                var units = stoppedRuntime.ConformanceUnits.ToList();
                 units.Add(retiringUnit);
                 units.Add(retainedUnit);
                 return units.ToArrayOf();
@@ -1299,8 +1299,8 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(client.Session, Is.SameAs(session));
             Assert.That(session.Connected, Is.True);
 
-            var reconnected = PackMLTestSupport.Signal();
-            var closed = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> reconnected = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> closed = PackMLTestSupport.Signal();
             EventHandler<ConnectionStateChangedEventArgs> onStateChanged = (_, change) =>
             {
                 if (change.PreviousState == ConnectionState.Reconnecting &&
@@ -1372,7 +1372,7 @@ namespace Opc.Ua.PackML.Tests
 
                         Task<bool> unexpected = observation.MoveNextAsync().AsTask();
                         move = unexpected;
-                        TimeSpan quietPeriod = TimeSpan.FromMilliseconds(Math.Max(
+                        var quietPeriod = TimeSpan.FromMilliseconds(Math.Max(
                             2_000, subscription.CurrentPublishingInterval.TotalMilliseconds * 3));
                         Task completed = await Task.WhenAny(unexpected, Task.Delay(quietPeriod, ct));
                         ct.ThrowIfCancellationRequested();
@@ -1855,11 +1855,11 @@ namespace Opc.Ua.PackML.Tests
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
             await m_manager.AddressSpace.AddNodeAsync(parent);
-            var parentEntered = PackMLTestSupport.Signal();
-            var parentRelease = PackMLTestSupport.Signal();
-            var providerEntered = PackMLTestSupport.Signal();
-            var providerCancelled = PackMLTestSupport.Signal();
-            var providerRelease = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> parentEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> parentRelease = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> providerEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> providerCancelled = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> providerRelease = PackMLTestSupport.Signal();
             var notificationError = new InvalidOperationException("Parent notification failed.");
             var cancellationError = new InvalidOperationException("Provider cancellation failed.");
             parent.OnStateChangedAsync = async (_, _, _, _) =>
@@ -2042,8 +2042,8 @@ namespace Opc.Ua.PackML.Tests
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
             await m_manager.AddressSpace.AddNodeAsync(parent);
-            var parentEntered = PackMLTestSupport.Signal();
-            var parentRelease = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> parentEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> parentRelease = PackMLTestSupport.Signal();
             parent.OnStateChangedAsync = async (_, _, _, _) =>
             {
                 parentEntered.TrySetResult(true);
@@ -2296,9 +2296,9 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task RuntimeCancelsAllUnitsBeforeWaitingForEquipmentToDrain()
         {
-            var firstEntered = PackMLTestSupport.Signal();
-            var secondEntered = PackMLTestSupport.Signal();
-            var secondCancelled = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> firstEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> secondEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> secondCancelled = PackMLTestSupport.Signal();
             var firstProvider = new EquipmentProvider
             {
                 Execute = async (_, token) =>
@@ -2343,10 +2343,10 @@ namespace Opc.Ua.PackML.Tests
         public async Task RuntimePreservesEveryUnitShutdownFailure()
         {
             var runtime = new PackMLRuntime(m_manager);
-            var firstEntered = PackMLTestSupport.Signal();
-            var secondEntered = PackMLTestSupport.Signal();
-            var firstCancelled = PackMLTestSupport.Signal();
-            var secondCancelled = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> firstEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> secondEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> firstCancelled = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> secondCancelled = PackMLTestSupport.Signal();
             var firstError = new InvalidOperationException("First unit cancellation failed.");
             var secondError = new InvalidOperationException("Second unit cancellation failed.");
             var firstProvider = new EquipmentProvider
@@ -2585,7 +2585,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            NodeId folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
+            var folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             NodeState servingFolder = m_manager.Find(folderId)
                 ?? throw new InvalidOperationException("PackMLObjects folder is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false, duplicateFolder: true);
@@ -2662,7 +2662,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            NodeId folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
+            var folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             NodeState servingFolder = m_manager.Find(folderId)
                 ?? throw new InvalidOperationException("The serving folder is unavailable.");
             var firstFactory = new PreparedPackMLManagerFactory(
@@ -2766,7 +2766,7 @@ namespace Opc.Ua.PackML.Tests
             NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             ServerObjectState serverObject = m_manager.Context.ServerObject;
-            NodeId folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
+            var folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             NodeState servingFolder = m_manager.Find(folderId)
                 ?? throw new InvalidOperationException("The serving folder is unavailable.");
             NodeId servingUnitId = m_unit.Node.NodeId;
@@ -2895,7 +2895,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            NodeId folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
+            var folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             NodeState servingFolder = m_manager.Find(folderId)
                 ?? throw new InvalidOperationException("The serving folder is unavailable.");
             var mirrorFactory = new PreparedPackMLManagerFactory(
@@ -3686,7 +3686,7 @@ namespace Opc.Ua.PackML.Tests
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
             NodeId unitId = candidate.CreatedUnit.Node.NodeId;
             NodeId modeId = candidate.CreatedUnit.ModeDataType.NodeId;
-            NodeId folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
+            var folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             NodeState servingFolder = m_manager.Find(folderId)
                 ?? throw new InvalidOperationException("The serving PackMLObjects folder is unavailable.");
             NodeState? localFolder = duplicateFolder ? candidate.Find(folderId) : null;
@@ -3973,9 +3973,9 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(source.ReferenceExists(Ua.ReferenceTypeIds.Organizes, false, firstProbe.ProbeId), Is.True);
             Assert.That(source.ReferenceExists(Ua.ReferenceTypeIds.Organizes, false, secondProbe.ProbeId), Is.True);
 
-            var entered = PackMLTestSupport.Signal();
-            var release = PackMLTestSupport.Signal();
-            var removed = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> removed = PackMLTestSupport.Signal();
             int attempts = 0;
             var decidingFactory = new ExternalProbeManagerFactory(
                 "urn:opcfoundation:tests:packml:drain-handoff-deciding", source.NodeId);
@@ -4092,8 +4092,8 @@ namespace Opc.Ua.PackML.Tests
                 Ua.ReferenceTypeIds.Organizes, false, sentinelProbe.ProbeId), Is.True);
             var reserved = new TaskCompletionSource<InvalidOperationException>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-            var releaseFailure = PackMLTestSupport.Signal();
-            var sentinelRemoved = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> releaseFailure = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> sentinelRemoved = PackMLTestSupport.Signal();
             Task<bool>? deletion = null;
             m_composed.ReferenceDeleteFailedAsync = async (target, failure, token) =>
             {
@@ -4236,7 +4236,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("Probe"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            var added = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> added = PackMLTestSupport.Signal();
             int calls = 0;
             m_composed.BeforeReferenceDeleteAsync = async (target, token) =>
             {
@@ -4325,9 +4325,9 @@ namespace Opc.Ua.PackML.Tests
                 "urn:opcfoundation:tests:packml:replacement-deletion-deciding", source.NodeId, sourceNamespace);
             await using IPreparedChanges deciding = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(decidingFactory)], ct).ConfigureAwait(false);
-            var entered = PackMLTestSupport.Signal();
-            var release = PackMLTestSupport.Signal();
-            var sentinelRemoved = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> sentinelRemoved = PackMLTestSupport.Signal();
             var replacement = new BaseObjectState(null)
             {
                 NodeId = firstProbe.ProbeId,
@@ -4469,8 +4469,8 @@ namespace Opc.Ua.PackML.Tests
                 "urn:opcfoundation:tests:packml:replacement-after-check-deciding", source.NodeId);
             await using IPreparedChanges deciding = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(decidingFactory)], ct).ConfigureAwait(false);
-            var replaced = PackMLTestSupport.Signal();
-            var sentinelRemoved = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> replaced = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> sentinelRemoved = PackMLTestSupport.Signal();
             var replacement = new BaseObjectState(null)
             {
                 NodeId = firstProbe.ProbeId,
@@ -4665,7 +4665,7 @@ namespace Opc.Ua.PackML.Tests
         /// </summary>
         private void AssertPackMLFolderReference(NodeId unitId, bool expected)
         {
-            NodeId folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_manager.SystemContext.NamespaceUris);
+            var folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_manager.SystemContext.NamespaceUris);
             NodeState folder = m_manager.Find(folderId)
                 ?? throw new InvalidOperationException("PackMLObjects folder is unavailable.");
             Assert.That(

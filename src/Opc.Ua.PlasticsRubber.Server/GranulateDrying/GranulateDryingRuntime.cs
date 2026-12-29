@@ -53,8 +53,8 @@ namespace Opc.Ua.GranulateDrying.Server
         {
             Manager = manager;
             FileBinder = fileBinder;
-            NodeId type = ExpandedNodeId.ToNodeId(ObjectTypeIds.GranulateDryingDeviceType, Context.NamespaceUris);
-            NodeId machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, Context.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(ObjectTypeIds.GranulateDryingDeviceType, Context.NamespaceUris);
+            var machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, Context.NamespaceUris);
             if (manager.FindPredefinedNode(type) == null ||
                 manager.FindPredefinedNode(machines) is not BaseObjectState folder)
             {

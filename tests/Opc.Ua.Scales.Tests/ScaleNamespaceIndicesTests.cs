@@ -20,7 +20,7 @@ namespace Opc.Ua.Scales.Tests
             namespaceUris.GetIndexOrAppend(Opc.Ua.IA.Namespaces.IA);
             namespaceUris.GetIndexOrAppend(Opc.Ua.PackML.Namespaces.PackML);
 
-            ScaleNamespaceIndices actual = ScaleNamespaceIndices.Resolve(namespaceUris);
+            var actual = ScaleNamespaceIndices.Resolve(namespaceUris);
 
             Assert.Multiple(() =>
             {

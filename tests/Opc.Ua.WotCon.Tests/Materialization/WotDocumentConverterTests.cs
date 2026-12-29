@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -33,7 +34,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public void FailureOutputSucceededIsFalse()
         {
-            WotConversionOutput output = WotConversionOutput.Failure("Something went wrong.");
+            var output = WotConversionOutput.Failure("Something went wrong.");
 
             Assert.That(output.Succeeded, Is.False);
             Assert.That(output.NodeSet, Is.Null);
@@ -47,7 +48,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public void FailureOutputWithMultipleErrors()
         {
-            WotConversionOutput output = WotConversionOutput.Failure("error1", "error2");
+            var output = WotConversionOutput.Failure("error1", "error2");
 
             Assert.That(output.Errors, Has.Length.EqualTo(2));
         }
@@ -59,7 +60,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public void SuccessOutputSucceededIsTrue()
         {
             var nodeSet = new UANodeSet();
-            WotConversionOutput output = WotConversionOutput.Success(nodeSet);
+            var output = WotConversionOutput.Success(nodeSet);
 
             Assert.That(output.Succeeded, Is.True);
             Assert.That(output.NodeSet, Is.SameAs(nodeSet));
@@ -209,7 +210,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             foreach (WotProjectedAffordance local in output.ProjectedAffordances)
             {
                 Assert.That(local.NodeId, Is.Not.Empty);
-                var expectedClass = local.Kind switch
+                Type expectedClass = local.Kind switch
                 {
                     WotAffordanceKind.Property => typeof(UAVariable),
                     WotAffordanceKind.Action => typeof(UAMethod),
@@ -330,7 +331,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public void SuccessOutputFromConstructorWithNonDefaultErrors()
         {
             var nodeSet = new UANodeSet();
-            var errors = ImmutableArray<string>.Empty;
+            ImmutableArray<string> errors = ImmutableArray<string>.Empty;
             var output = new WotConversionOutput(nodeSet, errors);
 
             Assert.That(output.Succeeded, Is.True);
@@ -343,7 +344,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public void FailureOutputRootNodeIdIsNull()
         {
-            WotConversionOutput output = WotConversionOutput.Failure("fail");
+            var output = WotConversionOutput.Failure("fail");
 
             Assert.That(output.RootNodeId.IsNull, Is.True);
         }

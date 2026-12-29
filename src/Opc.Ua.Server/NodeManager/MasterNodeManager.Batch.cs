@@ -168,7 +168,9 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         NodeManagerCallbackPermit? IDynamicNodeManagerBatchHost.GetExplicitCallbackPermit(OperationContext? context)
-            => GetExplicitCallbackPermit(context);
+        {
+            return GetExplicitCallbackPermit(context);
+        }
 
         /// <inheritdoc/>
         void IDynamicNodeManagerBatchHost.ReleaseRetiringEventGeneration(NodeManagerGeneration generation)
@@ -953,7 +955,7 @@ namespace Opc.Ua.Server
                                     "Removing prepared external references requires an in-memory NodeState owner " +
                                     "or a retiring contributor.");
                             }
-                            NodeId targetId = ExpandedNodeId.ToNodeId(removal.TargetId, Server.NamespaceUris);
+                            var targetId = ExpandedNodeId.ToNodeId(removal.TargetId, Server.NamespaceUris);
                             if (!targetId.IsNull)
                             {
                                 if (!deferredRemovals.TryGetValue(

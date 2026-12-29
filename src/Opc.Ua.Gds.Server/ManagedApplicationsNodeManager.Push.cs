@@ -207,7 +207,7 @@ namespace Opc.Ua.Gds.Server
             {
                 disposals.Add(binding.DisposeAsync().AsTask());
             }
-            Task all = Task.WhenAll(disposals);
+            var all = Task.WhenAll(disposals);
             try
             {
                 await all.ConfigureAwait(false);

@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -648,7 +649,7 @@ namespace Opc.Ua.Recycling
                     ManagedSession session = await connect(cancellationToken).ConfigureAwait(false);
                     Volatile.Write(ref m_activeSession, session);
                     var client = new RecyclingCoordinatorClient(session, m_telemetry);
-                    await using var clientLifetime = client.ConfigureAwait(false);
+                    await using ConfiguredAsyncDisposable clientLifetime = client.ConfigureAwait(false);
                     await MaintainMembershipAsync(client, cancellationToken).ConfigureAwait(false);
                     CommittedSnapshot initial = await client.ReadSnapshotAsync(cancellationToken)
                         .ConfigureAwait(false);

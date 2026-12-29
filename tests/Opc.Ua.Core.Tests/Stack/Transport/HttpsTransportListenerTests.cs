@@ -520,7 +520,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         public async Task SendAsyncServiceFaultEchoesRequestHandleOfUndecodableRequestAsync()
         {
             await using HttpsTransportListener listener = CreatePartiallyOpenedListener();
-            ServiceMessageContext encodeContext = ServiceMessageContext.Create(m_telemetry);
+            var encodeContext = ServiceMessageContext.Create(m_telemetry);
             encodeContext.MaxStringLength = 0;
             byte[] body = BinaryEncoder.EncodeMessage(
                 CreateReadRequestWithLongNodeId(4711, DefaultEncodingLimits.MaxStringLength + 100),
@@ -822,7 +822,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             };
 
             // Dual-mode on [::], so it holds the port Kestrel binds for a host name.
-            TcpListener blocker = TcpListener.Create(0);
+            var blocker = TcpListener.Create(0);
             blocker.Start();
             try
             {
@@ -900,7 +900,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             var listener = new HttpsTransportListener(Utils.UriSchemeHttps, m_telemetry);
             var baseAddress = new Uri("https://localhost:51002");
             var callback = new Mock<ITransportListenerCallback>();
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             if (maxMessageSize > 0)
             {
                 configuration.MaxMessageSize = maxMessageSize;
@@ -1175,7 +1175,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     });
                 });
             await using HttpsTransportListener listener = CreateSecurityListener(callback.Object, mutualTls: false);
-            void AddHeaders(IHeaderDictionary headers)
+            static void AddHeaders(IHeaderDictionary headers)
             {
                 headers["Accept-Language"] = "en;q=0.5, de";
                 headers.Authorization = "Basic " + Convert.ToBase64String("user:password"u8);

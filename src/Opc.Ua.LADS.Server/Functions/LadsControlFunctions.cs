@@ -474,7 +474,7 @@ namespace Opc.Ua.LADS.Server
                             StatusCodes.BadNotFound, "The function has no writable parameter '{0}'.", parameterPath);
                     }
                     CheckRange(parameter.Range, value);
-                    Variant argument = Variant.From(value);
+                    var argument = Variant.From(value);
                     await InvokeProviderAsync(
                         LadsFunctionCommandKind.SetParameter, argument, cancellationToken, parameterPath)
                         .ConfigureAwait(false);
@@ -1128,7 +1128,7 @@ namespace Opc.Ua.LADS.Server
                             "The target value set is missing.");
                     foreach (string name in options.ComposedTargetValues)
                     {
-                        BaseDataVariableState<double> variable =
+                        var variable =
                             BaseDataVariableState<double>.With<VariantBuilder>(set);
                         variable.SymbolicName = name;
                         variable.BrowseName = Runtime.InstanceName(name);

@@ -41,7 +41,7 @@ namespace Opc.Ua.ECM.Server
             cancellationToken.ThrowIfCancellationRequested();
             return authorized &&
                 (exclusiveAccess == null ||
-                    exclusiveAccess is ILockOwnershipService ownership && ownership.IsLockOwner(caller, resource));
+                    (exclusiveAccess is ILockOwnershipService ownership && ownership.IsLockOwner(caller, resource)));
         }
     }
 }

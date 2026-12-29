@@ -132,10 +132,10 @@ namespace Opc.Ua.IA.Client
             int maximumNodes,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            NodeId stacklight = ExpandedNodeId.ToNodeId(ObjectTypeIds.BasicStacklightType, Session.NamespaceUris);
-            NodeId calibration = ExpandedNodeId.ToNodeId(ObjectTypeIds.CalibrationTargetType, Session.NamespaceUris);
-            NodeId aggregate = ExpandedNodeId.ToNodeId(ObjectTypeIds.IAggregateStatisticsType, Session.NamespaceUris);
-            NodeId rolling = ExpandedNodeId.ToNodeId(ObjectTypeIds.IRollingStatisticsType, Session.NamespaceUris);
+            var stacklight = ExpandedNodeId.ToNodeId(ObjectTypeIds.BasicStacklightType, Session.NamespaceUris);
+            var calibration = ExpandedNodeId.ToNodeId(ObjectTypeIds.CalibrationTargetType, Session.NamespaceUris);
+            var aggregate = ExpandedNodeId.ToNodeId(ObjectTypeIds.IAggregateStatisticsType, Session.NamespaceUris);
+            var rolling = ExpandedNodeId.ToNodeId(ObjectTypeIds.IRollingStatisticsType, Session.NamespaceUris);
             var pending = new Queue<NodeId>();
             var seen = new HashSet<NodeId> { root };
             pending.Enqueue(root);
@@ -146,7 +146,7 @@ namespace Opc.Ua.IA.Client
                 for (int i = 0; i < children.Count; i++)
                 {
                     ReferenceDescription child = children[i];
-                    NodeId node = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
                     if (node.IsNull || !seen.Add(node))
                     {
                         continue;
@@ -156,7 +156,7 @@ namespace Opc.Ua.IA.Client
                         throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
                             "IA discovery exceeded the configured node limit.");
                     }
-                    NodeId type = ExpandedNodeId.ToNodeId(child.TypeDefinition, Session.NamespaceUris);
+                    var type = ExpandedNodeId.ToNodeId(child.TypeDefinition, Session.NamespaceUris);
                     if (!type.IsNull &&
                         await Session.NodeCache.IsTypeOfAsync(type, stacklight, cancellationToken)
                             .ConfigureAwait(false))

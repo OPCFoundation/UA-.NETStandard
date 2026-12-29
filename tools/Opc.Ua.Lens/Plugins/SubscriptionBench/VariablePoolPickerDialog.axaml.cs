@@ -72,12 +72,12 @@ internal sealed partial class VariablePoolPickerDialog : Window
         InitializeComponent();
         Title = "Pick variables for Subscription Bench pool";
 
-        var list = this.RequiredControl<ListBox>("ResultsList");
-        var headerLabel = this.RequiredControl<TextBlock>("HeaderLabel");
-        var status = this.RequiredControl<TextBlock>("StatusLabel");
-        var progress = this.RequiredControl<ProgressBar>("Progress");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        ListBox list = this.RequiredControl<ListBox>("ResultsList");
+        TextBlock headerLabel = this.RequiredControl<TextBlock>("HeaderLabel");
+        TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
+        ProgressBar progress = this.RequiredControl<ProgressBar>("Progress");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
         m_selectAll = this.RequiredControl<CheckBox>("SelectAllCheck");
         m_selectionLabel = this.RequiredControl<TextBlock>("SelectionLabel");
 
@@ -219,8 +219,7 @@ internal sealed partial class VariablePoolPickerDialog : Window
 
                 ArrayOf<BrowseDescription> browse = new BrowseDescription[]
                 {
-                    new BrowseDescription
-                    {
+                    new() {
                         NodeId = node,
                         BrowseDirection = BrowseDirection.Forward,
                         ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
@@ -253,7 +252,7 @@ internal sealed partial class VariablePoolPickerDialog : Window
                 foreach (ReferenceDescription r in refs)
                 {
                     m_cts.Token.ThrowIfCancellationRequested();
-                    NodeId childId = ExpandedNodeId.ToNodeId(r.NodeId, m_session.NamespaceUris);
+                    var childId = ExpandedNodeId.ToNodeId(r.NodeId, m_session.NamespaceUris);
                     if (childId.IsNull || !seen.Add(childId))
                     {
                         continue;

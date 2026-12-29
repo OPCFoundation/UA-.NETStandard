@@ -192,11 +192,11 @@ namespace Opc.Ua.WotCon.Tests.Samples
             var contexts = new WotNodeSetConverter.ArchiveContextIndex(options);
             foreach (byte[] bytes in indexed.Values)
             {
-                using WotDocument sibling = WotDocument.Parse(bytes, options);
+                using var sibling = WotDocument.Parse(bytes, options);
                 contexts.Add(sibling);
             }
 
-            using WotDocument document = WotDocument.Parse(target, options);
+            using var document = WotDocument.Parse(target, options);
             return await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, options, new CorpusResolver(served, contexts))
                 .ConfigureAwait(false);
@@ -208,10 +208,10 @@ namespace Opc.Ua.WotCon.Tests.Samples
             var contexts = new WotNodeSetConverter.ArchiveContextIndex(options);
             foreach (byte[] bytes in corpus.Values)
             {
-                using WotDocument sibling = WotDocument.Parse(bytes, options);
+                using var sibling = WotDocument.Parse(bytes, options);
                 contexts.Add(sibling);
             }
-            using WotDocument root = WotDocument.Parse(corpus[Root], options);
+            using var root = WotDocument.Parse(corpus[Root], options);
             return contexts.Find(root) ?? throw new InvalidOperationException("The root has no archive context.");
         }
 

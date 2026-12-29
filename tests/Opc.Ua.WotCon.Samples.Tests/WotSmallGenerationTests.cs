@@ -134,7 +134,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 ["op"] = new JsonArray("subscribeevent", "unsubscribeevent"),
                 ["uav:id"] = "nsu=urn:opcfoundation.org:UA:WotAggregation:SourceA;s=Pump1"
             });
-            ByteString content = ByteString.From(Encoding.UTF8.GetBytes(owner.ToJsonString()));
+            var content = ByteString.From(Encoding.UTF8.GetBytes(owner.ToJsonString()));
             (WotRegistryGroupClient group, _) = await connection.Registry.GetOrCreateDocumentGroupAsync(
                 WoTDocumentKindEnum.ThingDescription, "urn:test:small-generation:group", ct).ConfigureAwait(false);
             (WotRegistryResourceAllocation allocation, _, _) = await group.GetOrCreateDocumentResourceAsync(

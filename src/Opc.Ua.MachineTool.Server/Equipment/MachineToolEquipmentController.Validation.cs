@@ -104,7 +104,7 @@ namespace Opc.Ua.MachineTool.Server
             }
             if (tool.Kind == MachineToolToolKind.Companion)
             {
-                NodeId type = ExpandedNodeId.ToNodeId(tool.CompanionTypeId, m_context.Context.NamespaceUris);
+                var type = ExpandedNodeId.ToNodeId(tool.CompanionTypeId, m_context.Context.NamespaceUris);
                 if (m_options.CreateCompanionToolAsync == null ||
                     type.IsNull ||
                     !m_context.Context.TypeTable.IsTypeOf(type,
@@ -368,9 +368,9 @@ namespace Opc.Ua.MachineTool.Server
         {
             if (previous.Kind != next.Kind ||
                 previous.CompanionTypeId != next.CompanionTypeId ||
-                (previous.Identifier == null) != (next.Identifier == null) ||
-                (previous.Name == null) != (next.Name == null) ||
-                (previous.Location == null) != (next.Location == null) ||
+                previous.Identifier == null != (next.Identifier == null) ||
+                previous.Name == null != (next.Name == null) ||
+                previous.Location == null != (next.Location == null) ||
                 previous.Life.Count != next.Life.Count)
             {
                 throw Invalid("An existing tool slot cannot change its selected schema.");

@@ -89,7 +89,7 @@ namespace Opc.Ua.Fuzzing
         {
             byte[] input = await ReadOriginalAsync("Xml", messageName).ConfigureAwait(false);
             using var stream = new MemoryStream(input, writable: false);
-            XDocument document = XDocument.Load(stream);
+            var document = XDocument.Load(stream);
             XNamespace ns = Namespaces.OpcUaXsd;
             XElement matrix = document.Descendants(ns + "Matrix").First();
 
@@ -145,7 +145,7 @@ namespace Opc.Ua.Fuzzing
         {
             byte[] input = await ReadOriginalAsync(wire, messageName).ConfigureAwait(false);
             string json = Encoding.UTF8.GetString(input);
-            using JsonDocument document = JsonDocument.Parse(input);
+            using var document = JsonDocument.Parse(input);
             JsonElement root = document.RootElement;
             int typeId = messageName switch
             {
@@ -257,7 +257,7 @@ namespace Opc.Ua.Fuzzing
                 "ForkMessages",
                 wire,
                 messageName.ToLowerInvariant() + "." + extension);
-            using var source = File.OpenRead(path);
+            using FileStream source = File.OpenRead(path);
             using var buffer = new MemoryStream();
             await source.CopyToAsync(buffer).ConfigureAwait(false);
             byte[] input = buffer.ToArray();
@@ -304,7 +304,7 @@ namespace Opc.Ua.Fuzzing
                 _ => throw new ArgumentException("Unknown original message.", nameof(messageName))
             };
             var original = s_originals.Single(item => item.Wire == wire && item.Message == messageName);
-            DateTimeUtc timestamp = DateTimeUtc.Parse(original.Timestamp, CultureInfo.InvariantCulture);
+            var timestamp = DateTimeUtc.Parse(original.Timestamp, CultureInfo.InvariantCulture);
             Assert.That(decoded, Is.TypeOf(expectedType), "A tolerated rejection is not a compatible source decode.");
 
             switch (decoded)

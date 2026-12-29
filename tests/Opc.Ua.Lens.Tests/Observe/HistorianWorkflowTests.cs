@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -54,8 +55,8 @@ public sealed partial class HistorianWorkflowTests
         await using var context = new DesktopConnectionContext();
         await using PluginHost host = Host(context);
         await using var plugin = new HistorianPlugin(host);
-        var rows = update ? plugin.UpdateAtTimes : plugin.AtTimes;
-        var other = update ? plugin.AtTimes : plugin.UpdateAtTimes;
+        ObservableCollection<AtTimeRow> rows = update ? plugin.UpdateAtTimes : plugin.AtTimes;
+        ObservableCollection<AtTimeRow> other = update ? plugin.AtTimes : plugin.UpdateAtTimes;
         AtTimeRow sentinel = rows.Single();
         sentinel.RemoveCommand.Execute(null);
         AtTimeRow first = rows[0];

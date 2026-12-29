@@ -32,7 +32,7 @@ internal sealed partial class GdsPushView : UserControl
 
     private void WireUp()
     {
-        var trustTabs = this.FindControl<TabControl>("TrustTabs");
+        TabControl? trustTabs = this.FindControl<TabControl>("TrustTabs");
         if (trustTabs is not null)
         {
             trustTabs.SelectionChanged += (_, _) => SyncBucket(trustTabs);
@@ -44,7 +44,7 @@ internal sealed partial class GdsPushView : UserControl
 
     private void WireList(string name, TrustListBucket bucket)
     {
-        var lb = this.FindControl<ListBox>(name);
+        ListBox? lb = this.FindControl<ListBox>(name);
         if (lb is null)
         {
             return;

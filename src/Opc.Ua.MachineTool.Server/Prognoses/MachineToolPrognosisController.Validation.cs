@@ -430,8 +430,8 @@ namespace Opc.Ua.MachineTool.Server
                 before.Observation.NamespaceUri != after.Observation.NamespaceUri ||
                 before.Observation.CompanionTypeId != after.Observation.CompanionTypeId ||
                 before.NodeId.IsNull != after.NodeId.IsNull ||
-                (before.Identifier == null) != (after.Identifier == null) ||
-                (before.Name == null) != (after.Name == null))
+                before.Identifier == null != (after.Identifier == null) ||
+                before.Name == null != (after.Name == null))
             {
                 throw Invalid("An existing forecast slot cannot change its selected type or optional schema.");
             }

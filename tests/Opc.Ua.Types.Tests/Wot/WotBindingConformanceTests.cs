@@ -435,7 +435,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void MissingRequiredClaimIsReportedInStrictMode()
         {
-            var options = Strict();
+            WotNodeSetConverterOptions options = Strict();
             options.RequiredConformance = s_eventMappingRequirement;
 
             WotConversionResult<UANodeSet> missing = Convert("\"uav:profile\":[\"WoT-Reader\"]", options);
@@ -992,7 +992,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:id\":\"nsu=urn:test:pump;i=1001\"," +
                 members +
                 "}");
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return WotNodeSetConverter.ToNodeSetResult(document, options);
         }
 

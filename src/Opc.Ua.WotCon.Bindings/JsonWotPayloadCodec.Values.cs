@@ -83,13 +83,13 @@ namespace Opc.Ua.WotCon.Bindings
                 ? WotBindingValueMapper.Translate(value, context, context) : value;
             using var encoder = new JsonEncoder(context, JsonEncoderOptions.RawData);
             encoder.WriteVariantValue("Value", checkedValue);
-            using JsonDocument native = JsonDocument.Parse(encoder.CloseAndReturnText());
+            using var native = JsonDocument.Parse(encoder.CloseAndReturnText());
             using var buffer = new MemoryStream();
             using (var adapted = new Utf8JsonWriter(buffer))
             {
                 AdaptValue(adapted, native.RootElement.GetProperty("Value"), contract, context, toNative: false);
             }
-            using JsonDocument encoded = JsonDocument.Parse(buffer.ToArray());
+            using var encoded = JsonDocument.Parse(buffer.ToArray());
             _ = ReadTypedValue(encoded.RootElement, contract, context);
             encoded.RootElement.WriteTo(writer);
         }
@@ -467,7 +467,7 @@ namespace Opc.Ua.WotCon.Bindings
 
         private static bool IsInteger(BuiltInType type)
         {
-            return type is >= BuiltInType.SByte and <= BuiltInType.UInt64 or BuiltInType.Enumeration;
+            return type is (>= BuiltInType.SByte and <= BuiltInType.UInt64) or BuiltInType.Enumeration;
         }
 
         private static bool IsAbstractNumeric(BuiltInType type)

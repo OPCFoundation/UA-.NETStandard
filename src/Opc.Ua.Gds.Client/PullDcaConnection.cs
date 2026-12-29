@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -299,7 +300,7 @@ namespace Opc.Ua.Gds.Client
             }
             SessionRequestContext context = await CaptureConfidentialAsync(ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, binding.NamespaceUris, binding.Registrar.RegistrarId,
                 binding.Registrar.CertificateDirectoryId, binding.ApplicationId, binding.RequestId,
@@ -336,14 +337,14 @@ namespace Opc.Ua.Gds.Client
             applicationId = SnapshotNodeId(applicationId);
             profile = SnapshotProfile(profile);
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, m_originalNamespaces, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, applicationId,
                 profile.CertificateGroupId, profile.CertificateTypeId);
             ITransportChannel channel = context.Session.TransportChannel;
             RequireSelectedIdentityChannel(applicationId, channel);
-            ByteString clientCertificate = ByteString.From(channel.ClientChannelCertificate.AsSpan());
+            var clientCertificate = ByteString.From(channel.ClientChannelCertificate.AsSpan());
             var binding = new KeyPairRequestBinding(
                 applicationId,
                 NodeId.Null,
@@ -388,7 +389,7 @@ namespace Opc.Ua.Gds.Client
             applicationId = SnapshotNodeId(applicationId);
             profile = SnapshotProfile(profile);
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, m_originalNamespaces, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, applicationId,
@@ -420,7 +421,7 @@ namespace Opc.Ua.Gds.Client
             binding = SnapshotRecoveryBinding(binding);
             PullDcaNewKeyPairRecoveryScope scope = binding.Scope;
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, scope.NamespaceUris, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, scope.ApplicationId,
@@ -428,7 +429,7 @@ namespace Opc.Ua.Gds.Client
             PullDcaNewKeyPairRecoveryScope currentScope = CreateRecoveryScope(
                 context, scope.ApplicationId, scope.Profile);
             RequireSameRecoveryScope(scope, currentScope);
-            var requestBinding = ToKeyPairRequestBinding(binding);
+            KeyPairRequestBinding requestBinding = ToKeyPairRequestBinding(binding);
             RequireKeyPairChannel(context, requestBinding);
             ct.ThrowIfCancellationRequested();
             await recordDispatchAsync(SnapshotRecoveryBinding(binding), ct).ConfigureAwait(false);
@@ -481,7 +482,7 @@ namespace Opc.Ua.Gds.Client
             }
             SessionRequestContext context = await CaptureConfidentialAsync(ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, m_originalNamespaces, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, applicationId,
@@ -573,7 +574,7 @@ namespace Opc.Ua.Gds.Client
                     "The original key-pair request channel identity is not retained.");
             }
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, binding.NamespaceUris, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, applicationId, requestId,
@@ -621,7 +622,7 @@ namespace Opc.Ua.Gds.Client
             binding = SnapshotRecoveryBinding(binding);
             PullDcaNewKeyPairRecoveryScope scope = binding.Scope;
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, scope.NamespaceUris, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, scope.ApplicationId, binding.RequestId,
@@ -659,7 +660,7 @@ namespace Opc.Ua.Gds.Client
             binding = SnapshotRecoveryBinding(binding);
             PullDcaNewKeyPairRecoveryScope scope = binding.Scope;
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, scope.NamespaceUris, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, scope.ApplicationId, binding.RequestId,
@@ -752,7 +753,7 @@ namespace Opc.Ua.Gds.Client
             requestId = SnapshotNodeId(requestId);
             SessionRequestContext context = await CaptureConfidentialAsync(ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             PullDcaSigningBinding binding = await RequireSigningBindingAsync(
                 context, applicationId, requestId, ct).ConfigureAwait(false);
             return SnapshotBinding(binding);
@@ -766,7 +767,7 @@ namespace Opc.Ua.Gds.Client
             requestId = SnapshotNodeId(requestId);
             SessionRequestContext context = await CaptureConfidentialAsync(ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             PullDcaSigningBinding binding = await RequireSigningBindingAsync(context, applicationId, requestId, ct)
                 .ConfigureAwait(false);
             var directory = new CertificateDirectoryTypeClient(
@@ -795,7 +796,7 @@ namespace Opc.Ua.Gds.Client
             }
             SessionRequestContext context = await SessionRequestContext.CaptureConfidentialAsync(m_session, ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             PullDcaSigningBinding binding = await RequireSigningBindingAsync(
                 context, applicationId, m_binding.RequestId, ct).ConfigureAwait(false);
             if (binding.Profile.CertificateGroupId != certificateGroupId)
@@ -820,7 +821,7 @@ namespace Opc.Ua.Gds.Client
             }
             SessionRequestContext context = await SessionRequestContext.CaptureConfidentialAsync(m_session, ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             PullDcaSigningBinding binding = await RequireSigningBindingAsync(
                 context, applicationId, m_binding.RequestId, ct).ConfigureAwait(false);
             if (binding.Profile.CertificateGroupId != certificateGroupId)

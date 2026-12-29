@@ -89,7 +89,7 @@ internal sealed partial class ModelInspectorView : UserControl
         Window owner = RequireOwner();
         if (!m_candidate.IsNull && !m_candidate.TypeInfo.IsScalar)
         {
-            StructuredArrayValue array = StructuredArrayValue.Read(m_candidate, m_values.MessageContext);
+            var array = StructuredArrayValue.Read(m_candidate, m_values.MessageContext);
             var dialog = new EditArrayDialog(
                 "Models — typed array", m_inspection.DataType, m_inspection.Definition,
                 array.Elements, m_values, array.ElementType);

@@ -950,7 +950,7 @@ namespace Opc.Ua.Configuration.Tests
             var firstReplacement = new CertificateManager(telemetry);
             var secondReplacement = new CertificateManager(telemetry);
             var firstConfiguration = new ApplicationConfiguration(telemetry) { CertificateManager = manager };
-            var secondConfiguration = templateCopy
+            ApplicationConfiguration secondConfiguration = templateCopy
                 ? new ApplicationConfiguration(firstConfiguration)
                 : new ApplicationConfiguration(telemetry) { CertificateManager = manager };
             await using var first = new ApplicationInstance(firstConfiguration, telemetry);
@@ -1497,7 +1497,7 @@ namespace Opc.Ua.Configuration.Tests
                 }
                 else
                 {
-                    using var stream = File.OpenRead(configPath!);
+                    using FileStream stream = File.OpenRead(configPath!);
                     observed = await Assert.CatchAsync<Exception>(
                         async () => await application.LoadApplicationConfigurationAsync(stream, cancel, token));
                 }
@@ -1779,7 +1779,10 @@ namespace Opc.Ua.Configuration.Tests
             public string StoreTypeName => "ScopedProvisioningDirectory";
             public int OpenCount { get; private set; }
 
-            public bool SupportsStorePath(string storePath) => false;
+            public bool SupportsStorePath(string storePath)
+            {
+                return false;
+            }
 
             public ICertificateStore CreateStore(ITelemetryContext telemetry)
             {

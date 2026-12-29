@@ -62,10 +62,7 @@ namespace Opc.Ua.AutoID.Client
                     byName[(child.BrowseName.NamespaceIndex, child.BrowseName.Name)] = id;
                 }
             }
-            NodeId VariableId(string name)
-            {
-                return byName.TryGetValue((autoId, name), out NodeId id) ? id : NodeId.Null;
-            }
+            NodeId VariableId(string name) => byName.TryGetValue((autoId, name), out NodeId id) ? id : NodeId.Null;
 
             var reads = new List<ReadValueId>();
             var slots = new Dictionary<string, int>();

@@ -378,7 +378,7 @@ namespace Opc.Ua.Server
                 long? explicitHardLimit = item?.OwnerHardLimit;
                 if (capacity <= 0 ||
                     capacity > total ||
-                    explicitHardLimit.HasValue && (explicitHardLimit < unit || explicitHardLimit > capacity))
+                    (explicitHardLimit.HasValue && (explicitHardLimit < unit || explicitHardLimit > capacity)))
                 {
                     throw new ArgumentException($"Invalid capacity or owner ceiling for {(ResourceIsolationStage)ii}.");
                 }

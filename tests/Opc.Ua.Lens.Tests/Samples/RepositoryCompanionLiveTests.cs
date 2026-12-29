@@ -113,12 +113,12 @@ namespace UaLens.Tests.Samples
                 Assert.That(disabled[0].Value.TryGetValue(out bool enabled), Is.True);
                 Assert.That(enabled, Is.False);
 
-                var versions = new[]
+                CompanionTarget[] versions = new[]
                 {
                     new CompanionTarget("wot", firstVersion, "v1", "Thing Model"),
                     new CompanionTarget("wot", secondVersion, "v2", "Thing Model")
                 };
-                ByteString expectedDigest = ByteString.From(SHA256.HashData(Encoding.UTF8.GetBytes(document)));
+                var expectedDigest = ByteString.From(SHA256.HashData(Encoding.UTF8.GetBytes(document)));
                 foreach (CompanionTarget version in versions)
                 {
                     ArrayOf<CompanionValue> fields = await IndustrialCompanionAccess.ReadPropertiesAsync(
@@ -220,7 +220,7 @@ namespace UaLens.Tests.Samples
                 string snapshot = Path.Combine(destination, "ualens-snapshot.usda");
                 string authored = await File.ReadAllTextAsync(snapshot, token).ConfigureAwait(false);
                 Assert.That(authored, Does.StartWith("#usda 1.0").And.Contain("ua:frequencyHertz"));
-                ByteString digest = ByteString.From(SHA256.HashData(await File.ReadAllBytesAsync(snapshot, token)
+                var digest = ByteString.From(SHA256.HashData(await File.ReadAllBytesAsync(snapshot, token)
                     .ConfigureAwait(false)));
                 await Assert.ThatAsync(() => provider.ExecuteAsync(
                     context, selected!, "export", destination, token).AsTask(), Throws.TypeOf<IOException>())
@@ -462,7 +462,7 @@ namespace UaLens.Tests.Samples
             builder.Logging.SetMinimumLevel(LogLevel.Warning);
             builder.Services.AddSingleton<IServerStartupTask>(started);
             IOpcUaBuilder opc = builder.Services.AddOpcUa();
-            var server = opc.AddServer(options =>
+            IOpcUaServerBuilder server = opc.AddServer(options =>
             {
                 options.ApplicationName = "UaLensOwnedCompanion";
                 options.ApplicationUri = "urn:localhost:UaLensOwnedCompanion";

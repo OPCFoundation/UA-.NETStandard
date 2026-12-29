@@ -171,11 +171,11 @@ namespace Opc.Ua
                     }
                 }
             }
-            Dictionary<ExpandedNodeId, IEncodeableType> structures = merged.m_encodeableTypes
+            var structures = merged.m_encodeableTypes
                 .ToDictionary(entry => entry.Key, entry => entry.Value);
-            Dictionary<ExpandedNodeId, IEnumeratedType> enumerations = merged.m_enumeratedTypes
+            var enumerations = merged.m_enumeratedTypes
                 .ToDictionary(entry => entry.Key, entry => entry.Value);
-            Dictionary<XmlQualifiedName, IType> names = merged.m_xmlNameToType
+            var names = merged.m_xmlNameToType
                 .ToDictionary(entry => entry.Key, entry => entry.Value);
             foreach (KeyValuePair<ExpandedNodeId, IEncodeableType> entry in proposed.m_encodeableTypes)
             {

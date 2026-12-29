@@ -66,7 +66,7 @@ public sealed partial class PerformanceWorkflowTests
         Assert.That(plugin.TryDequeueThroughput(out double seconds, out double rate), Is.False);
         Assert.That(seconds, Is.Zero);
         Assert.That(rate, Is.Zero);
-        using JsonDocument exported = JsonDocument.Parse(plugin.ExportResults());
+        using var exported = JsonDocument.Parse(plugin.ExportResults());
         JsonElement runs = exported.RootElement.GetProperty("runs");
         Assert.That(runs.GetArrayLength(), Is.EqualTo(2));
         Assert.That(runs[0].GetProperty("totalOps").GetInt64(), Is.EqualTo(1200));

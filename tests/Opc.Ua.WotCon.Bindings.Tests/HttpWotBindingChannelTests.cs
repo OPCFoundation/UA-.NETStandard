@@ -424,7 +424,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(receivedMethod, Is.EqualTo(HttpMethod.Post));
             Assert.That(receivedUri, Is.EqualTo(new Uri("https://http-payloads.example/limits")));
             Assert.That(receivedBody, Is.Not.Null);
-            using JsonDocument body = JsonDocument.Parse(receivedBody!);
+            using var body = JsonDocument.Parse(receivedBody!);
             Assert.That(body.RootElement.ValueKind, Is.EqualTo(JsonValueKind.Object));
             string[] expectedOrder = ["Maximum", "Minimum"];
             Assert.That(

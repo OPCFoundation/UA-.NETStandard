@@ -487,7 +487,7 @@ namespace Opc.Ua.Redundancy.Server
 
         private void VisitEncodeable<T>(T value) where T : IEncodeable
         {
-            if (EqualityComparer<T>.Default.Equals(value, default(T)))
+            if (EqualityComparer<T>.Default.Equals(value, default))
             {
                 return;
             }

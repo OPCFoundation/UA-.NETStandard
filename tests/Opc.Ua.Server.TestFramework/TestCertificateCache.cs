@@ -194,7 +194,7 @@ namespace Opc.Ua.Server.TestFramework
                     return null;
                 }
 
-                var key = new StringBuilder()
+                StringBuilder key = new StringBuilder()
                     .Append(configuration.ApplicationUri).Append('|')
                     .Append(configuration.ApplicationName).Append('|')
                     .Append(lifeTimeInMonths?.ToString(CultureInfo.InvariantCulture)).Append('|')
@@ -274,7 +274,7 @@ namespace Opc.Ua.Server.TestFramework
                 using (var store = new DirectoryCertificateStore(telemetry))
                 {
                     store.Open(m_storePath);
-                    using Certificate first = Certificate.From(
+                    using var first = Certificate.From(
                         X509CertificateLoader.LoadPkcs12(template[0].Pfx, null, flags));
                     await store.AddAsync(first, null, ct).ConfigureAwait(false);
                 }

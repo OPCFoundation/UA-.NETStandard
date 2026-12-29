@@ -1831,7 +1831,7 @@ namespace Opc.Ua.Client
             CancellationToken ct)
         {
             using Activity? activity = CachedActivitySource.StartActivity();
-            Session? previousSession = Session as Session;
+            var previousSession = Session as Session;
             List<AcknowledgementHandover> releasedAcknowledgements = [];
             bool sourceDetached = false;
             bool acknowledgementsHandedOver = false;

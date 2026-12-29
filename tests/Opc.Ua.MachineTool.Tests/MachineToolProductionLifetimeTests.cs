@@ -80,7 +80,7 @@ namespace Opc.Ua.MachineTool.Tests
                 };
                 MachineToolProductionJob b = Job("B", MachineToolProductionPhase.Ended);
                 a = a with { Programs = [a.Programs[0], Program("two"), a.Programs[1]] };
-                var inserted = initial with
+                MachineToolSnapshot inserted = initial with
                 {
                     Revision = 1,
                     Production = initial.Production with { Jobs = [a, b, c] }
@@ -93,7 +93,7 @@ namespace Opc.Ua.MachineTool.Tests
                     Is.EqualTo(1));
                 string version = plan.GetNodeVersionProperty()!.Value;
                 a = a with { Programs = [a.Programs[2], a.Programs[1], a.Programs[0]] };
-                var reordered = inserted with
+                MachineToolSnapshot reordered = inserted with
                 {
                     Revision = 2,
                     Production = inserted.Production with { Jobs = [c, b, a] }
@@ -107,7 +107,7 @@ namespace Opc.Ua.MachineTool.Tests
                     Is.EqualTo(2));
                 Assert.That(plan.GetNodeVersionProperty()!.Value, Is.Not.EqualTo(version));
                 a = a with { Programs = [a.Programs[0], a.Programs[2]] };
-                var removed = reordered with
+                MachineToolSnapshot removed = reordered with
                 {
                     Revision = 3,
                     Production = reordered.Production with { Jobs = [c, a] }
@@ -257,7 +257,7 @@ namespace Opc.Ua.MachineTool.Tests
                 Production = new MachineToolProductionObservation { Jobs = [job] }
             };
             await controller.InitializeAsync(initial).ConfigureAwait(false);
-            var next = initial with
+            MachineToolSnapshot next = initial with
             {
                 Revision = 1,
                 Production = initial.Production with { Jobs = [job with { RunsCompleted = 1, TransitionSequence = 1 }] }
@@ -405,35 +405,43 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Returns a generated machine without registering it; these tests exercise the module's factory seam.
         /// </summary>
-        private static MachineToolState Machine(MachineToolRuntimeFixture fixture, string name) =>
-            fixture.Context.Context.CreateInstanceOfMachineToolType(fixture.Context.MachinesFolder,
+        private static MachineToolState Machine(MachineToolRuntimeFixture fixture, string name)
+        {
+            return fixture.Context.Context.CreateInstanceOfMachineToolType(fixture.Context.MachinesFolder,
                 new QualifiedName(name, fixture.Context.InstanceNamespaceIndex));
+        }
 
         /// <summary>
         /// Supplies a terminal program with a usable sample.
         /// </summary>
-        private static MachineToolProgram Program(string name) => new()
+        private static MachineToolProgram Program(string name)
         {
-            Name = name,
-            Phase = MachineToolProductionPhase.Ended,
-            Sample = new MachineToolSampleInfo(
+            return new()
+            {
+                Name = name,
+                Phase = MachineToolProductionPhase.Ended,
+                Sample = new MachineToolSampleInfo(
                 new DateTime(2026, 7, 8, 9, 10, 11, DateTimeKind.Utc), StatusCodes.Good)
-        };
+            };
+        }
 
         /// <summary>
         /// Supplies a coherent job whose optional program state is already terminal.
         /// </summary>
-        private static MachineToolProductionJob Job(string identifier, MachineToolProductionPhase phase) => new()
+        private static MachineToolProductionJob Job(string identifier, MachineToolProductionPhase phase)
         {
-            Identifier = identifier,
-            Phase = phase,
-            RunsCompleted = phase == MachineToolProductionPhase.Ended ? 1u : 0u,
-            RunsPlanned = 1,
-            RunsPlannedIsValid = true,
-            Programs = [Program("Main")],
-            Sample = new MachineToolSampleInfo(
+            return new()
+            {
+                Identifier = identifier,
+                Phase = phase,
+                RunsCompleted = phase == MachineToolProductionPhase.Ended ? 1u : 0u,
+                RunsPlanned = 1,
+                RunsPlannedIsValid = true,
+                Programs = [Program("Main")],
+                Sample = new MachineToolSampleInfo(
                 new DateTime(2026, 7, 8, 9, 10, 11, DateTimeKind.Utc), StatusCodes.Good)
-        };
+            };
+        }
 
         /// <summary>
         /// Reads a typed generated list member at its public browse-name seam.

@@ -1126,7 +1126,7 @@ namespace OnboardingDevice
             {
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
             }
-            using Certificate signingKey = Certificate.FromRawData(binding.SigningKeyCertificate);
+            using var signingKey = Certificate.FromRawData(binding.SigningKeyCertificate);
             using RSA? publicKey = signingKey.GetRSAPublicKey();
             var request = new Pkcs10CertificationRequest(binding.SigningRequest.ToArray());
             if (publicKey == null ||
@@ -1270,8 +1270,8 @@ namespace OnboardingDevice
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
                 }
             }
-            using Certificate issued = Certificate.FromRawData(receipt.Certificate);
-            using Certificate signing = Certificate.FromRawData(binding.SigningKeyCertificate);
+            using var issued = Certificate.FromRawData(receipt.Certificate);
+            using var signing = Certificate.FromRawData(binding.SigningKeyCertificate);
             using RSA? issuedKey = issued.GetRSAPublicKey();
             using RSA? signingKey = signing.GetRSAPublicKey();
             if (issuedKey == null ||

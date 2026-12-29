@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.PADIM.Server;
 
 namespace Opc.Ua.PADIM.Tests
@@ -355,7 +356,7 @@ namespace Opc.Ua.PADIM.Tests
         [TestCase("")]
         public async Task GasChromatographValveUnitRequiresBothPublishedFields(string omitted)
         {
-            var builder = await m_manager.CreatePadimDeviceAsync(
+            IDeviceBuilder<PADIMState> builder = await m_manager.CreatePadimDeviceAsync(
                 Name($"GcValve{omitted}"), PadimDeviceKind.GasChromatograph);
             PadimDevice device = builder.BindPadim();
             SetIdentity(device);
@@ -980,7 +981,7 @@ namespace Opc.Ua.PADIM.Tests
         [Test]
         public async Task TocAnalyserFacetRequiresAllPublishedConditions([Values] bool complete)
         {
-            var builder = await m_manager.CreatePadimDeviceAsync(
+            IDeviceBuilder<PADIMState> builder = await m_manager.CreatePadimDeviceAsync(
                 Name($"TocRequirements{complete}"), PadimDeviceKind.TocAnalyser);
             PadimDevice device = builder.BindPadim();
             SetIdentity(device);

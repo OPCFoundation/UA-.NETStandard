@@ -237,7 +237,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 ValueRank = ValueRanks.Scalar
             };
             string text = OpcUaJsonHelper.Serialize(OpcUaJsonHelper.VariantToObject(Variant.FromStructure(argument)));
-            using JsonDocument document = JsonDocument.Parse(text);
+            using var document = JsonDocument.Parse(text);
 
             Assert.That(document.RootElement.GetProperty("body").ValueKind, Is.EqualTo(JsonValueKind.Object));
             Assert.That(document.RootElement.GetProperty("body").GetProperty("Name").GetString(),
@@ -260,7 +260,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             ];
             using var encoder = new JsonEncoder(context, JsonEncoderOptions.Verbose);
             encoder.WriteVariantArray("Arguments", expected);
-            using JsonDocument document = JsonDocument.Parse(encoder.CloseAndReturnText());
+            using var document = JsonDocument.Parse(encoder.CloseAndReturnText());
             ArrayOf<Variant> decoded = OpcUaJsonHelper.ParseCallArguments(
                 null, document.RootElement.GetProperty("Arguments").GetRawText(), context);
 
@@ -679,7 +679,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantParsesBooleans()
         {
-            using JsonDocument doc = JsonDocument.Parse("true");
+            using var doc = JsonDocument.Parse("true");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement);
 
@@ -689,7 +689,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantParsesTypedInt32()
         {
-            using JsonDocument doc = JsonDocument.Parse("42");
+            using var doc = JsonDocument.Parse("42");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement, "Int32");
 
@@ -699,7 +699,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantParsesTypedDouble()
         {
-            using JsonDocument doc = JsonDocument.Parse("1.5");
+            using var doc = JsonDocument.Parse("1.5");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement, "Double");
 
@@ -742,7 +742,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantParsesUntypedNumberAsInt32()
         {
-            using JsonDocument doc = JsonDocument.Parse("7");
+            using var doc = JsonDocument.Parse("7");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement);
 
@@ -752,7 +752,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantParsesLargeNumberAsInt64()
         {
-            using JsonDocument doc = JsonDocument.Parse(
+            using var doc = JsonDocument.Parse(
                 long.MaxValue.ToString(CultureInfo.InvariantCulture));
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement);
@@ -763,7 +763,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantParsesFractionalNumberAsDouble()
         {
-            using JsonDocument doc = JsonDocument.Parse("3.14");
+            using var doc = JsonDocument.Parse("3.14");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement);
 
@@ -773,7 +773,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantParsesTypedDateTime()
         {
-            using JsonDocument doc = JsonDocument.Parse("\"2024-01-01T00:00:00Z\"");
+            using var doc = JsonDocument.Parse("\"2024-01-01T00:00:00Z\"");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement, "DateTime");
 
@@ -787,7 +787,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantParsesString()
         {
-            using JsonDocument doc = JsonDocument.Parse("\"hello\"");
+            using var doc = JsonDocument.Parse("\"hello\"");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement);
 
@@ -797,7 +797,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantReturnsNullVariantForJsonNull()
         {
-            using JsonDocument doc = JsonDocument.Parse("null");
+            using var doc = JsonDocument.Parse("null");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement);
 
@@ -807,7 +807,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void JsonElementToVariantFallsBackToRawTextForArrays()
         {
-            using JsonDocument doc = JsonDocument.Parse("[1,2,3]");
+            using var doc = JsonDocument.Parse("[1,2,3]");
 
             Variant variant = OpcUaJsonHelper.JsonElementToVariant(doc.RootElement);
 
@@ -877,7 +877,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
 
         private static Variant ParseVariant(string json, string? dataType = null)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             return OpcUaJsonHelper.JsonElementToVariant(
                 document.RootElement,
                 dataType);

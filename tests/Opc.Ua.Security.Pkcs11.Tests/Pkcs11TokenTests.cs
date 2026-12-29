@@ -277,7 +277,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
                 RSASignaturePadding.Pkcs1);
             using System.Security.Cryptography.X509Certificates.X509Certificate2 created =
                 request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
-            using Certificate peer = Certificate.FromRawData(created.RawData);
+            using var peer = Certificate.FromRawData(created.RawData);
 
             await store.AddAsync(peer).ConfigureAwait(false);
             using CertificateCollection added = await store
@@ -303,7 +303,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             using Pkcs11CertificateStore store = OpenStore();
             using Certificate? identity = await LoadFirstKeyAsync(store).ConfigureAwait(false);
             Assert.That(identity, Is.Not.Null);
-            using Certificate publicOnly = Certificate.FromRawData(identity!.RawData);
+            using var publicOnly = Certificate.FromRawData(identity!.RawData);
 
             bool deleted = await store.DeleteAsync(publicOnly.Thumbprint).ConfigureAwait(false);
             await store.AddAsync(publicOnly).ConfigureAwait(false);

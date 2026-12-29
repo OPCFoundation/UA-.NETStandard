@@ -217,7 +217,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
 
             var groups = new List<WotOrganizationalGroup>();
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
             if (projection is not null && !projection.OrganizingLinks.IsNull)
             {
                 for (int i = 0; i < projection.OrganizingLinks.Count; i++)

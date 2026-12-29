@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,7 +65,7 @@ namespace Opc.Ua.Scales.Tests
             {
                 AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(
                     async () => await m_fixture.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
-                var failures = failure!.Flatten().InnerExceptions;
+                ReadOnlyCollection<Exception> failures = failure!.Flatten().InnerExceptions;
                 Assert.That(failures, Has.Count.EqualTo(1));
                 Assert.That(failures[0], Is.SameAs(m_expectedShutdownFailure));
             }
@@ -1243,7 +1244,7 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(first.IsCompleted, Is.False, "a disposal after Dispose still waits for the callback");
             Assert.That(second.IsCompleted, Is.False, "every caller awaits the same completion");
             release.Set();
-            Task all = Task.WhenAll(first, second);
+            var all = Task.WhenAll(first, second);
             Task winner = await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
             Assert.That(winner, Is.SameAs(all));
             Assert.That(start.IsCompleted, Is.True);
@@ -1441,7 +1442,7 @@ namespace Opc.Ua.Scales.Tests
             var resource = new GatedShutdownResource(pauseDuringStop, stopGate);
             ScaleRuntimeServices services = m_scale.Services;
             services.OwnResource(resource);
-            Task first = Task.Run(async () =>
+            var first = Task.Run(async () =>
             {
                 if (asyncFirst)
                 {
@@ -1496,7 +1497,7 @@ namespace Opc.Ua.Scales.Tests
             };
             try
             {
-                Task fired = Task.Run(() => m_clock.Advance(TimeSpan.FromMilliseconds(1000)));
+                var fired = Task.Run(() => m_clock.Advance(TimeSpan.FromMilliseconds(1000)));
                 Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
 
                 m_controller.Dispose();

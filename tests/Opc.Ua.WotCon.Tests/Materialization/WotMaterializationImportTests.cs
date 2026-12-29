@@ -134,7 +134,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 }
                 """);
 
-            using WotDocument projection = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var projection = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 """
                 {
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",

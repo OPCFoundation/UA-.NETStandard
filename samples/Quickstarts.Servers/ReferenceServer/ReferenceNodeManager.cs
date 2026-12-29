@@ -890,7 +890,7 @@ namespace Quickstarts.ReferenceServer
                 null,
                 RequestType.HistoryUpdate,
                 RequestLifetime.None);
-            var systemContext = Context.DefaultSystemContext.Copy(operationContext);
+            ServerSystemContext systemContext = Context.DefaultSystemContext.Copy(operationContext);
             var historianContext = new HistorianOperationContext(
                 systemContext,
                 operationContext,
@@ -1161,7 +1161,7 @@ namespace Quickstarts.ReferenceServer
                     serverTimestamp: now.AddSeconds(-(ii * 10))));
             }
             using var opContext = new OperationContext(new RequestHeader(), null, RequestType.HistoryUpdate, RequestLifetime.None);
-            var systemContext = Context.DefaultSystemContext.Copy(opContext);
+            ServerSystemContext systemContext = Context.DefaultSystemContext.Copy(opContext);
             var historianContext = new HistorianOperationContext(systemContext, opContext, null, HistoryUpdateType.Insert);
             _ = await m_historian!.InsertAsync(historianContext, nodeId, seed, cancellationToken).ConfigureAwait(false);
         }

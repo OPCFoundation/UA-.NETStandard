@@ -546,7 +546,7 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < registrations.Count; ii++)
             {
                 InstanceHookRegistration registration = registrations[ii];
-                NodeId typeId = ExpandedNodeId.ToNodeId(registration.TypeDefinitionId, Server.NamespaceUris);
+                var typeId = ExpandedNodeId.ToNodeId(registration.TypeDefinitionId, Server.NamespaceUris);
                 if (typeId.IsNull)
                 {
                     if (m_logger.IsEnabled(LogLevel.Debug))
@@ -587,7 +587,7 @@ namespace Opc.Ua.Server
                 for (int ii = 0; ii < definition.NodeHooks.Count; ii++)
                 {
                     NodeHookRegistration registration = definition.NodeHooks[ii];
-                    NodeId nodeId = ExpandedNodeId.ToNodeId(registration.NodeId, Server.NamespaceUris);
+                    var nodeId = ExpandedNodeId.ToNodeId(registration.NodeId, Server.NamespaceUris);
                     NodeState? node = nodeId.IsNull ? null : Find(nodeId);
                     if (node == null)
                     {

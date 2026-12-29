@@ -198,7 +198,7 @@ namespace Opc.Ua.SourceGeneration
                     return;
                 }
             }
-            var source = new StringBuilder(CodeTemplates.CodeHeader).Append(
+            StringBuilder source = new StringBuilder(CodeTemplates.CodeHeader).Append(
                 "\r\nnamespace Opc.Ua.ECM\r\n{\r\n" +
                 "    /// <summary>\r\n    /// Copies the verified ECM primitive structures.\r\n    /// </summary>\r\n" +
                 "    internal static class EcmPublicationCopies\r\n    {\r\n");

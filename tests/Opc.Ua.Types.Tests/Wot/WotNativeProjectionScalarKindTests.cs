@@ -190,7 +190,7 @@ namespace Opc.Ua.Types.Tests.Wot
         private static List<WotDiagnostic> Read(
             string json, out UANodeSet? nodeSet)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             var diagnostics = new List<WotDiagnostic>();
             nodeSet = WotNativeProjection.Read(
                 document.RootElement, new WotNodeSetConverterOptions(), diagnostics);

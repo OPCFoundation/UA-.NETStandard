@@ -39,7 +39,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Dictionary<string, string?> values = Inputs();
             values["reportSoftwareStatus"] = statusText;
 
-            OnboardingSoftwareStatus? report = OnboardingSoftwareStatus.FromConfiguration(Configuration(values));
+            var report = OnboardingSoftwareStatus.FromConfiguration(Configuration(values));
 
             Assert.That(report, Is.Not.Null);
             Assert.That(report!.ProductInstanceUri, Is.EqualTo("urn:test:device"));

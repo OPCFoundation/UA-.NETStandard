@@ -130,7 +130,9 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
     /// <see cref="FileSystemClient"/> handles hang off the dead session.
     /// </summary>
     public Task OnConnectionStateChangedAsync(CancellationToken cancellationToken)
-        => AttachConfiguredRootsAsync(m_host.Connection.CurrentSession, cancellationToken);
+    {
+        return AttachConfiguredRootsAsync(m_host.Connection.CurrentSession, cancellationToken);
+    }
 
     internal async Task AttachConfiguredRootsAsync(ISession? session, CancellationToken cancellationToken)
     {
@@ -578,7 +580,7 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
     {
         try
         {
-            FileSystemClient client = FileSystemClient.OpenServerFileSystem(session);
+            var client = FileSystemClient.OpenServerFileSystem(session);
             var root = new FsNode(client, "Server.FileSystem", m_log);
             Roots.Add(root);
             m_attachedRoots.Add(ObjectIds.FileSystem);
@@ -697,8 +699,7 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
     {
         ArrayOf<BrowseDescription> browse = new BrowseDescription[]
         {
-            new BrowseDescription
-            {
+            new() {
                 NodeId = nodeId,
                 BrowseDirection = BrowseDirection.Forward,
                 ReferenceTypeId = ReferenceTypeIds.HasTypeDefinition,
@@ -747,8 +748,7 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
             }
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = current,
                     BrowseDirection = BrowseDirection.Inverse,
                     ReferenceTypeId = ReferenceTypeIds.HasSubtype,
@@ -791,8 +791,7 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
     {
         ArrayOf<BrowseDescription> browse = new BrowseDescription[]
         {
-            new BrowseDescription
-            {
+            new() {
                 NodeId = fileId,
                 BrowseDirection = BrowseDirection.Inverse,
                 ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,

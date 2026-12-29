@@ -15,8 +15,11 @@ namespace UaLens.Tests.Diagnose;
 
 public sealed partial class BenchmarkRunnerLifetimeTests
 {
-    private static BenchmarkTarget Target(BenchmarkMode mode) => new(
+    private static BenchmarkTarget Target(BenchmarkMode mode)
+    {
+        return new(
         mode, new NodeId("target", 2), new NodeId("owner", 2), BuiltInType.Int32, ValueRanks.Scalar, [], "Target");
+    }
 
     private static Mock<ISession> Session(Func<Task> operation)
     {

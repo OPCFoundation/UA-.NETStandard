@@ -367,9 +367,20 @@ namespace Opc.Ua.Client
                 return position;
             }
 
-            public override void Flush() => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override void Flush()
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long value)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
 
 #pragma warning disable CA2213 // Caller owns the stream. TODO: express borrowed ownership when analyzers support it.
             private readonly Stream m_source;

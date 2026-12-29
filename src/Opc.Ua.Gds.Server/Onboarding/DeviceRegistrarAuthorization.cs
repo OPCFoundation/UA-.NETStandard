@@ -76,7 +76,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             cancellationToken.ThrowIfCancellationRequested();
             RequireAuthenticatedChannel(context);
             var session = (ISessionSystemContext)context;
-            NodeId role = ExpandedNodeId.ToNodeId(roleId, context.NamespaceUris);
+            var role = ExpandedNodeId.ToNodeId(roleId, context.NamespaceUris);
             if (role.IsNull || !session.UserIdentity!.GrantedRoleIds.Contains(role))
             {
                 throw new ServiceResultException(StatusCodes.BadUserAccessDenied);

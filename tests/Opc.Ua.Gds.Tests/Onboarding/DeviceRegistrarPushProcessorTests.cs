@@ -3675,7 +3675,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     {
                         reported.Add(EffectiveCertificateTypeId);
                     }
-                    ArrayOf<NodeId> types = reported.ToArrayOf();
+                    var types = reported.ToArrayOf();
                     ArrayOf<ByteString> certificates = reportsCertificate ? [CurrentCertificate] :
                         ArrayOf<ByteString>.Empty;
                     return [Variant.From(types), Variant.From(certificates)];

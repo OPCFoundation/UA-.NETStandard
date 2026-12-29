@@ -196,7 +196,7 @@ namespace Opc.Ua.PubSub.Encoding.Json
             ExpandedNodeId unregisteredTypeId = ExpandedNodeId.Null;
             if (builtInType == BuiltInType.ExtensionObject && !dataType.IsNull)
             {
-                ExpandedNodeId absoluteTypeId = NodeId.ToExpandedNodeId(dataType, context.NamespaceUris);
+                var absoluteTypeId = NodeId.ToExpandedNodeId(dataType, context.NamespaceUris);
                 if (absoluteTypeId.IsNull)
                 {
                     absoluteTypeId = dataType;

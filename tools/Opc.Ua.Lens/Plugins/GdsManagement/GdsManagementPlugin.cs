@@ -216,9 +216,15 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
         UpdateStatus();
     }
 
-    private bool OuterIsSuitable() => GdsSessionHelper.IsOuterSuitable(m_host.Connection.CurrentSession);
+    private bool OuterIsSuitable()
+    {
+        return GdsSessionHelper.IsOuterSuitable(m_host.Connection.CurrentSession);
+    }
 
-    private bool OuterIsInsecure() => GdsSessionHelper.IsOuterInsecure(m_host.Connection.CurrentSession);
+    private bool OuterIsInsecure()
+    {
+        return GdsSessionHelper.IsOuterInsecure(m_host.Connection.CurrentSession);
+    }
 
     private void SetSecondaryConnected(bool value)
     {
@@ -827,7 +833,7 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
             string endpoint = m_operationsClient?.EndpointUrl
                 ?? m_boundEndpoint?.EndpointUrl
                 ?? EndpointUrl;
-            GdsIssuanceTarget target = GdsIssuanceTarget.Create(
+            var target = GdsIssuanceTarget.Create(
                 sel, m_host.Workspace.CurrentRegisteredApp, endpoint, certificateTypeId, https);
             IGdsManagementClient? client = await GetOperationsClientAsync(CancellationToken.None).ConfigureAwait(true);
             if (client is null)
@@ -1045,7 +1051,7 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
     /// </summary>
     private async Task ResolveAllRecordsAsync(IGdsManagementClient client, CancellationToken cancellationToken)
     {
-        var snapshot = AllApps.ToArray();
+        RegisteredApp[] snapshot = AllApps.ToArray();
         for (int i = 0; i < snapshot.Length; i++)
         {
             RegisteredApp app = snapshot[i];
@@ -1064,7 +1070,7 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
                 }
 
                 ApplicationRecordDataType rec = hits[0];
-                RegisteredApp resolved = RegisteredApp.FromRecord(rec, client.EndpointUrl);
+                var resolved = RegisteredApp.FromRecord(rec, client.EndpointUrl);
                 int idx = AllApps.IndexOf(app);
                 if (idx >= 0)
                 {

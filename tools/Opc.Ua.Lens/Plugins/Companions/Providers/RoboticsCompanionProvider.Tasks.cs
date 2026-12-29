@@ -175,7 +175,7 @@ internal sealed partial class RoboticsCompanionProvider
     {
         RoboticsMethodBinding state = await ReadStateBindingAsync(context, target, cancellationToken)
             .ConfigureAwait(false);
-        NodeId expected = ExpandedNodeId.ToNodeId(command.RequiredState, context.Session.NamespaceUris);
+        var expected = ExpandedNodeId.ToNodeId(command.RequiredState, context.Session.NamespaceUris);
         if (state.Values[1] != Variant.From(expected))
         {
             throw new ServiceResultException(

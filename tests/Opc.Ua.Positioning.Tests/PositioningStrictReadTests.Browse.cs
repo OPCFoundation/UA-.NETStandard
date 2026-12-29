@@ -18,7 +18,7 @@ namespace Opc.Ua.Positioning.Tests
         public async Task BrowseAtExactReferenceAndPageLimitsCompletesWithoutReleasingConsumedTokensAsync()
         {
             Mock<ISession> session = CreateSession();
-            ByteString token = ByteString.From(1);
+            var token = ByteString.From(1);
             SetupBrowse(
                 session,
                 () => new BrowseResult
@@ -67,8 +67,8 @@ namespace Opc.Ua.Positioning.Tests
             bool emptyReleaseResults)
         {
             Mock<ISession> session = CreateSession();
-            ByteString first = ByteString.From(2);
-            ByteString second = ByteString.From(3);
+            var first = ByteString.From(2);
+            var second = ByteString.From(3);
             SetupBrowse(
                 session,
                 () => new BrowseResult
@@ -111,7 +111,7 @@ namespace Opc.Ua.Positioning.Tests
         public async Task EmptyAndReusedContinuationPagesCountTowardsTheLimitAsync()
         {
             Mock<ISession> session = CreateSession();
-            ByteString point = ByteString.From(4);
+            var point = ByteString.From(4);
             SetupBrowse(session, () => new BrowseResult { ContinuationPoint = point });
             int nextCalls = 0;
             SetupNext(
@@ -151,7 +151,7 @@ namespace Opc.Ua.Positioning.Tests
         public async Task EmptyTerminalPageAtExactPageLimitCompletesAsync()
         {
             Mock<ISession> session = CreateSession();
-            ByteString point = ByteString.From(5);
+            var point = ByteString.From(5);
             SetupBrowse(session, () => new BrowseResult { ContinuationPoint = point });
             SetupNext(
                 session,
@@ -180,8 +180,8 @@ namespace Opc.Ua.Positioning.Tests
         {
             Mock<ISession> session = CreateSession();
             using var cancellation = new CancellationTokenSource();
-            ByteString first = ByteString.From(6);
-            ByteString second = ByteString.From(7);
+            var first = ByteString.From(6);
+            var second = ByteString.From(7);
             SetupBrowse(
                 session,
                 () =>
@@ -223,7 +223,7 @@ namespace Opc.Ua.Positioning.Tests
         {
             Mock<ISession> session = CreateSession();
             using var cancellation = new CancellationTokenSource();
-            ByteString point = ByteString.From(8);
+            var point = ByteString.From(8);
             SetupBrowse(session, () => new BrowseResult { ContinuationPoint = point });
             session.Setup(
                 s => s.BrowseNextAsync(
@@ -256,7 +256,7 @@ namespace Opc.Ua.Positioning.Tests
         public async Task PrimaryAndCleanupFailuresAreBothRetainedAsync()
         {
             Mock<ISession> session = CreateSession();
-            ByteString point = ByteString.From(9);
+            var point = ByteString.From(9);
             SetupBrowse(
                 session,
                 () => new BrowseResult
@@ -297,9 +297,9 @@ namespace Opc.Ua.Positioning.Tests
         public async Task MalformedNextResponseReleasesOldAndReturnedTokensWithoutDuplicatesAsync()
         {
             Mock<ISession> session = CreateSession();
-            ByteString first = ByteString.From(10);
-            ByteString second = ByteString.From(11);
-            ByteString third = ByteString.From(12);
+            var first = ByteString.From(10);
+            var second = ByteString.From(11);
+            var third = ByteString.From(12);
             SetupBrowse(session, () => new BrowseResult { ContinuationPoint = first });
             session.Setup(
                 s => s.BrowseNextAsync(
@@ -331,7 +331,7 @@ namespace Opc.Ua.Positioning.Tests
         public async Task NonGoodBrowseStatusIsPreservedAndReturnedContinuationIsReleasedAsync(StatusCode status)
         {
             Mock<ISession> session = CreateSession();
-            ByteString point = ByteString.From(13);
+            var point = ByteString.From(13);
             SetupBrowse(session, () => new BrowseResult { StatusCode = status, ContinuationPoint = point });
             var released = new List<ByteString>();
             SetupRelease(session, released);
@@ -527,7 +527,7 @@ namespace Opc.Ua.Positioning.Tests
         {
             Mock<ISession> session = CreateSession();
             using var cancellation = new CancellationTokenSource();
-            ByteString point = ByteString.From(17);
+            var point = ByteString.From(17);
             SetupBrowse(
                 session,
                 () =>

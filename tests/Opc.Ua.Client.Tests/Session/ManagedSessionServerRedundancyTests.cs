@@ -112,7 +112,7 @@ namespace Opc.Ua.Client.Tests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
             set.Primary.SetServiceLevel(ServiceLevels.Maximum);
-            var builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
+            ManagedSessionBuilder builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
                 .UseEndpoint(set.Primary.Url)
                 .WithUserIdentity(new UserIdentity("user1", "password"u8))
                 .WithServerRedundancyOptions(new ServerRedundancyOptions
@@ -157,7 +157,7 @@ namespace Opc.Ua.Client.Tests
             ConfiguredEndpoint discoveryResult = set.Primary.Endpoint;
             Assert.That(discoveryResult.Description.Server.ApplicationUri, Is.EqualTo(set.Primary.ApplicationUri));
             Assert.That(discoveryResult.Description.ServerCertificate.IsEmpty, Is.False);
-            var builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
+            ManagedSessionBuilder builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
                 .UseEndpoint(discoveryResult)
                 .WithUserIdentity(new UserIdentity("user1", "password"u8));
             if (tokenReuseOnly)
@@ -202,7 +202,7 @@ namespace Opc.Ua.Client.Tests
                 new ServerRedundancyOptions(), timeout.Token).ConfigureAwait(false);
             SessionHandoff handoff = await original.RetireAsync(timeout.Token).ConfigureAwait(false);
             int activations = set.Primary.ActivatedIdentityTypes.Count;
-            var builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
+            ManagedSessionBuilder builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
                 .WithServerRedundancy()
                 .TakeOver(handoff);
             if (supplyCachedEndpoint)

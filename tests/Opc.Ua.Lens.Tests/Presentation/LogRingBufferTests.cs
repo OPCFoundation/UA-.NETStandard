@@ -40,7 +40,7 @@ public sealed class LogRingBufferTests
     public async Task ConcurrentProducersNeverPublishPartialEntriesOrAdvancePastUnseenEntries()
     {
         var buffer = new LogRingBuffer(2048);
-        Task producers = Task.WhenAll(Enumerable.Range(0, 8).Select(producer => Task.Run(() =>
+        var producers = Task.WhenAll(Enumerable.Range(0, 8).Select(producer => Task.Run(() =>
         {
             for (int i = 0; i < 200; i++)
             {
@@ -76,6 +76,8 @@ public sealed class LogRingBufferTests
         }
     }
 
-    private static LogEntry Entry(int id) =>
-        new(DateTime.UnixEpoch, LogLevel.Information, "test", id.ToString(CultureInfo.InvariantCulture));
+    private static LogEntry Entry(int id)
+    {
+        return new(DateTime.UnixEpoch, LogLevel.Information, "test", id.ToString(CultureInfo.InvariantCulture));
+    }
 }

@@ -1285,7 +1285,7 @@ namespace Opc.Ua.Server
                 {
                     MonitoredItemSourceSnapshot source = binding.CaptureSource();
                     if (source.Revision != expectedSourceRevision ||
-                        source.Generation is not null && !source.Generation.Identifies(generation))
+                        (source.Generation is not null && !source.Generation.Identifies(generation)))
                     {
                         return ServiceResult.Good;
                     }
@@ -6324,7 +6324,7 @@ namespace Opc.Ua.Server
                 catch (Exception e) when (e is not OperationCanceledException ||
                     !cancellationToken.IsCancellationRequested)
                 {
-                    ServiceResult error = ServiceResult.Create(
+                    var error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to read the external values.");
                     for (int jj = 0; jj < batch.Length; jj++)
                     {
@@ -7058,7 +7058,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception e)
                 {
-                    ServiceResult error = ServiceResult.Create(
+                    var error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to write the external values.");
                     for (int jj = 0; jj < batch.Length; jj++)
                     {
@@ -10813,7 +10813,7 @@ namespace Opc.Ua.Server
             if (decision.Kind == MonitoredItemCreateDecisionKind.Custom)
             {
                 bool admitted = NodeManagerEventSources.TryBeginCustomSourceCreation(Server, this, out var admission);
-                using var creationAdmission = admission;
+                using NodeManagerEventSources.SourceEmissionAdmission? creationAdmission = admission;
                 if (!admitted || m_monitoredItemManager is not ICustomMonitoredItemManager customManager)
                 {
                     prepared.Error = StatusCodes.BadNotSupported;
@@ -11445,7 +11445,7 @@ namespace Opc.Ua.Server
         {
             // an error has no SourceTimestamp: with one, an aggregate monitored item would take
             // it for a raw value with a Bad StatusCode and pass it to its calculator.
-            DataValue value = DataValue.FromStatusCode(error.StatusCode, serverTimestamp);
+            var value = DataValue.FromStatusCode(error.StatusCode, serverTimestamp);
             QueueInitialValue(
                 monitoredItem,
                 value,

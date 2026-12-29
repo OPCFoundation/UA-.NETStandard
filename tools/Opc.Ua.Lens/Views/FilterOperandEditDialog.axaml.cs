@@ -411,7 +411,7 @@ internal sealed partial class FilterOperandEditDialog : Window
         var elements = new List<RelativePathElement>();
         try
         {
-            RelativePathFormatter formatter = RelativePathFormatter.Parse(text.Trim());
+            var formatter = RelativePathFormatter.Parse(text.Trim());
             foreach (RelativePathFormatter.Element el in formatter.Elements)
             {
                 var parsed = new RelativePathElement

@@ -30,18 +30,18 @@ internal sealed partial class AddItemDialog : Window
             ? $"Event subscription (default EventFilter) — {node.NodeClass}"
             : $"Value subscription — {node.NodeClass}";
 
-        var samplingMs = this.RequiredControl<TextBox>("SamplingMs");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        TextBox samplingMs = this.RequiredControl<TextBox>("SamplingMs");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
-        var filterHeader = this.RequiredControl<TextBlock>("FilterHeader");
-        var triggerLabel = this.RequiredControl<TextBlock>("TriggerLabel");
-        var triggerCombo = this.RequiredControl<ComboBox>("TriggerCombo");
-        var deadbandTypeLabel = this.RequiredControl<TextBlock>("DeadbandTypeLabel");
-        var deadbandTypeCombo = this.RequiredControl<ComboBox>("DeadbandTypeCombo");
-        var deadbandValueLabel = this.RequiredControl<TextBlock>("DeadbandValueLabel");
-        var deadbandValueBox = this.RequiredControl<TextBox>("DeadbandValueBox");
-        var error = this.RequiredControl<TextBlock>("ValidationError");
+        TextBlock filterHeader = this.RequiredControl<TextBlock>("FilterHeader");
+        TextBlock triggerLabel = this.RequiredControl<TextBlock>("TriggerLabel");
+        ComboBox triggerCombo = this.RequiredControl<ComboBox>("TriggerCombo");
+        TextBlock deadbandTypeLabel = this.RequiredControl<TextBlock>("DeadbandTypeLabel");
+        ComboBox deadbandTypeCombo = this.RequiredControl<ComboBox>("DeadbandTypeCombo");
+        TextBlock deadbandValueLabel = this.RequiredControl<TextBlock>("DeadbandValueLabel");
+        TextBox deadbandValueBox = this.RequiredControl<TextBox>("DeadbandValueBox");
+        TextBlock error = this.RequiredControl<TextBlock>("ValidationError");
         samplingMs.TextChanged += (_, _) => MonitoredItemValidation.ClearError(error, samplingMs);
         deadbandValueBox.TextChanged += (_, _) => MonitoredItemValidation.ClearError(error, deadbandValueBox);
 

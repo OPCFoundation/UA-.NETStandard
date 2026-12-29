@@ -51,12 +51,12 @@ internal sealed partial class AddObjectChildrenDialog : Window
             (eventNotifier.Value & Opc.Ua.EventNotifiers.SubscribeToEvents) != 0;
         bool hasVars = childVariableCount > 0;
 
-        var eventsRadio = this.RequiredControl<RadioButton>("EventsRadio");
-        var varsRadio = this.RequiredControl<RadioButton>("VariablesRadio");
-        var bothRadio = this.RequiredControl<RadioButton>("BothRadio");
-        var samplingMs = this.RequiredControl<TextBox>("SamplingMs");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        RadioButton eventsRadio = this.RequiredControl<RadioButton>("EventsRadio");
+        RadioButton varsRadio = this.RequiredControl<RadioButton>("VariablesRadio");
+        RadioButton bothRadio = this.RequiredControl<RadioButton>("BothRadio");
+        TextBox samplingMs = this.RequiredControl<TextBox>("SamplingMs");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         eventsRadio.IsEnabled = hasEvents;
         varsRadio.IsEnabled = hasVars;

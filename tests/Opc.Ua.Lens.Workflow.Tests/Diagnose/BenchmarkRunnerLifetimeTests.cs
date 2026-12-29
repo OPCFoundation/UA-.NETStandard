@@ -56,8 +56,8 @@ public sealed partial class BenchmarkRunnerLifetimeTests
                 Assert.That(plugin.IsRunning, Is.False);
                 Assert.That(plugin.SnapshotCurrentRun().Configuration, Is.Not.Null);
 
-                Guid oldRun = Guid.NewGuid();
-                Guid successor = Guid.NewGuid();
+                var oldRun = Guid.NewGuid();
+                var successor = Guid.NewGuid();
                 plugin.StartMeasurements(oldRun);
                 plugin.HandleSample(new BenchmarkSample(oldRun, 1, 10, true));
                 plugin.StartMeasurements(successor);

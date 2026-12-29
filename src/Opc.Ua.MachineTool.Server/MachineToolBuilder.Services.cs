@@ -99,7 +99,7 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Validates provider-backed directory selection before the machine factory runs.
         /// </summary>
-        private partial async ValueTask PrepareIntegratedServicesAsync(CancellationToken cancellationToken)
+        private async partial ValueTask PrepareIntegratedServicesAsync(CancellationToken cancellationToken)
         {
             if (m_fileSystem == null)
             {

@@ -68,11 +68,20 @@ namespace UaLens.Plugins.Companions
             return CanInspect() && !HasViewport && ShowViewport && m_valueBinding is not null;
         }
 
-        private bool CanStopViewport() => HasViewport;
+        private bool CanStopViewport()
+        {
+            return HasViewport;
+        }
 
-        private bool CanUseViewport() => !m_closing && !IsBusy && !IsOffline && IsViewportRunning;
+        private bool CanUseViewport()
+        {
+            return !m_closing && !IsBusy && !IsOffline && IsViewportRunning;
+        }
 
-        private bool CanRenderSimulatedVision() => CanUseViewport() && SelectedSimulatedCamera is not null;
+        private bool CanRenderSimulatedVision()
+        {
+            return CanUseViewport() && SelectedSimulatedCamera is not null;
+        }
 
         [RelayCommand(CanExecute = nameof(CanStartViewport))]
         private Task StartViewportAsync(CancellationToken cancellationToken)

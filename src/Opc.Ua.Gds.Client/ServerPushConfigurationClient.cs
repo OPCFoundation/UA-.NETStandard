@@ -1205,7 +1205,7 @@ namespace Opc.Ua.Gds.Client
             {
                 return m_serverConfiguration ?? throw new ServiceResultException(StatusCodes.BadInvalidState);
             }
-            NodeId nodeId = ExpandedNodeId.ToNodeId(configurationId, session.NamespaceUris);
+            var nodeId = ExpandedNodeId.ToNodeId(configurationId, session.NamespaceUris);
             if (nodeId.IsNull || nodeId.NamespaceIndex == 0)
             {
                 throw new ServiceResultException(
@@ -1475,7 +1475,7 @@ namespace Opc.Ua.Gds.Client
                     "The ConfigurationFile node does not expose CurrentVersion.");
             }
 
-            NodeId versionNodeId = ExpandedNodeId.ToNodeId(
+            var versionNodeId = ExpandedNodeId.ToNodeId(
                 translated.Results[0].Targets[0].TargetId,
                 session.NamespaceUris);
             if (versionNodeId.IsNull)
@@ -1547,7 +1547,7 @@ namespace Opc.Ua.Gds.Client
                     result.Targets.Count == 1 &&
                     result.Targets[0].RemainingPathIndex == uint.MaxValue)
                 {
-                    NodeId id = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, session.NamespaceUris);
+                    var id = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, session.NamespaceUris);
                     DataValue value = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
                     if (StatusCode.IsBad(value.StatusCode))
                     {
@@ -1571,7 +1571,7 @@ namespace Opc.Ua.Gds.Client
             uint advertisedLimit = fileLimit;
             if (advertisedLimit == 0)
             {
-                var (values, _) = await session.ReadValuesAsync(
+                (ArrayOf<DataValue> values, ArrayOf<ServiceResult> _) = await session.ReadValuesAsync(
                     [Ua.VariableIds.Server_ServerCapabilities_MaxByteStringLength], ct).ConfigureAwait(false);
                 if (values.Count != 1)
                 {

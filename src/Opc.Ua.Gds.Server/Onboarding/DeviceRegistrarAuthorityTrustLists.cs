@@ -186,7 +186,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
             }
-            NodeId role = ExpandedNodeId.ToNodeId(
+            var role = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectIds.WellKnownRole_RegistrarAdmin, context.NamespaceUris);
             if (role.IsNull || !identity.GrantedRoleIds.Contains(role))
             {
@@ -199,7 +199,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// </summary>
         private static void ConfigurePermissions(NodeState root, ISystemContext context)
         {
-            NodeId role = ExpandedNodeId.ToNodeId(
+            var role = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectIds.WellKnownRole_RegistrarAdmin, context.NamespaceUris);
             if (role.IsNull)
             {

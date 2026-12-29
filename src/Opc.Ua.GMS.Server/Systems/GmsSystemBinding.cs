@@ -218,7 +218,7 @@ namespace Opc.Ua.GMS.Server
         {
             foreach ((string name, DataValue value) in fields)
             {
-                BaseVariableState? node = parent.FindChild(m_context.Context, GmsName(name)) as BaseVariableState;
+                var node = parent.FindChild(m_context.Context, GmsName(name)) as BaseVariableState;
                 if (node == null && value.IsNull)
                 {
                     continue;
@@ -278,12 +278,18 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Tests explicit selection of a native capability.
         /// </summary>
-        private bool Has(GmsFeatures feature) => (m_options.Features & feature) != 0;
+        private bool Has(GmsFeatures feature)
+        {
+            return (m_options.Features & feature) != 0;
+        }
 
         /// <summary>
         /// Reports a rejected coherent provider observation.
         /// </summary>
-        private static ServiceResultException Invalid(string message) => new(StatusCodes.BadInvalidArgument, message);
+        private static ServiceResultException Invalid(string message)
+        {
+            return new(StatusCodes.BadInvalidArgument, message);
+        }
 
         /// <summary>The containing namespace owner.</summary>
         private readonly IMachineryBuildContext m_context;

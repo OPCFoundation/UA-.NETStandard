@@ -213,7 +213,7 @@ namespace Opc.Ua.WotCon.Tests.Client
         [TestCase("null-binary")]
         public async Task ValidateWithResultAsyncRejectsInvalidOutcomeShape(string shape)
         {
-            Variant valid = Variant.FromStructure(new WoTValidationOutcomeDataType
+            var valid = Variant.FromStructure(new WoTValidationOutcomeDataType
             {
                 FormatValidated = true,
                 FormatOutcome = WoTOutcomeEnum.Success

@@ -192,7 +192,7 @@ namespace Opc.Ua.Sessions.Tests
             certificateManager.AcceptError = (_, _) => false;
             try
             {
-                ConfiguredEndpoint endpoint = new ConfiguredEndpoint(
+                var endpoint = new ConfiguredEndpoint(
                     null!,
                     new EndpointDescription
                     {

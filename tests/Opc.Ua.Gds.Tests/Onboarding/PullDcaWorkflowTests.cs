@@ -159,7 +159,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task SoftwareUpdateProviderCannotMutateActiveRegistrarOrIdentity()
         {
-            var registrar = kRegistrar with
+            PullDcaRegistrar registrar = kRegistrar with
             {
                 RegistrarId = new NodeId(ByteString.From(new byte[] { 1, 2 }), 1),
                 CertificateDirectoryId = new NodeId(ByteString.From(new byte[] { 3, 4 }), 1)
@@ -1475,7 +1475,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             LocalizedText[] names = [new LocalizedText("Managed application")];
             byte[] applicationIdentifier = [41, 42];
             byte[] groupIdentifier = [43, 44];
-            var profile = kProfile with
+            PullDcaCertificateProfile profile = kProfile with
             {
                 CertificateGroupId = new NodeId(ByteString.From(groupIdentifier), 1)
             };
@@ -1696,14 +1696,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             byte[] applicationBytes = [25, 26];
             byte[] requestBytes = [27, 28];
             byte[] groupBytes = [29, 30];
-            var registrar = kRegistrar with
+            PullDcaRegistrar registrar = kRegistrar with
             {
                 RegistrarId = new NodeId(ByteString.From(registrarBytes), 1),
                 CertificateDirectoryId = new NodeId(ByteString.From(directoryBytes), 1)
             };
             var applicationId = new NodeId(ByteString.From(applicationBytes), 1);
             var requestId = new NodeId(ByteString.From(requestBytes), 1);
-            var profile = kProfile with
+            PullDcaCertificateProfile profile = kProfile with
             {
                 CertificateGroupId = new NodeId(ByteString.From(groupBytes), 1)
             };
@@ -1797,7 +1797,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             {
                 0 => default,
                 1 => [],
-                2 => [default(ByteString)],
+                2 => [default],
                 _ => [ByteString.From(ReadOnlySpan<byte>.Empty)]
             };
             await fixture.Create().RunAsync(kRegistrar, CreateRequest() with
@@ -2062,7 +2062,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task SigningRequestObserverCannotMutateActiveRequestBinding()
         {
-            var registrar = kRegistrar with
+            PullDcaRegistrar registrar = kRegistrar with
             {
                 RegistrarId = new NodeId(ByteString.From(new byte[] { 1, 2 }), 1),
                 CertificateDirectoryId = new NodeId(ByteString.From(new byte[] { 3, 4 }), 1)
@@ -2306,7 +2306,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ReceiptStoreCannotMutateActiveRequestBinding()
         {
-            var registrar = kRegistrar with
+            PullDcaRegistrar registrar = kRegistrar with
             {
                 RegistrarId = new NodeId(ByteString.From(new byte[] { 1, 2 }), 1),
                 CertificateDirectoryId = new NodeId(ByteString.From(new byte[] { 3, 4 }), 1)
@@ -2501,8 +2501,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var fixture = new Fixture();
             fixture.Connection.CertificateError = StatusCodes.BadInvalidArgument;
-            ByteString originalAnchor = ByteString.From(new byte[] { 21 });
-            ByteString finalAnchor = ByteString.From(new byte[] { 22 });
+            var originalAnchor = ByteString.From(new byte[] { 21 });
+            var finalAnchor = ByteString.From(new byte[] { 22 });
             fixture.Connection.TrustList.TrustedCertificates = [originalAnchor];
             fixture.Connection.TrustList.IssuerCertificates = [kIssuer];
             var recovery = new Mock<IPullDcaSigningRecoveryProvider>(MockBehavior.Strict);
@@ -2550,7 +2550,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task SigningRecoveryValidatorCannotMutateActiveBindingOrRecoveredCredentials()
         {
-            var registrar = kRegistrar with
+            PullDcaRegistrar registrar = kRegistrar with
             {
                 RegistrarId = new NodeId(ByteString.From(new byte[] { 1, 2 }), 1),
                 CertificateDirectoryId = new NodeId(ByteString.From(new byte[] { 3, 4 }), 1)
@@ -3921,7 +3921,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var applicationId = new NodeId("app", 2);
             var requestId = new NodeId("request", 2);
             int calls = 0;
-            await using var session = CreateConfidentialSession(_ =>
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(_ =>
             {
                 calls++;
                 return calls switch
@@ -3980,7 +3980,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var secondRequestId = new NodeId("second-request", 2);
             var requests = new List<CallMethodRequest>();
             int calls = 0;
-            await using var session = CreateConfidentialSession(request =>
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(request =>
             {
                 requests.Add(request);
                 calls++;
@@ -4047,7 +4047,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var requestId = new NodeId("request", 2);
             var order = new List<string>();
             var requests = new List<CallMethodRequest>();
-            await using var session = CreateConfidentialSession(request =>
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(request =>
             {
                 order.Add("opcua-start");
                 requests.Add(request);
@@ -4098,7 +4098,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var applicationId = new NodeId("app", 2);
             int calls = 0;
-            await using var session = CreateConfidentialSession(_ =>
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(_ =>
             {
                 calls++;
                 return Good(new NodeId("request", 2));
@@ -4130,7 +4130,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task RecoverableKeyPairBindingRejectsConnectionScopeMismatchBeforeTransport(string mismatch)
         {
             int calls = 0;
-            await using var session = CreateConfidentialSession(_ =>
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(_ =>
             {
                 calls++;
                 return Good(new NodeId("unexpected", 2));
@@ -4186,7 +4186,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var applicationId = new NodeId("app", 2);
             var requestId = new NodeId("request", 2);
-            await using var session = CreateConfidentialSession(_ => Good(requestId));
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(_ => Good(requestId));
             bool rejectCapture = !finish;
             var adapter = new PullDcaConnection(
                 session.InnerSession,
@@ -4235,10 +4235,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var ticket = new DeviceIdentityTicketType { ProductInstanceUri = "urn:device" };
             var applicationId = new NodeId("app", 2);
             var requestId = new NodeId("request", 2);
-            ByteString certificate = ByteString.From(new byte[] { 1, 2, 3 });
+            var certificate = ByteString.From(new byte[] { 1, 2, 3 });
             ArrayOf<ByteString> issuers = [certificate];
             ArrayOf<ManagerDescription> managers = [manager];
-            await using var session = CreateConfidentialSession(request =>
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(request =>
             {
                 requests.Add(request);
                 return requests.Count switch
@@ -4317,11 +4317,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var applicationId = new NodeId("app", 2);
             var requestId = new NodeId("request", 2);
-            ByteString certificate = ByteString.From(new byte[] { 1, 2 });
-            ByteString privateKeyPfx = ByteString.From(new byte[] { 3, 4 });
+            var certificate = ByteString.From(new byte[] { 1, 2 });
+            var privateKeyPfx = ByteString.From(new byte[] { 3, 4 });
             ArrayOf<ByteString> issuers = [ByteString.From(new byte[] { 5, 6 })];
             var requests = new List<CallMethodRequest>();
-            await using var session = CreateConfidentialSession(request =>
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(request =>
             {
                 requests.Add(request);
                 return requests.Count == 1
@@ -4367,10 +4367,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var applicationId = new NodeId("app", 2);
             var requestId = new NodeId("request", 2);
-            ByteString certificate = ByteString.From(new byte[] { 1 });
+            var certificate = ByteString.From(new byte[] { 1 });
             byte[] privateKey = [2, 3, 4];
             NodeId startSigningRequestMethodId = NodeId.Null;
-            await using var session = CreateConfidentialSession(request =>
+            await using SessionRequestContextTestContext session = CreateConfidentialSession(request =>
                 request.ObjectId == kRegistrar.CertificateDirectoryId
                     ? request.MethodId == startSigningRequestMethodId
                         ? Good(requestId)
@@ -4395,7 +4395,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task TrustDownloadUsesGeneratedFileMethodsEnforcesBoundAndClosesHandleWithoutDisposingSession()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.Gds.Namespaces.OpcUaGds);
             var requests = new List<CallMethodRequest>();
             var trustListId = new NodeId("trust", 2);
@@ -4438,7 +4438,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task TrustDownloadAndHandleCleanupFailuresAreBothReported()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.Gds.Namespaces.OpcUaGds);
             var requests = new List<CallMethodRequest>();
             Mock<ISession> session = CreateSession(context, request =>
@@ -4481,7 +4481,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             bool canceled, bool cleanupFails)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.Gds.Namespaces.OpcUaGds);
             Exception transfer = canceled
                 ? new OperationCanceledException("Transfer canceled.")

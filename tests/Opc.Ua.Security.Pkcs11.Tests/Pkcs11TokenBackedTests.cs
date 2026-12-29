@@ -158,7 +158,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         public void TokenLogsOutAndDisposesOnce()
         {
             using var module = new FakePkcs11Module();
-            var token = module.OpenToken();
+            Pkcs11Token token = module.OpenToken();
 
             token.Dispose();
             token.Dispose();
@@ -179,7 +179,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         public void TokenToleratesAFailedLogout()
         {
             using var module = new FakePkcs11Module { ThrowOnLogout = true };
-            var token = module.OpenToken();
+            Pkcs11Token token = module.OpenToken();
 
             Assert.DoesNotThrow(token.Dispose);
             Assert.That(module.LibraryDisposed, Is.True);
@@ -423,7 +423,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             using Pkcs11Token token = module.OpenToken();
             using Pkcs11Rsa rsa = CreateRsaKey(module, token);
             using Pkcs11Rsa sibling = CreateRsaKey(module, token);
-            using Certificate certificate = Certificate.FromRawData(module.EccCertificate);
+            using var certificate = Certificate.FromRawData(module.EccCertificate);
             using ECDsa publicKey = certificate.GetECDsaPublicKey()!;
             using var ecc = new Pkcs11ECDsa(
                 token, token.FindPrivateKey(CKK.CKK_EC, module.EccId)!, publicKey.ExportParameters(false));
@@ -679,7 +679,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
             byte[] encoded = module.IssueRsaCertificateWithForeignExponent("CN=ForeignExponent");
-            using Certificate foreign = Certificate.FromRawData(encoded);
+            using var foreign = Certificate.FromRawData(encoded);
 
             await store.AddAsync(foreign).ConfigureAwait(false);
 
@@ -711,7 +711,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate identity = Certificate.FromRawData(module.RsaCertificate);
+            using var identity = Certificate.FromRawData(module.RsaCertificate);
             module.SetCertificateId(module.RsaCertificate, []);
 
             using Certificate? loaded = await store
@@ -734,7 +734,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             options.ObjectLabel = "ecc";
             using var store = new Pkcs11CertificateStore(NUnitTelemetryContext.Create(), options, module);
             store.Open("pkcs11:token=" + FakePkcs11Module.DefaultTokenLabel, noPrivateKeys: false);
-            using Certificate identity = Certificate.FromRawData(module.EccCertificate);
+            using var identity = Certificate.FromRawData(module.EccCertificate);
 
             using Certificate? loaded = await store
                 .LoadPrivateKeyAsync(identity.Thumbprint, null, null, NodeId.Null, null)
@@ -753,7 +753,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             using var module = new FakePkcs11Module();
             module.SetIdsOfLabel("ecc", []);
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate identity = Certificate.FromRawData(module.EccCertificate);
+            using var identity = Certificate.FromRawData(module.EccCertificate);
 
             using Certificate? loaded = await store
                 .LoadPrivateKeyAsync(identity.Thumbprint, null, null, NodeId.Null, null)
@@ -807,7 +807,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using RSA peerKey = RSA.Create(2048);
+            using var peerKey = RSA.Create(2048);
             using Certificate peer = CreatePeerCertificate("CN=SecondKeyOfTheId", peerKey);
             // The token's own key comes first among the keys with this CKA_ID.
             module.AddRsaPrivateKey(module.RsaId, "rsa", peerKey.ExportParameters(false), peerKey);
@@ -826,7 +826,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using ECDsa peerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var peerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using Certificate peer = CreatePeerCertificate("CN=SecondEcKeyOfTheId", peerKey);
             // The token's own key comes first among the keys with this CKA_ID.
             module.AddEcKeyPair(module.EccId, "ecc", peerKey);
@@ -848,7 +848,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             options.ObjectLabel = "rsa";
             using var store = new Pkcs11CertificateStore(NUnitTelemetryContext.Create(), options, module);
             store.Open("pkcs11:token=" + FakePkcs11Module.DefaultTokenLabel, noPrivateKeys: false);
-            using RSA peerKey = RSA.Create(2048);
+            using var peerKey = RSA.Create(2048);
             using Certificate peer = CreatePeerCertificate("CN=SecondKeyOfTheLabel", peerKey);
             // Without a CKA_ID the key is found by the label only, after the token's own key.
             module.AddRsaPrivateKey([], "rsa", peerKey.ExportParameters(false), peerKey);
@@ -870,7 +870,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             options.ObjectLabel = "ecc";
             using var store = new Pkcs11CertificateStore(NUnitTelemetryContext.Create(), options, module);
             store.Open("pkcs11:token=" + FakePkcs11Module.DefaultTokenLabel, noPrivateKeys: false);
-            using ECDsa peerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var peerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using Certificate peer = CreatePeerCertificate("CN=SecondEcKeyOfTheLabel", peerKey);
             // Without a CKA_ID the key is found by the label only, after the token's own key.
             module.AddEcKeyPair([], "ecc", peerKey);
@@ -895,7 +895,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             options.ObjectLabel = "ecc";
             using var store = new Pkcs11CertificateStore(NUnitTelemetryContext.Create(), options, module);
             store.Open("pkcs11:token=" + FakePkcs11Module.DefaultTokenLabel, noPrivateKeys: false);
-            using Certificate identity = Certificate.FromRawData(module.EccCertificate);
+            using var identity = Certificate.FromRawData(module.EccCertificate);
 
             using Certificate? loaded = await store
                 .LoadPrivateKeyAsync(identity.Thumbprint, null, null, NodeId.Null, null)
@@ -919,7 +919,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             options.ObjectLabel = "rsa";
             using var store = new Pkcs11CertificateStore(NUnitTelemetryContext.Create(), options, module);
             store.Open("pkcs11:token=" + FakePkcs11Module.DefaultTokenLabel, noPrivateKeys: false);
-            using Certificate identity = Certificate.FromRawData(module.RsaCertificate);
+            using var identity = Certificate.FromRawData(module.RsaCertificate);
 
             using Certificate? loaded = await store
                 .LoadPrivateKeyAsync(identity.Thumbprint, null, null, NodeId.Null, null)
@@ -940,7 +940,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             module.InsertStaleEcPublicKey([0x09]);
             module.SetCertificateId(module.EccCertificate, []);
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate identity = Certificate.FromRawData(module.EccCertificate);
+            using var identity = Certificate.FromRawData(module.EccCertificate);
 
             using Certificate? loaded = await store
                 .LoadPrivateKeyAsync(identity.Thumbprint, null, null, NodeId.Null, null)
@@ -964,7 +964,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             options.ObjectId = new ByteString(module.EccId);
             using var store = new Pkcs11CertificateStore(NUnitTelemetryContext.Create(), options, module);
             store.Open("pkcs11:token=" + FakePkcs11Module.DefaultTokenLabel, noPrivateKeys: false);
-            using Certificate identity = Certificate.FromRawData(module.EccCertificate);
+            using var identity = Certificate.FromRawData(module.EccCertificate);
 
             using Certificate? loaded = await store
                 .LoadPrivateKeyAsync(identity.Thumbprint, null, null, NodeId.Null, null)
@@ -987,7 +987,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             options.ObjectId = new ByteString(module.EccId);
             using var store = new Pkcs11CertificateStore(NUnitTelemetryContext.Create(), options, module);
             store.Open("pkcs11:token=" + FakePkcs11Module.DefaultTokenLabel, noPrivateKeys: false);
-            using ECDsa peerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var peerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using Certificate peer = CreatePeerCertificate("CN=PeerWithoutKey", peerKey);
             await store.AddAsync(peer).ConfigureAwait(false);
             module.SetCertificateId(peer.RawData, []);
@@ -1030,11 +1030,11 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate identity = Certificate.FromRawData(module.RsaCertificate);
+            using var identity = Certificate.FromRawData(module.RsaCertificate);
             Assert.That(await store.DeleteAsync(identity.Thumbprint).ConfigureAwait(false), Is.True);
             module.UnreadableAttributes.Add((ulong)CKA.CKA_PUBLIC_EXPONENT);
             byte[] encoded = module.IssueRsaCertificate("CN=RenewedUnreadable");
-            using Certificate renewed = Certificate.FromRawData(encoded);
+            using var renewed = Certificate.FromRawData(encoded);
 
             await store.AddAsync(renewed).ConfigureAwait(false);
 
@@ -1054,7 +1054,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate identity = Certificate.FromRawData(module.EccCertificate);
+            using var identity = Certificate.FromRawData(module.EccCertificate);
             // Without the certificate on the token the key can only be found
             // through the public key object.
             Assert.That(await store.DeleteAsync(identity.Thumbprint).ConfigureAwait(false), Is.True);
@@ -1064,7 +1064,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
                 module.SetEccPublicKeyCurve([0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22]);
             }
             byte[] encoded = module.IssueEccCertificate("CN=RenewedOnCurve");
-            using Certificate renewed = Certificate.FromRawData(encoded);
+            using var renewed = Certificate.FromRawData(encoded);
 
             await store.AddAsync(renewed).ConfigureAwait(false);
 
@@ -1100,7 +1100,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             byte[] encoded = keyType == "RSA"
                 ? module.IssueRsaCertificate("CN=Renewed")
                 : module.IssueEccCertificate("CN=Renewed");
-            using Certificate renewed = Certificate.FromRawData(encoded);
+            using var renewed = Certificate.FromRawData(encoded);
 
             await store.AddAsync(renewed).ConfigureAwait(false);
 
@@ -1125,10 +1125,10 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             using var module = new FakePkcs11Module();
             module.PadRsaModuli();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate previous = Certificate.FromRawData(module.RsaCertificate);
+            using var previous = Certificate.FromRawData(module.RsaCertificate);
             Assert.That(await store.DeleteAsync(previous.Thumbprint).ConfigureAwait(false), Is.True);
             byte[] encoded = module.IssueRsaCertificate("CN=PaddedModulus");
-            using Certificate renewed = Certificate.FromRawData(encoded);
+            using var renewed = Certificate.FromRawData(encoded);
 
             await store.AddAsync(renewed).ConfigureAwait(false);
 
@@ -1152,7 +1152,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             using var key = RSA.Create(2048);
             var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
                 "CN=SoftwareIdentity", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            using Certificate identity = Certificate.From(request.CreateSelfSigned(
+            using var identity = Certificate.From(request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1)));
             Assert.That(identity.HasPrivateKey, Is.True);
 
@@ -1198,7 +1198,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate identity = Certificate.FromRawData(module.RsaCertificate);
+            using var identity = Certificate.FromRawData(module.RsaCertificate);
 
             bool deleted = await store.DeleteAsync(identity.Thumbprint).ConfigureAwait(false);
 
@@ -1232,7 +1232,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate expected = Certificate.FromRawData(module.RsaCertificate);
+            using var expected = Certificate.FromRawData(module.RsaCertificate);
 
             using CertificateCollection found = await store
                 .FindByThumbprintAsync(expected.Thumbprint)
@@ -1254,7 +1254,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate expected = Certificate.FromRawData(module.RsaCertificate);
+            using var expected = Certificate.FromRawData(module.RsaCertificate);
 
             using Certificate? byThumbprint = await store
                 .LoadPrivateKeyAsync(expected.Thumbprint, null, null, NodeId.Null, null)
@@ -1298,7 +1298,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate rsa = Certificate.FromRawData(module.RsaCertificate);
+            using var rsa = Certificate.FromRawData(module.RsaCertificate);
 
             using Certificate? wrongType = await store
                 .LoadPrivateKeyAsync(
@@ -1320,7 +1320,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             using var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate expected = Certificate.FromRawData(module.EccCertificate);
+            using var expected = Certificate.FromRawData(module.EccCertificate);
 
             using Certificate? loaded = await store
                 .LoadPrivateKeyAsync(expected.Thumbprint, null, null, NodeId.Null, null)
@@ -1346,7 +1346,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
 
             using (Pkcs11CertificateStore store = OpenStore(module))
             {
-                using Certificate expected = Certificate.FromRawData(module.RsaCertificate);
+                using var expected = Certificate.FromRawData(module.RsaCertificate);
                 certificate = await store
                     .LoadPrivateKeyAsync(expected.Thumbprint, null, null, NodeId.Null, null)
                     .ConfigureAwait(false);
@@ -1369,7 +1369,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
 
         private static Pkcs11Rsa CreateRsaKey(FakePkcs11Module module, Pkcs11Token token)
         {
-            using Certificate certificate = Certificate.FromRawData(module.RsaCertificate);
+            using var certificate = Certificate.FromRawData(module.RsaCertificate);
             using RSA publicKey = certificate.GetRSAPublicKey()!;
             return new Pkcs11Rsa(
                 token, token.FindPrivateKey(CKK.CKK_RSA, module.RsaId)!, publicKey.ExportParameters(false));
@@ -1478,7 +1478,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate expected = Certificate.FromRawData(module.RsaCertificate);
+            using var expected = Certificate.FromRawData(module.RsaCertificate);
 
             Certificate? loaded = await store
                 .LoadPrivateKeyAsync(expected.Thumbprint, null, null, NodeId.Null, null)
@@ -1492,7 +1492,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         {
             var module = new FakePkcs11Module();
             using Pkcs11CertificateStore store = OpenStore(module);
-            using Certificate expected = Certificate.FromRawData(module.EccCertificate);
+            using var expected = Certificate.FromRawData(module.EccCertificate);
 
             Certificate? loaded = await store
                 .LoadPrivateKeyAsync(expected.Thumbprint, null, null, NodeId.Null, null)

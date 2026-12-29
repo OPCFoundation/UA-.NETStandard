@@ -219,7 +219,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             string value = "\"Value\":" + new string('[', depth) + new string(']', depth);
             const string header = "\"RequestHeader\":{\"RequestHandle\":42}";
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.MaxEncodingNestingLevels = limit;
 
             Assert.That(
@@ -305,7 +305,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             byte[] message = Encoding.UTF8.GetBytes(
                 "{\"ServiceId\":" + serviceId + ",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}");
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
 
             Assert.That(Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(message, context), Is.True);
             IServiceRequest request = Opc.Ua.Bindings.OpenApiMessageEnvelope.Decode<IServiceRequest>(
@@ -326,7 +326,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 new string('[', depth) +
                 new string(']', depth) +
                 "},\"ServiceId\":\"i=629\"}";
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.MaxEncodingNestingLevels = limit;
 
             Assert.That(
@@ -463,7 +463,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
         private ServiceMessageContext CreateContext(int maxStringLength)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.MaxStringLength = maxStringLength;
             context.MaxMessageSize = 0;
             return context;

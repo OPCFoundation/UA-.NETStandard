@@ -625,7 +625,7 @@ namespace Opc.Ua.LADS.Tests.Integration
                 .ConfigureAwait(false);
             LadsFunctionalUnit aux = await device.GetFunctionalUnitAsync("Aux").ConfigureAwait(false);
             LadsFunctionalUnitSnapshot snapshot = await aux.ReadAsync().ConfigureAwait(false);
-            Dictionary<string, LadsFunctionSnapshot> functions = snapshot.Functions.ToList()
+            var functions = snapshot.Functions.ToList()
                 .ToDictionary(f => f.DisplayName, StringComparer.Ordinal);
 
             Assert.That(functions["Relative"].Kind, Is.EqualTo(LadsFunctionKind.AnalogControlWithRelativeTargetValue));

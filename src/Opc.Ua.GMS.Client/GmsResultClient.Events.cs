@@ -22,7 +22,7 @@ namespace Opc.Ua.GMS.Client
         {
             ValidateCharacteristicSelection(characteristics);
             QualifiedName[][] standard = IntermediateResultEventTypeRecord.Decoder.GetStandardFields(Session.NamespaceUris);
-            NodeId typeId = NodeId.Create(ObjectTypes.IntermediateResultEventType,
+            var typeId = NodeId.Create(ObjectTypes.IntermediateResultEventType,
                 GmsModel.NamespaceUri, Session.NamespaceUris);
             EventFilter filter = IntermediateResultEventTypeRecord.EventFilters.Build(Session.NamespaceUris);
             var clauses = new List<SimpleAttributeOperand>();

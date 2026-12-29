@@ -50,7 +50,7 @@ internal sealed partial class FileSystemView : UserControl
         {
             return;
         }
-        var props = e.GetCurrentPoint(row).Properties;
+        PointerPointProperties props = e.GetCurrentPoint(row).Properties;
         if (props.IsRightButtonPressed || props.IsLeftButtonPressed)
         {
             vm.SelectedNode = node;
@@ -71,7 +71,7 @@ internal sealed partial class FileSystemView : UserControl
         {
             return;
         }
-        var props = e.GetCurrentPoint(row).Properties;
+        PointerPointProperties props = e.GetCurrentPoint(row).Properties;
         if (props.IsLeftButtonPressed && e.ClickCount == 2 && node.IsDirectory)
         {
             // Double-click directory in details list → drill into it.

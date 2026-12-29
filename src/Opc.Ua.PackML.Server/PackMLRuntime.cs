@@ -221,7 +221,7 @@ namespace Opc.Ua.PackML.Server
                         unit.Node.NodeId,
                         cancellationToken).ConfigureAwait(false);
                 }
-                NodeId folderId = ExpandedNodeId.ToNodeId(
+                var folderId = ExpandedNodeId.ToNodeId(
                     ObjectIds.PackMLObjects, m_manager.SystemContext.NamespaceUris);
                 if (folderId.IsNull)
                 {
@@ -380,7 +380,7 @@ namespace Opc.Ua.PackML.Server
             {
                 shutdown[index] = units[index].ShutdownAsync().AsTask();
             }
-            Task all = Task.WhenAll(shutdown);
+            var all = Task.WhenAll(shutdown);
             try
             {
                 await all.ConfigureAwait(false);

@@ -7,8 +7,8 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
-using global::Fdo.Enrollment;
 using FdoOnboarding;
+using global::Fdo.Enrollment;
 using Moq;
 using NUnit.Framework;
 using OnboardingRegistrar;
@@ -92,7 +92,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         CoreObjectTypeIds.RsaSha256ApplicationCertificateType, Subject, Application, Product,
                         It.IsAny<ArrayOf<string>>(), It.IsAny<ArrayOf<string>>(), s_csr, CancellationToken.None))
                     .ThrowsAsync(error);
-                Guid run = Guid.NewGuid();
+                var run = Guid.NewGuid();
                 using (var store = new FileFdoEnrollmentReceiptStore(directory))
                 {
                     FdoRegistrarEnrollmentPolicy policy = CreatePolicy(store, issuer.Object);
@@ -125,8 +125,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That((await store.ReadAsync().ConfigureAwait(false)).IsNull, Is.True);
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            ByteString pending = ByteString.From([1]);
-            ByteString committed = ByteString.From([2]);
+            var pending = ByteString.From([1]);
+            var committed = ByteString.From([2]);
             Task first = store.CreateAsync(async token =>
             {
                 entered.SetResult();
@@ -157,7 +157,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task OnlyCommittedMatchingCertificateIsAdmittedAfterRestart()
         {
             string directory = Path.Combine(Path.GetTempPath(), "fdo-admission-" + Guid.NewGuid().ToString("N"));
-            Guid run = Guid.NewGuid();
+            var run = Guid.NewGuid();
             try
             {
                 using Certificate issued = CertificateBuilder.Create(Subject).CreateForRSA();
@@ -217,7 +217,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task CommitRejectsAbsentOrChangedIssuance()
         {
             string directory = Path.Combine(Path.GetTempPath(), "fdo-admission-" + Guid.NewGuid().ToString("N"));
-            Guid run = Guid.NewGuid();
+            var run = Guid.NewGuid();
             try
             {
                 using Certificate issued = CertificateBuilder.Create(Subject).CreateForRSA();
@@ -302,11 +302,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 using var receipts = new FdoSampleReceiptStore(Path.Combine(directory, "receipts"), Product, Application);
                 FdoRegistrarEnrollmentPolicy policy = CreatePolicy(receipts, issuer);
                 using Certificate deviceKey = CertificateBuilder.Create("CN=Unapproved CSR Subject").CreateForRSA();
-                ByteString csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(deviceKey));
-                Guid run = Guid.NewGuid();
+                var csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(deviceKey));
+                var run = Guid.NewGuid();
                 ByteString der = await policy.AuthorizeAndIssueAsync(run, s_device, s_attestation, csr)
                     .ConfigureAwait(false);
-                using Certificate issued = Certificate.FromRawData(der.ToArray());
+                using var issued = Certificate.FromRawData(der.ToArray());
                 Assert.That(issued.Subject, Is.EqualTo(Subject));
 
                 await using var certificates = new CertificateManager(telemetry);

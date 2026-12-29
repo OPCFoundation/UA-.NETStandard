@@ -578,7 +578,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
 
             // Far deeper than the level at which cycle tracking starts.
             const int depth = 200;
-            NodeId RefType(int level) => new("RefType" + level, 2);
+            static NodeId RefType(int level) => new("RefType" + level, 2);
 
             NodeId source = new("Source", 2);
             NodeId root = RefType(depth);

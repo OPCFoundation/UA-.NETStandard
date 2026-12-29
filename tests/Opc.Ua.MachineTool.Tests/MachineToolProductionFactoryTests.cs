@@ -89,7 +89,7 @@ namespace Opc.Ua.MachineTool.Tests
                     Programs = [program],
                     PartSets = [set]
                 };
-                var initial = example with
+                MachineToolSnapshot initial = example with
                 {
                     ActiveProgram = program,
                     Production = example.Production with { Jobs = [job], Statistics = null }

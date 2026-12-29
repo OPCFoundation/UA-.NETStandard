@@ -34,7 +34,7 @@ public sealed partial class GdsManagementWorkflowTests
             await using var context = new AdministrationWorkflowContext();
             await using var plugin = new GdsManagementPlugin(context.Host);
             RegisteredApp first = Press();
-            RegisteredApp second = RegisteredApp.FromRecord(new ApplicationRecordDataType
+            var second = RegisteredApp.FromRecord(new ApplicationRecordDataType
             {
                 ApplicationId = new NodeId(7602),
                 ApplicationNames = [new LocalizedText("Viewer Beta")],

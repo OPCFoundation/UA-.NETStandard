@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -341,7 +342,7 @@ namespace OnboardingDevice
                 return new CandidateOutcome(null, admission);
             }
             ArrayOf<ApplicationDescription> candidates = await m_registrars.ReadAsync(ct).ConfigureAwait(false);
-            var registrar = PullDcaRegistrarSelection.SelectConfigured(
+            PullDcaRegistrar registrar = PullDcaRegistrarSelection.SelectConfigured(
                 candidates, applicationUri, endpoint,
                 ExpandedNodeId.ToNodeId(Opc.Ua.Onboarding.ObjectIds.DeviceRegistrar, session.NamespaceUris),
                 ExpandedNodeId.ToNodeId(Opc.Ua.Gds.ObjectIds.Directory, session.NamespaceUris));
@@ -393,7 +394,7 @@ namespace OnboardingDevice
             Exception? operationFailure = null;
             try
             {
-                await using var attemptLifetime = attempt.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable attemptLifetime = attempt.ConfigureAwait(false);
                 try
                 {
                     T result = await action().ConfigureAwait(false);
@@ -666,7 +667,7 @@ namespace OnboardingDevice
             Exception? operationFailure = null;
             try
             {
-                await using var lifetime = context.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
                 try
                 {
                     ITransportChannel channel = context.Session.TransportChannel;

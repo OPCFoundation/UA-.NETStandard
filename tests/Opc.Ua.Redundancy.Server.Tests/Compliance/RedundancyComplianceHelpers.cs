@@ -77,7 +77,7 @@ namespace Opc.Ua.Redundancy.Server.Tests.Compliance
             BrowseDirection direction,
             CancellationToken ct)
         {
-            var descriptions = nodeIds.Select(nodeId => new BrowseDescription
+            BrowseDescription[] descriptions = nodeIds.Select(nodeId => new BrowseDescription
             {
                 NodeId = nodeId,
                 BrowseDirection = direction,

@@ -43,7 +43,7 @@ namespace Opc.Ua.ECM.Server
             m_context = context ?? throw new ArgumentNullException(nameof(context));
             Standby = standby ?? throw new ArgumentNullException(nameof(standby));
             m_provider = provider ?? throw new ArgumentNullException(nameof(provider));
-            if ((powerOff == null) != (wolProvider == null))
+            if (powerOff == null != (wolProvider == null))
             {
                 throw new ArgumentException("WOL nodes and provider must be configured together.");
             }
@@ -355,7 +355,7 @@ namespace Opc.Ua.ECM.Server
             ValidateSnapshot(snapshot);
             Required(Standby.StandbyManagementStatus).Value = (byte)snapshot.Status;
             Required(Standby.PauseTime).Value = snapshot.PauseTime;
-            var modeStatus = Required(Standby.EnergySavingModeStatus);
+            EnergySavingModeStatusState modeStatus = Required(Standby.EnergySavingModeStatus);
             Required(modeStatus.StateInformation).Value = new EnergyStateInformationDataType
             {
                 IDSource = snapshot.SourceModeId,

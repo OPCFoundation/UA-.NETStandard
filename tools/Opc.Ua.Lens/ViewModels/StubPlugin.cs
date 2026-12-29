@@ -52,7 +52,10 @@ internal sealed partial class StubPlugin : ObservableObject, IPlugin
 
     Control? IPlugin.View => BuildStubView();
 
-    public IReadOnlyList<MenuItem> ContributeMenuItems() => Array.Empty<MenuItem>();
+    public IReadOnlyList<MenuItem> ContributeMenuItems()
+    {
+        return Array.Empty<MenuItem>();
+    }
 
     public void OnActivated()
     {
@@ -62,7 +65,10 @@ internal sealed partial class StubPlugin : ObservableObject, IPlugin
     {
     }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync()
+    {
+        return ValueTask.CompletedTask;
+    }
 
     private Border BuildStubView()
     {

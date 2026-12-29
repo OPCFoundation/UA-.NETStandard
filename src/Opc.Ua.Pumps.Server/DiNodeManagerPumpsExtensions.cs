@@ -32,7 +32,7 @@ namespace Opc.Ua.Pumps.Server
                 throw new ArgumentNullException(nameof(manager));
             }
             options?.Validate();
-            NodeId pumpType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PumpType, manager.SystemContext.NamespaceUris);
+            var pumpType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PumpType, manager.SystemContext.NamespaceUris);
             if (manager.FindPredefinedNode(pumpType) == null)
             {
                 throw ServiceResultException.Create(

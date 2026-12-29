@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.WotCon.Bindings;
@@ -22,7 +23,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task QueueOverflowDrainsAcceptedNotificationsWithoutReleasingGenerationEvidence()
         {
             var h = new EventHarness();
-            var (form, acknowledge, _) = h.AddAlarm("a");
+            (WotCompiledForm? form, MethodState? acknowledge, MethodState _) = h.AddAlarm("a");
             var upstream = new EventChannel(form);
             h.Nodes.ChannelFactory.SetChannel(form, upstream.Channel);
             h.Invokes["aAcknowledge"].OnInvoke = (_, _) =>
@@ -32,7 +33,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 new WotProjectionBindingRuntimeOptions { MaxQueuedEvents = 1, MaxEventRoutes = 2 });
             await using IAsyncDisposable runtime = await h.WireAsync(factory).ConfigureAwait(false);
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(h.Nodes.Root.NodeId);
-            await using var eventsOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventsOwner = events.ConfigureAwait(false);
             Task<bool> pending = events.MoveNextAsync().AsTask();
             await upstream.Started.Task.WaitAsync(s_timeout).ConfigureAwait(false);
             upstream.Push(Notification("a", ByteString.From(new byte[] { 1 })));
@@ -55,7 +56,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(action.StatusCode, Is.EqualTo(StatusCodes.Good));
             }
             IAsyncEnumerator<BaseEventState> retry = h.Publisher.Open(h.Nodes.Root.NodeId);
-            await using var retryOwner = retry.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable retryOwner = retry.ConfigureAwait(false);
             ServiceResultException? unavailable = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await retry.MoveNextAsync().AsTask().WaitAsync(s_timeout).ConfigureAwait(false));
             Assert.That(unavailable!.StatusCode, Is.EqualTo(StatusCodes.BadTooManyOperations));

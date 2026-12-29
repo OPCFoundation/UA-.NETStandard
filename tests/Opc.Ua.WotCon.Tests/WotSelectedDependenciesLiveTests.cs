@@ -602,7 +602,7 @@ namespace Opc.Ua.WotCon.Tests
                     kind, model ? "urn:b2:models" : "urn:b2:things");
                 WotRegistryResourceAllocation allocation = await group.CreateDocumentResourceAsync(id, version);
                 string type = model ? "\"@type\":\"tm:ThingModel\"," : "\"@type\":\"uav:object\",";
-                ByteString content = ByteString.From(Encoding.UTF8.GetBytes($$$"""
+                var content = ByteString.From(Encoding.UTF8.GetBytes($$$"""
                     {
                       "@context":["https://www.w3.org/2022/wot/td/v1.1",
                         {"tm":"https://www.w3.org/2019/wot/tm#",

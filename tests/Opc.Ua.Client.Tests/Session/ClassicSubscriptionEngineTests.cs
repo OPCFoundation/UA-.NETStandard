@@ -481,7 +481,7 @@ namespace Opc.Ua.Client.Tests
         public async Task ProcessPublishResponseDispatchesKnownSubscriptionNotificationAsync()
         {
             m_mockContext.Setup(c => c.ServerState).Returns(ServerState.Running);
-            var session = CreateSubscriptionSession(7);
+            Mock<ISession> session = CreateSubscriptionSession(7);
             using var subscription = new Subscription(
                 m_telemetry,
                 new SubscriptionOptions
@@ -554,7 +554,7 @@ namespace Opc.Ua.Client.Tests
             m_mockContext.Setup(c => c.SessionId).Returns(sessionId);
             m_mockContext.Setup(c => c.Connected).Returns(true);
             m_mockContext.Setup(c => c.ServerState).Returns(ServerState.Running);
-            var session = CreateSubscriptionSession(1);
+            Mock<ISession> session = CreateSubscriptionSession(1);
             using var subscription = new Subscription(
                 m_telemetry,
                 new SubscriptionOptions
@@ -574,7 +574,7 @@ namespace Opc.Ua.Client.Tests
                 TaskCreationOptions.RunContinuationsAsynchronously);
             var publishCalled = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-            var followUpAcknowledgements = ArrayOf<SubscriptionAcknowledgement>.Empty;
+            ArrayOf<SubscriptionAcknowledgement> followUpAcknowledgements = ArrayOf<SubscriptionAcknowledgement>.Empty;
             m_mockContext.Setup(c => c.PublishAsync(
                     It.IsAny<RequestHeader>(),
                     It.IsAny<ArrayOf<SubscriptionAcknowledgement>>(),
@@ -1221,7 +1221,7 @@ namespace Opc.Ua.Client.Tests
             AcknowledgementScope scope = subscription.GetAcknowledgementScope();
             oldConfiguration.Confirm(new AcknowledgementHandle(scope, 3));
 
-            var released = oldEngine.ReleaseAcknowledgementsOf(subscription);
+            List<AcknowledgementHandover> released = oldEngine.ReleaseAcknowledgementsOf(subscription);
             newEngine.AdoptAcknowledgements(
                 subscription,
                 released,

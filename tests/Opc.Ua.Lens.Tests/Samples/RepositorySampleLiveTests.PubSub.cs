@@ -107,7 +107,7 @@ namespace UaLens.Tests.Samples
                 .ConfigureAwait(false);
             Assert.That(namespaceValues[0].StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(namespaceValues[0].WrappedValue.TryGetValue(out ArrayOf<string> namespaces), Is.True);
-            var remote = PubSubFieldSchema.CreateContext(telemetry);
+            ServiceMessageContext remote = PubSubFieldSchema.CreateContext(telemetry);
             remote.NamespaceUris = new NamespaceTable(namespaces.ToList());
             ushort remoteIndex = checked((ushort)remote.NamespaceUris.GetIndex(kPubSubModel));
             Assert.That(remoteIndex, Is.GreaterThan(1));

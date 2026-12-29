@@ -135,7 +135,10 @@ internal sealed partial class ContinuityPlugin : ObservableObject, IPlugin, IWor
         m_run.Phase is not (
             ContinuityRunPhase.Ready or ContinuityRunPhase.Stopped or ContinuityRunPhase.RequiresSetup);
 
-    public IReadOnlyList<MenuItem> ContributeMenuItems() => Array.Empty<MenuItem>();
+    public IReadOnlyList<MenuItem> ContributeMenuItems()
+    {
+        return Array.Empty<MenuItem>();
+    }
 
     public void OnActivated()
     {
@@ -149,7 +152,10 @@ internal sealed partial class ContinuityPlugin : ObservableObject, IPlugin, IWor
         Refresh();
     }
 
-    public void OnDeactivated() => m_timer?.Stop();
+    public void OnDeactivated()
+    {
+        m_timer?.Stop();
+    }
 
     public async Task OnConnectionStateChangedAsync(CancellationToken cancellationToken)
     {

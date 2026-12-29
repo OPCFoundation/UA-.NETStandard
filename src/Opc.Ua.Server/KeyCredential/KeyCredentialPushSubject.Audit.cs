@@ -49,7 +49,7 @@ namespace Opc.Ua.Server
             CancellationToken ct = callContext.CancellationToken;
 
             DateTime started = DateTime.UtcNow;
-            ArrayOf<Variant> arguments = ArrayOf.Wrapped(new[]
+            var arguments = ArrayOf.Wrapped(new[]
             {
                 Variant.From(name),
                 Variant.From(resourceUri),
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server
             CancellationToken ct = callContext.CancellationToken;
 
             DateTime started = DateTime.UtcNow;
-            ArrayOf<Variant> arguments = ArrayOf.Wrapped(new[]
+            var arguments = ArrayOf.Wrapped(new[]
             {
                 Variant.From(credentialId),
                 // the (possibly encrypted) secret never goes into an audit event

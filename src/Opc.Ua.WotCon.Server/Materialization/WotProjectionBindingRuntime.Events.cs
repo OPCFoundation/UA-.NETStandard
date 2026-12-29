@@ -119,7 +119,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         "Condition action '{0}' must have a static owner at the event's selected source.",
                         action.JsonPointer);
                 }
-                ExpandedNodeId candidate = ExpandedNodeId.Parse(owner);
+                var candidate = ExpandedNodeId.Parse(owner);
                 if (candidate.IsNull ||
                     candidate.ServerIndex != 0 ||
                     (candidate.NamespaceIndex != 0 && string.IsNullOrEmpty(candidate.NamespaceUri)) ||
@@ -145,7 +145,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             foreach (BaseObjectState notifier in notifiers.Values)
             {
-                ArrayOf<WotProjectedEventBinding> bindings = m_events.Values
+                var bindings = m_events.Values
                     .Where(binding => binding.Notifier.NodeId == notifier.NodeId).ToArrayOf();
                 m_eventPublisher.Register(
                     m_builder, notifier, _ => new ReadyEventStream(this, bindings), roots.Contains(notifier.NodeId));
@@ -220,7 +220,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     continue;
                 }
-                NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, m_builder.Context.NamespaceUris);
+                var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, m_builder.Context.NamespaceUris);
                 if (targetId == Ua.ObjectIds.Server || parents.ContainsKey(targetId))
                 {
                     continue;
@@ -287,7 +287,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     }
                     foreach (KeyValuePair<WotProjectedEventSource, List<WotProjectedEventBinding>> group in groups)
                     {
-                        ArrayOf<WotProjectedEventBinding> targets = group.Value.ToArrayOf();
+                        var targets = group.Value.ToArrayOf();
                         if (!targets.Contains(static binding => !binding.IsFaulted))
                         {
                             continue;

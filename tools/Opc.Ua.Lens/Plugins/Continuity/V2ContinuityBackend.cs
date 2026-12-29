@@ -245,7 +245,7 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
 
     public ArrayOf<DiagnosticMetric> CaptureDiagnostics()
     {
-        List<DiagnosticMetric> rows = CorrelatedDiagnostics.Capture(m_session, m_publishLog).ToList();
+        var rows = CorrelatedDiagnostics.Capture(m_session, m_publishLog).ToList();
         ContinuityConfiguration? configuration = m_configuration;
         if (configuration is null)
         {
@@ -384,7 +384,7 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
         foreach (ExpandedNodeId target in configuration.Targets)
         {
             ct.ThrowIfCancellationRequested();
-            NodeId node = ExpandedNodeId.ToNodeId(target, session.NamespaceUris);
+            var node = ExpandedNodeId.ToNodeId(target, session.NamespaceUris);
             if (node.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
@@ -757,7 +757,10 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
         return scenario is not (ContinuityScenario.Observe or ContinuityScenario.RecreateOwnedSubscription);
     }
 
-    private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    private static string Number(double value)
+    {
+        return value.ToString("0.###", CultureInfo.InvariantCulture);
+    }
 
     private const int MaxSnapshotBytes = 2 * 1024 * 1024;
     private readonly System.Threading.Lock m_disposeGate = new();

@@ -324,9 +324,9 @@ namespace Opc.Ua.AI.Client
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ReferenceDescription reference = references[ii];
-                NodeId typeDef = ExpandedNodeId.ToNodeId(
+                var typeDef = ExpandedNodeId.ToNodeId(
                     reference.TypeDefinition, Session.NamespaceUris);
-                NodeId nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                 if (typeDef.IsNull || nodeId.IsNull)
                 {
                     continue;

@@ -113,7 +113,7 @@ namespace Opc.Ua.OpenUsd.Server
                     "application/json");
             }
 
-            OpenUsdAssetGroupState? group = registry.FindChild(
+            var group = registry.FindChild(
                 context, new QualifiedName(assetContainerId, openUsdNs)) as OpenUsdAssetGroupState;
             if (group is null)
             {

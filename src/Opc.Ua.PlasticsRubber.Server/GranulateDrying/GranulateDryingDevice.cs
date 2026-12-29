@@ -99,18 +99,26 @@ namespace Opc.Ua.GranulateDrying.Server
         /// <summary>
         /// Gets a bin by its one-based standard placeholder number.
         /// </summary>
-        public BinState Bin(int number) => (BinState)Target(GranulateDryingTarget.Bin(number));
+        public BinState Bin(int number)
+        {
+            return (BinState)Target(GranulateDryingTarget.Bin(number));
+        }
 
         /// <summary>
         /// Gets a bed by its one-based standard placeholder number.
         /// </summary>
-        public DesiccantBedState Bed(int number) => (DesiccantBedState)Target(GranulateDryingTarget.Bed(number));
+        public DesiccantBedState Bed(int number)
+        {
+            return (DesiccantBedState)Target(GranulateDryingTarget.Bed(number));
+        }
 
         /// <summary>
         /// Gets a maintenance category by its one-based standard placeholder number.
         /// </summary>
-        public GDDMaintenanceState Maintenance(int number) =>
-            (GDDMaintenanceState)Target(GranulateDryingTarget.Maintenance(number));
+        public GDDMaintenanceState Maintenance(int number)
+        {
+            return (GDDMaintenanceState)Target(GranulateDryingTarget.Maintenance(number));
+        }
 
         /// <summary>
         /// Resolves the registered device through the shared builder for AMB registration and composition.

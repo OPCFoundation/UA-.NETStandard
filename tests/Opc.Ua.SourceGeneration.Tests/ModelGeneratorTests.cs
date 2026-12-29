@@ -183,7 +183,7 @@ namespace Opc.Ua.SourceGeneration
                 .AddCode(
                     new Dictionary<string, string>().WithOpcUaGeneratedStack(),
                     LanguageVersion.CSharp13);
-            var options = DefaultWotOptions();
+            AnalyzerOptionsProvider options = DefaultWotOptions();
 
             AdditionalText nodeSetText = EmbeddedText.From("DemoModel.NodeSet2.xml");
             using var nodeSetStream = new MemoryStream(
@@ -284,7 +284,7 @@ namespace Opc.Ua.SourceGeneration
         [Test]
         public void IgnoredOptedInPlainJsonLdProducesNoDiagnosticsOrSourcesTest()
         {
-            var options = DefaultWotOptions();
+            AnalyzerOptionsProvider options = DefaultWotOptions();
             options.TextOptions["Ignored.jsonld"] = new Dictionary<string, string>
             {
                 ["build_metadata.AdditionalFiles.ModelSourceGeneratorWot"] = "true",
@@ -383,7 +383,7 @@ namespace Opc.Ua.SourceGeneration
         [Test]
         public void IgnoredMalformedWotJsonProducesNoDiagnosticsOrSourcesTest()
         {
-            var options = DefaultWotOptions();
+            AnalyzerOptionsProvider options = DefaultWotOptions();
             options.TextOptions["Malformed.tm.json"] = new Dictionary<string, string>
             {
                 ["build_metadata.AdditionalFiles.ModelSourceGeneratorIgnore"] = "true"
@@ -603,7 +603,7 @@ namespace Opc.Ua.SourceGeneration
         {
             string nodeSetXml = EmbeddedText.From("DemoModel.NodeSet2.xml").GetText()!.ToString();
             string wotJson = BuildDemoModelWotEnvelopeJson(nodeSetXml);
-            var options = DefaultWotOptions();
+            AnalyzerOptionsProvider options = DefaultWotOptions();
             options.TextOptions["DemoModel.tm.json"] = new Dictionary<string, string>
             {
                 ["build_metadata.AdditionalFiles.ModelSourceGeneratorIgnore"] = "true"
@@ -662,7 +662,7 @@ namespace Opc.Ua.SourceGeneration
         {
             string nodeSetXml = EmbeddedText.From("DemoModel.NodeSet2.xml").GetText()!.ToString();
             string wotJson = BuildDemoModelWotEnvelopeJson(nodeSetXml);
-            var options = DefaultWotOptions();
+            AnalyzerOptionsProvider options = DefaultWotOptions();
             options.TextOptions["DemoModel.tm.json"] = new Dictionary<string, string>
             {
                 ["build_metadata.AdditionalFiles.ModelSourceGeneratorIgnore"] = "true"

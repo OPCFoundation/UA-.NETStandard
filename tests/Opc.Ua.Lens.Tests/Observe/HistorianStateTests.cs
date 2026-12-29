@@ -58,7 +58,7 @@ public sealed class HistorianStateTests
     [Test]
     public void RestoreRejectsAnUnknownReadMode()
     {
-        using JsonDocument document = JsonDocument.Parse(
+        using var document = JsonDocument.Parse(
             "{\"version\":1,\"readMode\":99,\"updateOp\":0,\"processingIntervalMs\":1000," +
             "\"atTimes\":[],\"updateAtTimes\":[]}");
         JsonElement state = document.RootElement.Clone();
@@ -69,7 +69,7 @@ public sealed class HistorianStateTests
     [Test]
     public void RestoreRejectsANonPositiveProcessingInterval()
     {
-        using JsonDocument document = JsonDocument.Parse(
+        using var document = JsonDocument.Parse(
             "{\"version\":1,\"readMode\":0,\"updateOp\":0,\"processingIntervalMs\":0," +
             "\"atTimes\":[],\"updateAtTimes\":[]}");
         JsonElement state = document.RootElement.Clone();
@@ -80,7 +80,7 @@ public sealed class HistorianStateTests
     [Test]
     public void RestoreRejectsAnUnknownVersion()
     {
-        using JsonDocument document = JsonDocument.Parse(
+        using var document = JsonDocument.Parse(
             "{\"version\":42,\"readMode\":0,\"updateOp\":0,\"processingIntervalMs\":1000," +
             "\"atTimes\":[],\"updateAtTimes\":[]}");
         JsonElement state = document.RootElement.Clone();

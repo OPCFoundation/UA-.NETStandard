@@ -1175,7 +1175,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 return TryParsePathReference(s, ref pos, out result);
             }
-            if (c is '-' or '+' or '.' or >= '0' and <= '9')
+            if (c is '-' or '+' or '.' or (>= '0' and <= '9'))
             {
                 return TryParseNumber(s, ref pos, out result);
             }
@@ -1306,7 +1306,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             while (pos < s.Length)
             {
                 char c = s[pos];
-                if (c is >= '0' and <= '9' or '+' or '-' or '.' or 'e' or 'E')
+                if (c is (>= '0' and <= '9') or '+' or '-' or '.' or 'e' or 'E')
                 {
                     pos++;
                     continue;

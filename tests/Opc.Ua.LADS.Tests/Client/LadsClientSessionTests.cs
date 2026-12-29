@@ -66,7 +66,7 @@ namespace Opc.Ua.LADS.Tests.Client
         public void ServerWithoutLadsIsNotSupported()
         {
             var session = new Mock<ISession>(MockBehavior.Strict);
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             session.SetupGet(s => s.NamespaceUris).Returns(context.NamespaceUris);
             session.SetupGet(s => s.MessageContext).Returns(context);
 
@@ -404,7 +404,7 @@ namespace Opc.Ua.LADS.Tests.Client
         {
             Mock<ISession> session = CreateSession();
             LadsClient client = CreateClient(session);
-            var streaming = new Mock<IStreamingSubscription>().Object;
+            IStreamingSubscription streaming = new Mock<IStreamingSubscription>().Object;
 
             Assert.Multiple(() =>
             {
@@ -420,7 +420,7 @@ namespace Opc.Ua.LADS.Tests.Client
         private static Mock<ISession> CreateSession()
         {
             var session = new Mock<ISession>(MockBehavior.Strict);
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.Di.Namespaces.OpcUaDi);
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.AMB.Namespaces.AMB);
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.Machinery.Namespaces.Machinery);

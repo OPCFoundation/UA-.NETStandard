@@ -333,7 +333,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     return standard;
                 }
-                ExpandedNodeId expanded = ExpandedNodeId.Parse(identifier);
+                var expanded = ExpandedNodeId.Parse(identifier);
                 if (expanded.ServerIndex != 0 ||
                     (string.IsNullOrEmpty(expanded.NamespaceUri) && expanded.NamespaceIndex >= m_namespaces.Count))
                 {
@@ -344,7 +344,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     return expanded;
                 }
-                NodeId local = ExpandedNodeId.ToNodeId(expanded, m_namespaces);
+                var local = ExpandedNodeId.ToNodeId(expanded, m_namespaces);
                 return local.NamespaceIndex == 0
                     ? new ExpandedNodeId(local)
                     : new ExpandedNodeId(local, m_namespaces.GetString(local.NamespaceIndex));

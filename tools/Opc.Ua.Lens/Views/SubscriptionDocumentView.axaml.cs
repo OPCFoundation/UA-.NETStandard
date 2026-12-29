@@ -342,7 +342,7 @@ namespace UaLens.Views
             m_updatingLaneStyle = true;
             try
             {
-                MonitoredItemConfig? item = m_laneItems.SelectedItem as MonitoredItemConfig;
+                var item = m_laneItems.SelectedItem as MonitoredItemConfig;
                 m_laneStyles.IsEnabled = item is not null;
                 m_laneStyles.SelectedIndex = item is null ? -1 : (int)m_animation.GetLineStyle(item.Id);
                 AutomationProperties.SetName(m_laneItems, item is null

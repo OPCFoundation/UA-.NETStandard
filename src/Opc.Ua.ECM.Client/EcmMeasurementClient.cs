@@ -163,8 +163,10 @@ namespace Opc.Ua.ECM.Client
         /// </summary>
         /// <param name="cancellationToken">Cancels the read.</param>
         public ValueTask<ClientRead<DateTimeUtc>> ReadStatisticsStartTimeAsync(
-            CancellationToken cancellationToken = default) =>
-            Statistics.StartTimeVariable().ReadAsync(cancellationToken);
+            CancellationToken cancellationToken = default)
+        {
+            return Statistics.StartTimeVariable().ReadAsync(cancellationToken);
+        }
 
         /// <summary>
         /// Invokes the single ResetStatistics method that resets every statistic. The server's authorization
@@ -228,7 +230,7 @@ namespace Opc.Ua.ECM.Client
             ITelemetryContext telemetry,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            NodeId expected = ExpandedNodeId.ToNodeId(ObjectTypeIds.EnergyMeasurementType, session.NamespaceUris);
+            var expected = ExpandedNodeId.ToNodeId(ObjectTypeIds.EnergyMeasurementType, session.NamespaceUris);
             if (expected.IsNull)
             {
                 yield break;
@@ -239,8 +241,8 @@ namespace Opc.Ua.ECM.Client
             for (int ii = 0; ii < children.Count; ii++)
             {
                 ReferenceDescription child = children[ii];
-                NodeId id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
-                NodeId actual = ExpandedNodeId.ToNodeId(child.TypeDefinition, session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                var actual = ExpandedNodeId.ToNodeId(child.TypeDefinition, session.NamespaceUris);
                 if (!id.IsNull &&
                     !actual.IsNull &&
                     seen.Add(id) &&

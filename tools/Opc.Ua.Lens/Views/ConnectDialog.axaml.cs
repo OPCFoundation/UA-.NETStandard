@@ -38,9 +38,9 @@ internal sealed partial class ConnectDialog : Window
     public ConnectDialog(string? defaultUrl)
     {
         InitializeComponent();
-        var urlBox = this.RequiredControl<TextBox>("EndpointUrlBox");
-        var connect = this.RequiredControl<Button>("ConnectButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        TextBox urlBox = this.RequiredControl<TextBox>("EndpointUrlBox");
+        Button connect = this.RequiredControl<Button>("ConnectButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         urlBox.Text = defaultUrl ?? string.Empty;
         urlBox.SelectAll();
@@ -68,7 +68,7 @@ internal sealed partial class ConnectDialog : Window
 
     private string? GetActiveSourceUrl()
     {
-        var tabs = this.RequiredControl<TabControl>("SourcesTabs");
+        TabControl tabs = this.RequiredControl<TabControl>("SourcesTabs");
         object? activeContent = (tabs.SelectedItem as TabItem)?.Content;
         if (activeContent is IConnectionSourceTab source)
         {
@@ -77,7 +77,7 @@ internal sealed partial class ConnectDialog : Window
         // Default URL tab — read the EndpointUrlBox by name.
         if (activeContent is Control)
         {
-            var box = this.FindControl<TextBox>("EndpointUrlBox");
+            TextBox? box = this.FindControl<TextBox>("EndpointUrlBox");
             return box?.Text;
         }
         return null;

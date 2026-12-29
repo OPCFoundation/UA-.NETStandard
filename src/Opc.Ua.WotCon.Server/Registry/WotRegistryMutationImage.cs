@@ -36,10 +36,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 if (string.IsNullOrWhiteSpace(xid) ||
                     !distinct.Add(xid) ||
-                    previous.FindResourceByXid(xid) is null &&
+                    (previous.FindResourceByXid(xid) is null &&
                     desired.FindResourceByXid(xid) is null &&
                     !HasGroup(previous, xid) &&
-                    !HasGroup(desired, xid))
+                    !HasGroup(desired, xid)))
                 {
                     throw new ArgumentException(
                         "Mutation changes must identify distinct Resources in the previous or desired image.",

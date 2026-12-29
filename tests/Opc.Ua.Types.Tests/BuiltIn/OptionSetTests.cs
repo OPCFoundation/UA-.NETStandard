@@ -119,8 +119,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         [Test]
         public void EmptyAndNegativeOnlyDefinitionsHaveNoSetFields()
         {
-            var empty = CreateOptionSet(new EnumDefinition());
-            var negativeOnly = CreateOptionSet(new EnumDefinition
+            RuntimeOptionSet empty = CreateOptionSet(new EnumDefinition());
+            RuntimeOptionSet negativeOnly = CreateOptionSet(new EnumDefinition
             {
                 Fields = new[]
                 {

@@ -103,7 +103,7 @@ namespace Opc.Ua.Scales.Tests
             // The equipment flips between two complete states; a method or an
             // Update block holds the scale lock and must never see half of one.
             const int iterations = 5000;
-            Task equipment = Task.Run(() =>
+            var equipment = Task.Run(() =>
             {
                 for (int ii = 0; ii < iterations; ii++)
                 {
@@ -112,7 +112,7 @@ namespace Opc.Ua.Scales.Tests
                 }
             });
             int torn = 0;
-            Task observer = Task.Run(() =>
+            var observer = Task.Run(() =>
             {
                 for (int ii = 0; ii < iterations; ii++)
                 {
@@ -139,7 +139,7 @@ namespace Opc.Ua.Scales.Tests
             LaboratoryScaleState node = lab.Scale;
 
             const int iterations = 5000;
-            Task equipment = Task.Run(() =>
+            var equipment = Task.Run(() =>
             {
                 for (int ii = 0; ii < iterations; ii++)
                 {
@@ -152,7 +152,7 @@ namespace Opc.Ua.Scales.Tests
                 }
             });
             int torn = 0;
-            Task observer = Task.Run(() =>
+            var observer = Task.Run(() =>
             {
                 for (int ii = 0; ii < iterations; ii++)
                 {

@@ -338,8 +338,8 @@ namespace Opc.Ua.Recycling
             double dewpoint = powered ? m_nativeOptions.DryDewPointC : m_nativeOptions.AmbientDewPointC;
             FunctionStatusEnumeration function = powered ? FunctionStatusEnumeration.ON : FunctionStatusEnumeration.OFF;
             var values = new List<GranulateDryingValue>();
-            GranulateDryingTarget bin = GranulateDryingTarget.Bin(1);
-            GranulateDryingTarget bed = GranulateDryingTarget.Bed(1);
+            var bin = GranulateDryingTarget.Bin(1);
+            var bed = GranulateDryingTarget.Bed(1);
             AddDryingValue(dryer, values, bin, "Temperature/ActualValue", Variant.From(temperature), snapshot);
             AddDryingValue(dryer, values, bin, "DryAirTemperature/ActualValue", Variant.From(temperature), snapshot);
             AddDryingValue(dryer, values, bin, "AirFlow/ActualValue", Variant.From(air), snapshot);
@@ -437,7 +437,10 @@ namespace Opc.Ua.Recycling
             }
         }
 
-        private static ulong NativeRevision(CommittedSnapshot snapshot) => checked((ulong)snapshot.Revision + 1);
+        private static ulong NativeRevision(CommittedSnapshot snapshot)
+        {
+            return checked((ulong)snapshot.Revision + 1);
+        }
 
         private static MachineryItemStateValue NativeItemState(StageSnapshot stage)
         {

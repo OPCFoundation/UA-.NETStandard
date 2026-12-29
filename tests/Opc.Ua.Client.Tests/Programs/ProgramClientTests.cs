@@ -370,7 +370,7 @@ namespace Opc.Ua.Client.Tests.Programs
         public async Task TypeDiscoveryConsumesAllContinuationPagesAsync()
         {
             NodeId subtype = new("type-on-second-page", 2);
-            ByteString point = ByteString.From([2, 3, 4]);
+            var point = ByteString.From([2, 3, 4]);
             m_session.Setup(s => s.BrowseAsync(It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), 0,
                     It.Is<ArrayOf<BrowseDescription>>(r => r[0].NodeId == ObjectTypeIds.ProgramStateMachineType),
                     It.IsAny<CancellationToken>()))
@@ -399,7 +399,7 @@ namespace Opc.Ua.Client.Tests.Programs
         [Test]
         public async Task DiscoveryReleasesContinuationAfterCancellation()
         {
-            ByteString point = ByteString.From([1]);
+            var point = ByteString.From([1]);
             m_session.Setup(s => s.BrowseAsync(It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), 0,
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<BrowseResponse>(new BrowseResponse
@@ -429,7 +429,7 @@ namespace Opc.Ua.Client.Tests.Programs
         [Test]
         public async Task EndlessContinuationChainIsStoppedAndReleasedAsync()
         {
-            ByteString point = ByteString.From([1]);
+            var point = ByteString.From([1]);
             m_session.Setup(s => s.BrowseAsync(It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), 0,
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<BrowseResponse>(new BrowseResponse
@@ -602,7 +602,7 @@ namespace Opc.Ua.Client.Tests.Programs
             NodeId type = new("concrete-sdk-type", 2);
             NodeId parent = new("parent", 2);
             QualifiedName name = new("job", 2);
-            NodeId method = ExpandedNodeId.ToNodeId(
+            var method = ExpandedNodeId.ToNodeId(
                 Ua.Programs.MethodIds.ManagedProgramType_Create, m_context.NamespaceUris);
             m_session.Setup(s => s.CallAsync(It.IsAny<RequestHeader>(),
                     It.Is<ArrayOf<CallMethodRequest>>(r => r[0].ObjectId == type &&

@@ -43,7 +43,7 @@ namespace Opc.Ua.InformationModel.Tests
                 Assert.That(notifier & ~definedBits, Is.Zero,
                     $"EventNotifier of {node} uses reserved bits: {notifier}");
             }
-            List<NodeId> notifiers = walked
+            var notifiers = walked
                 .Where(w => (w.Notifier & EventNotifiers.SubscribeToEvents) != 0)
                 .Select(w => w.Node)
                 .ToList();
@@ -91,7 +91,7 @@ namespace Opc.Ua.InformationModel.Tests
             {
                 NodeId trigger = RefNode(session, "NodeIds_Events_TriggerNode01");
                 NodeId ctt = RefNode(session, "CTT");
-                List<NodeId> notifiers = (await WalkNotifierHierarchyAsync(session).ConfigureAwait(false))
+                var notifiers = (await WalkNotifierHierarchyAsync(session).ConfigureAwait(false))
                     .Notifiers
                     .Where(n => n != ObjectIds.Server)
                     .Take(9)
@@ -248,7 +248,7 @@ namespace Opc.Ua.InformationModel.Tests
         {
             (List<NodeId> notifiers, Dictionary<NodeId, NodeId> _) =
                 await WalkNotifierHierarchyAsync(Session).ConfigureAwait(false);
-            List<NodeId> cached = notifiers.Where(n => n != ObjectIds.Server).ToList();
+            var cached = notifiers.Where(n => n != ObjectIds.Server).ToList();
             Assert.That(cached, Is.Not.Empty, "No notifier below the Server object.");
             Assert.That(cached, Does.Contain(RefNode(Session, "CTT")));
             TestContext.Out.WriteLine($"Notifiers: {string.Join(", ", cached)}");
@@ -328,7 +328,7 @@ namespace Opc.Ua.InformationModel.Tests
                     .ConfigureAwait(false));
                 foreach (ReferenceDescription r in references)
                 {
-                    NodeId target = ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris);
+                    var target = ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris);
                     Assert.That(path.Contains(target), Is.False,
                         $"Loop: {node} -> {target} closes a cycle.");
                     if (done.Add(target) && visited < 500)
@@ -447,7 +447,7 @@ namespace Opc.Ua.InformationModel.Tests
                         {
                             continue;
                         }
-                        NodeId target = ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris);
+                        var target = ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris);
                         if (!target.IsNull && seen.Add(target) && seen.Count < 400)
                         {
                             next.Add(target);
@@ -486,7 +486,7 @@ namespace Opc.Ua.InformationModel.Tests
                 foreach (ReferenceDescription r in await BrowseAsync(
                     session, node, ReferenceTypeIds.HasEventSource).ConfigureAwait(false))
                 {
-                    NodeId target = ExpandedNodeId.ToNodeId(r.NodeId, session.NamespaceUris);
+                    var target = ExpandedNodeId.ToNodeId(r.NodeId, session.NamespaceUris);
                     if (target.IsNull || !seen.Add(target))
                     {
                         continue;

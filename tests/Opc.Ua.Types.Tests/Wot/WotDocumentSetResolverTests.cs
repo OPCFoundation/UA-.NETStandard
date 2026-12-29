@@ -110,7 +110,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase(true, false)]
         public async Task InvalidPreservationEnvelopeFailsTheSetWithDiagnosticsAsync(bool multiple, bool invalidRoot)
         {
-            WotDocument invalid = WotDocument.Parse(Encoding.UTF8.GetBytes("""{"uav:nodeSet":{}}"""));
+            var invalid = WotDocument.Parse(Encoding.UTF8.GetBytes("""{"uav:nodeSet":{}}"""));
             ArrayOf<WotDocumentSetEntry> entries = !multiple
                 ? [new WotDocumentSetEntry("root", invalid)]
                 : invalidRoot

@@ -14,10 +14,10 @@ internal sealed partial class ReferencesView : UserControl
     public ReferencesView()
     {
         InitializeComponent();
-        var list = this.RequiredControl<ListBox>("ReferenceList");
-        var menu = this.RequiredControl<ContextMenu>("ReferenceMenu");
-        var goToTarget = this.RequiredControl<MenuItem>("MenuGoToTarget");
-        var goToReferenceType = this.RequiredControl<MenuItem>("MenuGoToReferenceType");
+        ListBox list = this.RequiredControl<ListBox>("ReferenceList");
+        ContextMenu menu = this.RequiredControl<ContextMenu>("ReferenceMenu");
+        MenuItem goToTarget = this.RequiredControl<MenuItem>("MenuGoToTarget");
+        MenuItem goToReferenceType = this.RequiredControl<MenuItem>("MenuGoToReferenceType");
         DoubleTapped += (_, args) =>
         {
             if (args.Source is Control { DataContext: ReferenceRow row })
@@ -46,7 +46,7 @@ internal sealed partial class ReferencesView : UserControl
         };
         menu.Opening += (_, _) =>
         {
-            ReferenceRow? row = list.SelectedItem as ReferenceRow;
+            var row = list.SelectedItem as ReferenceRow;
             goToTarget.IsEnabled = row is not null && row.TargetNodeId.Length > 0;
             goToReferenceType.IsEnabled = row is not null && row.ReferenceTypeNodeId.Length > 0;
         };
@@ -75,7 +75,7 @@ internal sealed partial class ReferencesView : UserControl
         if (sender is Control { DataContext: ReferenceRow row } control &&
             args.GetCurrentPoint(control).Properties.IsRightButtonPressed)
         {
-            var list = this.RequiredControl<ListBox>("ReferenceList");
+            ListBox list = this.RequiredControl<ListBox>("ReferenceList");
             list.SelectedItem = row;
             list.Focus();
         }

@@ -42,13 +42,13 @@ namespace Opc.Ua.MachineTool.Client
                 await foreach (ReferenceDescription reference in BrowseInventoryMembersAsync(
                     list.ObjectId, NodeClass.Object, ct).ConfigureAwait(false))
                 {
-                    NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+                    var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
                     MachineToolPrognosisKind? kind = await ClassifyPrognosisAsync(type, ct).ConfigureAwait(false);
                     if (kind == null)
                     {
                         continue;
                     }
-                    NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                     RequireNode(node);
                     if (entries.Count == maximumPrognoses || !seen.Add(node))
                     {

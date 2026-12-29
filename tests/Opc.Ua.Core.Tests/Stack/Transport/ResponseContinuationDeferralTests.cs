@@ -193,7 +193,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             using var operation = new ChannelAsyncOperation<int>(int.MaxValue, null, null, m_logger);
             Task caller = ReturnBudgetAsync(operation.WaitForCompletionAsync(CancellationToken.None), limiter, held);
 
-            Task loop = Task.Run(() =>
+            var loop = Task.Run(() =>
             {
                 ResponseContinuationDeferral.Enter();
                 try

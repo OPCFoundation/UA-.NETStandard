@@ -255,7 +255,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonNode measurement = root["properties"]!["Measurement"]!;
             measurement["qudt:hasUnit"] = new JsonObject { ["@id"] = "urn:test:authored-unit" };
             measurement["qudt:hasQuantityKind"] = "urn:test:authored-kind";
-            using WotDocument authored = WotDocument.Parse(
+            using var authored = WotDocument.Parse(
                 System.Text.Encoding.UTF8.GetBytes(root.ToJsonString()));
             UANodeSet source = WotNodeSetConverter.ToNodeSet(authored);
 

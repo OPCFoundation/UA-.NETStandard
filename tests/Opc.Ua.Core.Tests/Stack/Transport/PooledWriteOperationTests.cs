@@ -110,7 +110,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         [Test]
         public void AnOperationThatIsNotPooledIsNeverReleased()
         {
-            PooledOperation writeOperation = PooledOperation.CreateUnpooled(m_logger, requestId: 5);
+            var writeOperation = PooledOperation.CreateUnpooled(m_logger, requestId: 5);
 
             Assert.That(writeOperation.TryRelease(PooledOperation.WaitHold), Is.False);
             Assert.That(writeOperation.TryRelease(PooledOperation.WriteHold), Is.False);

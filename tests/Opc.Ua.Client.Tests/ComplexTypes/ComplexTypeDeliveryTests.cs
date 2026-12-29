@@ -26,7 +26,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task SlowInitialVisitTimesOutBeforeDiscoveryAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             var clock = new FakeTimeProvider();
             await using var owner = new ComplexTypeCoordinator(session, s_materialized, clock);
@@ -61,7 +61,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task CachedRequestFrontiersShareInitialVisitDeadlineAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             var clock = new FakeTimeProvider();
             await using var owner = new ComplexTypeCoordinator(session, s_materialized, clock);
@@ -92,7 +92,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task ExplicitResolutionTraversesNestedBodiesWithoutRetargetingAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             ExtensionObject raw = Capture(owner, new HistoryData
@@ -119,7 +119,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task ExplicitEventStatusRequiresResolutionAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             ExtensionObject raw = Capture(owner, new StatusResult { StatusCode = StatusCodes.BadNotFound });
@@ -144,7 +144,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task MaterializedCallKeepsCompletedResultsWhenARegisteredBodyIsMalformedAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
             var response = new CallResponse
@@ -178,9 +178,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(ComplexTypeMode.Explicit)]
         public async Task BinaryReadBatchOwnsTheBodiesAfterTransportReuseAsync(ComplexTypeMode mode)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
-            var options = s_materialized with { Mode = mode };
+            ClientComplexTypeOptions options = s_materialized with { Mode = mode };
             await using var owner = new ComplexTypeCoordinator(session, options, TimeProvider.System);
             string[] names = ["first", "other", new string('z', 512)];
             var response = new ReadResponse
@@ -239,9 +239,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(6)]
         public async Task CachedBatchTraversesNestedBodiesWithTheOriginalBudgetAsync(int maximum)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
-            var options = s_materialized with { MaxBodiesPerDelivery = maximum };
+            ClientComplexTypeOptions options = s_materialized with { MaxBodiesPerDelivery = maximum };
             await using var owner = new ComplexTypeCoordinator(session, options, TimeProvider.System);
             var outer = new HistoryData
             {
@@ -281,7 +281,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         public async Task CachedBinaryReadFailureRetainsEveryOriginalAndTheFailingIndexAsync(
             bool cancelled, bool append)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
             if (append)
@@ -325,7 +325,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task CachedReadTimeoutRetainsTheFinalResultPathAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             var clock = new FakeTimeProvider();
             var codec = new Mock<IEncodeableType>();
@@ -356,7 +356,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task ExplicitEventRecordFieldsRequireResolutionAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             ExtensionObject raw = Capture(owner, new BuildInfo { ProductName = "event" });
@@ -381,12 +381,12 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task TypedHelperRejectsCapturedBodyInsideMatrixAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             ExtensionObject raw = Capture(owner, new BuildInfo { ProductName = "matrix" });
             MatrixOf<ExtensionObject> matrix = new ExtensionObject[,] { { default, raw } };
-            Variant value = Variant.From(matrix);
+            var value = Variant.From(matrix);
             Assert.That(() => ExtensionObjectResolution.RequireTypedValue(value),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
@@ -405,7 +405,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task InspectionKeepsCallerOwnedStructureReferencesAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             ArrayOf<ExtensionObject> fields = [new ExtensionObject(new BuildInfo { ProductName = "original" })];
@@ -424,7 +424,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task ExplicitControlReadPreservesTransparentRedundancyMembersAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             ExtensionObject raw = Capture(owner, new RedundantServerDataType
@@ -448,7 +448,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task ExplicitCompactJsonResolvesDefaultRangeAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             using var encoder = new JsonEncoder(owner.Source, JsonEncoderOptions.Compact);
@@ -471,7 +471,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task BoundReleaseAndCancelBypassConversionAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             var adapter = new ComplexTypeServiceAdapter(session, TimeProvider.System);
             var response = new BrowseNextResponse
@@ -500,7 +500,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task AppendedUrisShareOneCapturePolicyUntilTheNextAppendAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             IServiceMessageContext context = owner.Origin.Create(owner.Source);
@@ -525,7 +525,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(true, true)]
         public async Task LiveNotificationDeliveryRecognizesAnExpiredDecoderAsync(bool remap, bool replaced)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var source = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
             await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
@@ -568,7 +568,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task LateJsonNamespaceIsVisibleToTheSessionAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var source = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             const string uri = "urn:late:argument";
@@ -590,8 +590,8 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task MaterializedWriteRejectsDifferentMeaningsForAnEmbeddedIndexAsync()
         {
-            await using SessionMock first = SessionMock.Create();
-            await using SessionMock second = SessionMock.Create();
+            await using var first = SessionMock.Create();
+            await using var second = SessionMock.Create();
             first.SetConnected();
             second.SetConnected();
             ushort index = first.MessageContext.NamespaceUris.GetIndexOrAppend("urn:source");
@@ -613,7 +613,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(true)]
         public async Task PublicNotificationRejectsAnUndecodableDeferredBodyAsync(bool republish)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
             var context = new ServiceMessageContext(target.Source, target.Source.Telemetry)
@@ -646,7 +646,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task UnsupportedTransportFailsBeforeSendingAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             Assert.That(() => session.ConfigureComplexTypes(s_explicit), Throws.TypeOf<ServiceResultException>()
                 .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
         }
@@ -658,7 +658,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(ComplexTypeMode.OnDemand)]
         public async Task RetiredGenerationCannotDeliverAnOutstandingResponseAsync(ComplexTypeMode delivery)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session,
                 new ClientComplexTypeOptions { Mode = delivery }, TimeProvider.System);
@@ -679,7 +679,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(NodeClass.DataType)]
         public async Task MaterializedReadTraversesHandwrittenNodesAsync(NodeClass nodeClass)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var source = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
@@ -712,7 +712,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task FailedTypeRetirementStillReleasesTheChannelAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             typeof(Session).GetField("m_retiredTypes", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(session, Task.FromException(new InvalidOperationException("retirement failed")));
             await session.DisposeAsync().ConfigureAwait(false);
@@ -725,7 +725,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task OnDemandForwardsUnboundWriteAndCallWithoutDiscoveryAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
             var raw = new ExtensionObject(new ExpandedNodeId(909090u), ByteString.From(4, 5, 6));
@@ -752,7 +752,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task RequestPreparationIsAtomicAndDoesNotModifyInputAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var source = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
@@ -782,7 +782,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(2)]
         public async Task ExplicitBinaryRelayChecksNestedArrayBeforeBatchingAsync(int maxArrayLength)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             session.OperationLimits.MaxNodesPerWrite = 1;
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
@@ -821,7 +821,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task ExplicitBinaryRelayChecksCompleteBatchSizeAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             session.OperationLimits.MaxNodesPerWrite = 1;
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
@@ -864,7 +864,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task ExplicitWriteChecksXmlByteLengthBeforeBatchingAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             session.OperationLimits.MaxNodesPerWrite = 1;
             await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
@@ -902,7 +902,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(true)]
         public async Task WritePreparationDetachesNestedVariantNodesAsync(bool matrix)
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var source = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
@@ -931,7 +931,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task FailedNestedConversionPreservesEntireCallResponseAsync()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var source = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
             await using var target = new ComplexTypeCoordinator(session,

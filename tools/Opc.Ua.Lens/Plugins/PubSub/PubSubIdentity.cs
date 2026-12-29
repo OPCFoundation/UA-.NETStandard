@@ -91,7 +91,7 @@ internal static class PubSubIdentity
 
     public static string Describe(PubSubConfiguration configuration, bool local)
     {
-        PublisherId id = PublisherId.From(local ? Local(configuration) : Filter(configuration));
+        var id = PublisherId.From(local ? Local(configuration) : Filter(configuration));
         return id.Type + ": " + id.ToString();
     }
 

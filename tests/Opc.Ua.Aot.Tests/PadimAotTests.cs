@@ -70,7 +70,7 @@ namespace Opc.Ua.Aot.Tests
             model.AddPredefinedNodes(nodes, context);
             int originalCount = nodes.Count;
             model.AddPredefinedNodes(nodes, context);
-            NodeId typeId = ExpandedNodeId.ToNodeId(PADIM.ObjectTypeIds.PADIMType, context.NamespaceUris);
+            var typeId = ExpandedNodeId.ToNodeId(PADIM.ObjectTypeIds.PADIMType, context.NamespaceUris);
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddOpcUa().AddServer(options =>

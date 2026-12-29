@@ -255,7 +255,7 @@ public sealed partial class SubscriptionBenchWorkflowTests
         await using IBenchSubscription subscription = factory.CreateSubscription();
         ISubscriptionNotificationHandler handler = protocol.Handlers.Single();
         ISubscription live = protocol.Subscriptions.Single().Object;
-        var item = new Mock<IMonitoredItem>().Object;
+        IMonitoredItem item = new Mock<IMonitoredItem>().Object;
         DateTime time = new(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
         DataValueChange[] changes =
         [

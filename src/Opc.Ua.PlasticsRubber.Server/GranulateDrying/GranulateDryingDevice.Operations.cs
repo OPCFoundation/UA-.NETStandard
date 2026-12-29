@@ -65,7 +65,7 @@ namespace Opc.Ua.GranulateDrying.Server
             for (int ii = 1; ii <= Options.Bins.Count; ii++)
             {
                 BinState bin = Bin(ii);
-                GranulateDryingTarget target = GranulateDryingTarget.Bin(ii);
+                var target = GranulateDryingTarget.Bin(ii);
                 Bind(bin.ActivateDryingProtection, target, GranulateDryingOperation.ActivateDryingProtection);
                 Bind(bin.DeactivateDryingProtection, target, GranulateDryingOperation.DeactivateDryingProtection);
                 Bind(bin.ActivateMaterialFeederDryer, target, GranulateDryingOperation.ActivateMaterialFeederDryer);
@@ -87,7 +87,7 @@ namespace Opc.Ua.GranulateDrying.Server
             for (int ii = 1; ii <= Options.DesiccantBeds.Count; ii++)
             {
                 DesiccantBedState bed = Bed(ii);
-                GranulateDryingTarget target = GranulateDryingTarget.Bed(ii);
+                var target = GranulateDryingTarget.Bed(ii);
                 Bind(bed.ActivateDesiccantBedController, target,
                     GranulateDryingOperation.ActivateDesiccantBedController);
                 Bind(bed.DeactivateDesiccantBedController, target,
@@ -96,7 +96,7 @@ namespace Opc.Ua.GranulateDrying.Server
             for (int ii = 1; ii <= Options.Maintenance.Count; ii++)
             {
                 GDDMaintenanceState maintenance = Maintenance(ii);
-                GranulateDryingTarget target = GranulateDryingTarget.Maintenance(ii);
+                var target = GranulateDryingTarget.Maintenance(ii);
                 m_boundMethods.Add(maintenance.GDDMaintenanceReset!);
                 maintenance.GDDMaintenanceReset!.OnCall =
                     async (context, _, targetId, operatorName, manufacturer, serialNumber) =>

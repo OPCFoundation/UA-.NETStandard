@@ -113,8 +113,8 @@ internal sealed class OpenUsdCompanionReader : IOpenUsdCompanionReader
         {
             cancellationToken.ThrowIfCancellationRequested();
             ReferenceDescription reference = references[index];
-            NodeId nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, m_context.Session.NamespaceUris);
-            NodeId typeId = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_context.Session.NamespaceUris);
+            var nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, m_context.Session.NamespaceUris);
+            var typeId = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_context.Session.NamespaceUris);
             if (reference.NodeId.ServerIndex != 0 || nodeId.IsNull || typeId.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported, "Asset references must resolve locally.");

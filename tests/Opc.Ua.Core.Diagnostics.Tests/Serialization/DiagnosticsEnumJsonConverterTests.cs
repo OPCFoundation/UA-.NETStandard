@@ -91,9 +91,9 @@ namespace Opc.Ua.Pcap.Tests.Serialization
                 new CaptureSessionInfo { Source = CaptureSourceKind.InProcessServer },
                 options);
 
-            using JsonDocument start = JsonDocument.Parse(startJson);
-            using JsonDocument now = JsonDocument.Parse(nowJson);
-            using JsonDocument info = JsonDocument.Parse(infoJson);
+            using var start = JsonDocument.Parse(startJson);
+            using var now = JsonDocument.Parse(nowJson);
+            using var info = JsonDocument.Parse(infoJson);
             Assert.That(start.RootElement.GetProperty("source").GetString(), Is.EqualTo("inproc-client"));
             Assert.That(now.RootElement.GetProperty("format").GetString(), Is.EqualTo("service-timeline"));
             Assert.That(info.RootElement.GetProperty("source").GetString(), Is.EqualTo("inproc-server"));

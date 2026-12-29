@@ -1694,7 +1694,7 @@ namespace Opc.Ua.Server
         {
             // the server deletes it on its own (an expired or abandoned subscription), not
             // on behalf of the owning Session.
-            using OperationContext context = OperationContext.CreateServerInitiated();
+            using var context = OperationContext.CreateServerInitiated();
             await Opc.Ua.Server.SubscriptionManager.Require(SubscriptionManager)
                 .DeleteSubscriptionAsync(context, subscriptionId, cancellationToken)
                 .ConfigureAwait(false);

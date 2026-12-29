@@ -149,7 +149,7 @@ namespace Opc.Ua.Redundancy.Server
                 throw new ServiceResultException(StatusCodes.BadInvalidState, "The event feed has not started.");
             snapshot.EventId = null;
             NameBaseEventFields(snapshot);
-            Variant payload = Variant.From(NodeStateSerializer.Serialize(server.DefaultSystemContext, snapshot));
+            var payload = Variant.From(NodeStateSerializer.Serialize(server.DefaultSystemContext, snapshot));
             ReadNativeEvent(server.DefaultSystemContext, payload);
             return PublishAsync(
                 new Entry(Kind.NativeOrdinary, occurrenceId, notifierId, default, payload), cancellationToken);
@@ -690,7 +690,7 @@ namespace Opc.Ua.Redundancy.Server
             encoder.WriteLocalizedText(null, entry.Comment);
             encoder.WriteString(null, entry.UserId);
             encoder.WriteDateTime(null, entry.Time);
-            ByteString value = ByteString.From(encoder.CloseAndReturnBuffer());
+            var value = ByteString.From(encoder.CloseAndReturnBuffer());
             if (value.Length > kMaxRecordBytes)
             {
                 throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded);

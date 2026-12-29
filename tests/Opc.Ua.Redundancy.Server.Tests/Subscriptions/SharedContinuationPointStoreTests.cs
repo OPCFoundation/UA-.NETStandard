@@ -202,7 +202,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await using SharedKeyValueSubscriptionStore primary = CreateStore(kv);
             await using SharedKeyValueSubscriptionStore backup = CreateStore(kv);
             var sessionId = new NodeId(Guid.NewGuid(), 1);
-            Guid continuationPointId = Guid.NewGuid();
+            var continuationPointId = Guid.NewGuid();
 
             await primary.FlushAsync().ConfigureAwait(false);
             ArrayOf<ContinuationPointEnvelope> envelopes =

@@ -148,7 +148,7 @@ namespace Opc.Ua.MachineTool.Tests
             };
             var initial = new MachineToolSnapshot { ActiveProgram = program };
             await controller.InitializeAsync(initial).ConfigureAwait(false);
-            var next = initial with
+            MachineToolSnapshot next = initial with
             {
                 Revision = 1,
                 ActiveProgram = program with { Phase = to, TransitionSequence = 1 }
@@ -225,10 +225,12 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Creates an unpublished generated machine at the public model factory seam.
         /// </summary>
-        private MachineToolState CreateMachine(string name) =>
-            m_fixture.Context.Context.CreateInstanceOfMachineToolType(
+        private MachineToolState CreateMachine(string name)
+        {
+            return m_fixture.Context.Context.CreateInstanceOfMachineToolType(
                 m_fixture.Context.MachinesFolder,
                 new QualifiedName(name + Guid.NewGuid().ToString("N"), m_fixture.Context.InstanceNamespaceIndex));
+        }
 
         /// <summary>
         /// Mutates one independent specification invariant, not the implementation's internal representation.

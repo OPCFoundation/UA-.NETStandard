@@ -540,7 +540,10 @@ namespace Opc.Ua
 
             /// <summary>Checks whether this storage still uses the specified graph.</summary>
             /// <param name="graph">The graph to check.</param>
-            internal bool UsesGraph(RegistrationGraph graph) => ReferenceEquals(m_graph, graph);
+            internal bool UsesGraph(RegistrationGraph graph)
+            {
+                return ReferenceEquals(m_graph, graph);
+            }
 
             /// <summary>Serializes access through every bound handle.</summary>
             internal readonly Lock Gate = new();

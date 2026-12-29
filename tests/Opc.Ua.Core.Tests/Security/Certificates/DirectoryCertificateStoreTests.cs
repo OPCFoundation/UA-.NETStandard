@@ -893,7 +893,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                     }
                 }
             }
-            Certificate renewal = Certificate.From(request.CreateSelfSigned(
+            var renewal = Certificate.From(request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1)));
             Assert.That(renewal.Thumbprint, Is.Not.EqualTo(original.Thumbprint));
             return renewal;

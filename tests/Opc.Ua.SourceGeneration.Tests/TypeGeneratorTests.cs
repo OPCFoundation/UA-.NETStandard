@@ -1043,7 +1043,7 @@ namespace TestApp.CloneRepro
             Assert.That(emitResult.Success, Is.True,
                 $"Emit produced {emitErrors} errors");
 
-            Assembly assembly = Assembly.Load(stream.ToArray());
+            var assembly = Assembly.Load(stream.ToArray());
             Type derivedType = assembly.GetType(
                 "TestApp.CloneRepro.DerivedStruct", throwOnError: true)!;
 
@@ -1550,7 +1550,7 @@ namespace TestApp.InitDefaults
         private static void AssertInheritedReplay(Type type, string inherited, bool legacy)
         {
             var instance = (IEncodeable)Activator.CreateInstance(type)!;
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(new LoggerUtils.NullTelemetryContext());
+            var context = ServiceMessageContext.CreateEmpty(new LoggerUtils.NullTelemetryContext());
             context.NamespaceUris.GetIndexOrAppend("urn:parent");
             context.NamespaceUris.GetIndexOrAppend("urn:child");
             context.Factory.Builder.AddEncodeableType(type).AddEncodeableType<Argument>().Commit();
@@ -1661,18 +1661,26 @@ namespace TestApp.InitDefaults
             /// <summary>
             /// Rejects unexpected DataValue fields in the Variant-only inheritance model.
             /// </summary>
-            public DataValue VisitDataValue(string fieldName, in DataValue value) => throw new NotSupportedException();
+            public DataValue VisitDataValue(string fieldName, in DataValue value)
+            {
+                throw new NotSupportedException();
+            }
 
             /// <summary>
             /// Rejects unexpected extension objects in the Variant-only inheritance model.
             /// </summary>
-            public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value) =>
+            public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value)
+            {
                 throw new NotSupportedException();
+            }
 
             /// <summary>
             /// Rejects unexpected nested structures in the Variant-only inheritance model.
             /// </summary>
-            public void VisitEncodeable(string fieldName, IEncodeable value) => throw new NotSupportedException();
+            public void VisitEncodeable(string fieldName, IEncodeable value)
+            {
+                throw new NotSupportedException();
+            }
         }
 
         /// <summary>

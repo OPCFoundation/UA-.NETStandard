@@ -30,13 +30,18 @@ internal sealed class AppTelemetryContext : TelemetryContextBase
         private readonly LogRingBuffer m_buffer;
         private readonly ConcurrentDictionary<string, ILogger> m_loggers = new();
 
-        public RingBufferLoggerFactory(LogRingBuffer buffer) => m_buffer = buffer;
+        public RingBufferLoggerFactory(LogRingBuffer buffer)
+        {
+            m_buffer = buffer;
+        }
 
         public void AddProvider(ILoggerProvider provider) { /* not supported */ }
 
         public ILogger CreateLogger(string categoryName)
-            => m_loggers.GetOrAdd(categoryName,
-                name => new RingBufferLogger(m_buffer, name));
+        {
+            return m_loggers.GetOrAdd(categoryName,
+                        name => new RingBufferLogger(m_buffer, name));
+        }
 
         public void Dispose() { }
     }
@@ -52,9 +57,15 @@ internal sealed class AppTelemetryContext : TelemetryContextBase
             m_category = category;
         }
 
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+        {
+            return null;
+        }
 
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+        public bool IsEnabled(LogLevel logLevel)
+        {
+            return logLevel >= LogLevel.Information;
+        }
 
         public void Log<TState>(
             LogLevel logLevel,

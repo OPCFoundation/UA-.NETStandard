@@ -984,7 +984,7 @@ namespace Opc.Ua.SourceGeneration
                 // ExtensionObject (OPC 10000-6 5.2.6).
                 dataType = CoreUtils.Format(
                     "global::Opc.Ua.ExpandedNodeId.ToNodeId(new {0}().TypeId, namespaceUris)",
-                    ((field.IsArray || field.IsMatrix ? field.ElementTypeName : field.TypeName)!)
+                    (field.IsArray || field.IsMatrix ? field.ElementTypeName : field.TypeName)!
                         .TrimEnd('?'));
             }
             context.Template.AddReplacement(Tokens.DataType, dataType);

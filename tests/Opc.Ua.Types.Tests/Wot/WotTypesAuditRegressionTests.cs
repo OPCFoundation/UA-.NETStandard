@@ -48,7 +48,7 @@ namespace Opc.Ua.Types.Tests.Wot
             byte[] json = Encoding.UTF8.GetBytes(
                 "{\"@type\":\"uav:object\",\"title\":\"\\ud83d\\ude00 \\\"q\\\"\",\"properties\":{}}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
 
             Assert.That(
                 document.RootElement.GetProperty("title").GetString(),
@@ -76,7 +76,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"Other\":{\"type\":\"number\",\"uav:browseName\":\"pump:Temp\"," +
                 "\"uav:id\":\"nsu=urn:test:pump;s=x\",\"uav:externalSchema\":\"good.json\"}}}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter.ToNodeSetResultAsync(
                 document,
                 null,
@@ -298,7 +298,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"browseName\":\"1:Type\"}]}" +
                 "}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             var resolver = new WotDocumentNodeResolver([document]);
 
             WotResolvedNode? resolved = await resolver
@@ -409,7 +409,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 }
                 properties.Length--;
 
-                using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+                using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                     "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                     "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                     "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
@@ -472,7 +472,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 context.Append(",\"ns").Append(ii).Append("\":\"urn:ns").Append(ii).Append('"');
             }
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"" +
                 context +
@@ -531,7 +531,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 properties.Append("\"p").Append(ii).Append("\":{\"type\":\"number\",\"uav:id\":\"nsu=urn:ns")
                     .Append(ii).Append(";s=x\"}");
             }
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                 "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
@@ -582,7 +582,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static WotConversionResult<UANodeSet> ConvertDataTypes(string definitions, out TimeSpan elapsed)
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"demo\":\"http://example.com/demo/pump\"}]," +
@@ -599,7 +599,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static WotConversionResult<UANodeSet> ConvertDataTypes(string definitions)
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"demo\":\"http://example.com/demo/pump\"}]," +
@@ -672,7 +672,7 @@ namespace Opc.Ua.Types.Tests.Wot
             WotProjectionResolver resolver,
             string projection)
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(projection));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(projection));
             return await resolver.ResolveAsync(document).ConfigureAwait(false);
         }
 

@@ -348,7 +348,7 @@ namespace OnboardingRegistrar
                 throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
             }
             var targetUri = new Uri(m_endpoint);
-            EndpointConfiguration endpointConfiguration = EndpointConfiguration.Create(configuration);
+            var endpointConfiguration = EndpointConfiguration.Create(configuration);
             endpointConfiguration.OperationTimeout = 15000;
             using DiscoveryClient discovery = await DiscoveryClient.CreateAsync(
                 configuration, targetUri, endpointConfiguration, ct: ct).ConfigureAwait(false);
@@ -409,7 +409,7 @@ namespace OnboardingRegistrar
         /// </summary>
         private static ExpandedNodeId ReadAddress(IConfiguration configuration, string name)
         {
-            ExpandedNodeId address = ExpandedNodeId.Parse(Required(configuration, name));
+            var address = ExpandedNodeId.Parse(Required(configuration, name));
             if (address.IsNull ||
                 address.ServerIndex != 0 ||
                 (address.NamespaceIndex != 0 && string.IsNullOrEmpty(address.NamespaceUri)))

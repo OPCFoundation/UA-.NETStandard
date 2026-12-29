@@ -64,7 +64,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
                 TestContext.CurrentContext.TestDirectory, "Scenarios", scenario + ".json")).ConfigureAwait(false);
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
             RecyclingConfiguration actual = await RecyclingCommandLine.LoadScenarioAsync(stream).ConfigureAwait(false);
-            RecyclingConfiguration expected = RecyclingConfiguration.ForScenario(scenario);
+            var expected = RecyclingConfiguration.ForScenario(scenario);
 
             actual.Validate();
             Assert.That(JsonSerializer.Serialize(actual, RecyclingJsonContext.Default.RecyclingConfiguration),

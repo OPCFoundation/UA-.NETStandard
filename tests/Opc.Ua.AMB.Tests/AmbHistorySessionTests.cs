@@ -307,8 +307,8 @@ namespace Opc.Ua.AMB.Tests
             ConditionState condition = await server.FindNodeAsync<ConditionState>(asset.Health!.Alarms[0].NodeId)
                 .ConfigureAwait(false);
             DateTime timestamp = DateTime.UtcNow;
-            ByteString first = Uuid.NewUuid().ToByteString();
-            ByteString second = Uuid.NewUuid().ToByteString();
+            var first = Uuid.NewUuid().ToByteString();
+            var second = Uuid.NewUuid().ToByteString();
             ReportSnapshot(condition, handle.Context, asset.NodeId, first, timestamp, "same-time-one");
             ReportSnapshot(condition, handle.Context, asset.NodeId, second, timestamp, "same-time-two");
             ReportSnapshot(condition, handle.Context, new NodeId("other", device.NodeId.NamespaceIndex),
@@ -320,7 +320,7 @@ namespace Opc.Ua.AMB.Tests
                 asset.NodeId, timestamp.AddSeconds(-1), timestamp.AddSeconds(1),
                 maxValuesPerNode: 1)).ConfigureAwait(false);
             Assert.That(values.Select(value => value.Message.Text), Does.Contain("after-other"));
-            List<AssetAlarmRecord> equal = values.Where(value => value.Time == (DateTimeUtc)timestamp).ToList();
+            var equal = values.Where(value => value.Time == (DateTimeUtc)timestamp).ToList();
             Assert.That(equal.Select(value => value.EventId), Is.EqualTo(new[] { first, second }));
             Assert.That(equal[0].Message.Text, Is.EqualTo("same-time-one"));
             Assert.That(equal[1].Message.Text, Is.EqualTo("same-time-two"));
@@ -350,7 +350,7 @@ namespace Opc.Ua.AMB.Tests
             await using AmbHostedServer scope = server;
             var handle = (AssetHandle)asset;
             var registry = new Mock<IHistorianProviderRegistry>(MockBehavior.Strict);
-            IHistorianNodeBindingRegistry actual =
+            var actual =
                 (IHistorianNodeBindingRegistry)server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry;
             Assert.That(actual.TryRegisterForNode(device.DeviceHealth!, provider, out IDisposable? health), Is.True);
             Assert.That(actual.TryRegisterForNode(device, provider, out IDisposable? events), Is.True);
@@ -419,7 +419,7 @@ namespace Opc.Ua.AMB.Tests
             for (int i = 0; i < locations.Count; i++)
             {
                 (AssetLocationKind kind, NodeId location) = locations[i];
-                NodeId contains = server.ToNodeId(kind == AssetLocationKind.Hierarchical
+                var contains = server.ToNodeId(kind == AssetLocationKind.Hierarchical
                     ? ReferenceTypeIds.HierarchicalContains : ReferenceTypeIds.OperationalContains);
                 Assert.That((await server.BrowseAsync(location, contains).ConfigureAwait(false))
                     .Select(reference => reference.NodeId), Does.Contain((ExpandedNodeId)device.NodeId));
@@ -446,7 +446,7 @@ namespace Opc.Ua.AMB.Tests
                 for (int i = 0; i < locations.Count; i++)
                 {
                     (AssetLocationKind kind, NodeId location) = locations[i];
-                    NodeId contains = server.ToNodeId(kind == AssetLocationKind.Hierarchical
+                    var contains = server.ToNodeId(kind == AssetLocationKind.Hierarchical
                         ? ReferenceTypeIds.HierarchicalContains : ReferenceTypeIds.OperationalContains);
                     Assert.That((await server.BrowseAsync(location, contains).ConfigureAwait(false))
                         .Select(reference => reference.NodeId), Does.Not.Contain((ExpandedNodeId)device.NodeId));
@@ -484,7 +484,7 @@ namespace Opc.Ua.AMB.Tests
             await using AmbHostedServer scope = server;
             var handle = (AssetHandle)asset;
             var registry = new Mock<IHistorianProviderRegistry>(MockBehavior.Strict);
-            IHistorianNodeBindingRegistry actual =
+            var actual =
                 (IHistorianNodeBindingRegistry)server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry;
             Assert.That(actual.TryRegisterForNode(device.DeviceHealth!, provider, out IDisposable? health), Is.True);
             Assert.That(actual.TryRegisterForNode(device, provider, out IDisposable? events), Is.True);

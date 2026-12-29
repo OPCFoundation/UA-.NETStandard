@@ -88,7 +88,7 @@ public sealed class FileSystemLifecycleTests
         ITelemetryContext telemetry,
         Func<ArrayOf<BrowseDescription>, CancellationToken, ValueTask<BrowseResponse>> browse)
     {
-        ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+        var messageContext = ServiceMessageContext.Create(telemetry);
         messageContext.NamespaceUris.GetIndexOrAppend("urn:ualens:test:namespace-padding");
         messageContext.NamespaceUris.GetIndexOrAppend("urn:ualens:test:file-system");
         var session = new Mock<ISession>(MockBehavior.Strict);
@@ -102,10 +102,12 @@ public sealed class FileSystemLifecycleTests
         return session;
     }
 
-    private static BrowseResponse Page() => new()
+    private static BrowseResponse Page()
     {
-        ResponseHeader = new ResponseHeader(),
-        Results =
+        return new()
+        {
+            ResponseHeader = new ResponseHeader(),
+            Results =
         [
             new BrowseResult
             {
@@ -120,7 +122,8 @@ public sealed class FileSystemLifecycleTests
                 ]
             }
         ]
-    };
+        };
+    }
 
     private static Task RestoreAsync(FileSystemPlugin plugin)
     {

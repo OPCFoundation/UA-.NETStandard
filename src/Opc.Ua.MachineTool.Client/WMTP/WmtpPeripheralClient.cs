@@ -87,13 +87,13 @@ namespace Opc.Ua.MachineTool.Client
                 await Proxy.GetMeasurementsAsync(m_owner.Telemetry, cancellationToken).ConfigureAwait(false) ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError, "Measurements is mandatory.");
             var readings = new List<WmtpMeasurementReading>();
-            NodeId measurementType = NodeId.Create(Model.ObjectTypes.WMTPMeasurementType,
+            var measurementType = NodeId.Create(Model.ObjectTypes.WMTPMeasurementType,
                 Model.Namespaces.WMTP, m_owner.Session.NamespaceUris);
             await foreach (ReferenceDescription reference in m_owner.BrowseWmtpChildrenAsync(
                 folder.ObjectId, cancellationToken).ConfigureAwait(false))
             {
-                NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_owner.Session.NamespaceUris);
-                NodeId id = ExpandedNodeId.ToNodeId(reference.NodeId, m_owner.Session.NamespaceUris);
+                var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_owner.Session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(reference.NodeId, m_owner.Session.NamespaceUris);
 
                 if (type.IsNull ||
                     id.IsNull ||
@@ -327,7 +327,7 @@ namespace Opc.Ua.MachineTool.Client
             var values = new DataValue[nodes.Count];
             if (requests.Count != 0)
             {
-                ArrayOf<ReadValueId> request = requests.ToArrayOf();
+                var request = requests.ToArrayOf();
                 ReadResponse response = await m_owner.Session.ReadAsync(
                     null, 0, TimestampsToReturn.Both, request, cancellationToken).ConfigureAwait(false);
                 ClientBase.ValidateResponse(response.Results, request);

@@ -28,7 +28,7 @@ internal sealed class ContinuityStackTestContext
     {
         Name = name;
         Telemetry = new AppTelemetryContext(new LogRingBuffer(32));
-        ServiceMessageContext context = ServiceMessageContext.Create(Telemetry);
+        var context = ServiceMessageContext.Create(Telemetry);
         Session.SetupGet(value => value.Connected).Returns(() => Connected);
         Session.SetupGet(value => value.SessionId).Returns(new NodeId(1u));
         Session.SetupGet(value => value.MessageContext).Returns(context);

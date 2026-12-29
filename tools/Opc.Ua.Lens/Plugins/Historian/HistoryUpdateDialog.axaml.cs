@@ -23,7 +23,7 @@ internal sealed partial class HistoryUpdateDialog : Window
     public HistoryUpdateDialog()
     {
         InitializeComponent();
-        var close = this.RequiredControl<Button>("CloseButton");
+        Button close = this.RequiredControl<Button>("CloseButton");
         close.Click += (_, _) => Close();
     }
 

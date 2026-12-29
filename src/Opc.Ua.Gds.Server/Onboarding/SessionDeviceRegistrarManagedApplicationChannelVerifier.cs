@@ -94,7 +94,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
 
             expectedCertificate = ByteString.From(expectedCertificate.Span);
-            ByteString httpsServerCertificate = ByteString.From(target.HttpsServerCertificate.Span);
+            var httpsServerCertificate = ByteString.From(target.HttpsServerCertificate.Span);
             ConfiguredEndpoint endpoint = SnapshotEndpoint(target.Endpoint);
             if (endpoint.ReverseConnect?.Enabled == true)
             {

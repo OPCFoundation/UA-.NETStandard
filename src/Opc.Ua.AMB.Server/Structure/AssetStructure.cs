@@ -216,7 +216,7 @@ namespace Opc.Ua.AMB.Server.Structure
                 // of this server is referenced by its local NodeId; whether it
                 // is one is checked now, and again for the entries the AMB
                 // manager defines later.
-                NodeId local = ExpandedNodeId.ToNodeId(dictionaryEntry, context.NamespaceUris);
+                var local = ExpandedNodeId.ToNodeId(dictionaryEntry, context.NamespaceUris);
                 if (local.IsNull)
                 {
                     asset.AddReference(Ua.ReferenceTypeIds.HasDictionaryEntry, false, dictionaryEntry);

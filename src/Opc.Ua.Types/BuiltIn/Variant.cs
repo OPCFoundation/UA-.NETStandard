@@ -1148,10 +1148,7 @@ namespace Opc.Ua
             }
             return m_value?.GetHashCode() ?? 0;
 
-            static int HashByteString(ByteString value)
-            {
-                return value.IsEmpty ? 0 : value.GetHashCode();
-            }
+            static int HashByteString(ByteString value) => value.IsEmpty ? 0 : value.GetHashCode();
         }
 
         /// <inheritdoc/>
@@ -6398,7 +6395,7 @@ namespace Opc.Ua
                 {
                     return default;
                 }
-                ArrayOf<Variant> converted = Expand().ToArrayOf(v => v.ConvertTo(targetType));
+                var converted = Expand().ToArrayOf(v => v.ConvertTo(targetType));
                 if (converted.Count == 0)
                 {
                     // Nothing was converted, so check the conversion is legal
@@ -8998,10 +8995,7 @@ namespace Opc.Ua
                 _ => default
             };
 
-            MatrixOf<T> Empty<T>()
-            {
-                return new MatrixOf<T>(Array.Empty<T>(), dimensions);
-            }
+            MatrixOf<T> Empty<T>() => new(Array.Empty<T>(), dimensions);
         }
 
         /// <summary>

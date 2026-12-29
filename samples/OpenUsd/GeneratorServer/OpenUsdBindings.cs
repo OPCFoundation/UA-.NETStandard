@@ -57,7 +57,7 @@ namespace Generators
         /// <param name="twin">The set's twin.</param>
         private void CreateBindings(OpenUsdRepresentationState rep, ushort ns, GeneratorTwin twin)
         {
-            GeneratorSetState set = (GeneratorSetState)rep.Parent!;
+            var set = (GeneratorSetState)rep.Parent!;
             EngineState engine = set.Engine!;
             AlternatorState alternator = set.Alternator!;
             string prim = twin.PrimPath;

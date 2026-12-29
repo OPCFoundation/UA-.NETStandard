@@ -400,8 +400,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Returns a pinned delivery view only while that callback is active.
         /// </summary>
-        private MachineToolJobSourceCapture CurrentCapture() =>
-            m_readView.Value is { Active: true } view ? view.Capture : m_capture;
+        private MachineToolJobSourceCapture CurrentCapture()
+        {
+            return m_readView.Value is { Active: true } view ? view.Capture : m_capture;
+        }
 
         /// <summary>
         /// Commits an immutable cross-model revision after an accepted engine or observation change.
@@ -500,8 +502,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Marks derived reference execution state as substituted, never as a Good hardware measurement.
         /// </summary>
-        private static MachineToolSampleInfo Sample(DateTimeOffset timestamp) =>
-            new(DateTimeUtc.From(timestamp), StatusCodes.UncertainSubstituteValue);
+        private static MachineToolSampleInfo Sample(DateTimeOffset timestamp)
+        {
+            return new(DateTimeUtc.From(timestamp), StatusCodes.UncertainSubstituteValue);
+        }
 
         /// <summary>
         /// Rejects mutation from callbacks rather than deadlocking on their own delivery.
@@ -581,8 +585,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Creates a precise observation/configuration refusal.
         /// </summary>
-        private static ServiceResultException Invalid(string message) =>
-            new(StatusCodes.BadInvalidArgument, message);
+        private static ServiceResultException Invalid(string message)
+        {
+            return new(StatusCodes.BadInvalidArgument, message);
+        }
 
         /// <summary>Immutable, bounded configuration.</summary>
         private readonly MachineToolJobSourceOptions m_options;
@@ -674,7 +680,10 @@ namespace Opc.Ua.MachineTool.Server
             public DateTimeOffset UtcNow { get; set; }
 
             /// <inheritdoc/>
-            public override DateTimeOffset GetUtcNow() => UtcNow;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return UtcNow;
+            }
         }
     }
 }

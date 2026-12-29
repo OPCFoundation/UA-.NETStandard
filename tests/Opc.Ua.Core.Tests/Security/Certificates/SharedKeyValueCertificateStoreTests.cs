@@ -497,7 +497,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             await store.AddAsync(other).ConfigureAwait(false);
             var crl = new X509CRL(CrlBuilder.Create(issuer.SubjectName).CreateForRSA(issuer));
             await store.AddCRLAsync(crl).ConfigureAwait(false);
-            CrlBuilder otherCrl = CrlBuilder.Create(other.SubjectName);
+            var otherCrl = CrlBuilder.Create(other.SubjectName);
             if (identifyOtherIssuer)
             {
                 otherCrl.AddCRLExtension(other.BuildAuthorityKeyIdentifier());

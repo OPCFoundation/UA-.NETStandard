@@ -170,7 +170,10 @@ internal sealed class V2BenchSubscription : IBenchSubscription
         return null;
     }
 
-    public ValueTask DisposeAsync() => m_subscription.DisposeAsync();
+    public ValueTask DisposeAsync()
+    {
+        return m_subscription.DisposeAsync();
+    }
 
     internal static V2SubscriptionOptions Map(SubscriptionConfig config)
     {
@@ -233,5 +236,8 @@ internal sealed class V2BenchItem : IBenchItem
         };
     }
 
-    public bool Remove() => m_items.TryRemove(m_item.ClientHandle);
+    public bool Remove()
+    {
+        return m_items.TryRemove(m_item.ClientHandle);
+    }
 }

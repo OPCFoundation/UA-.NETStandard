@@ -45,7 +45,7 @@ namespace Opc.Ua.Server.Network
         public async IAsyncEnumerable<NetworkModelSnapshot> WatchAsync(
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            Channel<NetworkModelSnapshot> channel = Channel.CreateBounded<NetworkModelSnapshot>(
+            var channel = Channel.CreateBounded<NetworkModelSnapshot>(
                 new BoundedChannelOptions(1)
                 {
                     SingleReader = true,
@@ -121,7 +121,7 @@ namespace Opc.Ua.Server.Network
                 throw new ArgumentNullException(nameof(entry));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            PriorityMappingEntryType entryCopy = (PriorityMappingEntryType)entry.Clone();
+            var entryCopy = (PriorityMappingEntryType)entry.Clone();
             lock (m_gate)
             {
                 if (StatusCode.IsBad(m_snapshot.StatusCode))
@@ -139,7 +139,7 @@ namespace Opc.Ua.Server.Network
                     {
                         return Result(StatusCodes.BadNotSupported);
                     }
-                    List<PriorityMappingEntryType> entries = table.Entries.ToList();
+                    var entries = table.Entries.ToList();
                     int existing = entries.FindIndex(candidate =>
                         candidate.MappingUri == entryCopy.MappingUri &&
                         candidate.PriorityLabel == entryCopy.PriorityLabel);

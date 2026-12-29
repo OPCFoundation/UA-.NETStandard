@@ -13,7 +13,10 @@ namespace UaLens.Workspace;
 /// </summary>
 internal sealed class AvaloniaWorkspaceDispatcher : IWorkspaceDispatcher
 {
-    public void VerifyAccess() => Dispatcher.UIThread.VerifyAccess();
+    public void VerifyAccess()
+    {
+        Dispatcher.UIThread.VerifyAccess();
+    }
 
     public async Task InvokeAsync(Func<Task> action, CancellationToken cancellationToken = default)
     {

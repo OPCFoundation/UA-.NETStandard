@@ -787,12 +787,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         private sealed class CaptureBeforeAuthentication(Action<IApplicationBuilder> capture) : IStartupFilter
         {
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            {
+                return app =>
             {
                 capture(app);
                 app.UseAuthentication();
                 next(app);
             };
+            }
         }
 
         [TestCase(false, HttpStatusCode.Unauthorized)]
@@ -953,8 +956,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 return probe.Stop;
             }
 
-            protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
-                Task.FromResult(AuthenticateResult.NoResult());
+            protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
         }
 
         [TestCase("accepted", HttpStatusCode.SwitchingProtocols)]
@@ -1130,7 +1135,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         private sealed class AuthenticateHeaderFirst(string mode) : IStartupFilter
         {
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            {
+                return app =>
             {
                 if (mode == "middleware")
                 {
@@ -1189,6 +1196,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 }
                 next(app);
             };
+            }
         }
 
         [TestCase(true)]
@@ -1713,8 +1721,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
             void RegisterCompletion(HttpContext request, string action)
             {
-                var probe = request.RequestServices.GetRequiredService<ValidationScopeProbe>();
-                var accessor = request.RequestServices.GetRequiredService<IHttpContextAccessor>();
+                ValidationScopeProbe probe = request.RequestServices.GetRequiredService<ValidationScopeProbe>();
+                IHttpContextAccessor accessor = request.RequestServices.GetRequiredService<IHttpContextAccessor>();
                 bool originalScope = ReferenceEquals(probe, authenticating);
                 request.Response.Headers["X-Test-Denial"] = action;
                 request.Response.OnCompleted(async () =>
@@ -1987,7 +1995,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             public TaskCompletionSource<bool> Completed { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            {
+                return app =>
             {
                 app.Use(async (request, invoke) =>
                 {
@@ -2004,6 +2014,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 });
                 next(app);
             };
+            }
         }
 
         [TestCase(true)]
@@ -2213,7 +2224,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             bool useSameTokenPolicy,
             bool customOnly)
         {
-            TimeSpan lifetime = TimeSpan.FromMinutes(lifetimeMinutes);
+            var lifetime = TimeSpan.FromMinutes(lifetimeMinutes);
             // The listener enforces the expiry on its own clock, so the
             // handshake is not raced against a short real-time token.
             var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -2855,7 +2866,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         private sealed class NullIdentityProvider : ISessionlessIdentityProvider
         {
-            public IUserIdentity? Resolve(HttpContext context) => null;
+            public IUserIdentity? Resolve(HttpContext context)
+            {
+                return null;
+            }
         }
 
         private sealed class AmbientIdentityProvider(IHttpContextAccessor accessor) : ISessionlessIdentityProvider
@@ -2925,11 +2939,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             IHttpsListenerStartupContributor,
             IHttpsListenerServiceContributor
         {
-            public void Configure(IApplicationBuilder appBuilder, HttpsTransportListener listener) =>
+            public void Configure(IApplicationBuilder appBuilder, HttpsTransportListener listener)
+            {
                 inner.Configure(appBuilder, listener);
+            }
 
-            public void ConfigureServices(IServiceCollection services, HttpsTransportListener listener) =>
+            public void ConfigureServices(IServiceCollection services, HttpsTransportListener listener)
+            {
                 inner.ConfigureServices(services, listener);
+            }
         }
 
         private sealed class ValidationScopeProbe : IAsyncDisposable

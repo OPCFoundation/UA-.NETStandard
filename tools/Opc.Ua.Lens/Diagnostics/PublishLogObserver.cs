@@ -278,7 +278,9 @@ internal sealed class PublishLogObserver
     }
 
     private static void ScheduleOnDesktop(Action callback)
-        => Dispatcher.UIThread.Post(callback, DispatcherPriority.Background);
+    {
+        Dispatcher.UIThread.Post(callback, DispatcherPriority.Background);
+    }
 
     private static PublishLogKind MergeKind(PublishLogKind a, PublishLogKind b)
     {

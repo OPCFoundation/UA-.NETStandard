@@ -31,11 +31,11 @@ internal sealed partial class AddRoleDialog : Window
 
     private void WireUp()
     {
-        var nameBox = this.RequiredControl<TextBox>("NameBox");
-        var nsBox = this.RequiredControl<TextBox>("NamespaceBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var err = this.RequiredControl<TextBlock>("ErrorLabel");
+        TextBox nameBox = this.RequiredControl<TextBox>("NameBox");
+        TextBox nsBox = this.RequiredControl<TextBox>("NamespaceBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        TextBlock err = this.RequiredControl<TextBlock>("ErrorLabel");
 
         ok.Click += (_, _) =>
         {

@@ -376,7 +376,7 @@ namespace Opc.Ua.Server.Tests.Programs
         [TestCase((long)int.MaxValue)]
         public void RepresentableRecycleCountsRemainAccurate(long count)
         {
-            PropertyState<int> variable = PropertyState<int>.With<VariantBuilder>(new BaseObjectState(null));
+            var variable = PropertyState<int>.With<VariantBuilder>(new BaseObjectState(null));
             ProgramRuntime.PublishRecycleCount(variable, count);
             Assert.Multiple(() =>
             {
@@ -388,7 +388,7 @@ namespace Opc.Ua.Server.Tests.Programs
         [Test]
         public void UnlimitedRecyclingContinuesAfterTheWireCounterOverflows()
         {
-            PropertyState<int> variable =
+            var variable =
                 PropertyState<int>.With<VariantBuilder>(new BaseObjectState(null), int.MaxValue);
             long count = (long)int.MaxValue + 1;
             ProgramRuntime.PublishRecycleCount(variable, count);

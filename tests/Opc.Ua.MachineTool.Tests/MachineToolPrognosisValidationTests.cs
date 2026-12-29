@@ -30,7 +30,10 @@ namespace Opc.Ua.MachineTool.Tests
         /// Releases the real model owner and its certificate stores.
         /// </summary>
         [OneTimeTearDown]
-        public async Task StopAsync() => await m_fixture.DisposeAsync().ConfigureAwait(false);
+        public async Task StopAsync()
+        {
+            await m_fixture.DisposeAsync().ConfigureAwait(false);
+        }
 
         /// <summary>
         /// Every rejected forecast leaves both its prior node and its original prediction untouched.
@@ -158,7 +161,7 @@ namespace Opc.Ua.MachineTool.Tests
             MachineToolSnapshot initial = Example();
             MachineToolPrognosis value = initial.Prognoses!.Entries[0] with
             {
-                PredictedTime = new DataValue(Variant.Null, StatusCodes.BadWaitingForInitialData, default(DateTimeUtc))
+                PredictedTime = new DataValue(Variant.Null, StatusCodes.BadWaitingForInitialData, default)
             };
             await using var controller = new MachineToolPrognosisController(m_fixture.Context, CreateMachine(),
                 new MachineToolPrognosisOptions
@@ -198,9 +201,12 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Creates one independently owned generated root.
         /// </summary>
-        private MachineToolState CreateMachine() => m_fixture.Context.Context.CreateInstanceOfMachineToolType(
+        private MachineToolState CreateMachine()
+        {
+            return m_fixture.Context.Context.CreateInstanceOfMachineToolType(
             m_fixture.Context.MachinesFolder,
             new QualifiedName("Forecast" + ++m_index, m_fixture.Context.InstanceNamespaceIndex));
+        }
 
         /// <summary>
         /// Changes one independently testable provider condition.
@@ -208,7 +214,7 @@ namespace Opc.Ua.MachineTool.Tests
         private static MachineToolSnapshot Invalid(MachineToolSnapshot initial, string violation)
         {
             MachineToolPrognosis value = initial.Prognoses!.Entries[0];
-            var next = initial with { Revision = 1 };
+            MachineToolSnapshot next = initial with { Revision = 1 };
             switch (violation)
             {
                 case "MissingInventory":
@@ -251,7 +257,7 @@ namespace Opc.Ua.MachineTool.Tests
                     value = value with
                     {
                         PredictedTime = new DataValue(
-                            value.PredictedTime.WrappedValue, StatusCodes.Good, default(DateTimeUtc))
+                            value.PredictedTime.WrappedValue, StatusCodes.Good, default)
                     };
                     break;
                 case "MissingSampleTime":
@@ -346,13 +352,16 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Supplies a valid part forecast before the test's isolated modification.
         /// </summary>
-        private static MachineToolPrognosis Part(MachineToolPrognosis value) => value with
+        private static MachineToolPrognosis Part(MachineToolPrognosis value)
         {
-            Kind = MachineToolPrognosisKind.PartLoad,
-            Activity = LocalizedText.Null,
-            PartName = "Part",
-            Location = new LocalizedText("Workspace")
-        };
+            return value with
+            {
+                Kind = MachineToolPrognosisKind.PartLoad,
+                Activity = LocalizedText.Null,
+                PartName = "Part",
+                Location = new LocalizedText("Workspace")
+            };
+        }
 
         /// <summary>The shared model owner.</summary>
         private MachineToolRuntimeFixture m_fixture = null!;

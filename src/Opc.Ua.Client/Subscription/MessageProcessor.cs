@@ -1678,7 +1678,7 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 if (m_skippedSequenceNumbers[i] == sequenceNumber)
                 {
-                    return (m_terminalSkips?[i] == true) == terminal;
+                    return m_terminalSkips?[i] == true == terminal;
                 }
             }
             return false;
@@ -3009,11 +3009,9 @@ namespace Opc.Ua.Client.Subscriptions
                         originals.TryAdd(item.Message.SequenceNumber, item));
                 }
 
-                ValueTask DispatchPredecessorsAsync(uint successor)
-                {
+                ValueTask DispatchPredecessorsAsync(uint successor) =>
                     // The worker already has the successor. Do not extract a duplicate of that copy.
-                    return CollectThroughAsync(successor, includeSuccessor: false);
-                }
+                    CollectThroughAsync(successor, includeSuccessor: false);
 
                 async ValueTask CollectThroughAsync(uint successor, bool includeSuccessor = true)
                 {

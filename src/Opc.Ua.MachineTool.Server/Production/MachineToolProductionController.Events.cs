@@ -31,7 +31,7 @@ namespace Opc.Ua.MachineTool.Server
             ];
             foreach (ExpandedNodeId id in abstractTypes)
             {
-                NodeId baseId = ExpandedNodeId.ToNodeId(id, m_context.Context.NamespaceUris);
+                var baseId = ExpandedNodeId.ToNodeId(id, m_context.Context.NamespaceUris);
                 var concrete = new BaseObjectTypeState
                 {
                     NodeId = new NodeId(Guid.NewGuid(), m_context.InstanceNamespaceIndex),
@@ -439,16 +439,20 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Resolves an already-registered concrete event type.
         /// </summary>
-        private NodeId ConcreteType(ExpandedNodeId baseType) =>
-            m_eventTypes[ExpandedNodeId.ToNodeId(baseType, m_context.Context.NamespaceUris)].NodeId;
+        private NodeId ConcreteType(ExpandedNodeId baseType)
+        {
+            return m_eventTypes[ExpandedNodeId.ToNodeId(baseType, m_context.Context.NamespaceUris)].NodeId;
+        }
 
         /// <summary>
         /// Tests whether a known prior state was followed by a reported transition.
         /// </summary>
         private static bool Changed(
             MachineToolProductionPhase? previous, ulong? previousSequence,
-            MachineToolProductionPhase phase, ulong sequence) =>
-            previous != null && (previous != phase || previousSequence != sequence);
+            MachineToolProductionPhase phase, ulong sequence)
+        {
+            return previous != null && (previous != phase || previousSequence != sequence);
+        }
 
         /// <summary>
         /// A publication's source and independent event snapshot.

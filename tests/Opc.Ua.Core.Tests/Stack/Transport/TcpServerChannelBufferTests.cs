@@ -1347,7 +1347,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await channel.FeedReceivedChunkAsync(
                 channel.CreateRequestChunkForTest(TcpMessageType.Message, false, 1, 1)).ConfigureAwait(false);
             ChannelGate.Releaser gate = channel.Gate.Enter();
-            Task advance = Task.Run(() => clock.Advance(TimeSpan.FromMilliseconds(3000)));
+            var advance = Task.Run(() => clock.Advance(TimeSpan.FromMilliseconds(3000)));
             bool timerReturned;
             try
             {

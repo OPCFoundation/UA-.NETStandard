@@ -688,7 +688,7 @@ namespace Opc.Ua.Mcp.Tools
             {
                 return [];
             }
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Array ||
                 document.RootElement.GetArrayLength() == 0)
             {
@@ -714,8 +714,8 @@ namespace Opc.Ua.Mcp.Tools
                     throw new ServiceResultException(StatusCodes.BadNodeIdInvalid,
                         "A Call receiver is not a portable NodeId.");
                 }
-                ExpandedNodeId expanded = ExpandedNodeId.Parse(text);
-                NodeId node = ExpandedNodeId.ToNodeId(expanded, namespaceUris);
+                var expanded = ExpandedNodeId.Parse(text);
+                var node = ExpandedNodeId.ToNodeId(expanded, namespaceUris);
                 if (expanded.ServerIndex != 0 ||
                     node.IsNull ||
                     namespaceUris.GetString(node.NamespaceIndex) is null)
@@ -776,8 +776,8 @@ namespace Opc.Ua.Mcp.Tools
             }
             if (!string.IsNullOrEmpty(methodAddress))
             {
-                ExpandedNodeId expanded = ExpandedNodeId.Parse(methodAddress);
-                NodeId method = ExpandedNodeId.ToNodeId(expanded, namespaceUris);
+                var expanded = ExpandedNodeId.Parse(methodAddress);
+                var method = ExpandedNodeId.ToNodeId(expanded, namespaceUris);
                 if (expanded.ServerIndex != 0 ||
                     method.IsNull ||
                     namespaceUris.GetString(method.NamespaceIndex) is null)

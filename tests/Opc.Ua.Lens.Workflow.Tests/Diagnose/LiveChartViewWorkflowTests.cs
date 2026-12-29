@@ -50,7 +50,7 @@ public sealed class LiveChartViewWorkflowTests
             Assert.That(limits.Left, Is.EqualTo(-3).Within(0.000001));
             Assert.That(limits.Right, Is.EqualTo(4.1).Within(0.000001));
             histogram.Axes.SetLimitsX(-3.1, 4.1);
-            using SKSurface surface = SKSurface.Create(new SKImageInfo(900, 400));
+            using var surface = SKSurface.Create(new SKImageInfo(900, 400));
             histogram.Render(surface.Canvas, 900, 400);
             Assert.That(histogram.Axes.Bottom.TickGenerator.Ticks.Select(tick => tick.Label),
                 Is.EqualTo(s_performanceHistogramConfiguresFiniteOverflowSlotAndDistinctPeExpected2));

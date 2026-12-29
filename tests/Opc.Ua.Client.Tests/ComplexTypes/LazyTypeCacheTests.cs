@@ -551,13 +551,19 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             /// <summary>
             /// Creates an identifier in the model namespace or the selected dependency namespace.
             /// </summary>
-            public NodeId Id(uint number) => new(number,
+            public NodeId Id(uint number)
+            {
+                return new(number,
                 number is 3 or 103 or 203 ? DependencyNamespace ?? m_ns : m_ns);
+            }
 
             /// <summary>
             /// Expands a model identifier against the session's current namespace table.
             /// </summary>
-            public ExpandedNodeId Expand(uint number) => NodeId.ToExpandedNodeId(Id(number), Owner.NamespaceUris);
+            public ExpandedNodeId Expand(uint number)
+            {
+                return NodeId.ToExpandedNodeId(Id(number), Owner.NamespaceUris);
+            }
 
             /// <summary>
             /// Requests a type or encoding alias and returns the resulting decoder context.

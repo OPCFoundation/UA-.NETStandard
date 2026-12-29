@@ -303,8 +303,8 @@ namespace Opc.Ua.Robotics.Client
                 for (int i = 0; i < refs.Count; i++)
                 {
                     ReferenceDescription r = refs[i];
-                    NodeId typeDef = ExpandedNodeId.ToNodeId(r.TypeDefinition, session.NamespaceUris);
-                    NodeId child = ExpandedNodeId.ToNodeId(r.NodeId, session.NamespaceUris);
+                    var typeDef = ExpandedNodeId.ToNodeId(r.TypeDefinition, session.NamespaceUris);
+                    var child = ExpandedNodeId.ToNodeId(r.NodeId, session.NamespaceUris);
                     if (typeDef.IsNull || child.IsNull)
                     {
                         continue;

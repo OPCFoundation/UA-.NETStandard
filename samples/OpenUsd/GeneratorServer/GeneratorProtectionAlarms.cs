@@ -264,19 +264,19 @@ namespace Generators
         /// </summary>
         public static ArrayOf<ProtectionDefinition> Definitions { get; } = new ProtectionDefinition[]
         {
-            new ProtectionDefinition("LowOilPressureAlarm",
+            new("LowOilPressureAlarm",
                 GeneratorProtectionFunctionEnum.LowOilPressure,
                 "LubricationSystem", IsShutdown: true, Severity: 900,
                 s => s.LowOilPressure),
-            new ProtectionDefinition("HighCoolantTemperatureAlarm",
+            new("HighCoolantTemperatureAlarm",
                 GeneratorProtectionFunctionEnum.HighCoolantTemperature,
                 "CoolingSystem", IsShutdown: true, Severity: 900,
                 s => s.CoolantOverTemperature),
-            new ProtectionDefinition("OverspeedAlarm",
+            new("OverspeedAlarm",
                 GeneratorProtectionFunctionEnum.Overspeed,
                 "Engine", IsShutdown: true, Severity: 1000,
                 s => s.SpeedRpm > GeneratorDatasheet.TripPoints.OverspeedRpm),
-            new ProtectionDefinition("OverloadAlarm",
+            new("OverloadAlarm",
                 GeneratorProtectionFunctionEnum.Overload,
                 "Alternator", IsShutdown: false, Severity: 600,
                 s => s.LoadFraction > GeneratorDatasheet.TripPoints.OverloadFraction)

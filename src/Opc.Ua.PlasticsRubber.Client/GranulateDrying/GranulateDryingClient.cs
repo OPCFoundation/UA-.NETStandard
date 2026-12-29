@@ -112,7 +112,7 @@ namespace Opc.Ua.GranulateDrying.Client
             {
                 return [];
             }
-            NodeId type = ExpandedNodeId.ToNodeId(ObjectTypeIds.GranulateDryingDeviceType, Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(ObjectTypeIds.GranulateDryingDeviceType, Session.NamespaceUris);
             NodeId start = root.IsNull
                 ? ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, Session.NamespaceUris) : root;
             if (start.IsNull)
@@ -131,7 +131,7 @@ namespace Opc.Ua.GranulateDrying.Client
                 for (int index = 0; index < references.Count; index++)
                 {
                     ReferenceDescription reference = references[index];
-                    NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                     if (node.IsNull || !seen.Add(node))
                     {
                         continue;
@@ -140,7 +140,7 @@ namespace Opc.Ua.GranulateDrying.Client
                     {
                         throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded);
                     }
-                    NodeId actual = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+                    var actual = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
                     if (!actual.IsNull &&
                         await Session.NodeCache.IsTypeOfAsync(actual, type, cancellationToken).ConfigureAwait(false))
                     {
@@ -285,12 +285,17 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Creates a GDD-qualified path segment.
         /// </summary>
-        internal static GranulateDryingPathElement Gdd(string name) => new(Namespaces.GranulateDrying, name);
+        internal static GranulateDryingPathElement Gdd(string name)
+        {
+            return new(Namespaces.GranulateDrying, name);
+        }
 
         /// <summary>
         /// Creates a common-model-qualified path segment.
         /// </summary>
-        internal static GranulateDryingPathElement Common(string name) =>
-            new(PlasticsRubber.Namespaces.PlasticsRubber, name);
+        internal static GranulateDryingPathElement Common(string name)
+        {
+            return new(PlasticsRubber.Namespaces.PlasticsRubber, name);
+        }
     }
 }

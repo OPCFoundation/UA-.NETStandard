@@ -743,7 +743,7 @@ namespace Opc.Ua.OpenUsd.Connector
             OpenUsdConnectorOptions? connectorOptions,
             ITelemetryContext telemetry)
         {
-            var connector = connectorOptions != null
+            OpenUsdConnector connector = connectorOptions != null
                 ? new OpenUsdConnector(session, fileSink, connectorOptions, telemetry)
                 : new OpenUsdConnector(session, fileSink, enableCommands);
             try
@@ -994,7 +994,7 @@ namespace Opc.Ua.OpenUsd.Connector
             OpenUsdConnectorOptions? connectorOptions,
             ITelemetryContext telemetry)
         {
-            var connector = connectorOptions != null
+            OpenUsdConnector connector = connectorOptions != null
                 ? new OpenUsdConnector(session, sink, connectorOptions, telemetry)
                 : new OpenUsdConnector(session, sink, enableCommands);
             try
@@ -1137,7 +1137,7 @@ namespace Opc.Ua.OpenUsd.Connector
             var sink = new CompositeUsdSink(
                 fileSink,
                 new UsdViewportValueSink(stageSink));
-            var connector = connectorOptions != null
+            OpenUsdConnector connector = connectorOptions != null
                 ? new OpenUsdConnector(session, sink, connectorOptions, telemetry)
                 : new OpenUsdConnector(session, sink, enableCommands);
             try

@@ -125,13 +125,13 @@ namespace Opc.Ua.Security.Certificates.Tests
             // same key is wrapped as a hardware key so the pair still matches.
             // CertificateRequest.CreateSelfSigned cannot be used with a non
             // exportable key because it calls CopyWithPrivateKey internally.
-            ECDsa softwareKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var softwareKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var request = new CertificateRequest(
                 "CN=DetachedEcc", softwareKey, HashAlgorithmName.SHA256);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
             var hardwareKey = new NonExportableECDsa(softwareKey, ownsKey: true);
             using Certificate withKey = publicOnly.CopyWithDetachedPrivateKey(hardwareKey);
 

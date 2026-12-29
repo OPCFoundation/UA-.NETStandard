@@ -55,8 +55,8 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void ReadGeneratesUnguessableTokenWhenNoneConfigured()
         {
-            McpHttpSecurityOptions first = McpHttpSecurityOptions.Read(Configuration());
-            McpHttpSecurityOptions second = McpHttpSecurityOptions.Read(Configuration());
+            var first = McpHttpSecurityOptions.Read(Configuration());
+            var second = McpHttpSecurityOptions.Read(Configuration());
 
             Assert.That(first.TokenGenerated, Is.True);
             Assert.That(first.Token, Has.Length.GreaterThanOrEqualTo(McpHttpSecurityOptions.MinimumTokenLength));
@@ -68,7 +68,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void ReadUsesConfiguredTokenSubjectHostsAndOrigins()
         {
-            McpHttpSecurityOptions options = McpHttpSecurityOptions.Read(Configuration(
+            var options = McpHttpSecurityOptions.Read(Configuration(
                 ("McpServer:Http:Token", kToken),
                 ("McpServer:Http:Subject", "ide"),
                 ("McpServer:Http:AllowedHosts", "mcp.example; localhost"),
@@ -110,7 +110,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [TestCase("", false)]
         public void HostCheckAllowsOnlyLoopbackNamesByDefault(string host, bool allowed)
         {
-            McpHttpSecurityOptions options = McpHttpSecurityOptions.Read(Configuration(("McpServer:Http:Token", kToken)));
+            var options = McpHttpSecurityOptions.Read(Configuration(("McpServer:Http:Token", kToken)));
 
             Assert.That(options.IsAllowedHost(new HostString(host)), Is.EqualTo(allowed));
         }
@@ -122,7 +122,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [TestCase("null", false)]
         public void OriginCheckAllowsAbsentOrConfiguredOriginOnly(string? origin, bool allowed)
         {
-            McpHttpSecurityOptions options = McpHttpSecurityOptions.Read(Configuration(
+            var options = McpHttpSecurityOptions.Read(Configuration(
                 ("McpServer:Http:Token", kToken), ("McpServer:Http:AllowedOrigins:0", "http://localhost:6274")));
 
             Assert.That(options.IsAllowedOrigin(origin), Is.EqualTo(allowed));
@@ -131,7 +131,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void TokenComparisonIsExact()
         {
-            McpHttpSecurityOptions options = McpHttpSecurityOptions.Read(Configuration(("McpServer:Http:Token", kToken)));
+            var options = McpHttpSecurityOptions.Read(Configuration(("McpServer:Http:Token", kToken)));
 
             Assert.That(options.TokenMatches(kToken), Is.True);
             Assert.That(options.TokenMatches(kToken + "x"), Is.False);
@@ -150,7 +150,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         public async Task PipelineRejectsRebindingCrossOriginAndUnauthenticatedRequestsAsync(
             string? host, string? origin, string? token, HttpStatusCode expected)
         {
-            McpHttpSecurityOptions security = McpHttpSecurityOptions.Read(Configuration(
+            var security = McpHttpSecurityOptions.Read(Configuration(
                 ("McpServer:Http:Token", kToken), ("McpServer:Http:AllowedOrigins:0", "http://localhost:6274")));
             await using WebApplication app = await StartAsync(security).ConfigureAwait(false);
             using var client = new HttpClient { BaseAddress = new Uri(Address(app)) };
@@ -190,7 +190,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         public async Task PreflightSucceedsOnlyForAllowedOriginWithoutTokenAsync(
             string origin, HttpStatusCode expected)
         {
-            McpHttpSecurityOptions security = McpHttpSecurityOptions.Read(Configuration(
+            var security = McpHttpSecurityOptions.Read(Configuration(
                 ("McpServer:Http:Token", kToken), ("McpServer:Http:AllowedOrigins:0", "http://localhost:6274")));
             await using WebApplication app = await StartAsync(security).ConfigureAwait(false);
             using var client = new HttpClient { BaseAddress = new Uri(Address(app)) };
@@ -214,7 +214,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public async Task AuthenticatedCrossOriginResponseCarriesCorsHeadersAsync()
         {
-            McpHttpSecurityOptions security = McpHttpSecurityOptions.Read(Configuration(
+            var security = McpHttpSecurityOptions.Read(Configuration(
                 ("McpServer:Http:Token", kToken), ("McpServer:Http:AllowedOrigins:0", "http://localhost:6274")));
             await using WebApplication app = await StartAsync(security).ConfigureAwait(false);
             using var client = new HttpClient { BaseAddress = new Uri(Address(app)) };
@@ -237,7 +237,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public async Task AuthenticatedPrincipalMapsToMcpCallerIdentityAsync()
         {
-            McpHttpSecurityOptions security = McpHttpSecurityOptions.Read(Configuration(
+            var security = McpHttpSecurityOptions.Read(Configuration(
                 ("McpServer:Http:Token", kToken), ("McpServer:Http:Subject", "ide")));
             ClaimsPrincipal? captured = null;
             await using WebApplication app = await StartAsync(security, user => captured = user).ConfigureAwait(false);

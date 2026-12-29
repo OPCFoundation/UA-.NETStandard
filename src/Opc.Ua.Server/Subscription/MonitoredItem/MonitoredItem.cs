@@ -1208,7 +1208,7 @@ namespace Opc.Ua.Server
                     return (StatusCodes.BadInvalidState, null);
                 }
                 MonitoringParameters parameters = request.RequestedParameters;
-                NodeState? metadata = SourceMetadata?.ToNodeState();
+                var metadata = SourceMetadata?.ToNodeState();
                 if (metadata is null && !parameters.Filter.IsNull)
                 {
                     return (StatusCodes.BadMonitoredItemFilterUnsupported, null);

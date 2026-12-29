@@ -92,7 +92,7 @@ await using (session.ConfigureAwait(false))
             .ConfigureAwait(false);
         MachineVisionSystemClient.ThrowIfDomainError(prepared.error, "PrepareRecipe");
         VisionAutomaticModeStateMachineTypeClient automatic = await system.AutomaticAsync(ct).ConfigureAwait(false);
-        var started = await automatic.StartSingleJobAsync(
+        (JobIdDataType jobId, int error) started = await automatic.StartSingleJobAsync(
             new MeasIdDataType { Id = "sample-measurement" }, new PartIdDataType(),
             new RecipeIdExternalDataType { Id = "sample-recipe" },
             new ProductIdDataType { Id = "sample-product" }, [], ct).ConfigureAwait(false);

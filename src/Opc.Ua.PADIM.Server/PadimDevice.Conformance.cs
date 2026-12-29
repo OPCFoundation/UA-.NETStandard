@@ -453,10 +453,10 @@ namespace Opc.Ua.PADIM.Server
                     }
                 }
                 return !requiresPat ||
-                    signal is AnalogSignalObjectState &&
+                    (signal is AnalogSignalObjectState &&
                         FindMember(signal, "AnalogSignal") is BaseVariableState primary &&
                         HasType(primary, VariableTypeIds.PatMeasurementVariableType) &&
-                        HasBoundFields(primary, "PatMeasurandDescription");
+                        HasBoundFields(primary, "PatMeasurandDescription"));
             }
 
             void AddOptionalMembers(string facet, string prefix, NodeState? scope)
@@ -577,7 +577,7 @@ namespace Opc.Ua.PADIM.Server
         /// </summary>
         private bool Implements(BaseObjectState instance, ExpandedNodeId required)
         {
-            NodeId type = ExpandedNodeId.ToNodeId(required, Context.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(required, Context.NamespaceUris);
             var visited = new HashSet<NodeId>();
             NodeState? node = instance;
             NodeId typeId = instance.TypeDefinitionId;

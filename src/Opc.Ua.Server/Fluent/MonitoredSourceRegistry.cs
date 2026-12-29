@@ -1320,7 +1320,7 @@ namespace Opc.Ua.Server.Fluent
                 return m_minimumPeriod;
             }
 
-            TimeSpan requested = TimeSpan.FromMilliseconds(fastest);
+            var requested = TimeSpan.FromMilliseconds(fastest);
             return requested > m_minimumPeriod ? requested : m_minimumPeriod;
         }
 

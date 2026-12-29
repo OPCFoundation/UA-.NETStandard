@@ -12,6 +12,7 @@ using System.Xml.Linq;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Di.Server;
+using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.PADIM.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.TestFramework;
@@ -66,7 +67,7 @@ namespace Opc.Ua.PADIM.Tests
         public async Task EveryDeviceFamilyUsesItsPublishedTypeAndNameplate(
             [Values] PadimDeviceKind kind)
         {
-            var builder = await m_manager.CreatePadimDeviceAsync(Name($"Device{kind}"), kind);
+            IDeviceBuilder<PADIMState> builder = await m_manager.CreatePadimDeviceAsync(Name($"Device{kind}"), kind);
             PADIMState state = builder.Device;
             string publishedName = kind == PadimDeviceKind.Device ? "PADIMType" : $"{kind}Type";
             NodeId publishedType = PublishedType(publishedName);
@@ -97,7 +98,7 @@ namespace Opc.Ua.PADIM.Tests
             [Values] bool direct,
             [Values] bool allowed)
         {
-            var builder = await m_manager.CreatePadimDeviceAsync(
+            IDeviceBuilder<PADIMState> builder = await m_manager.CreatePadimDeviceAsync(
                 Name($"UnboundWrites{kind}{direct}{allowed}"), kind);
             PadimDevice device = direct
                 ? new PadimDevice(m_manager, builder.Device)
@@ -124,7 +125,7 @@ namespace Opc.Ua.PADIM.Tests
                     nodes.Enqueue(child);
                 }
             }
-            var asset = device.State.AssetId!;
+            PropertyState<string> asset = device.State.AssetId!;
             asset.Value = "original";
             var requested = new DataValue(Variant.From("updated"));
             ServiceResult unbound = await asset.WriteAttributeAsync(
@@ -184,7 +185,7 @@ namespace Opc.Ua.PADIM.Tests
                 PadimSignalKind.MultiStateControl => "MultiStateDiscreteControlSignalType",
                 _ => $"{kind}SignalType"
             };
-            BaseVariableState? value = signal.FindChild(device.Context, ModelName(memberName)) as BaseVariableState;
+            var value = signal.FindChild(device.Context, ModelName(memberName)) as BaseVariableState;
             Assert.That(value, Is.Not.Null);
             Assert.Multiple(() =>
             {
@@ -631,7 +632,7 @@ namespace Opc.Ua.PADIM.Tests
             Task? secondRefresh = null;
             Exception? testFailure = null;
             var cleanupFailures = new List<Exception>();
-            async Task<Exception?> DrainRefreshAsync(Task<Task> invocation, Task? refresh)
+            static async Task<Exception?> DrainRefreshAsync(Task<Task> invocation, Task? refresh)
             {
                 try
                 {
@@ -1187,7 +1188,7 @@ namespace Opc.Ua.PADIM.Tests
             PadimValueBinding binding = device.BindValue(
                 value, "temperature", new Mock<IPadimValueProvider>().Object);
             binding.WithSimulation(Variant.From(99f), writer.Object, authorizer.Object);
-            var simulationState = ((AnalogSignalVariableState)value).SimulationState!;
+            BaseDataVariableState<bool> simulationState = ((AnalogSignalVariableState)value).SimulationState!;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var cancellation = new CancellationTokenSource();
@@ -1614,7 +1615,7 @@ namespace Opc.Ua.PADIM.Tests
             PadimDevice device = await CreateDeviceAsync("ControlEnums");
             var signal = (ControlSignalObjectState)await device.AddSignalAsync(
                 Name("Position"), PadimSignalKind.Control, "CV-002");
-            BaseVariableState actuator = (BaseVariableState)signal.ControlSignal!.FindChild(
+            var actuator = (BaseVariableState)signal.ControlSignal!.FindChild(
                 device.Context, ModelName("ActuatorType"))!;
             var text = (BaseVariableState)actuator.FindChild(
                 device.Context, new QualifiedName(Opc.Ua.BrowseNames.ValueAsText))!;
@@ -1854,7 +1855,7 @@ namespace Opc.Ua.PADIM.Tests
         [Test]
         public async Task DuplicateDirectHandlePreservesTheExistingFluentOwner()
         {
-            var builder = await m_manager.CreatePadimDeviceAsync(Name("CanonicalHandle"));
+            IDeviceBuilder<PADIMState> builder = await m_manager.CreatePadimDeviceAsync(Name("CanonicalHandle"));
             PadimDevice device = builder.BindPadim();
             Assert.That(builder.BindPadim(), Is.SameAs(device));
             Assert.Throws<ArgumentException>(() => new PadimDevice(m_manager, builder.Device));
@@ -1912,7 +1913,7 @@ namespace Opc.Ua.PADIM.Tests
         /// </summary>
         private async ValueTask<PadimDevice> CreateDeviceAsync(string name)
         {
-            var builder = await m_manager.CreatePadimDeviceAsync(Name(name));
+            IDeviceBuilder<PADIMState> builder = await m_manager.CreatePadimDeviceAsync(Name(name));
             return builder.BindPadim();
         }
 

@@ -529,7 +529,7 @@ namespace Opc.Ua.Pumps.Tests
             finally
             {
                 release.TrySetResult(true);
-                Task drain = Task.WhenAll(evaluation, queued, disposal ?? binding.DisposeAsync().AsTask());
+                var drain = Task.WhenAll(evaluation, queued, disposal ?? binding.DisposeAsync().AsTask());
                 Task finished = await Task.WhenAny(drain, Task.Delay(TimeSpan.FromSeconds(10)));
                 Assert.That(finished, Is.SameAs(drain), "all admitted evaluations and disposal must finish");
                 await drain;

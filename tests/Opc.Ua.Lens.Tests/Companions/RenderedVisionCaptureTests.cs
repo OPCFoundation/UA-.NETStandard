@@ -206,13 +206,16 @@ namespace UaLens.Tests.Companions
             Assert.That(next.Status, Is.EqualTo(SceneCameraCaptureStatus.Succeeded));
         }
 
-        private static SceneCameraCaptureRequest Request() => new()
+        private static SceneCameraCaptureRequest Request()
         {
-            StageIdentifier = "owned.usda",
-            PrimPath = "/World/Camera",
-            Width = 2,
-            Height = 1
-        };
+            return new()
+            {
+                StageIdentifier = "owned.usda",
+                PrimPath = "/World/Camera",
+                Width = 2,
+                Height = 1
+            };
+        }
 
         private static byte[] DecodeStoredPixels(ReadOnlySpan<byte> png)
         {

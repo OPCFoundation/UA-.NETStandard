@@ -307,7 +307,7 @@ namespace Opc.Ua.Robotics.Server.Tests
         public void QuaternionHelpersProduceExpectedRotationAndProduct()
         {
             double half = Math.Sqrt(0.5);
-            ArrayOf<double> yaw90 = ArrayOf.Create([0.0, 0.0, half, half]);
+            var yaw90 = ArrayOf.Create([0.0, 0.0, half, half]);
             ArrayOf<double> rotated = PoseMath.RotateVector(yaw90.Span, [1.0, 0.0, 0.0]);
             ArrayOf<double> conjugate = PoseMath.Conjugate(yaw90.Span);
             ArrayOf<double> identity = PoseMath.Multiply(yaw90.Span, conjugate.Span);

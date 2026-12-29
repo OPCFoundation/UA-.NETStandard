@@ -360,7 +360,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
             ByteString manifest = await ReadManifestAsync().ConfigureAwait(false);
             WotResource active = snapshot.FindResource(resource.GroupId, resource.ResourceId)!;
             WotResourceGroup group = snapshot.FindGroup(resource.GroupId)!;
-            var rebased = active.RootNodeId.WithNamespaceIndex((ushort)(active.RootNodeId.NamespaceIndex + 1));
+            NodeId rebased = active.RootNodeId.WithNamespaceIndex((ushort)(active.RootNodeId.NamespaceIndex + 1));
             WotRegistrySnapshot runtime = snapshot.WithGroup(group.WithResources(
                 group.Resources.SetItem(resource.ResourceId, active.With(rootNodeId: rebased)), group.Epoch),
                 snapshot.Generation);

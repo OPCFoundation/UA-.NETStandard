@@ -26,7 +26,10 @@ internal sealed class ControlledWorkspaceDispatcher : IWorkspaceDispatcher
         }
     }
 
-    public void VerifyAccess() => m_owner.VerifyAccess();
+    public void VerifyAccess()
+    {
+        m_owner.VerifyAccess();
+    }
 
     public async Task InvokeAsync(Func<Task> action, CancellationToken cancellationToken = default)
     {

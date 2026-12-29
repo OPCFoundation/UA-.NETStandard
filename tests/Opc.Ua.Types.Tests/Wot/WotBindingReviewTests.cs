@@ -120,7 +120,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"events\":{\"overTemp\":{\"@type\":\"uav:eventType\"," +
                 "\"uav:isEvent\":false,\"uav:browseName\":\"nsu=urn:opcua:wot:synthesized;OverTemp\"}}}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(result.HasErrors, Is.False);
@@ -236,7 +236,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"PumpType\",\"uav:browseName\":\"1:PumpType\"}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -259,7 +259,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"PumpType\",\"uav:browseName\":\"1:PumpType\"}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(
                 document,
                 new WotNodeSetConverterOptions { AllowNonPortableIdentifiers = true });
@@ -285,7 +285,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:browseName\":\"nsu=urn:opcua:wot:synthesized;PumpType\"," +
                 "\"uav:id\":\"ns=1;i=1001\"}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -310,7 +310,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:browseName\":\"nsu=urn:opcua:wot:synthesized;PumpType\"," +
                 "\"uav:id\":\"ns=1;i=1001\"}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(
                 document,
                 new WotNodeSetConverterOptions { AllowNonPortableIdentifiers = true });
@@ -354,7 +354,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"title\":\"PumpType\",\"uav:browseName\":\"nsu=urn:opcua:wot:synthesized;PumpType\"," +
                 "\"uav:id\":\"ns=1;i=1001\"}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(
@@ -415,7 +415,7 @@ namespace Opc.Ua.Types.Tests.Wot
             UANodeSet nodeSet = WotNodeSetConverter.ToNodeSet(Encoding.UTF8.GetBytes(json));
 
             UAObjectType root = nodeSet.Items!.OfType<UAObjectType>().Single();
-            var toTarget = root.References!
+            Reference[] toTarget = root.References!
                 .Where(r => r.Value == WotTestData.LocalNodeId(nodeSet, "nsu=urn:demo:pump;i=2001")).ToArray();
             Assert.That(toTarget, Has.Length.EqualTo(1),
                 "The pinned component must not be emitted twice.");
@@ -486,7 +486,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"href\":\"nsu=urn:demo:pump;i=2001\"," +
                 "\"uav:refId\":\"i=47\"}]}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -510,7 +510,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"type\":\"number\",\"uav:mapToTypeName\":\"pump:Measurement\"," +
                 "\"uav:mapToType\":\"nsu=urn:demo:pump;i=3010\"}}}";
 
-            using WotDocument source = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var source = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(source);
 
@@ -547,7 +547,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 term +
                 "\":\"pump:Measurement\"}}}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -585,7 +585,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"href\":\"nsu=urn:demo:pump;i=2001\"," +
                 "\"uav:refId\":\"i=47\",\"uav:refName\":\"Stage\"}]}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -613,7 +613,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"links\":[{\"rel\":\"https://schema.org/about\"," +
                 "\"href\":\"https://example.com/about\"}]}";
 
-            using WotDocument source = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var source = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(source);
 

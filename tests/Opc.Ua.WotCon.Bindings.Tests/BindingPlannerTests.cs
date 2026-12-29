@@ -30,7 +30,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public void OpcUaBindingAdvertisesOnlyCodecSupportedContentTypes()
         {
-            var contentTypes = new OpcUaBindingPlanner().Capability.ContentTypes;
+            ImmutableArray<string> contentTypes = new OpcUaBindingPlanner().Capability.ContentTypes;
 
             Assert.That(contentTypes, Does.Contain("application/octet-stream"));
             Assert.That(contentTypes, Does.Not.Contain("application/opcua+uabinary"));

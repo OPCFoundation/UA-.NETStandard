@@ -652,7 +652,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             TrackingLifecycleNodeManager? manager = null;
             IAsyncNodeManagerFactory factory = CreateTrackingNodeManagementFactory(
                 kSecondRegistrationValue, value => manager = value, kSecondModelNamespaceUri);
-            ArrayOf<string> namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
+            var namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
             int decisions = 0;
             IPreparedChanges? inspected = null;
             await writer.ValidateAsync([LifecycleChange.Add(factory)], async (prepared, token) =>
@@ -1564,7 +1564,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             // Both additions append a different namespace at the same index, so the prepared one is stale.
             Mock<IAsyncNodeManager> candidate = CreateManager(kNamespaceUri + ":candidate");
             int candidateFactoryCalls = 0;
-            var candidateFactory = CreateFactory(candidate, () => candidateFactoryCalls++);
+            IAsyncNodeManagerFactory candidateFactory = CreateFactory(candidate, () => candidateFactoryCalls++);
             IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(candidateFactory)]).ConfigureAwait(false);
             Task? drained = null;

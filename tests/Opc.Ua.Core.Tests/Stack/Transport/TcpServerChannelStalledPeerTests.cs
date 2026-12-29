@@ -272,7 +272,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         private static EndpointConfiguration CreateConfiguration(int channelLifetime)
         {
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 60000;
             configuration.MaxMessageSize = kMaxMessageSize;
             configuration.MaxBufferSize = 65535;

@@ -481,7 +481,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             // Hosts abort on a pool thread. It has no synchronization context,
             // so continuations of the cancelled token may run inline.
-            Task abort = Task.Run(request.Context.Abort);
+            var abort = Task.Run(request.Context.Abort);
             try
             {
                 await abort.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -846,7 +846,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             /// <summary>
             /// Releases a test frame after the receive operation has begun.
             /// </summary>
-            public void ReleaseFrame() => m_releaseFrame.TrySetResult(true);
+            public void ReleaseFrame()
+            {
+                m_releaseFrame.TrySetResult(true);
+            }
 
             public void Dispose()
             {
@@ -935,7 +938,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             private sealed class CheckTimer(InactivityCheckClock clock, ITimer timer) : ITimer
             {
-                public bool Change(TimeSpan dueTime, TimeSpan period) => timer.Change(dueTime, period);
+                public bool Change(TimeSpan dueTime, TimeSpan period)
+                {
+                    return timer.Change(dueTime, period);
+                }
 
                 public void Dispose()
                 {

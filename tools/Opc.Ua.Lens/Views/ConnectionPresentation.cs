@@ -47,12 +47,15 @@ internal static class ConnectionPresentation
     /// <summary>
     /// The primary connect-button label for the current phase.
     /// </summary>
-    public static string ConnectButtonLabel(ConnectionPhase phase) => phase switch
+    public static string ConnectButtonLabel(ConnectionPhase phase)
     {
-        ConnectionPhase.Connecting => "Cancel",
-        ConnectionPhase.Connected or ConnectionPhase.Reconnecting => "Disconnect",
-        _ => "Connect"
-    };
+        return phase switch
+        {
+            ConnectionPhase.Connecting => "Cancel",
+            ConnectionPhase.Connected or ConnectionPhase.Reconnecting => "Disconnect",
+            _ => "Connect"
+        };
+    }
 
     /// <summary>
     /// The indicator brush key and label. Keep-alive loss is only surfaced when

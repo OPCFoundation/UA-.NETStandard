@@ -158,7 +158,7 @@ namespace Opc.Ua.Extrusion.Server
             var actual = ExtrusionNodeAccess.Find(m_runtime.SystemContext, root, path) as FiniteStateMachineState
                 ?? throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError, "Required extrusion state machine '{0}' is missing.", path);
-            var staged = m_runtime.SystemContext.NodeStateFactory.CreateInstance(
+            FiniteStateMachineState staged = m_runtime.SystemContext.NodeStateFactory.CreateInstance(
                 m_runtime.SystemContext, null, NodeClass.Object, actual.BrowseName,
                 actual.ReferenceTypeId, actual.TypeDefinitionId) as FiniteStateMachineState
                 ?? throw ServiceResultException.Create(StatusCodes.BadConfigurationError, "State factory is missing.");

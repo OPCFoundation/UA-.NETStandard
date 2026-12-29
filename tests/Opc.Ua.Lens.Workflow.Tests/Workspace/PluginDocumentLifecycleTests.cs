@@ -57,7 +57,7 @@ public sealed partial class PluginDocumentLifecycleTests
                 ShowItemStatusGrid: false, ShowLegend: true, ShowXAxis: true, ShowYAxis: false, DisplayModeIndex: 5);
 
             await state.ApplyToAsync(document).ConfigureAwait(true);
-            SubscriptionDocumentState captured = SubscriptionDocumentState.Capture(document);
+            var captured = SubscriptionDocumentState.Capture(document);
             UaLens.Connection.SessionFile.TabSnapshot exported = captured.Export();
 
             Assert.That(document.Title, Is.EqualTo("Restored monitor"));

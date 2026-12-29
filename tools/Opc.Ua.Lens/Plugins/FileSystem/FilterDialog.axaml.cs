@@ -22,11 +22,11 @@ internal sealed partial class FilterDialog : Window
     public FilterDialog(FileSystemRootFilter initial)
     {
         InitializeComponent();
-        var fileSystem = this.RequiredControl<CheckBox>("AcceptFileSystemBox");
-        var directory = this.RequiredControl<CheckBox>("AcceptDirectoryBox");
-        var file = this.RequiredControl<CheckBox>("AcceptFileBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        CheckBox fileSystem = this.RequiredControl<CheckBox>("AcceptFileSystemBox");
+        CheckBox directory = this.RequiredControl<CheckBox>("AcceptDirectoryBox");
+        CheckBox file = this.RequiredControl<CheckBox>("AcceptFileBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         fileSystem.IsChecked = initial.AllowFileSystem;
         directory.IsChecked = initial.AllowDirectory;

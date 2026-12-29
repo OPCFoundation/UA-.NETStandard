@@ -123,14 +123,14 @@ namespace Opc.Ua.Types.Tests.Wot
             IReference originalRemote = references.Single(reference => reference.TargetId.ServerIndex != 0);
             Assert.That(originalRemote.TargetId.ServerIndex, Is.EqualTo(1));
             Assert.That(importedContext.ServerUris.GetString(1), Is.EqualTo("urn:test:remote:first"));
-            UAVariable nativeValue = (UAVariable)CreateValuePartition(
+            var nativeValue = (UAVariable)CreateValuePartition(
                 ReviewExpandedXml("svr=1;ns=1;i=42")).Items![1];
             nativeValue.ParentNodeId = "ns=1;i=1";
             b.Items = [.. b.Items!, nativeValue];
             byte[] originalA = Serialize(a);
             byte[] originalB = Serialize(b);
             WotNodeSetConverterOptions options = IndependentOptions();
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris.Append("urn:test:b");
             context.NamespaceUris.Append("urn:test:a");
             context.ServerUris.Update(
@@ -258,7 +258,7 @@ namespace Opc.Ua.Types.Tests.Wot
             UANodeSet source = CreateValuePartition(xml);
             System.Xml.XmlElement value = source.Items!.OfType<UAVariable>().Single().Value!;
             Assert.That(ReviewReadString(ReviewStringElements(value, "String").Single()), Is.EqualTo(expected));
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             using var decoder = new XmlDecoder(value, context);
 
             Variant decoded = decoder.ReadVariant(null);
@@ -409,7 +409,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static ExpandedNodeId ReviewReadExpanded(System.Xml.XmlElement value, UANodeSet source)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Namespaces.OpcUa, .. source.NamespaceUris ?? []]);
             context.ServerUris = new StringTable(["urn:test:local", .. source.ServerUris ?? []]);
             var element = (System.Xml.XmlElement)value.SelectSingleNode(
@@ -477,7 +477,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 return (xml, null, "String");
             }
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris.Append("urn:test:b");
             var definition = new StructureDefinition
             {
@@ -545,7 +545,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static string? ReviewReadString(System.Xml.XmlElement value)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             using var decoder = new XmlDecoder(value, context);
             decoder.PushNamespace(value.NamespaceURI);
             return decoder.ReadString(value.LocalName);

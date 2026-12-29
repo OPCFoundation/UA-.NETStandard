@@ -36,7 +36,7 @@ namespace Opc.Ua.Server.Tests.Historian
             bool missingNode)
         {
             Mock<IServerInternal> services = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using var queueLifetime = queues;
+            using MonitoredItemQueueFactory queueLifetime = queues;
             var server = new Mock<IServerInternal>();
             using var registry = new HistorianProviderRegistry(services.Object.NamespaceUris);
             server.As<IHistorianRegistryProvider>().SetupGet(value => value.HistorianRegistry).Returns(registry);

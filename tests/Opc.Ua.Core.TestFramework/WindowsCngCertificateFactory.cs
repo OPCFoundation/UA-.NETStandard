@@ -112,7 +112,7 @@ namespace Opc.Ua.Core.TestFramework
                 // CopyWithDetachedPrivateKey returns a new handle, so the
                 // intermediate public-only certificate has to be disposed or it
                 // is counted as a leak.
-                using Certificate publicOnly = Certificate.From(
+                using var publicOnly = Certificate.From(
                     X509CertificateLoader.LoadCertificate(certificate.RawData));
 
                 return publicOnly.CopyWithDetachedPrivateKey(new RSACng(CngKey.Open(keyName)));
@@ -136,7 +136,7 @@ namespace Opc.Ua.Core.TestFramework
         {
             try
             {
-                using CngKey key = CngKey.Open(keyName);
+                using var key = CngKey.Open(keyName);
                 key.Delete();
             }
             catch (CryptographicException)

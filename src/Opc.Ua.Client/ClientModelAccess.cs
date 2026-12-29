@@ -67,7 +67,7 @@ namespace Opc.Ua.Client
                 {
                     continue;
                 }
-                NodeId candidate = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var candidate = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                 bool sameTarget = found.IsNull || candidate.IsNull
                     ? foundTarget == reference.NodeId
                     : found == candidate;
@@ -109,7 +109,7 @@ namespace Opc.Ua.Client
             async IAsyncEnumerable<TProxy> EnumerateCoreAsync(
                 [EnumeratorCancellation] CancellationToken ct)
             {
-                NodeId type = ExpandedNodeId.ToNodeId(expectedType, session.NamespaceUris);
+                var type = ExpandedNodeId.ToNodeId(expectedType, session.NamespaceUris);
                 if (type.IsNull)
                 {
                     yield break;
@@ -120,8 +120,8 @@ namespace Opc.Ua.Client
                 for (int index = 0; index < references.Count; index++)
                 {
                     ReferenceDescription reference = references[index];
-                    NodeId actualType = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
-                    NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                    var actualType = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                     if (!node.IsNull &&
                         !actualType.IsNull &&
                         seen.Add(node) &&

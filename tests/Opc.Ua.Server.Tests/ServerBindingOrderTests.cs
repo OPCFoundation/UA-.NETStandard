@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ServerInitiatedContextIsNotASessionContext()
         {
-            using OperationContext context = OperationContext.CreateServerInitiated();
+            using var context = OperationContext.CreateServerInitiated();
             using var request = new OperationContext(
                 new RequestHeader(), null, RequestType.DeleteSubscriptions, RequestLifetime.None);
 

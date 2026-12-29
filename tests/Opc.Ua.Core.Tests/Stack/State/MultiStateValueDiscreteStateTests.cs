@@ -372,7 +372,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 var values = new EnumValueType[states.Length];
                 for (int ii = 0; ii < states.Length; ii++)
                 {
-                    LocalizedText text = LocalizedText.From(states[ii].Name);
+                    var text = LocalizedText.From(states[ii].Name);
                     values[ii] = new EnumValueType
                     {
                         Value = states[ii].Value,

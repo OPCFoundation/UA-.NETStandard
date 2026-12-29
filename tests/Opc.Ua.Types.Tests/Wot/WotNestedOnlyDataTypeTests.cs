@@ -184,7 +184,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"properties\":{\"speed\":{\"type\":\"number\"," +
                 "\"uav:browseName\":\"pump:Speed\"}}}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -247,7 +247,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 ReadingGraphId +
                 "\"}}]}]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return WotNodeSetConverter.ToNodeSetResult(document);
         }
     }

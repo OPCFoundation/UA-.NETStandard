@@ -195,7 +195,7 @@ namespace IndustrialAutomationSample
             quantity.DataType = Opc.Ua.DataTypeIds.UInt32;
             quantity.ValueRank = ValueRanks.Scalar;
             owner.AddChild(quantity);
-            var builder = new IaStatisticsBuilder().AddComponent(quantity);
+            IaStatisticsBuilder builder = new IaStatisticsBuilder().AddComponent(quantity);
             if (rolling)
             {
                 builder.WithCountWindow(3);

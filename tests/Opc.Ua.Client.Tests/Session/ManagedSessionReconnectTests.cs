@@ -181,7 +181,7 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             initialSubscription.Release();
             CreateMonitoredItemsRequest request = await WaitForPhaseAsync(
                 harness.NextMonitoredItemsAsync().AsTask(), "initial monitored-item batch").ConfigureAwait(false);
-            List<MonitoredItemCreateRequest> items = request.ItemsToCreate.ToList();
+            var items = request.ItemsToCreate.ToList();
             Assert.That(items, Has.Count.EqualTo(4));
             WirePublish publish = await WaitForPhaseAsync(harness.NextWirePublishAsync().AsTask(), "initial publish")
                 .ConfigureAwait(false);

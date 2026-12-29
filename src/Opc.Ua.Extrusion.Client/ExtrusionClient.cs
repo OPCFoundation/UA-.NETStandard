@@ -93,7 +93,7 @@ namespace Opc.Ua.Extrusion.Client
             int maximumNodes,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            NodeId expected = ExpandedNodeId.ToNodeId(Extrusion.ObjectTypeIds.ExtrusionDeviceType,
+            var expected = ExpandedNodeId.ToNodeId(Extrusion.ObjectTypeIds.ExtrusionDeviceType,
                 Session.NamespaceUris);
             if (expected.IsNull)
             {
@@ -107,7 +107,7 @@ namespace Opc.Ua.Extrusion.Client
                 foreach (ExpandedNodeId folder in
                     (ArrayOf<ExpandedNodeId>)[Machinery.ObjectIds.Machines, Di.ObjectIds.DeviceSet])
                 {
-                    NodeId local = ExpandedNodeId.ToNodeId(folder, Session.NamespaceUris);
+                    var local = ExpandedNodeId.ToNodeId(folder, Session.NamespaceUris);
                     if (!local.IsNull && scheduled.Add(local))
                     {
                         pending.Enqueue(local);
@@ -134,8 +134,8 @@ namespace Opc.Ua.Extrusion.Client
                 for (int index = 0; index < references.Count; index++)
                 {
                     ReferenceDescription reference = references[index];
-                    NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
-                    NodeId actualType = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                    var actualType = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
                     if (node.IsNull || !scheduled.Add(node))
                     {
                         continue;

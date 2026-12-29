@@ -214,7 +214,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await session.OpenAsync(mode.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
             Assert.That(bridge.DictionaryBrowses, Is.Zero);
-            NodeId node = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            var node = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
             if (definitionStatus == StatusCodes.BadUserAccessDenied || maxTypes == 1)
             {
                 StatusCode expected = maxTypes == 1 ? StatusCodes.BadEncodingLimitsExceeded : definitionStatus;
@@ -299,7 +299,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
             await session.OpenAsync(delivery.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
-            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
             bridge.ApplicationNodes = [id];
             Assert.That(builds, Is.Zero);
             IEncodeable? previous = null;
@@ -356,7 +356,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 channel, m_client.Config, new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
             await session.OpenAsync(mode.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
-            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
             bridge.ApplicationNodes = [id];
             int metadataAttempts = 0;
             bridge.BeforeDispatch = request =>
@@ -460,7 +460,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
             await session.OpenAsync(delivery.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
-            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
             DataValue first = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
             ExtensionObject body = first.WrappedValue.GetExtensionObject();
             Assert.That(body.TryGetValue(out TestData.Vector? _), Is.False);
@@ -510,56 +510,74 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Creates the reference option set with a selectable high byte and the server's valid-bit mask.
         /// </summary>
-        private static ReferenceFeaturesOptionSet Features(byte high) => new()
+        private static ReferenceFeaturesOptionSet Features(byte high)
         {
-            Value = ByteString.From(0x05, high),
-            ValidBits = ByteString.From(0xFF, 0x03)
-        };
+            return new()
+            {
+                Value = ByteString.From(0x05, high),
+                ValidBits = ByteString.From(0xFF, 0x03)
+            };
+        }
 
         /// <summary>
         /// Creates the vector used to check fractional and negative coordinates.
         /// </summary>
-        private static TestData.Vector FirstVector() => new() { X = 1.25, Y = -2.5, Z = 8 };
+        private static TestData.Vector FirstVector()
+        {
+            return new() { X = 1.25, Y = -2.5, Z = 8 };
+        }
 
         /// <summary>
         /// Creates a distinct vector with a zero coordinate to check array order and default values.
         /// </summary>
-        private static TestData.Vector SecondVector() => new() { X = -9, Y = 0, Z = 3.5 };
+        private static TestData.Vector SecondVector()
+        {
+            return new() { X = -9, Y = 0, Z = 3.5 };
+        }
 
         /// <summary>
         /// Selects the active coordinate of a union, including the case with no active field.
         /// </summary>
-        private static VectorUnion Union(uint selector) => new()
+        private static VectorUnion Union(uint selector)
         {
-            SwitchField = (VectorUnionFields)selector,
-            X = -4.5,
-            Y = 0,
-            Z = 9.75
-        };
+            return new()
+            {
+                SwitchField = (VectorUnionFields)selector,
+                X = -4.5,
+                Y = 0,
+                Z = 9.75
+            };
+        }
 
         /// <summary>
         /// Applies a presence mask to distinguish absent coordinates from present zero values.
         /// </summary>
-        private static VectorWithOptionalFields Optional(uint mask) => new()
+        private static VectorWithOptionalFields Optional(uint mask)
         {
-            EncodingMask = mask,
-            X = -11.25,
-            Y = 6.5,
-            Z = 0
-        };
+            return new()
+            {
+                EncodingMask = mask,
+                X = -11.25,
+                Y = 6.5,
+                Z = 0
+            };
+        }
 
         /// <summary>
         /// Builds scalar and array fields for each member of the vector family.
         /// </summary>
-        private static MultipleVectors Nested() => new()
+        private static MultipleVectors Nested()
         {
-            Vector = FirstVector(),
-            VectorUnion = Union(3),
-            VectorWithOptionalFields = Optional(5),
-            VectorArray = [SecondVector(), FirstVector()],
-            VectorUnionArray = [Union(2), Union(0), Union(3), Union(1)],
-            VectorWithOptionalFieldsArray = [Optional(7), Optional(0), Optional(5)]
-        };
+            return new()
+            {
+                Vector = FirstVector(),
+                VectorUnion = Union(3),
+                VectorWithOptionalFields = Optional(5),
+                VectorArray = [SecondVector(), FirstVector()],
+                VectorUnionArray = [Union(2), Union(0), Union(3), Union(1)],
+                VectorWithOptionalFieldsArray = [Optional(7), Optional(0), Optional(5)]
+            };
+        }
 
         /// <summary>
         /// Pairs a server variable and its declared type with the value expected on both reads.
@@ -700,7 +718,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         private ArrayOf<ReadValueId> PrepareNodes(NamespaceTable namespaces, Sample[] samples,
             List<(BaseVariableState Node, Variant Value, VariableValueSource Source)> saved)
         {
-            var manager = m_host.Server.CurrentInstance.NodeManager.AsyncNodeManagers
+            TestDataNodeManager manager = m_host.Server.CurrentInstance.NodeManager.AsyncNodeManagers
                 .OfType<TestDataNodeManager>().Single();
             NamespaceTable uris = m_host.Server.MessageContext.NamespaceUris;
             var items = new ReadValueId[samples.Length];
@@ -1026,8 +1044,8 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                         Assert.That(fields["VariantValue"].TryGetStructure(out MatrixOf<IEncodeable> cells),
                             Is.True, path);
                         Assert.That(cells.Dimensions, Is.EqualTo(s_matrixDimensions), path);
-                        ArrayOf<IEncodeable> values = cells.ToArrayOf();
-                        ArrayOf<IEncodeable> models = scalar.VariantValue.GetStructureMatrix<IEncodeable>().ToArrayOf();
+                        var values = cells.ToArrayOf();
+                        var models = scalar.VariantValue.GetStructureMatrix<IEncodeable>().ToArrayOf();
                         Assert.That(values.Count, Is.EqualTo(6), path);
                         for (int i = 0; i < models.Count; i++)
                         {
@@ -1257,7 +1275,10 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             /// <summary>
             /// Reuses one HTTP client so every request passes through this handler.
             /// </summary>
-            public HttpClient CreateClient(string name) => Client ??= new HttpClient(this, disposeHandler: false);
+            public HttpClient CreateClient(string name)
+            {
+                return Client ??= new HttpClient(this, disposeHandler: false);
+            }
 
             /// <summary>
             /// Dispatches binary requests and optionally substitutes errors for DataTypeDefinition results.

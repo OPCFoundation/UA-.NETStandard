@@ -144,7 +144,7 @@ namespace Opc.Ua.WotCon.Bindings
                 if (form.AffordanceElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
                     !form.AffordanceElement.TryGetProperty("forms", out _) &&
                     (request.IsDeclarationContext ||
-                        form.Kind == WotAffordanceKind.Property && request.IsLocalProperty(form.AffordanceElement)))
+                        (form.Kind == WotAffordanceKind.Property && request.IsLocalProperty(form.AffordanceElement))))
                 {
                     continue;
                 }

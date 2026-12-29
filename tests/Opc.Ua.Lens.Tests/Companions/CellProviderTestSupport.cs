@@ -21,7 +21,7 @@ internal sealed class CellProviderTestSession
     public CellProviderTestSession(string modelUri, int maxTargets = 128, int maxFields = 256)
     {
         ITelemetryContext telemetry = DefaultTelemetry.Create(static _ => { });
-        ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+        var messageContext = ServiceMessageContext.Create(telemetry);
         NamespaceUris = messageContext.NamespaceUris;
         NamespaceIndex = (ushort)NamespaceUris.GetIndexOrAppend(modelUri);
         NamespaceUris.GetIndexOrAppend(Opc.Ua.Di.Namespaces.OpcUaDi);

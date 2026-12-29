@@ -919,7 +919,7 @@ namespace Opc.Ua.WotCon.Tests
 
             public async Task StartAsync()
             {
-                Dictionary<NodeId, IList<IReference>> externalReferences =
+                var externalReferences =
                     new Dictionary<NodeId, IList<IReference>>();
                 await Manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
             }

@@ -30,10 +30,10 @@ internal sealed partial class RemoveItemDialog : Window
         m_items = items;
         InitializeComponent();
 
-        var list = this.RequiredControl<ListBox>("List");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var selectAll = this.RequiredControl<CheckBox>("SelectAll");
+        ListBox list = this.RequiredControl<ListBox>("List");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        CheckBox selectAll = this.RequiredControl<CheckBox>("SelectAll");
 
         // Display strings keep the same column-aligned layout as before.
         list.ItemsSource = items.Select(c => string.Format(CultureInfo.InvariantCulture,

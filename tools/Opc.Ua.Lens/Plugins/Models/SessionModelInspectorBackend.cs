@@ -169,7 +169,7 @@ internal sealed class SessionModelInspectorBackend : IModelInspectorBackend
         var visited = new HashSet<NodeId>();
         var scheduled = new HashSet<NodeId> { inspection.DataType };
         pending.Enqueue((inspection.DataType, inspection.DataTypeName, inspection.Definition));
-        while (pending.TryDequeue(out var item))
+        while (pending.TryDequeue(out (NodeId Id, QualifiedName Name, DataTypeDefinition Definition) item))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!visited.Add(item.Id))
@@ -281,7 +281,7 @@ internal sealed class SessionModelInspectorBackend : IModelInspectorBackend
                     .Validate(rank, dimensions, session.MessageContext);
             }
         }
-        TypeInfo actual = TypeInfo.IsInstanceOfDataType(
+        var actual = TypeInfo.IsInstanceOfDataType(
             value, dataType, rank, session.NamespaceUris, session.TypeTree);
         if (actual.IsUnknown)
         {

@@ -64,7 +64,7 @@ namespace Opc.Ua.Client.Tests
         public void WithSubscriptionEngineReturnsAConfiguredCopyAndLeavesTheOriginal()
         {
             var manager = new Mock<IClientChannelManager>();
-            var registry = new Mock<ISecurityPolicyRegistry>().Object;
+            ISecurityPolicyRegistry registry = new Mock<ISecurityPolicyRegistry>().Object;
             var original = new ChannelManagerSessionFactory(
                 manager.Object,
                 m_telemetry,

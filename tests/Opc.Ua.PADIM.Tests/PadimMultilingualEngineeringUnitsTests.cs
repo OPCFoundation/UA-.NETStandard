@@ -18,6 +18,7 @@ using Opc.Ua.Client;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.PADIM.Client;
 using Opc.Ua.PADIM.Server;
 using Opc.Ua.Server;
@@ -84,7 +85,7 @@ namespace Opc.Ua.PADIM.Tests
             {
                 try
                 {
-                    var builder = await context.Manager.CreatePadimDeviceAsync(
+                    IDeviceBuilder<PADIMState> builder = await context.Manager.CreatePadimDeviceAsync(
                         new QualifiedName("Device", context.Manager.InstanceNamespaceIndex));
                     PadimDevice device = builder.BindPadim();
                     AnalogSignalObjectState signal = await device.AddMeasurementAsync(
@@ -463,7 +464,7 @@ namespace Opc.Ua.PADIM.Tests
             Task configured,
             CancellationToken cancellationToken)
         {
-            Task readiness = Task.WhenAll(started, configured);
+            var readiness = Task.WhenAll(started, configured);
             if (host is BackgroundService { ExecuteTask: { } execute })
             {
                 Task completed = await Task.WhenAny(readiness, execute).WaitAsync(cancellationToken);

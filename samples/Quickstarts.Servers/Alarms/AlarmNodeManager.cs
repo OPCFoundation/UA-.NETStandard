@@ -611,10 +611,7 @@ namespace Alarms
             }
             return ServiceResult.Good;
 
-            static bool IsSuppressed(AlarmConditionState alarm)
-            {
-                return alarm.SuppressedState?.Id?.Value == true;
-            }
+            static bool IsSuppressed(AlarmConditionState alarm) => alarm.SuppressedState?.Id?.Value == true;
         }
 
         /// <summary>

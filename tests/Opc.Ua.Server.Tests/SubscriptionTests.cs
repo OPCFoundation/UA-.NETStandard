@@ -1099,7 +1099,7 @@ namespace Opc.Ua.Server.Tests
             using Subscription subscription = CreateRuntimeSubscription();
             using var context = new OperationContext(m_session, DiagnosticsMasks.None);
             IAsyncNodeManager originalManager = new Mock<IAsyncNodeManager>().Object;
-            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(m_serverMock.Object);
+            var generations = NodeManagerGenerationRegistry.Of(m_serverMock.Object);
             NodeManagerGeneration original = generations.GetOrCreate(originalManager);
             IAsyncNodeManager? currentManager = hasOwner ? originalManager : null;
             Mock<IDataChangeMonitoredItem> item = CreateDataChangeMonitoredItem(7, 1, []);
@@ -2341,7 +2341,7 @@ namespace Opc.Ua.Server.Tests
             NodeId destinationSessionId = fixture.DestinationContext.SessionId;
             m_serverMock
                 .Setup(server => server.DeleteSubscriptionAsync(subscription.Id, It.IsAny<CancellationToken>()))
-                .Returns(() => default(ValueTask));
+                .Returns(() => default);
 
             // Hold the status-messages lock on a dedicated thread, so the commit stops
             // at the destination status queue with the destination entry added.
@@ -2505,7 +2505,7 @@ namespace Opc.Ua.Server.Tests
                 .ConfigureAwait(false);
             m_serverMock
                 .Setup(server => server.DeleteSubscriptionAsync(subscription.Id, It.IsAny<CancellationToken>()))
-                .Returns(() => default(ValueTask));
+                .Returns(() => default);
 
             ExpireOnNextPublishTimer(subscription);
             manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());

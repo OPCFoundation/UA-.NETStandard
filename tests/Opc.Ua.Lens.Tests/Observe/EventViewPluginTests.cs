@@ -109,7 +109,7 @@ public sealed class EventViewPluginTests
         await using (plugin.ConfigureAwait(false))
         {
             string originalTitle = plugin.Title;
-            using JsonDocument document = JsonDocument.Parse("{\"version\":7,\"title\":\"nope\",\"fields\":[],\"sources\":[]}");
+            using var document = JsonDocument.Parse("{\"version\":7,\"title\":\"nope\",\"fields\":[],\"sources\":[]}");
             JsonElement state = document.RootElement.Clone();
 
             await Assert.ThatAsync(

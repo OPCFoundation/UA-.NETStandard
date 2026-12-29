@@ -10,6 +10,7 @@ using System.Xml;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.AutoID.Server;
+using Opc.Ua.AutoID.Server.Builders;
 
 namespace Opc.Ua.AutoID.Tests
 {
@@ -596,7 +597,7 @@ namespace Opc.Ua.AutoID.Tests
             var previous = children.Cast<BaseVariableState>()
                 .Select(variable => (Variable: variable, variable.Value, variable.StatusCode, variable.Timestamp))
                 .ToArray();
-            Variant nested = Variant.From(42);
+            var nested = Variant.From(42);
             int limit = m_fixture.Context.AsMessageContext().MaxEncodingNestingLevels;
             for (int index = 0; index < limit + 2; index++)
             {
@@ -1033,7 +1034,7 @@ namespace Opc.Ua.AutoID.Tests
                 AutoIdReaderKind.Rtls => new FakeRtlsProvider(kind, [LocationTypeEnumeration.NAME]),
                 _ => new MinimalProvider(kind)
             };
-            var builder = m_fixture.Runtime.Reader(
+            IAutoIdReaderBuilder builder = m_fixture.Runtime.Reader(
                 m_fixture.Name("Diagnostics" + Interlocked.Increment(ref m_sequence)),
                 provider);
             if (diagnostics)

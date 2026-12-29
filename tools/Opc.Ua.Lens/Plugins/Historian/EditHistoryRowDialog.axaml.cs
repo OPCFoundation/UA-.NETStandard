@@ -106,8 +106,8 @@ internal sealed partial class EditHistoryRowDialog : Window
         this.RequiredControl<TextBlock>("NodeIdLabel").Text =
             m_options.NodeId.ToString() ?? "(null)";
 
-        var tsLabel = this.RequiredControl<TextBlock>("TimestampLabel");
-        var tsPicker = this.RequiredControl<UtcDateTimePicker>("TimestampPicker");
+        TextBlock tsLabel = this.RequiredControl<TextBlock>("TimestampLabel");
+        UtcDateTimePicker tsPicker = this.RequiredControl<UtcDateTimePicker>("TimestampPicker");
         if (m_options.Mode == EditHistoryRowMode.Insert)
         {
             tsPicker.IsVisible = true;

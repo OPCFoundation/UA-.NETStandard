@@ -135,7 +135,7 @@ namespace Opc.Ua.Di.Tests
             Assert.That(units.Contains("DI SU DirectLoading"), Is.EqualTo(mode == SoftwareLoadingMode.Direct));
             Assert.That(units.Contains("DI SU CachedLoading"), Is.EqualTo(mode == SoftwareLoadingMode.Cached));
 
-            List<string> profiles = m_fixture.Manager.ServerProfiles.ToList();
+            var profiles = m_fixture.Manager.ServerProfiles.ToList();
             Assert.That(profiles, Does.Contain(SoftwareUpdateBase));
             Assert.That(profiles, Does.Not.Contain(FileSystemLoading));
             Assert.That(profiles, Does.Not.Contain(DirectLoading));

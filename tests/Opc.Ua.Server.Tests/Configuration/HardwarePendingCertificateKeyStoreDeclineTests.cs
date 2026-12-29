@@ -271,20 +271,20 @@ namespace Opc.Ua.Server.Tests.Configuration
 
         private static Certificate CreateDetachedCertificate()
         {
-            RSA key = RSA.Create(2048);
+            var key = RSA.Create(2048);
             var request = new CertificateRequest(
                 "CN=DirectoryPending", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
 
             return publicOnly.CopyWithDetachedPrivateKey(key, ownsPrivateKey: true);
         }
 
         private static Certificate CreateSoftwareCertificate()
         {
-            using RSA key = RSA.Create(2048);
+            using var key = RSA.Create(2048);
             var request = new CertificateRequest(
                 "CN=SoftwarePending", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(

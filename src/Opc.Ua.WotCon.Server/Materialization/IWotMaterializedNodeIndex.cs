@@ -215,7 +215,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             if (!identity.IsNull)
             {
-                NodeId byId = ExpandedNodeId.ToNodeId(identity, m_serverNamespaceUris);
+                var byId = ExpandedNodeId.ToNodeId(identity, m_serverNamespaceUris);
                 if (!byId.IsNull &&
                     (m_containsSourceNode is not null
                         ? m_containsSourceNode(source.Xid, byId) ||

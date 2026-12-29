@@ -1997,7 +1997,7 @@ namespace Opc.Ua.Server
                             stored.ReservedBy = current;
                         }
                         current.Pin(stored);
-                        HistoryDispatchScope? dispatch = flow.Dispatch as HistoryDispatchScope;
+                        var dispatch = flow.Dispatch as HistoryDispatchScope;
                         // A flowed context keeps its original issuer even after that callback exits.
                         current.RecordSaved(
                             stored,

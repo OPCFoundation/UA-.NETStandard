@@ -577,7 +577,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(services.Count(
                 s => s.ServiceType == typeof(ProvisionableDeviceNodeManagerFactory)), Is.EqualTo(factories + 1));
 
-            var context = Context();
+            SessionSystemContext context = Context();
             ProvisionableDeviceState device =
                 ProvisionableDeviceNodeManagerFactory.CreateProvisionableDevice(context, runtime);
             Assert.That(device.BrowseName, Is.EqualTo(new QualifiedName("ProvisionableDevice", 0)));
@@ -893,7 +893,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             device.SetRegistrarEndpoints = new SetRegistrarEndpointsMethodState(device);
             device.BindToRuntime(Context(), runtime.Object);
             MethodState method = device.SetRegistrarEndpoints;
-            ArrayOf<Variant> inputs = Enumerable.Repeat(Variant.From(42), count).ToArrayOf();
+            var inputs = Enumerable.Repeat(Variant.From(42), count).ToArrayOf();
 
             ServiceResult result = await method.OnCall!(
                 new NodeCallbackContext(Context()),

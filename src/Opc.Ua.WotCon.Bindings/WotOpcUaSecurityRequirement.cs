@@ -127,7 +127,7 @@ namespace Opc.Ua.WotCon.Bindings
         internal bool IsConsistent =>
             (!SecurityMode.HasValue ||
                 SecurityPolicyUri is null ||
-                ((SecurityMode == MessageSecurityMode.None) ==
+                (SecurityMode == MessageSecurityMode.None ==
                     (SecurityPolicyUri == PolicyPrefix + "None"))) &&
             (MinimumSecurity is null ||
                 MinimumSecurity.Permits(

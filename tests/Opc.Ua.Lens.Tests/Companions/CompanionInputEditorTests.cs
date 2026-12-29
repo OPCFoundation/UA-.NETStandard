@@ -456,7 +456,7 @@ public sealed class CompanionInputEditorTests
                     Does.Not.Contain("unreviewed-label").And.Not.Contain("Reviewed typed settings"));
                 Assert.That(document.PreparedOperation, Is.SameAs(draft));
                 Assert.That(document.ConfirmLocalSample, Is.True);
-                using JsonDocument injected = JsonDocument.Parse("""
+                using var injected = JsonDocument.Parse("""
                     {
                       "Version": 1,
                       "ProviderId": "typed-provider",

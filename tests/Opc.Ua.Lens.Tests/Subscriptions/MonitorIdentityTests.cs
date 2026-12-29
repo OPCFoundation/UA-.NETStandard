@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
@@ -41,7 +42,7 @@ public sealed class MonitorIdentityTests
         await using var third = new EngineContext(classic);
         var model = new SubscriptionViewModel(
             "Monitor", null, NullLogger.Instance, InlineWorkspaceDispatcher.Instance);
-        await using var lifetime = model.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(false);
         await model.ApplySubscriptionAsync(new SubscriptionConfig { PublishingEnabled = false })
             .ConfigureAwait(false);
         await model.AddItemAsync(Item("A")).ConfigureAwait(false);
@@ -95,7 +96,7 @@ public sealed class MonitorIdentityTests
             Assert.That(rows.Select(row => row[6]), Is.EqualTo(s_expectedCsvValues));
             Assert.That(rows.Select(row => row[7]),
                 Is.EqualTo(s_expectedNames.Select(name => new NodeId(name, 0).ToString())));
-            using JsonDocument json = JsonDocument.Parse(await File.ReadAllTextAsync(jsonPath).ConfigureAwait(false));
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(jsonPath).ConfigureAwait(false));
             JsonElement[] records = json.RootElement.EnumerateArray().ToArray();
             Assert.That(records.Select(record => record.GetProperty("displayName").GetString()),
                 Is.EqualTo(s_expectedNames));

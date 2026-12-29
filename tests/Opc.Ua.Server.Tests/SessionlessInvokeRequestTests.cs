@@ -912,7 +912,7 @@ namespace Opc.Ua.Server.Tests
 
         private static ServiceMessageContext Context()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Ua.Namespaces.OpcUa, First, Second]);
             context.ServerUris = new StringTable(["urn:server", First, Second]);
             return context;

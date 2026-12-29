@@ -246,7 +246,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             busy.SavePart(1);
             peer.SavePart(1);
             ChannelGate.Releaser gate = busy.Gate.Enter();
-            Task advance = Task.Run(() => scope.Clock.Advance(3000));
+            var advance = Task.Run(() => scope.Clock.Advance(3000));
             try
             {
                 await advance.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);

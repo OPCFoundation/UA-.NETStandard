@@ -289,7 +289,7 @@ public sealed class DeviceUpdateWorkflowTests
     public async Task DirectPreparationRejectsMalformedTypedFieldsWithoutMutationAsync(string fault)
     {
         var context = new DeviceUpdateTestContext();
-        List<CompanionValue> inputs = context.Inputs("install-package-sample").ToList();
+        var inputs = context.Inputs("install-package-sample").ToList();
         switch (fault)
         {
             case "null-field":

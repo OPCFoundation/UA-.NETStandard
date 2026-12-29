@@ -33,7 +33,7 @@ internal sealed partial class ComplexValueElementDialog : Window, IAsyncDisposab
         m_lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         InitializeComponent();
         ComplexValueEditor editor = this.RequiredControl<ComplexValueEditor>("Editor");
-        var ok = this.RequiredControl<Button>("OkButton");
+        Button ok = this.RequiredControl<Button>("OkButton");
         ok.IsEnabled = false;
         Closed += async (_, _) => await StopAsync().ConfigureAwait(true);
         Opened += async (_, _) =>

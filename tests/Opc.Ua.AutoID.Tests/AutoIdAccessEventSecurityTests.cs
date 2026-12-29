@@ -119,7 +119,7 @@ namespace Opc.Ua.AutoID.Tests
                 }
             }
             ScanData identifier = AutoIdTestData.Epc(ByteString.From([17, 18]));
-            ByteString password = ByteString.From([91, 92, 93, 94]);
+            var password = ByteString.From([91, 92, 93, 94]);
             ByteString bytes = empty ? ByteString.Empty : ByteString.From([1, 2, 3]);
             ByteString returned = status == AutoIdOperationStatusEnumeration.SUCCESS ? bytes : ByteString.Empty;
             provider.Setup(value => value.ReadTagAsync(

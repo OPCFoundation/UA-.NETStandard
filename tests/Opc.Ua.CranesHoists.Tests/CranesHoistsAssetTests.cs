@@ -39,7 +39,7 @@ namespace Opc.Ua.CranesHoists.Tests
             string actualHash = CoreUtils.ToHexString(digest);
             Assert.That(actualHash, Is.EqualTo(expectedHash));
 
-            using JsonDocument provenance = JsonDocument.Parse(
+            using var provenance = JsonDocument.Parse(
                 File.ReadAllText(CranesHoistsTestModel.AssetPath("provenance.json")));
             JsonElement source = provenance.RootElement.GetProperty("sources").EnumerateArray()
                 .Single(entry => entry.GetProperty("file").GetString() == file);
@@ -136,7 +136,7 @@ namespace Opc.Ua.CranesHoists.Tests
         [Test]
         public void ProvenanceDistinguishesDerivedInventoryFromPublishedFiles()
         {
-            using JsonDocument provenance = JsonDocument.Parse(
+            using var provenance = JsonDocument.Parse(
                 File.ReadAllText(CranesHoistsTestModel.AssetPath("provenance.json")));
             JsonElement root = provenance.RootElement;
             Assert.Multiple(() =>

@@ -471,7 +471,7 @@ namespace Opc.Ua.Wot.Exporter
         /// </summary>
         public void Add(string id, string? version, ExpandedNodeId identity)
         {
-            var key = (id, version);
+            (string id, string? version) key = (id, version);
             if (m_claims.TryGetValue(key, out ExpandedNodeId existing) && existing != identity)
             {
                 m_ambiguous.Add(key);

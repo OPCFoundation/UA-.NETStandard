@@ -78,9 +78,11 @@ namespace Opc.Ua.GMS.Client
         /// <summary>
         /// Recognizes transport cancellation statuses without masking unrelated service errors.
         /// </summary>
-        private static bool IsCancellation(ServiceResultException error) =>
-            error.StatusCode == StatusCodes.BadRequestInterrupted ||
+        private static bool IsCancellation(ServiceResultException error)
+        {
+            return error.StatusCode == StatusCodes.BadRequestInterrupted ||
             error.StatusCode == StatusCodes.BadRequestCancelledByClient;
+        }
 
         /// <summary>
         /// Selects actual variable identifiers obtained through generated native navigation and bounded typed reads.

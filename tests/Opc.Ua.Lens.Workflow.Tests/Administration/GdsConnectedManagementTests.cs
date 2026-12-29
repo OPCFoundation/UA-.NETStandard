@@ -55,7 +55,7 @@ public sealed class GdsConnectedManagementTests
             scenario.Client.Setup(client => client.FindApplicationAsync(
                 "urn:factory:pending", It.Is<CancellationToken>(token => token == scenario.QueryToken)))
                 .ReturnsAsync(ArrayOf<ApplicationRecordDataType>.Empty);
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsManagementPlugin plugin = scenario.CreatePlugin();
 
             await plugin.RefreshCommand.ExecuteAsync(null).ConfigureAwait(true);
 
@@ -104,7 +104,7 @@ public sealed class GdsConnectedManagementTests
             var completion = new TaskCompletionSource<ArrayOf<ApplicationDescription>>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             scenario.Query = () => completion.Task;
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsManagementPlugin plugin = scenario.CreatePlugin();
             Task first = plugin.RefreshCommand.ExecuteAsync(null);
             try
             {
@@ -134,7 +134,7 @@ public sealed class GdsConnectedManagementTests
             await using var scenario = new Scenario();
             await scenario.ConnectAsync().ConfigureAwait(true);
             scenario.Applications = [Description(string.Empty, "Known snapshot")];
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsManagementPlugin plugin = scenario.CreatePlugin();
             await plugin.RefreshCommand.ExecuteAsync(null).ConfigureAwait(true);
             RegisteredApp previous = plugin.AllApps.Single();
             Exception failure = cancel
@@ -185,7 +185,7 @@ public sealed class GdsConnectedManagementTests
                         TrustedCertificates = [new ByteString(certificate.RawData), ByteString.Empty],
                         IssuerCertificates = [new ByteString(certificate.RawData), s_invalidCertificate]
                     }));
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsManagementPlugin plugin = scenario.CreatePlugin();
             ApplicationRecordDataType selected = Record();
             selected.ApplicationId = application;
             plugin.SelectedApp = RegisteredApp.FromRecord(selected);
@@ -222,7 +222,7 @@ public sealed class GdsConnectedManagementTests
             await using var scenario = new Scenario();
             await scenario.ConnectAsync().ConfigureAwait(true);
             scenario.Applications = [Description(string.Empty, "Previous entry")];
-            var plugin = scenario.CreatePlugin();
+            GdsManagementPlugin plugin = scenario.CreatePlugin();
             try
             {
                 await plugin.RefreshCommand.ExecuteAsync(null).ConfigureAwait(true);
@@ -293,7 +293,7 @@ public sealed class GdsConnectedManagementTests
             scenario.Client.Setup(client => client.FinishRequestAsync(
                 application.ApplicationId, request, CancellationToken.None))
                 .ReturnsAsync((new ByteString(certificate.RawData), ByteString.Empty, ArrayOf<ByteString>.Empty));
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsManagementPlugin plugin = scenario.CreatePlugin();
             plugin.SelectedApp = RegisteredApp.FromRecord(application, scenario.EndpointUrl);
 
             await (https ? plugin.IssueNewHttpsCertificateCommand : plugin.IssueNewCertificateCommand)
@@ -355,7 +355,7 @@ public sealed class GdsConnectedManagementTests
                     TrustedCrls = [ByteString.Empty, s_invalidCertificate],
                     IssuerCrls = [ByteString.Empty, s_invalidCertificate]
                 });
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsManagementPlugin plugin = scenario.CreatePlugin();
 
             await plugin.PullTrustListSaveLocallyCommand.ExecuteAsync(null).ConfigureAwait(true);
 
@@ -438,7 +438,7 @@ public sealed class GdsConnectedManagementTests
                 application.ApplicationId, new NodeId(9001u), CancellationToken.None))
                 .ReturnsAsync((new ByteString(certificate.RawData), ByteString.Empty,
                     (ArrayOf<ByteString>)[new ByteString(issuer.RawData)]));
-            await using var plugin = scenario.CreatePlugin();
+            await using GdsManagementPlugin plugin = scenario.CreatePlugin();
             plugin.SelectedApp = RegisteredApp.FromRecord(application, scenario.EndpointUrl);
             await (https ? plugin.IssueNewHttpsCertificateCommand : plugin.IssueNewCertificateCommand)
                 .ExecuteAsync(null).ConfigureAwait(true);
@@ -582,7 +582,7 @@ public sealed class GdsConnectedManagementTests
 
         public Task ConnectAsync()
         {
-            ConnectionProfile profile = ConnectionProfile.Create(
+            var profile = ConnectionProfile.Create(
                 Endpoint, Endpoint.UserIdentityTokens[0], SubscriptionEngineKind.ChannelV2);
             return Context.ConnectionContext.Connection.ConnectAsync(profile);
         }

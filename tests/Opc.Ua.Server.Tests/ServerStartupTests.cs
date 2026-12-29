@@ -65,7 +65,7 @@ namespace Opc.Ua.Server.Tests
         {
             // Dual-mode on [::], so it also holds the port Kestrel binds for a
             // host name endpoint.
-            TcpListener blocker = TcpListener.Create(0);
+            var blocker = TcpListener.Create(0);
             blocker.Start();
             try
             {

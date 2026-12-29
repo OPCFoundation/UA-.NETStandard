@@ -81,7 +81,7 @@ namespace Opc.Ua.Robotics.Tests
                 fixture.Server.CurrentInstance.AsNodeProviderContext(), fixture.Configuration).ConfigureAwait(false);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
 
-            RecordingDiProvider neutral = (RecordingDiProvider)provider.GetServices<IDiModelProvider>()
+            var neutral = (RecordingDiProvider)provider.GetServices<IDiModelProvider>()
                 .Single(model => model is RecordingDiProvider);
             Assert.Multiple(() =>
             {
@@ -277,7 +277,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task NodeManagerCreatesRootRegistersEncodeablesAndStartsHostsIdempotently()
         {
-            await using IntentServerFixture fixture = new IntentServerFixture();
+            await using var fixture = new IntentServerFixture();
             await fixture.StartAsync(new RobotIntentServerOptions
             {
                 InstanceNamespaceUri = "urn:test:intent:root",
@@ -311,7 +311,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task NodeManagerDisposesWithoutStartAndRootRequiresAddressSpace()
         {
-            await using IntentServerFixture fixture = new IntentServerFixture();
+            await using var fixture = new IntentServerFixture();
             await fixture.CreateServerAsync().ConfigureAwait(false);
             RobotIntentNodeManager manager = fixture.CreateManager(new RobotIntentServerOptions(), null);
 
@@ -326,7 +326,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task NodeManagerCompletesBaseDisposeAfterSynchronousDeferredHostShutdown()
         {
-            await using IntentServerFixture fixture = new IntentServerFixture();
+            await using var fixture = new IntentServerFixture();
             await fixture.CreateServerAsync().ConfigureAwait(false);
             RobotIntentNodeManager manager = fixture.CreateManager(new RobotIntentServerOptions(), null);
             using var executor = new BlockingExecutor();
@@ -534,7 +534,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task FactoryCreatesManagerAndContextResolvesServices()
         {
-            await using IntentServerFixture fixture = new IntentServerFixture();
+            await using var fixture = new IntentServerFixture();
             await fixture.CreateServerAsync().ConfigureAwait(false);
             var factory = new RobotIntentNodeManagerFactory();
 
@@ -570,7 +570,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task DirectBuildContextGuardsInvalidConstructionAndMissingServices()
         {
-            await using IntentServerFixture fixture = new IntentServerFixture();
+            await using var fixture = new IntentServerFixture();
             await fixture.StartAsync(new RobotIntentServerOptions(), new ControllerSetupRunner(false))
                 .ConfigureAwait(false);
 
@@ -632,10 +632,10 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task NodeManagerCreatesStableNodeIdsAndNormalizesProviders()
         {
-            await using IntentServerFixture fixture = new IntentServerFixture();
+            await using var fixture = new IntentServerFixture();
             var options = new RobotIntentServerOptions { InstanceNamespaceUri = "urn:test:factory" };
             await fixture.StartAsync(options, new ControllerSetupRunner(false)).ConfigureAwait(false);
-            BaseDataVariableState child = new BaseDataVariableState(fixture.Manager.Root)
+            var child = new BaseDataVariableState(fixture.Manager.Root)
             {
                 SymbolicName = "Child",
                 NodeId = NodeId.Null
@@ -697,13 +697,13 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task NodeManagerRejectsEmptyAndDuplicateControllerConfigurations()
         {
-            await using IntentServerFixture emptyFixture = new IntentServerFixture();
+            await using var emptyFixture = new IntentServerFixture();
             await emptyFixture.StartAsync(new RobotIntentServerOptions(), new ControllerSetupRunner(false))
                 .ConfigureAwait(false);
 
             Assert.That(emptyFixture.Manager.IntentControllerHosts, Is.Empty);
 
-            await using IntentServerFixture duplicateFixture = new IntentServerFixture();
+            await using var duplicateFixture = new IntentServerFixture();
             var duplicateRunner = new DuplicateControllerSetupRunner();
 
             ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
@@ -716,7 +716,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task IntentBuilderCreatesAddressSpaceGraphAndOptionalMethods()
         {
-            await using IntentServerFixture fixture = new IntentServerFixture();
+            await using var fixture = new IntentServerFixture();
             var runner = new DelegateSetupRunner(async (context, cancellationToken) =>
             {
                 IIntentControllerBuilder full = await context.AddIntentControllerAsync(
@@ -788,7 +788,7 @@ namespace Opc.Ua.Robotics.Tests
             var full = (IIntentControllerBuilder)runner.Results![0];
             var minimal = (IIntentControllerBuilder)runner.Results[1];
             IntentControllerState state = full.State;
-            NodeId frameParent = NodeId.Create(
+            var frameParent = NodeId.Create(
                 global::Opc.Ua.RobotIntent.ReferenceTypes.HasFrameParent,
                 global::Opc.Ua.RobotIntent.Namespaces.RobotIntent,
                 fixture.Manager.SystemContext.NamespaceUris);
@@ -835,7 +835,7 @@ namespace Opc.Ua.Robotics.Tests
         [TestCase("UnsupportedBufferModes")]
         public async Task IntentBuilderRejectsInvalidConfigurations(string scenario)
         {
-            await using IntentServerFixture fixture = new IntentServerFixture();
+            await using var fixture = new IntentServerFixture();
             var runner = new DelegateSetupRunner(async (context, cancellationToken) =>
             {
                 IIntentControllerBuilder builder = await context.AddIntentControllerAsync(
@@ -860,7 +860,7 @@ namespace Opc.Ua.Robotics.Tests
         private static SystemContext CreateSystemContext()
         {
             ITelemetryContext telemetry = Opc.Ua.Tests.NUnitTelemetryContext.Create(true);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.Append(global::Opc.Ua.RobotIntent.Namespaces.RobotIntent);
             messageContext.Factory.Builder.AddOpcUaRobotIntent().Commit();
             return new SystemContext(telemetry)

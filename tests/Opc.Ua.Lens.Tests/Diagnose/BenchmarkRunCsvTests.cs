@@ -27,7 +27,7 @@ public sealed class BenchmarkRunCsvTests
             Notes = "mode=Write; gen=Random"
         };
 
-        BenchmarkRun? parsed = BenchmarkRun.TryParseCsvRow(run.ToCsvRow());
+        var parsed = BenchmarkRun.TryParseCsvRow(run.ToCsvRow());
 
         Assert.That(parsed, Is.Not.Null);
         Assert.That(parsed!.TimestampUtc, Is.EqualTo(run.TimestampUtc));
@@ -47,7 +47,7 @@ public sealed class BenchmarkRunCsvTests
             Notes = "a,b,\"c\""
         };
 
-        BenchmarkRun? parsed = BenchmarkRun.TryParseCsvRow(run.ToCsvRow());
+        var parsed = BenchmarkRun.TryParseCsvRow(run.ToCsvRow());
 
         Assert.That(parsed, Is.Not.Null);
         Assert.That(parsed!.Notes, Is.EqualTo("a,b,\"c\""));

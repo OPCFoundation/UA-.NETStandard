@@ -479,10 +479,13 @@ namespace Opc.Ua.Redundancy
             return confirmed;
         }
 
-        private bool HasCurrentFenceLocked() => !m_disposed &&
+        private bool HasCurrentFenceLocked()
+        {
+            return !m_disposed &&
             m_isLeader &&
             !m_confirmedGrant.IsNull &&
             GetRemainingLeaseTime(m_confirmedTimestamp, m_confirmedExpiryTicks) > TimeSpan.Zero;
+        }
 
         private SharedStoreWriteGrant ReadBoundGrant(Guid generation)
         {

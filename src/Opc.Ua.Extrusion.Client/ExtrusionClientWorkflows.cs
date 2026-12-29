@@ -46,7 +46,7 @@ namespace Opc.Ua.Extrusion.Client
             {
                 throw new ArgumentNullException(nameof(device));
             }
-            var blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
+            FolderTypeClient blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
                 .ConfigureAwait(false) ??
                 throw Missing("MachineryBuildingBlocks");
             NodeId node = await ClientModelAccess.ResolveAsync(
@@ -68,7 +68,7 @@ namespace Opc.Ua.Extrusion.Client
             {
                 throw new ArgumentNullException(nameof(device));
             }
-            var blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
+            FolderTypeClient blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
                 .ConfigureAwait(false) ??
                 throw Missing("MachineryBuildingBlocks");
             NodeId node = await ClientModelAccess.ResolveAsync(
@@ -158,7 +158,7 @@ namespace Opc.Ua.Extrusion.Client
                 }
                 paths.Add(path.ToArrayOf());
             }
-            ArrayOf<ArrayOf<QualifiedName>> fieldPaths = paths.ToArrayOf();
+            var fieldPaths = paths.ToArrayOf();
             await foreach (EventNotification notification in effective.SubscribeEventsAsync(
                 notifier, filter, options, cancellationToken).ConfigureAwait(false))
             {

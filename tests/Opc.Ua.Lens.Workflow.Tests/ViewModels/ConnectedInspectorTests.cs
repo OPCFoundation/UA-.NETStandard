@@ -170,7 +170,7 @@ public sealed class ConnectedInspectorTests
             int position = -1;
             context.Read = (ids, _) =>
             {
-                DataValue[] results = new DataValue[ids.Count];
+                var results = new DataValue[ids.Count];
                 for (int i = 0; i < ids.Count; i++)
                 {
                     results[i] = ids[i].AttributeId == attribute

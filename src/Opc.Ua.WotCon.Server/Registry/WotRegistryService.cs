@@ -1642,14 +1642,14 @@ namespace Opc.Ua.WotCon.Server.Registry
                     Bounds.MaxJsonDepth,
                     ReadContentAsync,
                     cancellationToken).ConfigureAwait(false);
-            ImmutableArray<WotDependent> dependents = found.Dependents
+            var dependents = found.Dependents
                 .Where(dependent => !deletionCohort.Contains(dependent.Xid)).ToImmutableArray();
 
             // The target's own blob being unreadable says nothing about
             // whether anything depends on it, and it is being removed
             // anyway. Every other unreadable document might be a dependent,
             // and no policy may treat "not checked" as "checked and clear".
-            ImmutableArray<string> unknown = Except(found.Unreadable, resource.Xid)
+            var unknown = Except(found.Unreadable, resource.Xid)
                 .Where(xid => !deletionCohort.Contains(xid)).ToImmutableArray();
             ImmutableArray<string>.Builder xids = ImmutableArray.CreateBuilder<string>();
             foreach (WotDependent dependent in dependents)

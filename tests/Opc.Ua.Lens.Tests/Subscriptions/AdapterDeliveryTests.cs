@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Moq;
@@ -26,7 +27,7 @@ public sealed class AdapterDeliveryTests
     public async Task QueueCountsOnlyEvictionsAtCapacityEdgesAndWraparound(bool classic, int count)
     {
         (ISubscriptionAdapter adapter, Action<NotificationEvent> write) = CreateAdapter(classic);
-        await using var lifetime = adapter.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = adapter.ConfigureAwait(false);
         for (int index = 1; index <= count; index++)
         {
             write(Notification(index));
@@ -43,7 +44,7 @@ public sealed class AdapterDeliveryTests
     public async Task ConsumptionAtTheCapacityBoundaryDoesNotCountAsLoss(bool classic)
     {
         (ISubscriptionAdapter adapter, Action<NotificationEvent> write) = CreateAdapter(classic);
-        await using var lifetime = adapter.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = adapter.ConfigureAwait(false);
         for (int index = 0; index < Capacity; index++)
         {
             write(Notification(index));

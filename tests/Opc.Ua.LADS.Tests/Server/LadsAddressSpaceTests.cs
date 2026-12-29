@@ -146,7 +146,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 NodeId current = pending.Dequeue();
                 foreach (ReferenceDescription reference in await server.BrowseAsync(current).ConfigureAwait(false))
                 {
-                    NodeId target = server.ToNodeId(reference.NodeId);
+                    var target = server.ToNodeId(reference.NodeId);
                     if (target.NamespaceIndex != instances)
                     {
                         leaks.Add($"{current} -> {target} ({reference.BrowseName})");
@@ -245,7 +245,7 @@ namespace Opc.Ua.LADS.Tests.Server
             {
                 NodeId expected = await server.ChildAsync(node, member).ConfigureAwait(false);
                 Assert.That(organized, Does.Contain(expected), $"{function}/{member}");
-                var inverse = (await server.BrowseAsync(
+                IEnumerable<NodeId> inverse = (await server.BrowseAsync(
                     expected, ReferenceTypeIds.Organizes, BrowseDirection.Inverse).ConfigureAwait(false))
                     .Select(reference => server.ToNodeId(reference.NodeId));
                 Assert.That(inverse, Does.Contain(operational), $"{function}/{member}");

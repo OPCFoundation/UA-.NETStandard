@@ -47,7 +47,7 @@ namespace Opc.Ua.Fuzzing
 
         internal static ServiceMessageContext CreateMessageContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(new FuzzTelemetryContext());
+            var context = ServiceMessageContext.Create(new FuzzTelemetryContext());
             context.NamespaceUris.Append("urn:opcfoundation:fuzzing:application");
             context.NamespaceUris.Append("urn:opcfoundation:fuzzing:devices");
             context.NamespaceUris.Append("urn:opcfoundation:fuzzing:diagnostics");

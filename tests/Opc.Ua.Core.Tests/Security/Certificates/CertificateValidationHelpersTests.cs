@@ -19,7 +19,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Test]
         public void ChainWithSeveralElementsCopiesEveryElementInOrder()
         {
-            using TestCertificateChain source = TestCertificateChain.Create();
+            using var source = TestCertificateChain.Create();
 
             using CertificateCollection validation = CertificateValidationHelpers
                 .BuildValidationCertificateCollection(source.LeafX509, source.Chain);
@@ -36,7 +36,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Test]
         public void NullChainUsesLeafOnlyFallback()
         {
-            using TestCertificateChain source = TestCertificateChain.Create();
+            using var source = TestCertificateChain.Create();
 
             using CertificateCollection validation = CertificateValidationHelpers
                 .BuildValidationCertificateCollection(source.LeafX509, chain: null);
@@ -48,7 +48,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Test]
         public void EmptyChainUsesLeafOnlyFallback()
         {
-            using TestCertificateChain source = TestCertificateChain.Create();
+            using var source = TestCertificateChain.Create();
             using var emptyChain = new X509Chain();
 
             Assert.That(emptyChain.ChainElements, Is.Empty);
@@ -63,7 +63,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Test]
         public void EmptyChainCanPreserveEmptyCollection()
         {
-            using TestCertificateChain source = TestCertificateChain.Create();
+            using var source = TestCertificateChain.Create();
             using var emptyChain = new X509Chain();
 
             Assert.That(emptyChain.ChainElements, Is.Empty);
@@ -93,7 +93,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Test]
         public void ConstructionFailureDisposesAlreadyBuiltCertificates()
         {
-            using TestCertificateChain source = TestCertificateChain.Create();
+            using var source = TestCertificateChain.Create();
             int calls = 0;
 
             // Track the handles the factory hands out rather than the
@@ -115,7 +115,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                             throw new InvalidOperationException("Simulated certificate factory failure.");
                         }
 
-                        Certificate created = Certificate.FromRawData(certificate.GetRawCertData());
+                        var created = Certificate.FromRawData(certificate.GetRawCertData());
                         built.Add(created);
                         return created;
                     }));
@@ -155,7 +155,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         private static CertificateCollection BuildCollectionFromDisposedSource(
             out string leafThumbprint)
         {
-            using TestCertificateChain source = TestCertificateChain.Create();
+            using var source = TestCertificateChain.Create();
             leafThumbprint = source.Chain.ChainElements[0].Certificate.Thumbprint;
             return CertificateValidationHelpers.BuildValidationCertificateCollection(
                 source.LeafX509,

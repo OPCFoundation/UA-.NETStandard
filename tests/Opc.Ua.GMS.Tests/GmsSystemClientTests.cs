@@ -57,7 +57,7 @@ namespace Opc.Ua.GMS.Tests
             ISession session = await fixture.ConnectAsync(managed: true).ConfigureAwait(false);
             Assert.That(session.NamespaceUris.GetIndex(GmsModel.NamespaceUri), Is.Not.EqualTo(1),
                 "The live namespace order differs from the released NodeSet's GMS=1 index.");
-            await using var client = session.CreateGmsClient(NUnitTelemetryContext.Create());
+            await using GmsClient client = session.CreateGmsClient(NUnitTelemetryContext.Create());
             ArrayOf<GmsDeviceEntry> found = await client.DiscoverAsync().ConfigureAwait(false);
             Assert.That(found.ToArray()!.Select(value => value.NodeId),
                 Is.EquivalentTo(new[] { handle.NodeId, mandatory.NodeId }));
@@ -300,12 +300,15 @@ namespace Opc.Ua.GMS.Tests
         /// <summary>
         /// Supplies explicit dimension metadata rather than inferring it from classification.
         /// </summary>
-        internal static EUInformation Unit() => new()
+        internal static EUInformation Unit()
         {
-            NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
-            UnitId = 4408652,
-            DisplayName = new LocalizedText("°C"),
-            Description = new LocalizedText("degree Celsius")
-        };
+            return new()
+            {
+                NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
+                UnitId = 4408652,
+                DisplayName = new LocalizedText("°C"),
+                Description = new LocalizedText("degree Celsius")
+            };
+        }
     }
 }

@@ -63,9 +63,9 @@ namespace Opc.Ua.ECM.Tests
             NodeId wol = new("wol", vendorNamespace);
             NodeId vendorStandbyType = new("standbyType", vendorNamespace);
             NodeId vendorWolType = new("wolType", vendorNamespace);
-            NodeId expectedStandby = ExpandedNodeId.ToNodeId(
+            var expectedStandby = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.EnergyStandbyManagementType, session.Object.NamespaceUris);
-            NodeId expectedWol = ExpandedNodeId.ToNodeId(
+            var expectedWol = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.EnergyDevicePowerOffType, session.Object.NamespaceUris);
             var cache = new Mock<INodeCache>(MockBehavior.Strict);
             cache.Setup(value => value.IsTypeOfAsync(vendorStandbyType, expectedStandby,
@@ -253,8 +253,8 @@ namespace Opc.Ua.ECM.Tests
             Mock<ISession> session = CreateVariableSession();
             NodeId status = new("status", 2);
             ExpectVariable(session, status, BrowseNames.StandbyManagementStatus);
-            DateTimeUtc source = (DateTimeUtc)new DateTime(2026, 1, 1, 0, 0, 1, DateTimeKind.Utc);
-            DateTimeUtc server = (DateTimeUtc)new DateTime(2026, 1, 1, 0, 0, 2, DateTimeKind.Utc);
+            var source = (DateTimeUtc)new DateTime(2026, 1, 1, 0, 0, 1, DateTimeKind.Utc);
+            var server = (DateTimeUtc)new DateTime(2026, 1, 1, 0, 0, 2, DateTimeKind.Utc);
             session.Setup(value => value.ReadAsync(null, 0, TimestampsToReturn.Both,
                 It.IsAny<ArrayOf<ReadValueId>>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ReadResponse>(new ReadResponse
@@ -287,7 +287,7 @@ namespace Opc.Ua.ECM.Tests
             Mock<ISessionClient> session = CreateSession(StatusCodes.Good,
                 [new Variant((byte)2), new Variant(1250d), new Variant(3000d), new Variant(4000d),
                     new Variant((byte)0)]);
-            var client = CreateClient(session);
+            EcmClient client = CreateClient(session);
 
             EcmControlResult result = await client.StartPauseAsync(12000).ConfigureAwait(false);
 
@@ -552,7 +552,7 @@ namespace Opc.Ua.ECM.Tests
             ushort vendor = session.Object.NamespaceUris.GetIndexOrAppend("urn:ecm-tests:vendor-wol");
             NodeId type = new("wolType", vendor);
             NodeId wol = new("wol", vendor);
-            NodeId expected = ExpandedNodeId.ToNodeId(
+            var expected = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.EnergyDevicePowerOffType, session.Object.NamespaceUris);
             var cache = new Mock<INodeCache>(MockBehavior.Strict);
             cache.Setup(value => value.IsTypeOfAsync(type, expected, It.IsAny<CancellationToken>()))

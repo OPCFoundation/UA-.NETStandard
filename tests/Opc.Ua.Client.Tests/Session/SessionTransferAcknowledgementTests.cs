@@ -451,7 +451,7 @@ namespace Opc.Ua.Client.Tests
                 Assert.That(inFlightSourceRequest.SubscriptionAcknowledgements, Is.Empty,
                     "The in-flight source Publish predates this acknowledgement.");
                 var handle = new AcknowledgementHandle(subscription.GetAcknowledgementScope(), 1);
-                ClassicSubscriptionEngine sourceEngine =
+                var sourceEngine =
                     (ClassicSubscriptionEngine)origin.SubscriptionEngine;
                 sourceEngine.AddPendingAcknowledgement(subscription.Id, 1);
                 origin.Acknowledgements!.Confirm(handle);
@@ -520,7 +520,10 @@ namespace Opc.Ua.Client.Tests
         {
             public AcknowledgementOutcome[] Outcomes => [.. m_outcomes];
 
-            public Task<bool> WaitForCompletionAsync() => m_completed.Task;
+            public Task<bool> WaitForCompletionAsync()
+            {
+                return m_completed.Task;
+            }
 
             public ValueTask OnCompletedAsync(
                 ArrayOf<AcknowledgementOutcome> outcomes,
@@ -549,7 +552,7 @@ namespace Opc.Ua.Client.Tests
         [TestCase(OwnershipGuard.PreviousIsNonClassic, TestName = "HandOverAcknowledgementsHonorsOwnershipGuards_PreviousIsNonClassic")]
         public async Task HandOverAcknowledgementsHonorsOwnershipGuardsAsync(OwnershipGuard guard)
         {
-            await using var fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
+            await using TransferFixture fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
             using Subscription targetSubscription =
                 await CreateSubscriptionAsync(fixture.Target).ConfigureAwait(false);
             var targetEngine = (ClassicSubscriptionEngine)fixture.Target.SubscriptionEngine;
@@ -636,7 +639,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task HandOverAcknowledgementsAdoptsTrackedHandlesIntoClassicEngineAsync()
         {
-            await using var fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
+            await using TransferFixture fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
             using Subscription targetSubscription =
                 await CreateSubscriptionAsync(fixture.Target).ConfigureAwait(false);
             var sourceEngine = (ClassicSubscriptionEngine)fixture.Origin.SubscriptionEngine;
@@ -707,7 +710,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task HandOverAcknowledgementsRetiresWhenTargetLacksTrackingAsync()
         {
-            await using var fixture = await TransferFixture.CreateAsync(
+            await using TransferFixture fixture = await TransferFixture.CreateAsync(
                 configureTargetAcknowledgements: false).ConfigureAwait(false);
             List<AcknowledgementHandover> released = ReleaseAcknowledgements(
                 fixture.Origin,
@@ -742,14 +745,14 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task HandOverAcknowledgementsRetiresForNonClassicTargetAsync()
         {
-            await using var fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
+            await using TransferFixture fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
             List<AcknowledgementHandover> released = ReleaseAcknowledgements(
                 fixture.Origin,
                 fixture.Subscription,
                 (51, true),
                 (52, false));
             AcknowledgementScope scope = fixture.Subscription.GetAcknowledgementScope();
-            await using var nonClassicTarget = CreateNonClassicSession(fixture.Harness, fixture.Endpoint);
+            await using Session nonClassicTarget = CreateNonClassicSession(fixture.Harness, fixture.Endpoint);
 
             nonClassicTarget.HandOverAcknowledgements(
                 fixture.Origin,
@@ -780,7 +783,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task CompletedTransferSurvivesHeaderConversionFailureAsync()
         {
-            await using var fixture = await TransferFixture.CreateAsync(
+            await using TransferFixture fixture = await TransferFixture.CreateAsync(
                 (channel, request, _, _) => throw new ComplexTypeDeliveryException(
                     CreateGoodTransferResponse(channel, request), ["ResponseHeader.AdditionalHeader"],
                     new ServiceResultException(StatusCodes.BadDecodingError))).ConfigureAwait(false);
@@ -796,7 +799,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task CancelledTransferWaitDoesNotStartServiceRequestAsync()
         {
-            await using var fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
+            await using TransferFixture fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
             AddTrackedAcknowledgement(fixture.Origin, fixture.Subscription, 61, confirmed: true);
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
@@ -818,7 +821,7 @@ namespace Opc.Ua.Client.Tests
         public async Task TransferAfterReceivingNotificationKeepsItsAcknowledgementSendableAsync()
         {
             const uint sequenceNumber = 73;
-            await using var fixture = await TransferFixture.CreateAsync(
+            await using TransferFixture fixture = await TransferFixture.CreateAsync(
                 (channel, request, _, _) => Task.FromResult<IServiceResponse>(
                     new TransferSubscriptionsResponse
                     {
@@ -884,7 +887,7 @@ namespace Opc.Ua.Client.Tests
                 TaskCreationOptions.RunContinuationsAsynchronously);
             var allowTransferResponse = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-            await using var fixture = await TransferFixture.CreateAsync(
+            await using TransferFixture fixture = await TransferFixture.CreateAsync(
                 async (channel, request, _, ct) =>
                 {
                     transferRequestEntered.TrySetResult(true);
@@ -974,7 +977,7 @@ namespace Opc.Ua.Client.Tests
         public async Task FailedTransferReleasesReconnectLockAndPreservesSourceStateAsync(
             TransferFailure failure)
         {
-            await using var fixture = await TransferFixture.CreateAsync(
+            await using TransferFixture fixture = await TransferFixture.CreateAsync(
                 async (channel, request, attempt, _) =>
                 {
                     if (attempt == 1 && failure == TransferFailure.ServiceException)
@@ -1030,7 +1033,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task SourceSubscriptionChangeExceptionRetiresReleasedAcknowledgementsAsync()
         {
-            await using var fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
+            await using TransferFixture fixture = await TransferFixture.CreateAsync().ConfigureAwait(false);
             AddTrackedAcknowledgement(fixture.Origin, fixture.Subscription, 61, confirmed: true);
             AcknowledgementScope scope = fixture.Subscription.GetAcknowledgementScope();
             fixture.Origin.SubscriptionsChanged += (_, _) =>
@@ -1063,7 +1066,7 @@ namespace Opc.Ua.Client.Tests
                 TaskCreationOptions.RunContinuationsAsynchronously);
             var allowRequestToFinish = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-            await using var fixture = await TransferFixture.CreateAsync(
+            await using TransferFixture fixture = await TransferFixture.CreateAsync(
                 async (channel, request, attempt, ct) =>
                 {
                     if (attempt == 1)

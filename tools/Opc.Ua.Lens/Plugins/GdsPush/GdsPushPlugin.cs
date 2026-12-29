@@ -255,9 +255,15 @@ internal sealed partial class GdsPushPlugin : ObservableObject, IPlugin
         }
     }
 
-    private bool OuterIsSuitable() => GdsSessionHelper.IsOuterSuitable(m_host.Connection.CurrentSession);
+    private bool OuterIsSuitable()
+    {
+        return GdsSessionHelper.IsOuterSuitable(m_host.Connection.CurrentSession);
+    }
 
-    private bool OuterIsInsecure() => GdsSessionHelper.IsOuterInsecure(m_host.Connection.CurrentSession);
+    private bool OuterIsInsecure()
+    {
+        return GdsSessionHelper.IsOuterInsecure(m_host.Connection.CurrentSession);
+    }
 
     private void SetSecondaryConnected(bool value)
     {
@@ -819,7 +825,7 @@ internal sealed partial class GdsPushPlugin : ObservableObject, IPlugin
                 return;
             }
             bool isTrusted = result.Bucket == TrustListBucket.Trusted;
-            using Opc.Ua.Security.Certificates.Certificate wrapper =
+            using var wrapper =
                 Opc.Ua.Security.Certificates.Certificate.From(result.Certificate);
             await client.AddCertificateAsync(wrapper, isTrusted, cancellationToken)
                 .ConfigureAwait(true);
@@ -1498,5 +1504,8 @@ internal sealed record CertificateGroupChoice(
     NodeId CertificateTypeId,
     string Kind)
 {
-    public override string ToString() => $"{Name} ({Kind})";
+    public override string ToString()
+    {
+        return $"{Name} ({Kind})";
+    }
 }

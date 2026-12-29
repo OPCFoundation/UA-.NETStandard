@@ -310,7 +310,7 @@ namespace Opc.Ua
             BigInteger power = s_ten;
             while (step <= maxZeros - stripped && step <= digits)
             {
-                BigInteger quotient = BigInteger.DivRem(value, power, out BigInteger remainder);
+                var quotient = BigInteger.DivRem(value, power, out BigInteger remainder);
                 if (!remainder.IsZero)
                 {
                     break;
@@ -335,7 +335,7 @@ namespace Opc.Ua
                 {
                     continue;
                 }
-                BigInteger quotient = BigInteger.DivRem(value, smallerPower, out BigInteger remainder);
+                var quotient = BigInteger.DivRem(value, smallerPower, out BigInteger remainder);
                 if (remainder.IsZero)
                 {
                     value = quotient;

@@ -22,7 +22,7 @@ public sealed class HistoryUpdaterTests
     [TestCase(PerformUpdateType.Replace)]
     public async Task ValueUpdatesEncodeExactOperationAndDataValue(PerformUpdateType operation)
     {
-        var driver = GoodDriver();
+        HistoryProtocolTestDriver driver = GoodDriver();
         using var cancellation = new CancellationTokenSource();
         var value = new DataValue(new Variant("校正 42°C"), StatusCodes.Uncertain, s_time, s_time.AddSeconds(2));
         var updater = new HistoryUpdater(driver.Session.Object);
@@ -52,14 +52,14 @@ public sealed class HistoryUpdaterTests
     [TestCase(true)]
     public async Task RemoveUsesOneInstantRawRangeRatherThanDeleteAtTimes(bool local)
     {
-        var driver = GoodDriver();
+        HistoryProtocolTestDriver driver = GoodDriver();
         using var cancellation = new CancellationTokenSource();
         DateTime timestamp = local ? s_time.ToLocalTime() : s_time;
 
         HistoryUpdateOutcome outcome = await new HistoryUpdater(driver.Session.Object)
             .RemoveAsync(s_node, timestamp, cancellation.Token).ConfigureAwait(false);
 
-        var details = WorkflowAssertions.GetEncodeable<DeleteRawModifiedDetails>(
+        DeleteRawModifiedDetails details = WorkflowAssertions.GetEncodeable<DeleteRawModifiedDetails>(
             AssertUpdate(driver, cancellation.Token));
         Assert.That(details.NodeId, Is.EqualTo(s_node));
         Assert.That(details.IsDeleteModified, Is.False);
@@ -75,7 +75,7 @@ public sealed class HistoryUpdaterTests
     {
         DateTime[] times = new[] { s_time.AddSeconds(5).ToLocalTime(), s_time, s_time, s_time.AddSeconds(1) }
             .Take(count).ToArray();
-        var driver = GoodDriver();
+        HistoryProtocolTestDriver driver = GoodDriver();
         using var cancellation = new CancellationTokenSource();
 
         HistoryUpdateOutcome outcome = await new HistoryUpdater(driver.Session.Object)
@@ -98,7 +98,7 @@ public sealed class HistoryUpdaterTests
     [TestCase(true, 1)]
     public async Task RawAndModifiedDeleteEncodeDistinctRangeFlagsWithoutChangingBounds(bool modified, int endOffset)
     {
-        var driver = GoodDriver();
+        HistoryProtocolTestDriver driver = GoodDriver();
         using var cancellation = new CancellationTokenSource();
         var updater = new HistoryUpdater(driver.Session.Object);
         DateTime end = s_time.AddTicks(endOffset);
@@ -108,7 +108,7 @@ public sealed class HistoryUpdaterTests
             : updater.DeleteRawAsync(s_node, s_time.ToLocalTime(), end.ToLocalTime(), cancellation.Token))
             .ConfigureAwait(false);
 
-        var details = WorkflowAssertions.GetEncodeable<DeleteRawModifiedDetails>(
+        DeleteRawModifiedDetails details = WorkflowAssertions.GetEncodeable<DeleteRawModifiedDetails>(
             AssertUpdate(driver, cancellation.Token));
         Assert.That(details.NodeId, Is.EqualTo(s_node));
         Assert.That(details.IsDeleteModified, Is.EqualTo(modified));
@@ -120,7 +120,7 @@ public sealed class HistoryUpdaterTests
     [Test]
     public async Task AnnotationUpdateTargetsTranslatedPropertyWithExactPayload()
     {
-        var driver = GoodDriver();
+        HistoryProtocolTestDriver driver = GoodDriver();
         using var cancellation = new CancellationTokenSource();
         var property = new NodeId("Boiler.Annotations", 2);
         driver.Translate = _ => new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
@@ -155,7 +155,7 @@ public sealed class HistoryUpdaterTests
         Assert.That((DateTime)value.ServerTimestamp, Is.EqualTo(s_time));
         Assert.That(value.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
         Assert.That(value.WrappedValue.TryGetValue(out ExtensionObject extension), Is.True);
-        var sentAnnotation = WorkflowAssertions.GetEncodeable<Annotation>(extension);
+        Annotation sentAnnotation = WorkflowAssertions.GetEncodeable<Annotation>(extension);
         Assert.That(sentAnnotation, Is.SameAs(annotation));
         Assert.That(sentAnnotation.Message, Is.EqualTo("校正後\n42°C"));
         Assert.That(sentAnnotation.AnnotationTime, Is.EqualTo((DateTimeUtc)s_time.AddDays(1)));
@@ -286,13 +286,13 @@ public sealed class HistoryUpdaterTests
         ExtensionObject sent = AssertUpdate(driver, cancellation.Token);
         if (delete)
         {
-            var details = WorkflowAssertions.GetEncodeable<DeleteAtTimeDetails>(sent);
+            DeleteAtTimeDetails details = WorkflowAssertions.GetEncodeable<DeleteAtTimeDetails>(sent);
             Assert.That(details.NodeId, Is.EqualTo(s_node));
             Assert.That(details.ReqTimes.ToArray(), Is.EqualTo(new DateTimeUtc[] { s_time }));
         }
         else
         {
-            var details = WorkflowAssertions.GetEncodeable<UpdateDataDetails>(sent);
+            UpdateDataDetails details = WorkflowAssertions.GetEncodeable<UpdateDataDetails>(sent);
             Assert.That(details.PerformInsertReplace, Is.EqualTo(PerformUpdateType.Replace));
             Assert.That(details.UpdateValues[0].WrappedValue, Is.EqualTo(new Variant(-12)));
             Assert.That(details.UpdateValues[0].StatusCode, Is.EqualTo((StatusCode)StatusCodes.Uncertain));

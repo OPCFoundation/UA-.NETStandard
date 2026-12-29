@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -585,7 +586,7 @@ namespace Opc.Ua.Server
                     null,
                     ct,
                     shutdown: shutdown).ConfigureAwait(false);
-                await using var lifetime = batch.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = batch.ConfigureAwait(false);
                 LifecycleResult result = await batch.CommitAsync(cancellationToken: ct).ConfigureAwait(false);
                 if (result.CleanupFailure is { } failure)
                 {
@@ -2582,11 +2583,11 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                ArrayOf<PreparedNodeManager> candidates = batch.Entries
+                var candidates = batch.Entries
                     .Where(entry => entry.Prepared is not null)
                     .Select(entry => entry.Prepared!)
                     .ToArrayOf();
-                ArrayOf<IAsyncNodeManager> removed = batch.Entries
+                var removed = batch.Entries
                     .Where(entry => entry.Current is not null && entry.Prepared is null)
                     .Select(entry => entry.Current!.Prepared.NodeManager)
                     .ToArrayOf();

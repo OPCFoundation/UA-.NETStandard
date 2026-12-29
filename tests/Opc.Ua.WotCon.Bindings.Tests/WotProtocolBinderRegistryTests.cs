@@ -153,7 +153,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public async Task ActivateAndDeactivateTracksActivePlan()
         {
             var registry = new WotProtocolBinderRegistry([]);
-            var plan = WotBindingPlan.Empty;
+            WotBindingPlan plan = WotBindingPlan.Empty;
 
             await registry.ActivateAsync(plan).ConfigureAwait(false);
             Assert.That(registry.IsActive(plan.ResourceXid), Is.True);
@@ -184,7 +184,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public void TryGetExecutorReturnsFalseWhenNoneRegistered()
         {
             var registry = new WotProtocolBinderRegistry([new HttpBindingPlanner()]);
-            var identity = new HttpBindingPlanner().Identity;
+            WotBindingIdentity identity = new HttpBindingPlanner().Identity;
 
             bool found = registry.TryGetExecutor(identity, out _);
 

@@ -87,7 +87,7 @@ namespace Opc.Ua.Gds.Fdo
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "Unexpected enrollment evidence.");
             }
-            ByteString certificate = ByteString.From(leaf.Span);
+            var certificate = ByteString.From(leaf.Span);
             await m_validate(runId, certificate, ct).ConfigureAwait(false);
             m_certificate = certificate;
             m_runId = runId;

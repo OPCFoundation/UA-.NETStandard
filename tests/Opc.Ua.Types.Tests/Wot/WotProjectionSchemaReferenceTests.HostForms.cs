@@ -655,7 +655,7 @@ namespace Opc.Ua.Types.Tests.Wot
             var forms = new JsonElement[hrefs.Length];
             for (int index = 0; index < hrefs.Length; index++)
             {
-                using JsonDocument document = JsonDocument.Parse(
+                using var document = JsonDocument.Parse(
                     new JsonObject { ["href"] = hrefs[index] }.ToJsonString());
                 forms[index] = document.RootElement.Clone();
             }
@@ -664,7 +664,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static JsonElement ParseHostForm(string json)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             return document.RootElement.Clone();
         }
 

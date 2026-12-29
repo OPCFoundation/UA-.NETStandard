@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -47,7 +48,7 @@ namespace CompanionSuite
                     EndpointConfigurationChecks.Verify();
                     return 0;
                 }
-                SuiteOptions options = SuiteOptions.Parse(ArrayOf.Wrapped(args));
+                var options = SuiteOptions.Parse(ArrayOf.Wrapped(args));
                 Console.WriteLine("SIMULATION ONLY: no hardware controller, Bluetooth connection or physical effects.");
                 if (options.Mode == SuiteMode.Client)
                 {
@@ -117,7 +118,7 @@ namespace CompanionSuite
                 .ConfigureVisionFor<MachineryNodeManager>((context, ct) =>
                     context.GetRequiredService<Workcell>().BuildVisionAsync(context, ct));
             IHost host = builder.Build();
-            await using var asynchronousHost = ((IAsyncDisposable)host).ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable asynchronousHost = ((IAsyncDisposable)host).ConfigureAwait(false);
             Workcell workcell = host.Services.GetRequiredService<Workcell>();
             IHostApplicationLifetime lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
             var failures = new List<Exception>();
@@ -219,7 +220,7 @@ namespace CompanionSuite
                 discovery.SecurityPolicyUri = SecurityPolicies.Basic256Sha256;
             });
             IHost host = builder.Build();
-            await using var asynchronousHost = ((IAsyncDisposable)host).ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable asynchronousHost = ((IAsyncDisposable)host).ConfigureAwait(false);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
             try

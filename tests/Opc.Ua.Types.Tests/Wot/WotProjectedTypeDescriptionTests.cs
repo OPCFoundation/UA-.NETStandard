@@ -130,7 +130,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static string ToPortableNodeId(string rawNodeId, string[] namespaceUris)
         {
-            NodeId parsed = NodeId.Parse(rawNodeId);
+            var parsed = NodeId.Parse(rawNodeId);
             var buffer = new StringBuilder();
             ushort index = parsed.NamespaceIndex;
             if (index != 0)

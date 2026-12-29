@@ -36,7 +36,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             string error = string.Empty;
             try
             {
-                using WotDocument document = WotDocument.Parse(content.Memory, new WotNodeSetConverterOptions
+                using var document = WotDocument.Parse(content.Memory, new WotNodeSetConverterOptions
                 {
                     MaxJsonDepth = maxJsonDepth,
                     MaxJsonDocumentSize = Math.Max(content.Length, 1)

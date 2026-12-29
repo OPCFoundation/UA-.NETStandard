@@ -179,7 +179,7 @@ namespace Opc.Ua.InformationModel.Tests
             // of the test machine (changing the machine time zone is not feasible).
             TimeZoneDataType localTime = await ReadLocalTimeAsync().ConfigureAwait(false);
             DataValue currentTime = await ReadAsync(VariableIds.Server_ServerStatus_CurrentTime).ConfigureAwait(false);
-            DateTime utc = (DateTime)currentTime.WrappedValue.GetDateTime();
+            var utc = (DateTime)currentTime.WrappedValue.GetDateTime();
 
             TimeSpan offset = TimeZoneInfo.Local.GetUtcOffset(utc);
             Assert.That(localTime.Offset, Is.EqualTo((short)offset.TotalMinutes),
@@ -260,14 +260,14 @@ namespace Opc.Ua.InformationModel.Tests
             var described = new HashSet<string>();
             foreach (ReferenceDescription entry in metadataObjects)
             {
-                NodeId entryId = ExpandedNodeId.ToNodeId(entry.NodeId, Session.NamespaceUris);
+                var entryId = ExpandedNodeId.ToNodeId(entry.NodeId, Session.NamespaceUris);
                 List<ReferenceDescription> properties = await BrowseAllAsync(entryId).ConfigureAwait(false);
                 foreach (string name in mandatory)
                 {
                     Assert.That(properties.Any(p => p.BrowseName.Name == name), Is.True,
                         $"{entry.BrowseName} must have the {name} property.");
                 }
-                NodeId uriNode = ExpandedNodeId.ToNodeId(
+                var uriNode = ExpandedNodeId.ToNodeId(
                     properties.First(p => p.BrowseName.Name == BrowseNames.NamespaceUri).NodeId, Session.NamespaceUris);
                 string uri = (await ReadAsync(uriNode).ConfigureAwait(false)).WrappedValue.GetString();
                 Assert.That(uris.ToArray()!, Does.Contain(uri), $"{uri} must be in the NamespaceArray.");
@@ -518,7 +518,7 @@ namespace Opc.Ua.InformationModel.Tests
             {
                 ReferenceDescription? property = children.FirstOrDefault(r => r.BrowseName.Name == name);
                 Assert.That(property, Is.Not.Null, $"FiniteStateMachineType must define {name}.");
-                NodeId propertyId = ExpandedNodeId.ToNodeId(property!.NodeId, Session.NamespaceUris);
+                var propertyId = ExpandedNodeId.ToNodeId(property!.NodeId, Session.NamespaceUris);
                 Assert.That((await ReadAsync(propertyId, Attributes.DataType).ConfigureAwait(false))
                     .WrappedValue.GetNodeId(), Is.EqualTo(DataTypeIds.NodeId));
                 Assert.That((await ReadAsync(propertyId, Attributes.ValueRank).ConfigureAwait(false))
@@ -567,7 +567,7 @@ namespace Opc.Ua.InformationModel.Tests
                     }
                     foreach (ReferenceDescription child in entry.Value)
                     {
-                        NodeId childId = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
+                        var childId = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
                         if (!childId.IsNull && visited.Add(childId))
                         {
                             next.Add(childId);
@@ -680,7 +680,7 @@ namespace Opc.Ua.InformationModel.Tests
             var problems = new List<string>();
             foreach (ReferenceDescription dictionary in dictionaries)
             {
-                NodeId dictionaryId = ExpandedNodeId.ToNodeId(dictionary.NodeId, Session.NamespaceUris);
+                var dictionaryId = ExpandedNodeId.ToNodeId(dictionary.NodeId, Session.NamespaceUris);
                 DataValue value = await ReadAsync(dictionaryId).ConfigureAwait(false);
                 Assert.That(StatusCode.IsGood(value.StatusCode), Is.True, $"{dictionary.BrowseName}: {value.StatusCode}");
                 byte[] schema = value.WrappedValue.GetByteString().ToArray();
@@ -850,7 +850,7 @@ namespace Opc.Ua.InformationModel.Tests
             var missingDataType = variables.Where((_, i) => dataTypes[i].IsNull).ToList();
             Assert.That(missingDataType, Is.Empty, "Every Variable must have a DataType.");
 
-            List<NodeId> distinct = dataTypes.Distinct().ToList();
+            var distinct = dataTypes.Distinct().ToList();
             var reads = distinct.Select(t => new ReadValueId { NodeId = t, AttributeId = Attributes.NodeClass }).ToList();
             ReadResponse response = await Session.ReadAsync(
                 null, 0, TimestampsToReturn.Neither, reads.ToArray().ToArrayOf(), CancellationToken.None)
@@ -926,7 +926,7 @@ namespace Opc.Ua.InformationModel.Tests
                 }).ToList()).ConfigureAwait(false);
             foreach (ReferenceDescription child in children)
             {
-                NodeId childId = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
+                var childId = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
                 bool isMandatory = rules[childId].Any(r =>
                     ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris) == ObjectIds.ModellingRule_Mandatory);
                 if (!isMandatory)
@@ -947,7 +947,7 @@ namespace Opc.Ua.InformationModel.Tests
                 {
                     continue;
                 }
-                NodeId entryId = ExpandedNodeId.ToNodeId(entry.NodeId, Session.NamespaceUris);
+                var entryId = ExpandedNodeId.ToNodeId(entry.NodeId, Session.NamespaceUris);
                 NodeId uriNode = await FindChildAsync(entryId, BrowseNames.NamespaceUri).ConfigureAwait(false);
                 if (!uriNode.IsNull &&
                     (await ReadAsync(uriNode).ConfigureAwait(false)).WrappedValue.GetString() == namespaceUri)
@@ -1025,7 +1025,7 @@ namespace Opc.Ua.InformationModel.Tests
                 {
                     foreach (ReferenceDescription subtype in entry.Value)
                     {
-                        NodeId subtypeId = ExpandedNodeId.ToNodeId(subtype.NodeId, Session.NamespaceUris);
+                        var subtypeId = ExpandedNodeId.ToNodeId(subtype.NodeId, Session.NamespaceUris);
                         if (!subtypeId.IsNull && !supertypes.ContainsKey(subtypeId))
                         {
                             supertypes[subtypeId] = entry.Key;
@@ -1070,7 +1070,7 @@ namespace Opc.Ua.InformationModel.Tests
                     {
                         if (!reference.NodeId.IsAbsolute)
                         {
-                            NodeId id = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                            var id = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                             if (!id.IsNull && visited.Add(id))
                             {
                                 instances.Add(reference);
@@ -1091,7 +1091,7 @@ namespace Opc.Ua.InformationModel.Tests
             var dataTypes = new List<NodeId>(variables.Count);
             for (int offset = 0; offset < variables.Count; offset += 1000)
             {
-                var batch = variables.Skip(offset).Take(1000)
+                ReadValueId[] batch = variables.Skip(offset).Take(1000)
                     .Select(v => new ReadValueId { NodeId = v, AttributeId = Attributes.DataType }).ToArray();
                 ReadResponse response = await session.ReadAsync(
                     null, 0, TimestampsToReturn.Neither, batch.ToArrayOf(), CancellationToken.None).ConfigureAwait(false);
@@ -1144,7 +1144,7 @@ namespace Opc.Ua.InformationModel.Tests
                 {
                     foreach (ReferenceDescription child in entry.Value)
                     {
-                        NodeId childId = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
+                        var childId = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
                         if (!childId.IsNull && visited.Add(childId))
                         {
                             parents[childId] = (entry.Key, child.ReferenceTypeId);
@@ -1199,7 +1199,7 @@ namespace Opc.Ua.InformationModel.Tests
             for (int offset = 0; offset < structures.Count; offset += 500)
             {
                 var batch = structures.Skip(offset).Take(500).ToList();
-                var reads = batch.SelectMany(t => new[]
+                ReadValueId[] reads = batch.SelectMany(t => new[]
                 {
                     new ReadValueId { NodeId = t, AttributeId = Attributes.DataTypeDefinition },
                     new ReadValueId { NodeId = t, AttributeId = Attributes.IsAbstract }

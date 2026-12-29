@@ -69,19 +69,40 @@ namespace Opc.Ua.Extrusion.Tests
         internal static DateTimeUtc SourceTime => (DateTimeUtc)new DateTime(2024, 3, 6, 9, 12, 15, DateTimeKind.Utc);
         internal static DateTimeUtc ServerTime => (DateTimeUtc)new DateTime(2024, 3, 6, 9, 12, 17, DateTimeKind.Utc);
 
-        internal QualifiedName Name(string uri, string name) =>
-            new(name, checked((ushort)Context.NamespaceUris.GetIndex(uri)));
+        internal QualifiedName Name(string uri, string name)
+        {
+            return new(name, checked((ushort)Context.NamespaceUris.GetIndex(uri)));
+        }
 
-        internal QualifiedName General(string name) => Name(Namespaces.Extrusion, name);
-        internal QualifiedName FilterName(string name) => Name(Filter.Namespaces.ExtrusionFilter, name);
-        internal NodeId Type(ExpandedNodeId type) => ExpandedNodeId.ToNodeId(type, Context.NamespaceUris);
-        internal NodeId NextNode() => new(++m_nextNode, 1);
+        internal QualifiedName General(string name)
+        {
+            return Name(Namespaces.Extrusion, name);
+        }
 
-        internal static DataValue Sample(Variant payload, StatusCode status = default) =>
-            new(payload, status, SourceTime, ServerTime);
+        internal QualifiedName FilterName(string name)
+        {
+            return Name(Filter.Namespaces.ExtrusionFilter, name);
+        }
+
+        internal NodeId Type(ExpandedNodeId type)
+        {
+            return ExpandedNodeId.ToNodeId(type, Context.NamespaceUris);
+        }
+
+        internal NodeId NextNode()
+        {
+            return new(++m_nextNode, 1);
+        }
+
+        internal static DataValue Sample(Variant payload, StatusCode status = default)
+        {
+            return new(payload, status, SourceTime, ServerTime);
+        }
 
         internal static ReferenceDescription Reference(
-            ExpandedNodeId node, ExpandedNodeId type, QualifiedName name) => new()
+            ExpandedNodeId node, ExpandedNodeId type, QualifiedName name)
+        {
+            return new()
             {
                 NodeId = node,
                 TypeDefinition = type,
@@ -91,18 +112,24 @@ namespace Opc.Ua.Extrusion.Tests
                 ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent,
                 IsForward = true
             };
+        }
 
-        internal static ReferenceDescription Variable(NodeId node, QualifiedName name) => new()
+        internal static ReferenceDescription Variable(NodeId node, QualifiedName name)
         {
-            NodeId = node,
-            BrowseName = name,
-            NodeClass = NodeClass.Variable,
-            ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasProperty,
-            IsForward = true
-        };
+            return new()
+            {
+                NodeId = node,
+                BrowseName = name,
+                NodeClass = NodeClass.Variable,
+                ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasProperty,
+                IsForward = true
+            };
+        }
 
-        internal void ExpectBrowse(NodeId node, uint classes, params ReferenceDescription[] references) =>
+        internal void ExpectBrowse(NodeId node, uint classes, params ReferenceDescription[] references)
+        {
             ExpectBrowseResults(node, classes, [new BrowseResult { References = references }]);
+        }
 
         internal void ExpectBrowseResults(
             NodeId node, uint classes, ArrayOf<BrowseResult> results, int count = 1, Action? beforeReturn = null)
@@ -288,9 +315,11 @@ namespace Opc.Ua.Extrusion.Tests
                 call.Method.Name.StartsWith("Dispose", StringComparison.Ordinal)), Is.False);
         }
 
-        internal void VerifyNoServices() =>
+        internal void VerifyNoServices()
+        {
             Assert.That(Session.Invocations.All(call => call.Method.Name.StartsWith("get_", StringComparison.Ordinal)),
                 Is.True);
+        }
 
         internal static void AssertReading<T>(ClientRead<T> reading, T expected, bool hasValue, StatusCode status)
         {

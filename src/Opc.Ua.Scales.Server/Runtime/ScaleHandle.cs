@@ -1154,7 +1154,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                 {
                     using ScaleProductionPreset.ActiveProductReservation? reservation =
                         ProductionPreset?.ReserveActiveProduct();
-                    PieceCountingProductState? product = reservation?.Product as PieceCountingProductState;
+                    var product = reservation?.Product as PieceCountingProductState;
                     if (callContext != null && product != null)
                     {
                         ServiceResult access = ScaleValues.CheckLock(m_services, callContext, product.NodeId);

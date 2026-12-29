@@ -238,7 +238,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 r => FormatBrowseName(ToBrowseNameKey(session, r.BrowseName)),
                 StringComparer.Ordinal))
             {
-                NodeId childNodeId = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var childNodeId = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                 if (childNodeId.IsNull)
                 {
                     continue;
@@ -313,7 +313,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
             ReferenceDescription[] referenceArray = references.ToArray() ?? [];
             foreach (ReferenceDescription reference in referenceArray)
             {
-                NodeId childNodeId = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var childNodeId = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                 if (childNodeId.IsNull)
                 {
                     continue;

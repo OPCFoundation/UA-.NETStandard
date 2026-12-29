@@ -7,6 +7,7 @@ using System.CommandLine;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -361,7 +362,7 @@ namespace RedundantClient
             services.AddSingleton(sp => CreateClientSharedStore(
                 nodeId, sp.GetRequiredService<IRaftConsensus>(), cluster, gossipBind, gossipPeers));
             ServiceProvider provider = services.BuildServiceProvider();
-            await using var lifetime = provider.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = provider.ConfigureAwait(false);
             if (await SampleFreshness.VerifyOrEnrollAsync(provider, read, "CLIENT", ct).ConfigureAwait(false))
             {
                 return;
@@ -371,10 +372,10 @@ namespace RedundantClient
                 throw new InvalidOperationException("Set CLIENT_SERVER_URI to the trusted initial server application URI.");
             }
 
-            var consensus = provider.GetRequiredService<IRaftConsensus>();
+            IRaftConsensus consensus = provider.GetRequiredService<IRaftConsensus>();
             await provider.GetRequiredService<ISharedKeyValueStore>().TryGetAsync("election/sample-readiness", ct)
                 .ConfigureAwait(false);
-            var store = provider.GetRequiredService<FreshnessProtectedKeyValueStore>();
+            FreshnessProtectedKeyValueStore store = provider.GetRequiredService<FreshnessProtectedKeyValueStore>();
             EndpointDescription selected = await SelectEndpointWithRetryAsync(
                 configuration, serverUrl, useSecurity: true, telemetry, ct).ConfigureAwait(false);
             var endpoint = new ConfiguredEndpoint(null, selected, EndpointConfiguration.Create(configuration));

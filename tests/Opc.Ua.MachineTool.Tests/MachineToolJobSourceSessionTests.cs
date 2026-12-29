@@ -238,8 +238,9 @@ namespace Opc.Ua.MachineTool.Tests
         /// Uses only the standard, parent-owned provider and two-provider job-management bindings.
         /// </summary>
         private static ValueTask<MachineToolRuntime<MachineToolState>> BuildAsync(
-            MachineToolRuntimeFixture fixture, string name, MachineToolJobSource source, bool parts) =>
-            fixture.Context.AddMachineTool(name)
+            MachineToolRuntimeFixture fixture, string name, MachineToolJobSource source, bool parts)
+        {
+            return fixture.Context.AddMachineTool(name)
                 .WithProvider(source)
                 .WithProduction(new MachineToolProductionOptions
                 {
@@ -260,14 +261,17 @@ namespace Opc.Ua.MachineTool.Tests
                     ResponseProvider = source,
                     Catalog = source
                 }).BuildAsync();
+        }
 
         /// <summary>
         /// Resolves the actual generated job, not a test-only facade.
         /// </summary>
         private static ProductionJobState FindJob(
-            MachineToolRuntimeFixture fixture, MachineToolRuntime<MachineToolState> runtime) =>
-            (ProductionJobState)runtime.State.Production!.ProductionPlan!.FindChild(fixture.Context.Context,
+            MachineToolRuntimeFixture fixture, MachineToolRuntime<MachineToolState> runtime)
+        {
+            return (ProductionJobState)runtime.State.Production!.ProductionPlan!.FindChild(fixture.Context.Context,
                 new QualifiedName("Job-1", fixture.Context.InstanceNamespaceIndex))!;
+        }
 
         /// <summary>
         /// Reads an actual wire value and preserves its substituted quality instead of requiring fabricated Good data.

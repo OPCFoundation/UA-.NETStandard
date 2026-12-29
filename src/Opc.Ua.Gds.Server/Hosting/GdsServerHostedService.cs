@@ -719,7 +719,7 @@ namespace Opc.Ua.Gds.Server.Hosting
                     ResolveApplicationName(options),
                     baseCertificateGroupStorePath));
             }
-            ArrayOf<CertificateGroupConfiguration> certificateGroups = groups.ToArrayOf();
+            var certificateGroups = groups.ToArrayOf();
 
             return new GlobalDiscoveryServerConfiguration
             {

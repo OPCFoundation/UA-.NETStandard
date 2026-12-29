@@ -125,7 +125,7 @@ public sealed class HistorianPluginTests
         await using (plugin.ConfigureAwait(false))
         {
             string originalTitle = plugin.Title;
-            using JsonDocument document = JsonDocument.Parse(
+            using var document = JsonDocument.Parse(
                 "{\"version\":1,\"readMode\":99,\"updateOp\":0,\"processingIntervalMs\":1000," +
                 "\"atTimes\":[],\"updateAtTimes\":[]}");
             JsonElement state = document.RootElement.Clone();

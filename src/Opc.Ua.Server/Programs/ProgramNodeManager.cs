@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Programs
         /// <exception cref="ArgumentException">The concrete type is not registered.</exception>
         public uint GetInstanceCount(ExpandedNodeId typeId)
         {
-            NodeId id = ExpandedNodeId.ToNodeId(typeId, Server.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(typeId, Server.NamespaceUris);
             return m_types.TryGetValue(id, out TypeRegistration? registration)
                 ? Volatile.Read(ref registration.InstanceCount)
                 : throw new ArgumentException("The concrete Program type is not registered.", nameof(typeId));
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server.Programs
                 for (int index = 0; index < m_definitions.Count; index++)
                 {
                     ProgramDefinition definition = m_definitions[index];
-                    NodeId typeId = ExpandedNodeId.ToNodeId(definition.TypeId, Server.NamespaceUris);
+                    var typeId = ExpandedNodeId.ToNodeId(definition.TypeId, Server.NamespaceUris);
                     if (Find(typeId) is not BaseObjectTypeState { IsAbstract: false } type)
                     {
                         throw new InvalidOperationException(

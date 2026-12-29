@@ -163,7 +163,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             for (int ii = 0; ii < depth; ii++)
             {
                 value = shape == Shape.VariantArray
-                    ? new Variant(new Variant[] { value, new Variant(ii) })
+                    ? new Variant(new Variant[] { value, new(ii) })
                     : new Variant(new DataValue(value));
             }
             return value;

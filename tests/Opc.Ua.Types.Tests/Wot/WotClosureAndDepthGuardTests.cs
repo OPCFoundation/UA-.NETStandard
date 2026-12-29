@@ -200,7 +200,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void TheScalarKindWalkStopsAtTheConfiguredDepth()
         {
-            using JsonDocument document = JsonDocument.Parse(
+            using var document = JsonDocument.Parse(
                 "{\"@type\":\"uav:NodeModel\",\"profileVersion\":\"1.0\"," +
                 "\"nodes\":[{\"nodeId\":12345}]}");
             var shallow = new WotNodeSetConverterOptions { MaxJsonDepth = 1 };

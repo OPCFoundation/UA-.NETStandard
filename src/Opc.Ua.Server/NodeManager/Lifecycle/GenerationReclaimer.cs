@@ -571,7 +571,7 @@ namespace Opc.Ua.Server
                 }
                 retired.RetryScheduled = true;
                 int exponent = Math.Min(retired.RetryAttempt++, 5);
-                TimeSpan delay = TimeSpan.FromSeconds(Math.Min(1 << exponent, 30));
+                var delay = TimeSpan.FromSeconds(Math.Min(1 << exponent, 30));
                 _ = RetryAfterDelayAsync(retired, m_scheduleEpoch, delay);
             }
         }

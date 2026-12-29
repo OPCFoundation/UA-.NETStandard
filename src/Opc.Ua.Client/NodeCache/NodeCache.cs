@@ -1524,7 +1524,7 @@ namespace Opc.Ua.Client
                 }
                 finally
                 {
-                    foreach (var entry in pending)
+                    foreach ((NodeId Id, PendingFetch<ArrayOf<ReferenceDescription>> Fetch) entry in pending)
                     {
                         ReleaseWaiter(entry.Fetch);
                     }
@@ -1721,7 +1721,7 @@ namespace Opc.Ua.Client
             // One level per pass, so a cached hierarchy deeper than the limit
             // is reported as not loaded and the loader applies the limit.
             // Cyclic HasSubtype answers end at the visited set.
-            List<NodeId> level = typeIds.Filter(nodeId => !nodeId.IsNull).ToList();
+            var level = typeIds.Filter(nodeId => !nodeId.IsNull).ToList();
             var visited = new HashSet<NodeId>();
             for (int depth = 0; level.Count > 0; depth++)
             {

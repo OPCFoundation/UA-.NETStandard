@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Opc.Ua.Client;
 using Opc.Ua.Extrusion.Client;
 using Opc.Ua.GranulateDrying.Client;
 using Opc.Ua.Machinery.Client;
+using Opc.Ua.Pumps;
 using Opc.Ua.Pumps.Client;
 using Opc.Ua.Recycling.Model;
 using Opc.Ua.Scales.Client;
@@ -21,7 +23,10 @@ internal sealed class ConsoleNativeInspector(
     ConsoleConnections connections, ConsoleOptions options, ITelemetryContext telemetry) : IDisposable
 {
     /// <inheritdoc/>
-    public void Dispose() => m_gate.Dispose();
+    public void Dispose()
+    {
+        m_gate.Dispose();
+    }
 
     /// <summary>
     /// Reads one independently mapped process without acquiring or renewing process membership.
@@ -44,7 +49,7 @@ internal sealed class ConsoleNativeInspector(
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             ManagedSession session = await connections.ConnectAsync(endpoint, timeout.Token).ConfigureAwait(false);
-            await using var sessionScope = session.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable sessionScope = session.ConfigureAwait(false);
             session.MessageContext.Factory.Builder.AddOpcUaRecyclingModel().Commit();
             int index = session.NamespaceUris.GetIndex(RecyclingModelMapping.NamespaceUri);
             if (index <= 0)
@@ -179,7 +184,7 @@ internal sealed class ConsoleNativeInspector(
                 {
                     break;
                 }
-                NodeId id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
                 string childName = name + " / " + child.BrowseName.Name;
                 if (child.NodeClass == NodeClass.Object && depth < 6 && pending.Count < 200)
                 {
@@ -236,13 +241,13 @@ internal sealed class ConsoleNativeInspector(
         {
             return;
         }
-        NodeId type = ExpandedNodeId.ToNodeId(definition, session.NamespaceUris);
+        var type = ExpandedNodeId.ToNodeId(definition, session.NamespaceUris);
         try
         {
             if (type == ExpandedNodeId.ToNodeId(Opc.Ua.Pumps.ObjectTypeIds.PumpType, session.NamespaceUris))
             {
                 var pumps = new PumpsClient(session, telemetry);
-                var values = await pumps.ReadMeasurementsAsync(node, cancellationToken: cancellationToken)
+                PumpValueSet values = await pumps.ReadMeasurementsAsync(node, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
                 foreach (Opc.Ua.Pumps.PumpValue sample in values)
                 {
@@ -392,14 +397,16 @@ internal sealed class ConsoleNativeInspector(
     /// Browses only hierarchical children and excludes controls from the reading interface.
     /// </summary>
     private static ValueTask<ArrayOf<ReferenceDescription>> ChildrenAsync(
-        ManagedSession session, NodeId parent, CancellationToken cancellationToken) =>
-        new Browser(session, new BrowserOptions
+        ManagedSession session, NodeId parent, CancellationToken cancellationToken)
+    {
+        return new Browser(session, new BrowserOptions
         {
             BrowseDirection = BrowseDirection.Forward,
             ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
             IncludeSubtypes = true,
             ResultMask = (uint)BrowseResultMask.All
         }).BrowseAsync(parent, cancellationToken);
+    }
 
     /// <summary>
     /// Enforces a total cross-machine reading budget without changing source quality or units.
@@ -420,12 +427,14 @@ internal sealed class ConsoleNativeInspector(
     /// <summary>
     /// Recognizes missing optional members, not transport/session failures.
     /// </summary>
-    private static bool IsOptionalAbsence(StatusCode status) =>
-        status == StatusCodes.BadNoData ||
+    private static bool IsOptionalAbsence(StatusCode status)
+    {
+        return status == StatusCodes.BadNoData ||
         status == StatusCodes.BadNotSupported ||
         status == StatusCodes.BadNotFound ||
         status == StatusCodes.BadNodeIdUnknown ||
         status == StatusCodes.BadNoMatch;
+    }
 
     /// <summary>
     /// Formats only known scalar UA types without boxed-value access or reflection.

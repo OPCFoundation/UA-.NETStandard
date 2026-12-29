@@ -77,8 +77,8 @@ internal static class ModelInspectorStateCodec
         {
             throw new InvalidOperationException("Choose a Variable, DataType or Method before reading.");
         }
-        ExpandedNodeId id = ExpandedNodeId.Parse(normalized);
-        NodeId local = ExpandedNodeId.ToNodeId(id, namespaceUris);
+        var id = ExpandedNodeId.Parse(normalized);
+        var local = ExpandedNodeId.ToNodeId(id, namespaceUris);
         if (local.IsNull)
         {
             throw new ServiceResultException(

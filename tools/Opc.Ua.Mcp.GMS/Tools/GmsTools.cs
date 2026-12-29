@@ -4,6 +4,7 @@
 using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -48,7 +49,7 @@ namespace Opc.Ua.Mcp.Tools
                 GmsParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 GmsClient client = accessor.CreateClient(sessionName, maximumResults, maximumResponseBytes);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 ArrayOf<GmsDeviceEntry> systems = await client.DiscoverAsync(ct).ConfigureAwait(false);
                 if (systems.Count > maximumResults)
                 {
@@ -96,7 +97,7 @@ namespace Opc.Ua.Mcp.Tools
                 GmsParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 GmsClient client = accessor.CreateClient(sessionName, maximumElements, maximumResponseBytes);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 var json = new GmsJson(client.Session.MessageContext);
                 JsonObject value = section switch
                 {
@@ -168,7 +169,7 @@ namespace Opc.Ua.Mcp.Tools
                     operation == "Query" ? maximumResults + 1 : maximumResults, maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 GmsClient client = accessor.CreateClient(sessionName, maximumPayloadBytes: maximumResponseBytes);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 _ = await client.ReadSnapshotAsync(node, ct).ConfigureAwait(false);
                 GmsResultClient results = client.GetResults(node, limits);
                 var json = new GmsJson(client.Session.MessageContext);
@@ -221,7 +222,7 @@ namespace Opc.Ua.Mcp.Tools
                     TimeSpan.FromSeconds(timeoutSeconds));
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
                 GmsClient client = accessor.CreateClient(sessionName, maximumPayloadBytes: maximumResponseBytes);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 ByteString bytes;
                 try
                 {
@@ -298,7 +299,7 @@ namespace Opc.Ua.Mcp.Tools
                 }
                 ArgumentNullException.ThrowIfNull(accessor);
                 GmsClient client = accessor.CreateClient(sessionName, maximumPayloadBytes: maximumResponseBytes);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 var json = new GmsJson(client.Session.MessageContext);
                 if (kind == "IntermediateResults")
                 {
@@ -355,7 +356,7 @@ namespace Opc.Ua.Mcp.Tools
                 NodeId node = GmsParameters.Node(systemNodeId);
                 ArrayOf<string> identifiers = GmsParameters.Identifiers(resultIds);
                 GmsResultLimits limits = GmsParameters.Results(identifiers.Count, maximumResponseBytes);
-                var results = GmsJson.Array(identifiers, id => new JsonObject
+                JsonArray results = GmsJson.Array(identifiers, id => new JsonObject
                 {
                     ["resultId"] = id,
                     ["domainError"] = int.MinValue,
@@ -366,7 +367,7 @@ namespace Opc.Ua.Mcp.Tools
                 _ = GmsJson.Result(response, maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 GmsClient client = accessor.CreateClient(sessionName, maximumPayloadBytes: maximumResponseBytes);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 _ = await client.ReadSnapshotAsync(node, ct).ConfigureAwait(false);
                 ArrayOf<int> errors = await client.GetResults(node, limits).AcknowledgeAsync(identifiers, ct)
                     .ConfigureAwait(false);

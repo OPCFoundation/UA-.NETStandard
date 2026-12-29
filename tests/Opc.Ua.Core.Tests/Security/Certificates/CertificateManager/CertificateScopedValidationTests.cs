@@ -38,8 +38,8 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             using Certificate leafA = CreateIssued("CN=Scoped leaf A", rootA);
             using Certificate leafB = CreateIssued("CN=Scoped leaf B", rootB);
             await using var manager = new CertificateManager(m_telemetry);
-            var scopeA = Scope([rootA], []);
-            var scopeB = Scope([rootB], []);
+            CertificateValidationScope scopeA = Scope([rootA], []);
+            CertificateValidationScope scopeB = Scope([rootB], []);
 
             CertificateValidationResult[] results = await ValidateConcurrentlyAsync(
                 manager, leafA, leafB, scopeA, scopeB).ConfigureAwait(false);
@@ -56,13 +56,13 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             using Certificate globalRoot = CreateAuthority("CN=Global trusted root");
             using Certificate scopedRoot = CreateAuthority("CN=Only scoped root");
             using Certificate globalLeaf = CreateIssued("CN=Leaf under global root", globalRoot);
-            var configuration = ConfigurationWithTrustedRoot(globalRoot, autoAccept: true);
+            SecurityConfiguration configuration = ConfigurationWithTrustedRoot(globalRoot, autoAccept: true);
             await using var manager = new CertificateManager(m_telemetry)
             {
                 AcceptError = static (_, _) => true
             };
             manager.MapFromSecurityConfiguration(configuration);
-            var scope = Scope([scopedRoot], [globalRoot]);
+            CertificateValidationScope scope = Scope([scopedRoot], [globalRoot]);
 
             using var chain = new CertificateCollection { globalLeaf };
             CertificateValidationResult result = await manager.ValidateAsync(
@@ -132,7 +132,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .AddRevokedCertificate(leaf)
                 .CreateForRSA(root);
             await using var manager = new CertificateManager(m_telemetry);
-            var scope = Scope([root], [], [crl.RawData]);
+            CertificateValidationScope scope = Scope([root], [], [crl.RawData]);
 
             CertificateValidationResult result = await ValidateScopedAsync(manager, leaf, scope)
                 .ConfigureAwait(false);
@@ -155,7 +155,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .SetThisUpdate(now.AddDays(-2))
                 .SetNextUpdate(currentCrl ? now.AddDays(1) : now.AddDays(-1))
                 .CreateForRSA(root);
-            var scope = Scope([root], [], includeCrl ? [crl.RawData] : []);
+            CertificateValidationScope scope = Scope([root], [], includeCrl ? [crl.RawData] : []);
             await using var manager = new CertificateManager(m_telemetry);
             using var chain = new CertificateCollection { leaf };
 
@@ -228,7 +228,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         public void CertificateValidationScopeCopiesInputAndGetterSnapshots()
         {
             byte[] mutableDer = [0x01, 0x02, 0x03];
-            var input = new[]
+            ByteString[] input = new[]
             {
                 new ByteString((ReadOnlyMemory<byte>)mutableDer)
             };

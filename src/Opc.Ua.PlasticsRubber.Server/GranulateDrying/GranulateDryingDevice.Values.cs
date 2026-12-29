@@ -326,7 +326,7 @@ namespace Opc.Ua.GranulateDrying.Server
             ValidateParameterValues(values);
             for (int ii = 1; ii <= Options.Bins.Count; ii++)
             {
-                GranulateDryingTarget target = GranulateDryingTarget.Bin(ii);
+                var target = GranulateDryingTarget.Bin(ii);
                 if (TryValue(values, target, "AirFlowMode", out DataValue mode) &&
                     TryEnumeration(mode.WrappedValue, out int selected) &&
                     selected == 1 &&

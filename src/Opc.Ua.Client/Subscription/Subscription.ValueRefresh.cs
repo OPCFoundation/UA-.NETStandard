@@ -313,7 +313,7 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     return false;
                 }
-                ValueTime time = ValueTime.From(value);
+                var time = ValueTime.From(value);
                 if (state.ValueEpoch == epoch && state.ValueTime is { } previous && !time.IsNewerThan(previous))
                 {
                     return false;

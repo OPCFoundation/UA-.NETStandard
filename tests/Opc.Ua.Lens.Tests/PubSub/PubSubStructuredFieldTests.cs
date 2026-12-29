@@ -29,7 +29,7 @@ namespace UaLens.Tests.PubSub
         [Test]
         public void TypedNullCollectionIsNormalizedToTheReviewedMatrixType()
         {
-            var context = PubSubFieldSchema.CreateContext(DefaultTelemetry.Create(static _ => { }));
+            ServiceMessageContext context = PubSubFieldSchema.CreateContext(DefaultTelemetry.Create(static _ => { }));
             var field = new PubSubFieldConfiguration
             {
                 Name = "Matrix",
@@ -49,7 +49,7 @@ namespace UaLens.Tests.PubSub
         [TestCase(1)]
         public void TheEncodedFieldBudgetIsExactRatherThanAnElementCountApproximation(int excess)
         {
-            var context = PubSubFieldSchema.CreateContext(DefaultTelemetry.Create(static _ => { }));
+            ServiceMessageContext context = PubSubFieldSchema.CreateContext(DefaultTelemetry.Create(static _ => { }));
             var field = new PubSubFieldConfiguration
             {
                 Name = "Text",
@@ -59,7 +59,7 @@ namespace UaLens.Tests.PubSub
             };
             string[] elements = [.. Enumerable.Repeat(new string('x', 508), 32)];
             elements[^1] = new string('x', 503 + excess);
-            Variant payload = Variant.From(elements.ToArrayOf());
+            var payload = Variant.From(elements.ToArrayOf());
             if (excess == 0)
             {
                 Variant captured = PubSubFieldSchema.ValidateAndSnapshot(field, payload, context);
@@ -112,7 +112,7 @@ namespace UaLens.Tests.PubSub
                 out Variant first, out string? error), Is.True, error);
             Assert.That(childDraft.TryCommit([new("Temperature", Variant.From(21.25))],
                 out Variant second, out error), Is.True, error);
-            Variant array = new StructuredArrayValue(BuiltInType.ExtensionObject, [first, second])
+            var array = new StructuredArrayValue(BuiltInType.ExtensionObject, [first, second])
                 .ToVariant(values.MessageContext);
             var rootType = new NodeId(5001u, 1);
             DataTypeDefinition rootDefinition = await values.ResolveAsync(rootType).ConfigureAwait(false) ??

@@ -72,7 +72,7 @@ namespace Opc.Ua.Onboarding
             using (var encoder = new JsonEncoder(m_messageContext, JsonEncoderOptions.Compact))
             {
                 encoder.WriteEncodeable("ticket", ticket, ticket.TypeId);
-                using JsonDocument document = JsonDocument.Parse(encoder.CloseAndReturnText());
+                using var document = JsonDocument.Parse(encoder.CloseAndReturnText());
                 string ticketJson = document.RootElement.GetProperty("ticket").GetRawText();
                 payload = EncodeBase64Url(Encoding.UTF8.GetBytes(ticketJson));
             }
@@ -129,7 +129,7 @@ namespace Opc.Ua.Onboarding
                 CompositeIdentityTicketType => "opc-ticket+json;type=CompositeIdentityTicketType",
                 _ => throw new ServiceResultException(StatusCodes.BadTicketInvalid)
             };
-            using JsonDocument envelope = JsonDocument.Parse(encodedTicket);
+            using var envelope = JsonDocument.Parse(encodedTicket);
             JsonElement root = envelope.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("payload", out JsonElement payload) ||

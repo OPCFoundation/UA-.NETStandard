@@ -194,7 +194,7 @@ namespace Opc.Ua.Gds.Tests
             {
                 ISession session = m_gdsClient.GDSClient.Session!;
 
-                NodeId certificateTypesNodeId = ExpandedNodeId.ToNodeId(
+                var certificateTypesNodeId = ExpandedNodeId.ToNodeId(
                     VariableIds.Directory_CertificateGroups_DefaultApplicationGroup_CertificateTypes,
                     session.NamespaceUris);
 

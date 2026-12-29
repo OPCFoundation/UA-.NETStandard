@@ -65,23 +65,23 @@ internal sealed partial class AddressSpaceView : UserControl
     public AddressSpaceView()
     {
         InitializeComponent();
-        var tree = this.FindControl<TreeView>("Tree");
-        var menu = this.FindControl<ContextMenu>("NodeMenu");
-        var miAdd = this.FindControl<MenuItem>("MenuAddItem");
-        var miAddRec = this.FindControl<MenuItem>("MenuAddRecursive");
-        var miCall = this.FindControl<MenuItem>("MenuCallMethod");
-        var miWrite = this.FindControl<MenuItem>("MenuWriteValue");
-        var miReadHistory = this.FindControl<MenuItem>("MenuReadHistory");
-        var miShowEvents = this.FindControl<MenuItem>("MenuShowEvents");
-        var miShowAlarms = this.RequiredControl<MenuItem>("MenuShowAlarms");
-        var miInspectModel = this.RequiredControl<MenuItem>("MenuInspectModel");
-        var miPerf = this.FindControl<MenuItem>("MenuPerf");
-        var miAddToBench = this.FindControl<MenuItem>("MenuAddToBench");
-        var miExportValue = this.FindControl<MenuItem>("MenuExportValue");
-        var miFindByPath = this.FindControl<MenuItem>("MenuFindByPath");
-        var miViewNodeState = this.FindControl<MenuItem>("MenuViewNodeState");
-        var search = this.FindControl<TextBox>("SearchBox");
-        var viewKindCombo = this.FindControl<ComboBox>("ViewKindCombo");
+        TreeView? tree = this.FindControl<TreeView>("Tree");
+        ContextMenu? menu = this.FindControl<ContextMenu>("NodeMenu");
+        MenuItem? miAdd = this.FindControl<MenuItem>("MenuAddItem");
+        MenuItem? miAddRec = this.FindControl<MenuItem>("MenuAddRecursive");
+        MenuItem? miCall = this.FindControl<MenuItem>("MenuCallMethod");
+        MenuItem? miWrite = this.FindControl<MenuItem>("MenuWriteValue");
+        MenuItem? miReadHistory = this.FindControl<MenuItem>("MenuReadHistory");
+        MenuItem? miShowEvents = this.FindControl<MenuItem>("MenuShowEvents");
+        MenuItem miShowAlarms = this.RequiredControl<MenuItem>("MenuShowAlarms");
+        MenuItem miInspectModel = this.RequiredControl<MenuItem>("MenuInspectModel");
+        MenuItem? miPerf = this.FindControl<MenuItem>("MenuPerf");
+        MenuItem? miAddToBench = this.FindControl<MenuItem>("MenuAddToBench");
+        MenuItem? miExportValue = this.FindControl<MenuItem>("MenuExportValue");
+        MenuItem? miFindByPath = this.FindControl<MenuItem>("MenuFindByPath");
+        MenuItem? miViewNodeState = this.FindControl<MenuItem>("MenuViewNodeState");
+        TextBox? search = this.FindControl<TextBox>("SearchBox");
+        ComboBox? viewKindCombo = this.FindControl<ComboBox>("ViewKindCombo");
         if (tree is null ||
             menu is null ||
             miAdd is null ||
@@ -280,7 +280,7 @@ internal sealed partial class AddressSpaceView : UserControl
         {
             return false;
         }
-        var tree = this.RequiredControl<TreeView>("Tree");
+        TreeView tree = this.RequiredControl<TreeView>("Tree");
         tree.SelectedItem = node;
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
@@ -299,7 +299,7 @@ internal sealed partial class AddressSpaceView : UserControl
     /// </summary>
     private void DoSearch(string query, bool fromBeginning)
     {
-        var tree = this.FindControl<TreeView>("Tree");
+        TreeView? tree = this.FindControl<TreeView>("Tree");
         if (tree is null || tree.ItemsSource is null)
         {
             return;

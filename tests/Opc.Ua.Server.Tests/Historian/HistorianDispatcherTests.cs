@@ -219,7 +219,7 @@ namespace Opc.Ua.Server.Tests.Historian
         public async Task AsyncReleaseDisposesCustomHistoryContinuationAsync()
         {
             var id = Guid.NewGuid();
-            ByteString token = ByteString.From(id.ToByteArray());
+            var token = ByteString.From(id.ToByteArray());
             var continuation = new Mock<IHistoryContinuationPoint>();
             continuation.SetupGet(point => point.Id).Returns(id);
             var continuationPoints = new Mock<ISessionContinuationPoints>();

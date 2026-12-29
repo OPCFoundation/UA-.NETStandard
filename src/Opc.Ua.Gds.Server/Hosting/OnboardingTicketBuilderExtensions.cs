@@ -252,7 +252,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         private static ServiceMessageContext CreateMessageContext(ITelemetryContext telemetry)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
             context.Factory.Builder.AddOpcUaOnboarding().Commit();
             return context;

@@ -188,7 +188,7 @@ namespace Opc.Ua.MachineTool.Tests
             WmtpMeasurement measurement = peripheral.Measurements[0];
             using var cancellation = new CancellationTokenSource();
             uint deviceTrigger = 1000;
-            Variant deviceDelta = Variant.From(0d);
+            var deviceDelta = Variant.From(0d);
             int acceptances = 0;
             equipment.Measurement.Setup(provider => provider.ConfigureAsync(
                     "Temperature", It.IsAny<uint>(), It.IsAny<Variant>(), It.IsAny<CancellationToken>()))

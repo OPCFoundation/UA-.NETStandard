@@ -143,7 +143,7 @@ public sealed class ConsoleHttpTests
     public async Task CommandRequiresBothOriginAndCsrfAsync(bool validOrigin, bool validToken)
     {
         string csrf = await AuthenticateAsync().ConfigureAwait(false);
-        using var request = Command("EnableProcess", "Sorting");
+        using HttpRequestMessage request = Command("EnableProcess", "Sorting");
         request.Headers.Add("Origin", validOrigin ? "http://localhost:8080" : "http://attacker.example");
         request.Headers.Add("X-CSRF-Token", validToken ? csrf : "incorrect");
         using HttpResponseMessage response = await m_http.SendAsync(request).ConfigureAwait(false);
@@ -161,7 +161,7 @@ public sealed class ConsoleHttpTests
     public async Task ArbitraryAndMembershipCommandsAreRejectedAsync(string kind)
     {
         string csrf = await AuthenticateAsync().ConfigureAwait(false);
-        using var request = Command(kind, string.Empty);
+        using HttpRequestMessage request = Command(kind, string.Empty);
         request.Headers.Add("Origin", "http://localhost:8080");
         request.Headers.Add("X-CSRF-Token", csrf);
         using HttpResponseMessage response = await m_http.SendAsync(request).ConfigureAwait(false);
@@ -176,7 +176,7 @@ public sealed class ConsoleHttpTests
     public async Task OperatorCeilingRejectsSimulatorAdministrationAsync()
     {
         string csrf = await AuthenticateAsync().ConfigureAwait(false);
-        using var request = Command("Pause", string.Empty);
+        using HttpRequestMessage request = Command("Pause", string.Empty);
         request.Headers.Add("Origin", "http://localhost:8080");
         request.Headers.Add("X-CSRF-Token", csrf);
         using HttpResponseMessage response = await m_http.SendAsync(request).ConfigureAwait(false);
@@ -293,7 +293,7 @@ public sealed class ConsoleHttpTests
         m_feed.Setup(item => item.ReadHistoryAsync("run", 4, 2, It.IsAny<CancellationToken>()))
             .Returns(new ValueTask<ArrayOf<MaterialExecution>>([]));
         await AuthenticateAsync().ConfigureAwait(false);
-        using JsonDocument history = JsonDocument.Parse(await m_http.GetStringAsync(new Uri(
+        using var history = JsonDocument.Parse(await m_http.GetStringAsync(new Uri(
             "/api/history?runId=run&after=4&limit=2", UriKind.Relative)).ConfigureAwait(false));
         Assert.That(history.RootElement.GetProperty("runId").GetString(), Is.EqualTo("run"));
         Assert.That(history.RootElement.GetProperty("items").GetArrayLength(), Is.Zero);
@@ -325,7 +325,7 @@ public sealed class ConsoleHttpTests
         var mass = new MaterialMass(9007199254740993, 0, 0, 0, 0, 0);
         var first = new MaterialParcel(firstId, 2, 1, 0, MaterialForm.Flakes,
             [new SourceContribution("source-1", mass, "north")], []);
-        var second = first with { Id = firstId + 1 };
+        MaterialParcel second = first with { Id = firstId + 1 };
         m_feed.SetupGet(item => item.Snapshot).Returns(new CommittedSnapshot
         {
             RunId = "run",
@@ -333,7 +333,7 @@ public sealed class ConsoleHttpTests
             Parcels = [first, second]
         });
         await AuthenticateAsync().ConfigureAwait(false);
-        using JsonDocument initial = JsonDocument.Parse(await m_http.GetStringAsync(
+        using var initial = JsonDocument.Parse(await m_http.GetStringAsync(
             new Uri("/api/material?runId=run&after=0&limit=1", UriKind.Relative)).ConfigureAwait(false));
         JsonElement item = initial.RootElement.GetProperty("items")[0];
         Assert.That(item.GetProperty("id").GetString(), Is.EqualTo("9007199254740993"));
@@ -341,7 +341,7 @@ public sealed class ConsoleHttpTests
         Assert.That(item.GetProperty("sources")[0].GetProperty("sourceZone").GetString(), Is.EqualTo("north"));
         Assert.That(initial.RootElement.GetProperty("nextAfter").GetString(), Is.EqualTo("9007199254740993"));
 
-        using JsonDocument last = JsonDocument.Parse(await m_http.GetStringAsync(new Uri(
+        using var last = JsonDocument.Parse(await m_http.GetStringAsync(new Uri(
             "/api/material?runId=run&after=9007199254740993&limit=1", UriKind.Relative)).ConfigureAwait(false));
         Assert.That(last.RootElement.GetProperty("items").GetArrayLength(), Is.EqualTo(1));
         Assert.That(last.RootElement.GetProperty("items")[0].GetProperty("id").GetString(),
@@ -368,7 +368,7 @@ public sealed class ConsoleHttpTests
             Holds = holds
         });
         await AuthenticateAsync().ConfigureAwait(false);
-        using JsonDocument page = JsonDocument.Parse(await m_http.GetStringAsync(new Uri(
+        using var page = JsonDocument.Parse(await m_http.GetStringAsync(new Uri(
             "/api/holds?runId=run&after=200&limit=2&disposition=Held", UriKind.Relative)).ConfigureAwait(false));
         JsonElement items = page.RootElement.GetProperty("items");
         Assert.That(items.GetArrayLength(), Is.EqualTo(2));
@@ -414,8 +414,11 @@ public sealed class ConsoleHttpTests
     /// <summary>
     /// Asserts no security rejection crossed the transport seam.
     /// </summary>
-    private void VerifyNoMutation() => m_feed.Verify(item => item.ExecuteAsync(
+    private void VerifyNoMutation()
+    {
+        m_feed.Verify(item => item.ExecuteAsync(
         It.IsAny<RecyclingCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 
     /// <summary>Owned host instance.</summary>
     private WebApplication? m_app;

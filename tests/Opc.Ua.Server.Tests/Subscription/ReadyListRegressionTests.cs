@@ -433,7 +433,10 @@ namespace Opc.Ua.Server.Tests
                     CancellationToken.None).ConfigureAwait(false);
             }
 
-            public MonitoredItem Item(uint id) => m_items[id];
+            public MonitoredItem Item(uint id)
+            {
+                return m_items[id];
+            }
 
             private int GetItemTableCount(string fieldName)
             {

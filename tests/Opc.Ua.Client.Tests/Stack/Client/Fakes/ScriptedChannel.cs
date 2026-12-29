@@ -333,17 +333,25 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             }
 
             public ValueTask OpenAsync(Uri url, TransportChannelSettings settings, CancellationToken ct)
-                => Secure.OpenAsync(url, settings, ct);
+            {
+                return Secure.OpenAsync(url, settings, ct);
+            }
 
             public ValueTask OpenAsync(
                 ITransportWaitingConnection connection, TransportChannelSettings settings, CancellationToken ct)
-                => Secure.OpenAsync(connection, settings, ct);
+            {
+                return Secure.OpenAsync(connection, settings, ct);
+            }
 
             public ValueTask ReconnectAsync(ITransportWaitingConnection? connection, CancellationToken ct)
-                => channel.ReconnectAsync(connection, ct);
+            {
+                return channel.ReconnectAsync(connection, ct);
+            }
 
             public ValueTask<IServiceResponse> SendRequestAsync(IServiceRequest request, CancellationToken ct)
-                => channel.SendRequestAsync(request, ct);
+            {
+                return channel.SendRequestAsync(request, ct);
+            }
 
             public ValueTask<IServiceResponse> SendRequestAsync(
                 IServiceRequest request, IResponseContextFactory responseContextFactory, CancellationToken ct)
@@ -352,9 +360,15 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                 return channel.SendRequestAsync(request, ct);
             }
 
-            public ValueTask CloseAsync(CancellationToken ct) => channel.CloseAsync(ct);
+            public ValueTask CloseAsync(CancellationToken ct)
+            {
+                return channel.CloseAsync(ct);
+            }
 
-            public void Dispose() => channel.Dispose();
+            public void Dispose()
+            {
+                channel.Dispose();
+            }
         }
 
         /// <summary>

@@ -114,9 +114,12 @@ namespace OnboardingClientSample
             }
         }
 
-        private static Fdo11OnboardingEndpoint OpenEndpoint(Fdo11SampleEndpoint record) => new(
+        private static Fdo11OnboardingEndpoint OpenEndpoint(Fdo11SampleEndpoint record)
+        {
+            return new(
             new Uri(record.Uri, UriKind.Absolute), IPAddress.Parse(record.IpAddress),
             record.PrivateCa == null ? null : new FdoHttpPrivateTrust(record.PrivateCa));
+        }
 
         private sealed class Lease : IFdo11InitialProvisioningLease, IFdoDeviceInitializeHmacSecret
         {

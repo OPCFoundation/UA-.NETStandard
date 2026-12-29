@@ -177,7 +177,7 @@ namespace Opc.Ua.Server.Tests
                 missingCertificate ? null : m_otherClientCertificate.RawData);
 
             Assert.That(manager.TryGetSessionContext(
-                created.Result.AuthenticationToken, invalidChannel, out var rejected), Is.False);
+                created.Result.AuthenticationToken, invalidChannel, out SessionBindingContext? rejected), Is.False);
             Assert.That(rejected, Is.Null);
             Assert.That(manager.TryGetSessionContext(
                 created.Result.AuthenticationToken, created.Context.ChannelContext!, out var current), Is.True);
@@ -768,7 +768,7 @@ namespace Opc.Ua.Server.Tests
                 "channel-1",
                 m_clientCertificate).ConfigureAwait(false);
             Session session = created.Result.Session;
-            ByteString channelCertificate = ByteString.From(m_clientCertificate.RawData);
+            var channelCertificate = ByteString.From(m_clientCertificate.RawData);
 
             Assert.Multiple(() =>
             {
@@ -930,7 +930,7 @@ namespace Opc.Ua.Server.Tests
                 endpoint,
                 "channel-1",
                 m_clientCertificate);
-            ByteString clientNonce = ByteString.From(CreateBytes(32, 0x21));
+            var clientNonce = ByteString.From(CreateBytes(32, 0x21));
             CreateSessionResult result = await manager.CreateSessionAsync(
                 context,
                 m_serverCertificate,
@@ -1339,7 +1339,7 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false)))!;
             Assert.That(lockedOut.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             OperationContext otherContext = CreateContext(endpoint, "other-channel", m_otherClientCertificate);
-            ByteString otherNonce = ByteString.From(CreateBytes(32, 0x42));
+            var otherNonce = ByteString.From(CreateBytes(32, 0x42));
             CreateSessionResult other = await manager.CreateSessionAsync(
                 otherContext, m_serverCertificate, "OtherApplication", otherNonce,
                 new ApplicationDescription
@@ -1559,7 +1559,7 @@ namespace Opc.Ua.Server.Tests
                 Is.EqualTo(StatusCodes.BadUserAccessDenied));
 
             OperationContext otherContext = CreateContext(endpoint, "other-channel", m_otherClientCertificate);
-            ByteString otherNonce = ByteString.From(CreateBytes(32, 0x42));
+            var otherNonce = ByteString.From(CreateBytes(32, 0x42));
             CreateSessionResult other = await manager.CreateSessionAsync(
                 otherContext, m_serverCertificate, "OtherApplication", otherNonce,
                 new ApplicationDescription
@@ -1829,7 +1829,7 @@ namespace Opc.Ua.Server.Tests
             Certificate clientCertificate)
         {
             OperationContext context = CreateContext(endpoint, channelId, clientCertificate);
-            ByteString clientNonce = ByteString.From(CreateBytes(32, 0x11));
+            var clientNonce = ByteString.From(CreateBytes(32, 0x11));
             CreateSessionResult result = await manager.CreateSessionAsync(
                 context,
                 m_serverCertificate,
@@ -1911,7 +1911,7 @@ namespace Opc.Ua.Server.Tests
             bool includeUserName = false,
             string securityPolicyUri = SecurityPolicies.Basic256Sha256)
         {
-            var policies = new[]
+            List<UserTokenPolicy> policies = new[]
             {
                 new UserTokenPolicy
                 {

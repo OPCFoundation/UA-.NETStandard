@@ -74,7 +74,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
         public async Task LeasedContentRejectsMutationUntilEveryOwnerReleases(string mutation)
         {
             using var content = new RecordingLeasedResourceStore();
-            ByteString original = ByteString.From([1, 2, 3]);
+            var original = ByteString.From([1, 2, 3]);
             await content.WriteAsync("key", 0, original).ConfigureAwait(false);
             using IWotRegistryContentLease first = await content.AcquireContentLeaseAsync("key").ConfigureAwait(false);
             using IWotRegistryContentLease second = await content.AcquireContentLeaseAsync("key").ConfigureAwait(false);
@@ -125,7 +125,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
         public async Task InjectedContentRetainsRealManifestAndContentAcrossStoreReopen()
         {
             using var storage = new PreparedWotTestStorage(m_root, forceLeasedContent: true);
-            ByteString bytes = ByteString.From(TestMaterialization.Td("urn:reopened-test-content"));
+            var bytes = ByteString.From(TestMaterialization.Td("urn:reopened-test-content"));
             long generation;
             string xid;
             using (FileWotRegistryStore store = storage.OpenStore())
@@ -209,7 +209,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 {
                     Options = new WoTRefreshOptionsDataType { Atomicity = WoTAtomicityEnum.PerRegistry }
                 }).ConfigureAwait(false);
-                var nodes = names.Select(name => new ReadValueId
+                ReadValueId[] nodes = names.Select(name => new ReadValueId
                 {
                     NodeId = new NodeId(5000u, (ushort)runtime.Namespaces.GetIndex(
                         $"urn:wot:{WotRegistryGroups.ThingDescriptions}/{name}")),

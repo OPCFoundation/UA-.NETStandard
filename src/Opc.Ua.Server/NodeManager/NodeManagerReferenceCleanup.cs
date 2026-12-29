@@ -216,7 +216,7 @@ namespace Opc.Ua.Server
                             : (candidateHandle, candidateOwner);
                         sources.Add(reference.SourceId, source);
                     }
-                    var (handle, owner) = source;
+                    (NodeHandle? handle, IAsyncNodeManager? owner) = source;
                     if (handle is null || owner is null || ReferenceEquals(owner, targetOwner))
                     {
                         continue;

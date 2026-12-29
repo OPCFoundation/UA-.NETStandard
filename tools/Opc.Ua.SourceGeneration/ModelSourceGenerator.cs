@@ -163,9 +163,8 @@ namespace Opc.Ua.SourceGeneration
                     ReferencedModels: pair.Left,
                     ReferencedAccessorProviders: pair.Right))
                 .Combine(nodeManagerBindings)
-                .Select(static (pair, _) => (
-                    ReferencedModels: pair.Left.ReferencedModels,
-                    ReferencedAccessorProviders: pair.Left.ReferencedAccessorProviders,
+                .Select(static (pair, _) => (pair.Left.ReferencedModels,
+                     pair.Left.ReferencedAccessorProviders,
                     NodeManagerBindings: pair.Right));
             IncrementalValueProvider<
                 (
@@ -175,10 +174,9 @@ namespace Opc.Ua.SourceGeneration
                     ImmutableHashSet<string> AvailableStateTypeNames)> modelDependencies =
                 modelReferences
                 .Combine(stateTypeIndex)
-                .Select(static (pair, _) => (
-                    ReferencedModels: pair.Left.ReferencedModels,
-                    ReferencedAccessorProviders: pair.Left.ReferencedAccessorProviders,
-                    NodeManagerBindings: pair.Left.NodeManagerBindings,
+                .Select(static (pair, _) => (pair.Left.ReferencedModels,
+                     pair.Left.ReferencedAccessorProviders,
+                     pair.Left.NodeManagerBindings,
                     AvailableStateTypeNames: pair.Right));
             IncrementalValueProvider<
                 (

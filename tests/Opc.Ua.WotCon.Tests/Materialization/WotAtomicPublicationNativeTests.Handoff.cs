@@ -852,7 +852,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             long revisionBefore = lifecycle.Revision;
             await using IPreparedChanges unrelated = await PrepareUnrelatedPublicationAsync(
                 lifecycle, "urn:wot:admission-unrelated-add").ConfigureAwait(false);
-            var queued = NewAdmissionSignal();
+            TaskCompletionSource<bool> queued = NewAdmissionSignal();
             var runtimeFactory = new Mock<IWotProjectionBindingRuntimeFactory>(MockBehavior.Strict);
             var host = new LifecycleWotProjectionHost(
                 new AdmissionObservedLifecycle(lifecycle, queued), runtimeFactory.Object);
@@ -895,7 +895,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             long revisionBefore = lifecycle.Revision;
             await using IPreparedChanges unrelated = await PrepareUnrelatedPublicationAsync(
                 lifecycle, "urn:wot:admission-unrelated-remove").ConfigureAwait(false);
-            var queued = NewAdmissionSignal();
+            TaskCompletionSource<bool> queued = NewAdmissionSignal();
             host = new LifecycleWotProjectionHost(new AdmissionObservedLifecycle(lifecycle, queued));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 
@@ -942,7 +942,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             long revisionBefore = lifecycle.Revision;
             await using IPreparedChanges unrelated = await PrepareUnrelatedPublicationAsync(
                 lifecycle, "urn:wot:admission-unrelated-reload").ConfigureAwait(false);
-            var queued = NewAdmissionSignal();
+            TaskCompletionSource<bool> queued = NewAdmissionSignal();
             var runtimeFactory = new Mock<IWotProjectionBindingRuntimeFactory>(MockBehavior.Strict);
             host = new LifecycleWotProjectionHost(
                 new AdmissionObservedLifecycle(lifecycle, queued), runtimeFactory.Object);
@@ -1155,8 +1155,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Func<Task> startPendingOperation,
             CancellationToken cancellationToken)
         {
-            var decisionEntered = NewAdmissionSignal();
-            var releaseDecision = NewAdmissionSignal();
+            TaskCompletionSource<bool> decisionEntered = NewAdmissionSignal();
+            TaskCompletionSource<bool> releaseDecision = NewAdmissionSignal();
             Task<LifecycleResult> commit = unrelated.CommitAsync(async _ =>
             {
                 decisionEntered.TrySetResult(true);

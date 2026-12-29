@@ -23,7 +23,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
     {
         private sealed class TestBuilder : IOpcUaBuilder
         {
-            public TestBuilder(IServiceCollection services) => Services = services;
+            public TestBuilder(IServiceCollection services)
+            {
+                Services = services;
+            }
 
             public IServiceCollection Services { get; }
         }

@@ -398,7 +398,7 @@ public sealed class MainViewModelLifecycleTests
             await using var scenario = new ConnectionScenario();
             var resource = new ControlledResource();
             var failure = new IOException("metrics startup failed");
-            var model = scenario.CreateModel(startResource: resource.StartAsync);
+            MainViewModel model = scenario.CreateModel(startResource: resource.StartAsync);
             Task startup = model.StartResourceMonitoringAsync();
             if (failStart)
             {
@@ -438,7 +438,7 @@ public sealed class MainViewModelLifecycleTests
         {
             await using var scenario = new ConnectionScenario();
             var resource = new ControlledResource();
-            var model = scenario.CreateModel(startResource: resource.StartAsync);
+            MainViewModel model = scenario.CreateModel(startResource: resource.StartAsync);
             var failure = new IOException("document cleanup failed");
             var first = new LifecycleDocument("Failing") { DisposeFailure = failure };
             var second = new LifecycleDocument("Later");
@@ -563,8 +563,15 @@ public sealed class MainViewModelLifecycleTests
                     }), new Mock<ICapabilityService>().Object);
         }
 
-        public Task ConnectAsync() => Context.Connection.ConnectAsync(Profile);
-        public ValueTask DisposeAsync() => Context.DisposeAsync();
+        public Task ConnectAsync()
+        {
+            return Context.Connection.ConnectAsync(Profile);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            return Context.DisposeAsync();
+        }
     }
 
     private sealed class LifecycleSession : IConnectionSession
@@ -624,8 +631,15 @@ public sealed class MainViewModelLifecycleTests
         public Func<CancellationToken, Task> Changed { get; set; } = _ => Task.CompletedTask;
         public void OnActivated() { }
         public void OnDeactivated() { }
-        public IReadOnlyList<MenuItem> ContributeMenuItems() => [];
-        public Task OnConnectionStateChangedAsync(CancellationToken cancellationToken) => Changed(cancellationToken);
+        public IReadOnlyList<MenuItem> ContributeMenuItems()
+        {
+            return [];
+        }
+
+        public Task OnConnectionStateChangedAsync(CancellationToken cancellationToken)
+        {
+            return Changed(cancellationToken);
+        }
 
         public JsonElement CaptureState()
         {
@@ -634,7 +648,9 @@ public sealed class MainViewModelLifecycleTests
         }
 
         public Task RestoreStateAsync(JsonElement state, CancellationToken cancellationToken = default)
-            => throw new InvalidOperationException("Existing lifecycle documents are not factory-created.");
+        {
+            throw new InvalidOperationException("Existing lifecycle documents are not factory-created.");
+        }
 
         public ValueTask DisposeAsync()
         {

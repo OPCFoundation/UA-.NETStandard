@@ -61,7 +61,10 @@ namespace Opc.Ua.Mcp.Tools
         /// <summary>
         /// Bounds the entire encoded JSON response, including base64 and envelope overhead.
         /// </summary>
-        internal static void ResponseLimit(int value) => Bound(value, 1024, MaximumResponseBytes);
+        internal static void ResponseLimit(int value)
+        {
+            Bound(value, 1024, MaximumResponseBytes);
+        }
 
         /// <summary>
         /// Reuses the native collector's notification and time limits.

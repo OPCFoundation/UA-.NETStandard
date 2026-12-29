@@ -41,20 +41,20 @@ namespace Opc.Ua.Scales.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            NodeId machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, context.NamespaceUris);
+            var machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == machines))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,
                     "Scales composition requires MachineryParts.BuildingBlocks on the owner.");
             }
-            NodeId packMlType = ExpandedNodeId.ToNodeId(
+            var packMlType = ExpandedNodeId.ToNodeId(
                 PackML.ObjectTypeIds.PackMLBaseStateMachineType, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == packMlType))
             {
                 nodes.AddOpcUaPackML(context);
             }
-            NodeId scaleType = ExpandedNodeId.ToNodeId(ObjectTypeIds.ScaleDeviceType, context.NamespaceUris);
+            var scaleType = ExpandedNodeId.ToNodeId(ObjectTypeIds.ScaleDeviceType, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == scaleType))
             {
                 nodes.AddOpcUaScales(context);

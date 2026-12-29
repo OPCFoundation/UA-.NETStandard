@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
@@ -47,7 +48,7 @@ namespace IndustrialAutomationSample
                     throw new ArgumentException("--mode must be server, client or selfcheck.");
                 }
                 IHost server = IaSampleHost.CreateServer(endpoint, pkiRoot, demoTrust, permitReset);
-                await using var serverLifetime = ((IAsyncDisposable)server).ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable serverLifetime = ((IAsyncDisposable)server).ConfigureAwait(false);
                 try
                 {
                     await server.StartAsync(deadline.Token).ConfigureAwait(false);
@@ -93,7 +94,7 @@ namespace IndustrialAutomationSample
             string endpoint, string pkiRoot, bool demoTrust, bool reset, CancellationToken ct)
         {
             IHost host = IaSampleHost.CreateClient(endpoint, pkiRoot, demoTrust);
-            await using var hostLifetime = ((IAsyncDisposable)host).ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable hostLifetime = ((IAsyncDisposable)host).ConfigureAwait(false);
             try
             {
                 await host.StartAsync(ct).ConfigureAwait(false);
@@ -119,7 +120,7 @@ namespace IndustrialAutomationSample
                             IAsyncEnumerator<ClientRead<StacklightOperationMode>> changes =
                                 stack.StacklightModeVariable().ObserveAsync(cancellationToken: ct)
                                     .GetAsyncEnumerator(ct);
-                            await using var changesLifetime = changes.ConfigureAwait(false);
+                            await using ConfiguredAsyncDisposable changesLifetime = changes.ConfigureAwait(false);
                             if (!await changes.MoveNextAsync().ConfigureAwait(false) ||
                                 !changes.Current.HasValue ||
                                 changes.Current.Value != light.Value)
@@ -192,7 +193,7 @@ namespace IndustrialAutomationSample
                             Console.WriteLine(
                                 $"  quality={quality.Value}, validated={lastValidation.Value}, " +
                                 $"next={nextValidation.Value}, certificate={certificate.Value}");
-                            var conditions = await target.GetOperationalConditionsAsync(
+                            FolderTypeClient conditions = await target.GetOperationalConditionsAsync(
                                 host.Services.GetRequiredService<ITelemetryContext>(), ct).ConfigureAwait(false) ??
                                 throw new ServiceResultException(
                                     StatusCodes.BadNotFound, "The sample operational conditions are missing.");

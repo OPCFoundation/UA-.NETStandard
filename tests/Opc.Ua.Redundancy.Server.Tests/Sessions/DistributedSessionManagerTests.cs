@@ -772,8 +772,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
             SharedSessionEntry entry = EntryWithNonce(CreateBytes(32, 21));
             await sessionStore.PutAsync(entry).ConfigureAwait(false);
 
-            ByteString newerNonce = ByteString.From(CreateBytes(32, 22));
-            ByteString olderNonce = ByteString.From(CreateBytes(32, 23));
+            var newerNonce = ByteString.From(CreateBytes(32, 22));
+            var olderNonce = ByteString.From(CreateBytes(32, 23));
 
             // The activation gate is released before the mirror callback runs, so
             // a slower earlier activation can arrive last. Its nonce is stale and
@@ -814,8 +814,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             SharedSessionEntry entry = EntryWithNonce(CreateBytes(32, 24));
             await sessionStore.PutAsync(entry).ConfigureAwait(false);
-            ByteString firstNonce = ByteString.From(CreateBytes(32, 25));
-            ByteString secondNonce = ByteString.From(CreateBytes(32, 26));
+            var firstNonce = ByteString.From(CreateBytes(32, 25));
+            var secondNonce = ByteString.From(CreateBytes(32, 26));
 
             await manager.MirrorActivationIfCurrentAsync(
                 entry.AuthenticationToken,
@@ -1481,7 +1481,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             using Certificate serverCertificate = CreateCertificate("CN=DistributedServer");
             using Certificate issuer = CreateCertificate("CN=DistributedIssuer");
             using var chain = new CertificateCollection { serverCertificate, issuer };
-            ByteString chainBlob = ByteString.From(Utils.CreateCertificateChainBlob(chain));
+            var chainBlob = ByteString.From(Utils.CreateCertificateChainBlob(chain));
             using DistributedSessionManager manager = CreateManager(
                 sessionStore: sessionStore,
                 server: CreateRestoreServerMock(true).Object);

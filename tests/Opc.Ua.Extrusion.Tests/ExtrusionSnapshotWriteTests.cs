@@ -95,7 +95,7 @@ namespace Opc.Ua.Extrusion.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(() => reject
                     ? throw new ServiceResultException(StatusCodes.BadResourceUnavailable)
-                    : default(ValueTask));
+                    : default);
             options.Common.Parameters = provider.Object;
             var device = await m_fixture.Runtime.CreateExtruderAsync(options).ConfigureAwait(false);
             MonitoredParameterState parameter = device.Node.Throughput!;

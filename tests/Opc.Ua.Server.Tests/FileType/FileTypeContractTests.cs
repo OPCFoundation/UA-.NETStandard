@@ -47,7 +47,7 @@ namespace Opc.Ua.Server.Tests.FileType
         [TestCaseSource(nameof(AllTargets))]
         public async Task OpenReadCloseRoundTripsAsync(string name)
         {
-            await using ContractTarget target = ContractTarget.Create(name);
+            await using var target = ContractTarget.Create(name);
 
             (StatusCode open, uint handle) = await target.OpenAsync(0, target.ReadMode).ConfigureAwait(false);
             Assert.That(open.Code, Is.EqualTo(StatusCodes.Good));
@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests.FileType
         [TestCaseSource(nameof(AllTargets))]
         public async Task WriteHandleAcceptsWritesAndRejectsReadOnlyUseAsync(string name)
         {
-            await using ContractTarget target = ContractTarget.Create(name);
+            await using var target = ContractTarget.Create(name);
 
             (StatusCode open, uint writer) = await target.OpenAsync(0, target.WriteMode).ConfigureAwait(false);
             Assert.That(open.Code, Is.EqualTo(StatusCodes.Good));
@@ -102,7 +102,7 @@ namespace Opc.Ua.Server.Tests.FileType
         [TestCaseSource(nameof(AllTargets))]
         public async Task UnknownHandleIsInvalidArgumentAsync(string name)
         {
-            await using ContractTarget target = ContractTarget.Create(name);
+            await using var target = ContractTarget.Create(name);
             (_, uint handle) = await target.OpenAsync(0, target.ReadMode).ConfigureAwait(false);
 
             {
@@ -122,7 +122,7 @@ namespace Opc.Ua.Server.Tests.FileType
         [TestCaseSource(nameof(AllTargets))]
         public async Task NonPositiveReadLengthIsInvalidArgumentAsync(string name)
         {
-            await using ContractTarget target = ContractTarget.Create(name);
+            await using var target = ContractTarget.Create(name);
             (_, uint handle) = await target.OpenAsync(0, target.ReadMode).ConfigureAwait(false);
 
             Assert.That(
@@ -136,7 +136,7 @@ namespace Opc.Ua.Server.Tests.FileType
         [TestCaseSource(nameof(AllTargets))]
         public async Task HandleOfAnotherSessionIsAccessDeniedAsync(string name)
         {
-            await using ContractTarget target = ContractTarget.Create(name);
+            await using var target = ContractTarget.Create(name);
             (_, uint handle) = await target.OpenAsync(0, target.ReadMode).ConfigureAwait(false);
 
             {
@@ -159,7 +159,7 @@ namespace Opc.Ua.Server.Tests.FileType
         [TestCaseSource(nameof(AllTargets))]
         public async Task ReadersShareAndWriterIsExclusiveAsync(string name)
         {
-            await using ContractTarget target = ContractTarget.Create(name);
+            await using var target = ContractTarget.Create(name);
 
             // Several readers may be open at once.
             (StatusCode firstOpen, uint first) = await target.OpenAsync(0, target.ReadMode).ConfigureAwait(false);
@@ -199,7 +199,7 @@ namespace Opc.Ua.Server.Tests.FileType
         [TestCaseSource(nameof(TargetsWithActivityTimeout))]
         public async Task IdleHandleIsClosedByActivityTimeoutAsync(string name)
         {
-            await using ContractTarget target = ContractTarget.Create(name);
+            await using var target = ContractTarget.Create(name);
             (_, uint writer) = await target.OpenAsync(0, target.WriteMode).ConfigureAwait(false);
             Assert.That(target.OpenCount, Is.EqualTo(1));
 

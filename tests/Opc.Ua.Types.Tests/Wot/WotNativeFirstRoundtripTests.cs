@@ -256,7 +256,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase(WotNodeSetPreservationMode.Always)]
         public void InheritanceLinkResidueKeepsIndependentRelationships(WotNodeSetPreservationMode preservation)
         {
-            using WotDocument authored = WotDocument.Parse(WotTestData.Utf8(
+            using var authored = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -298,7 +298,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 {
                     Assert.That(exported.TryGetEnvelope(out _), Is.True);
                 }
-                using WotDocument imported = WotDocument.Parse(WotTestData.Utf8(projected.ToJsonString()));
+                using var imported = WotDocument.Parse(WotTestData.Utf8(projected.ToJsonString()));
                 result = WotNodeSetConverter.ToNodeSetResult(imported);
                 Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
                 Reference[] references = result.Value!.Items!.OfType<UAObjectType>().Single().References!;
@@ -340,7 +340,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "}";
             var options = new WotNodeSetConverterOptions { MaxJsonDepth = 96 };
 
-            using WotDocument source = WotDocument.Parse(
+            using var source = WotDocument.Parse(
                 Encoding.UTF8.GetBytes(json),
                 options);
             UANodeSet nodeSet = WotNodeSetConverter.ToNodeSet(source, options);
@@ -432,7 +432,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject readable = JsonNode.Parse(restored.Utf8Json.Span)!.AsObject();
             readable.Remove("uav:nodes");
             readable.Remove("uav:nodeSet");
-            using WotDocument readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            using var readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(readableDocument);
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             Assert.That(result.Value!.Items!.OfType<UAVariable>().Select(variable => variable.NodeId),
@@ -451,7 +451,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task QualifiedCollisionAllocationAgreesAcrossPublicViewsAsync(
             WotNodeSetPreservationMode preservation)
         {
-            using WotDocument authored = WotDocument.Parse(WotTestData.Utf8(
+            using var authored = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@context": { "a": "urn:measurements:a", "b": "urn:measurements:b" },
@@ -518,7 +518,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 {
                     Assert.That(exported.TryGetEnvelope(out _), Is.True);
                 }
-                using WotDocument imported = WotDocument.Parse(WotTestData.Utf8(projected.ToJsonString()));
+                using var imported = WotDocument.Parse(WotTestData.Utf8(projected.ToJsonString()));
                 result = await WotNodeSetConverter.ToNodeSetResultAsync(imported).ConfigureAwait(false);
                 Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             }
@@ -534,7 +534,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             string firstId = explicitIds ? "\"uav:id\":\"nsu=urn:test:methods;i=101\"," : string.Empty;
             string secondId = explicitIds ? "\"uav:id\":\"nsu=urn:test:methods;i=102\"," : string.Empty;
-            using WotDocument authored = WotDocument.Parse(WotTestData.Utf8(
+            using var authored = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -592,7 +592,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 JsonObject readable = JsonNode.Parse(exported.Utf8Json.Span)!.AsObject();
                 readable.Remove("uav:nodes");
                 readable.Remove("uav:nodeSet");
-                using WotDocument imported = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+                using var imported = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
                 result = WotNodeSetConverter.ToNodeSetResult(imported);
                 Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             }
@@ -607,7 +607,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void CollidingAffordanceLinkResidueStaysOnItsOwningNode(bool escapedName)
         {
             string name = escapedName ? "Value/State" : "Value";
-            using WotDocument authored = WotDocument.Parse(WotTestData.Utf8(
+            using var authored = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -648,7 +648,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 JsonObject readable = JsonNode.Parse(exported.Utf8Json.Span)!.AsObject();
                 readable.Remove("uav:nodes");
                 readable.Remove("uav:nodeSet");
-                using WotDocument imported = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+                using var imported = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
                 result = WotNodeSetConverter.ToNodeSetResult(imported);
                 Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             }

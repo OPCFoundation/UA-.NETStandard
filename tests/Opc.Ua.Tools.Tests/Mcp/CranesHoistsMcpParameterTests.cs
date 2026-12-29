@@ -313,7 +313,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         /// </summary>
         private static JsonElement Json(string value)
         {
-            using JsonDocument document = JsonDocument.Parse(value);
+            using var document = JsonDocument.Parse(value);
             return document.RootElement.Clone();
         }
 

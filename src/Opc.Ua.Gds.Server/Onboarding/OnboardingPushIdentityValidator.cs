@@ -109,13 +109,13 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 throw new ServiceResultException(
                     StatusCodes.BadCertificateInvalid, "The authenticated device channel has no peer certificate.");
             }
-            ByteString capturedPeer = ByteString.From(peer.AsSpan());
+            var capturedPeer = ByteString.From(peer.AsSpan());
             using CertificateCollection chain = DefaultCertificateFactory.Instance.ParseChainBlob(capturedPeer.Memory);
             if (chain.Count == 0)
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
             }
-            ByteString leaf = ByteString.From(chain[0].RawData.AsSpan());
+            var leaf = ByteString.From(chain[0].RawData.AsSpan());
             var issuers = new ByteString[chain.Count - 1];
             for (int i = 1; i < chain.Count; i++)
             {

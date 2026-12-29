@@ -156,7 +156,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
                 name: "Jwt-A").ConfigureAwait(false);
             AssertError(result, serviceError ? "BadIdentityTokenRejected" : "BadUnexpectedError");
             Assert.That(result, Does.Not.Contain(secret).And.Not.Contain("raw-").And.Not.Contain("inner-"));
-            using JsonDocument document = JsonDocument.Parse(result);
+            using var document = JsonDocument.Parse(result);
             Assert.That(document.RootElement.EnumerateObject().Select(property => property.Name),
                 Is.EquivalentTo(s_errorProperties));
             Assert.That(fixture.Manager.GetAllSessions(), Is.Empty);
@@ -181,7 +181,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
                 Assert.That(output, Does.Not.Contain(JwtTestData.Token));
                 Assert.That(output, Does.Contain("Jwt-A"));
             }
-            using JsonDocument sessions = JsonDocument.Parse(outputs[1]);
+            using var sessions = JsonDocument.Parse(outputs[1]);
             Assert.That(sessions.RootElement.GetProperty("sessionCount").GetInt32(), Is.EqualTo(1));
             Assert.That(sessions.RootElement.GetProperty("sessions")[0].GetProperty("authType").GetString(),
                 Is.EqualTo("Jwt"));
@@ -294,7 +294,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
 
         private static void AssertError(string result, string status)
         {
-            using JsonDocument document = JsonDocument.Parse(result);
+            using var document = JsonDocument.Parse(result);
             Assert.That(document.RootElement.GetProperty("error").GetBoolean(), Is.True);
             Assert.That(document.RootElement.GetProperty("statusCode").GetString(), Is.EqualTo(status));
             Assert.That(document.RootElement.GetProperty("message").GetString(), Is.Not.Empty);
@@ -347,7 +347,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
 
         internal async Task<CallToolResult> InvokeAsync(Dictionary<string, object?> arguments)
         {
-            using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(arguments));
+            using var document = JsonDocument.Parse(JsonSerializer.Serialize(arguments));
             McpServerTool tool = Services.GetServices<McpServerTool>()
                 .Single(candidate => candidate.ProtocolTool.Name == "ConnectJwt");
             var request = new RequestContext<CallToolRequestParams>(

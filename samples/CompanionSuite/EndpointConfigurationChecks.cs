@@ -92,7 +92,7 @@ namespace CompanionSuite
         private static void Check(
             string name, ArrayOf<string> arguments, string host, int port, bool numericLoopback)
         {
-            SuiteOptions options = SuiteOptions.Parse(arguments);
+            var options = SuiteOptions.Parse(arguments);
             var endpoint = new Uri(options.CreateListenerEndpoint());
             if (endpoint.Scheme != "opc.tcp" ||
                 !string.Equals(endpoint.DnsSafeHost, host, StringComparison.OrdinalIgnoreCase) ||

@@ -965,7 +965,7 @@ namespace Opc.Ua.Robotics.Client.Intent
                 {
                     continue;
                 }
-                NodeId nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, m_session.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, m_session.NamespaceUris);
                 if (nodeId.IsNull)
                 {
                     continue;

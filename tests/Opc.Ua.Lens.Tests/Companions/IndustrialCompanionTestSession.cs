@@ -296,7 +296,7 @@ internal sealed class IndustrialCompanionTestSession
         NodeId referenceType,
         ReferenceDescription reference)
     {
-        var key = (parent, direction, referenceType);
+        (NodeId parent, BrowseDirection direction, NodeId referenceType) key = (parent, direction, referenceType);
         m_references.TryGetValue(key, out ArrayOf<ReferenceDescription> previous);
         m_references[key] = [.. previous, reference];
     }

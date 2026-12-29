@@ -48,7 +48,7 @@ internal sealed class StackAlarmBackend : IAlarmBackend
         {
             throw new ArgumentException("Select a local event notifier.", nameof(source));
         }
-        NodeId sourceId = ExpandedNodeId.ToNodeId(portable, session.NamespaceUris);
+        var sourceId = ExpandedNodeId.ToNodeId(portable, session.NamespaceUris);
         if (sourceId.IsNull)
         {
             throw new InvalidOperationException("The selected source namespace is not available on this server.");

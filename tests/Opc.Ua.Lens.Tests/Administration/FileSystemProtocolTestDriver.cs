@@ -23,7 +23,7 @@ internal sealed class FileSystemProtocolTestDriver
 {
     public FileSystemProtocolTestDriver(int chunkSize = 4)
     {
-        ServiceMessageContext messages = ServiceMessageContext.Create(new AppTelemetryContext(new LogRingBuffer(32)));
+        var messages = ServiceMessageContext.Create(new AppTelemetryContext(new LogRingBuffer(32)));
         Session.SetupGet(s => s.MessageContext).Returns(messages);
         Session.SetupGet(s => s.SessionId).Returns(new NodeId(1));
         Session.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);

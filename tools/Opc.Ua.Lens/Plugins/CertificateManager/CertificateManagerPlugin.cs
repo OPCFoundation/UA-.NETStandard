@@ -137,7 +137,9 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
     }
 
     private static MenuItem CreateMenuItem(string header, System.Windows.Input.ICommand cmd)
-        => new() { Header = header, Command = cmd };
+    {
+        return new() { Header = header, Command = cmd };
+    }
 
     public ValueTask DisposeAsync()
     {
@@ -290,7 +292,7 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
             // the caller's X509Certificate2 (this method is called from
             // MoveSelectedAsync with row.Certificate, which the row still
             // owns afterwards).
-            using Certificate wrapper = Certificate.FromRawData(cert.RawData);
+            using var wrapper = Certificate.FromRawData(cert.RawData);
             await store.AddAsync(wrapper, password: null, ct).ConfigureAwait(true);
             m_log.CertAdded(cert.Thumbprint, cert.Subject, node.DisplayName);
             return true;
@@ -446,7 +448,7 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
         }
         try
         {
-            var popup = BuildDetailsWindow(SelectedCertificate.Certificate);
+            Window popup = BuildDetailsWindow(SelectedCertificate.Certificate);
             await popup.ShowDialog(owner).ConfigureAwait(true);
         }
         catch (Exception ex)
@@ -460,19 +462,28 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
     /// Move the selected certificate to the TrustedPeer store.
     /// </summary>
     [RelayCommand(CanExecute = nameof(HasSelectedCertificate))]
-    public Task TrustToPeerAsync() => MoveSelectedAsync(CertStoreRole.TrustedPeer);
+    public Task TrustToPeerAsync()
+    {
+        return MoveSelectedAsync(CertStoreRole.TrustedPeer);
+    }
 
     /// <summary>
     /// Move the selected certificate to the TrustedIssuer store.
     /// </summary>
     [RelayCommand(CanExecute = nameof(HasSelectedCertificate))]
-    public Task TrustToIssuerAsync() => MoveSelectedAsync(CertStoreRole.TrustedIssuer);
+    public Task TrustToIssuerAsync()
+    {
+        return MoveSelectedAsync(CertStoreRole.TrustedIssuer);
+    }
 
     /// <summary>
     /// Move the selected certificate to the Rejected store.
     /// </summary>
     [RelayCommand(CanExecute = nameof(HasSelectedCertificate))]
-    public Task RejectAsync() => MoveSelectedAsync(CertStoreRole.Rejected);
+    public Task RejectAsync()
+    {
+        return MoveSelectedAsync(CertStoreRole.Rejected);
+    }
 
     private async Task MoveSelectedAsync(CertStoreRole target)
     {
@@ -580,7 +591,7 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
                 // wrapper's Dispose does not invalidate
                 // SelectedCertificate.Certificate (which the row keeps for
                 // later actions).
-                using Certificate wrapper = Certificate.FromRawData(SelectedCertificate.Certificate.RawData);
+                using var wrapper = Certificate.FromRawData(SelectedCertificate.Certificate.RawData);
                 bytes = PEMWriter.ExportCertificateAsPEM(wrapper);
             }
             else
@@ -662,11 +673,11 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
 
     private static Window BuildDetailsWindow(X509Certificate2 cert)
     {
-        var bg = (Application.Current?.FindResource("AppBg") as IBrush)
+        IBrush bg = (Application.Current?.FindResource("AppBg") as IBrush)
             ?? Brushes.Transparent;
-        var fg = (Application.Current?.FindResource("TextPrimary") as IBrush)
+        IBrush fg = (Application.Current?.FindResource("TextPrimary") as IBrush)
             ?? Brushes.Transparent;
-        var dim = (Application.Current?.FindResource("TextSecondary") as IBrush)
+        IBrush dim = (Application.Current?.FindResource("TextSecondary") as IBrush)
             ?? Brushes.Transparent;
 
         DateTime now = DateTime.UtcNow;
@@ -678,7 +689,7 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
             // by the caller — Certificate.From(cert) would, and would
             // surface as "m_safeCertContext is an invalid handle" on the
             // next access of cert.Thumbprint / cert.NotBefore etc.
-            using Certificate wrapper = Certificate.FromRawData(cert.RawData);
+            using var wrapper = Certificate.FromRawData(cert.RawData);
             IReadOnlyList<string> applicationUris = X509Utils.GetApplicationUrisFromCertificate(wrapper);
             appUri = applicationUris.Count == 0 ? string.Empty : applicationUris[0];
         }
@@ -731,7 +742,7 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
         try
         {
             // FromRawData — see note in the appUri block above.
-            using Certificate wrapper = Certificate.FromRawData(cert.RawData);
+            using var wrapper = Certificate.FromRawData(cert.RawData);
             pem.Text = System.Text.Encoding.ASCII.GetString(PEMWriter.ExportCertificateAsPEM(wrapper));
         }
         catch (Exception)

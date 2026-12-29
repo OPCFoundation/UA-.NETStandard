@@ -121,8 +121,7 @@ internal sealed partial class ReferencesViewModel : ObservableObject, IDisposabl
             }
             ArrayOf<BrowseDescription> descriptions = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = nodeId,
                     BrowseDirection = DirectionFilter switch
                     {
@@ -281,18 +280,21 @@ internal sealed partial class ReferencesViewModel : ObservableObject, IDisposabl
         });
     }
 
-    private static string Glyph(NodeClass cls) => cls switch
+    private static string Glyph(NodeClass cls)
     {
-        NodeClass.Object => "\u25C9",
-        NodeClass.ObjectType => "\u25C7",
-        NodeClass.Variable => "\u25CB",
-        NodeClass.VariableType => "\u25CE",
-        NodeClass.Method => "\u25B6",
-        NodeClass.ReferenceType => "\u25E6",
-        NodeClass.DataType => "\u25A1",
-        NodeClass.View => "\u25A3",
-        _ => "?"
-    };
+        return cls switch
+        {
+            NodeClass.Object => "\u25C9",
+            NodeClass.ObjectType => "\u25C7",
+            NodeClass.Variable => "\u25CB",
+            NodeClass.VariableType => "\u25CE",
+            NodeClass.Method => "\u25B6",
+            NodeClass.ReferenceType => "\u25E6",
+            NodeClass.DataType => "\u25A1",
+            NodeClass.View => "\u25A3",
+            _ => "?"
+        };
+    }
 
     public void Dispose()
     {

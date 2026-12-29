@@ -125,7 +125,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   }
                 }
                 """;
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
 
             WotConversionResult<UANodeSet> result = asynchronous
                 ? await WotNodeSetConverter.ToNodeSetResultAsync(document).ConfigureAwait(false)
@@ -154,7 +154,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void UnsupportedNativeOnlyDocumentDoesNotInventReadableContent()
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 """
                 {"uav:nodes":{"@type":"uav:NodeModel","profileVersion":"99.0","nodes":{}}}
                 """));
@@ -180,7 +180,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     ["nodes"] = new JsonObject()
                 }
             };
-            using WotDocument document = WotDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(root));
+            using var document = WotDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(root));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -191,7 +191,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task UnsupportedProjectionDoesNotBypassReadableTypeResolutionAsync()
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 """
                 {
                   "@context":{"uav":"http://opcfoundation.org/UA/WoT-Binding/","ua":"http://opcfoundation.org/UA/"},

@@ -81,8 +81,8 @@ namespace Opc.Ua.PADIM.Server
                 throw new ArgumentNullException(nameof(factory));
             }
             ServerSystemContext context = manager.SystemContext;
-            NodeId typeDefinition = ExpandedNodeId.ToNodeId(typeId, context.NamespaceUris);
-            NodeId padimType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PADIMType, context.NamespaceUris);
+            var typeDefinition = ExpandedNodeId.ToNodeId(typeId, context.NamespaceUris);
+            var padimType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PADIMType, context.NamespaceUris);
             if (!context.TypeTable.IsTypeOf(typeDefinition, padimType))
             {
                 throw new ArgumentException("The selected type must derive from PADIMType.", nameof(typeId));

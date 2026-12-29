@@ -192,11 +192,11 @@ namespace Opc.Ua.Types.Tests.State
         {
             var state = new BaseObjectState(null);
             var eventNodeId = new NodeId(7001, 2);
-            var eventTypeId = ObjectTypeIds.BaseEventType;
+            NodeId eventTypeId = ObjectTypeIds.BaseEventType;
             var messageName = new QualifiedName("Message", 0);
             var sourceName = new QualifiedName("SourceNode", 0);
             var sourceNodeId = new NodeId(7002, 2);
-            var fields = new[]
+            ArrayOf<SimpleAttributeOperand> fields = new[]
             {
                 new SimpleAttributeOperand { AttributeId = Attributes.NodeId },
                 new SimpleAttributeOperand

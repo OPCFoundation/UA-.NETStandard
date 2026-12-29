@@ -654,7 +654,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             };
             ConditionState? stagedCondition = condition is not null && occurrence.BranchId.IsNull
                 ? (ConditionState)condition.Clone() : null;
-            List<PreparedField> fields = prepared.CapturedFields.ToList();
+            var fields = prepared.CapturedFields.ToList();
             for (int index = 0; index < m_fields.Count; index++)
             {
                 Field field = m_fields[index];
@@ -1133,7 +1133,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     StatusCodes.BadSecurityChecksFailed,
                     "Transparent forwarding requires captured authenticated source identity and time facts.");
             }
-            ExpandedNodeId localType = NodeId.ToExpandedNodeId(EventTypeId, m_context.NamespaceUris);
+            var localType = NodeId.ToExpandedNodeId(EventTypeId, m_context.NamespaceUris);
             if (captured.EventType != localType)
             {
                 throw new ServiceResultException(

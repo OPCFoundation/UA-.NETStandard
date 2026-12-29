@@ -178,12 +178,12 @@ namespace Opc.Ua.Server.Tests.Configuration
         [Test]
         public async Task SoftwareKeyIsDeclinedAsync()
         {
-            using RSA key = RSA.Create(2048);
+            using var key = RSA.Create(2048);
             var request = new CertificateRequest(
                 "CN=SoftwarePending", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
-            using Certificate software = Certificate.From(
+            using var software = Certificate.From(
                 X509CertificateLoader.LoadPkcs12(
                     selfSigned.Export(X509ContentType.Pfx, string.Empty),
                     string.Empty,

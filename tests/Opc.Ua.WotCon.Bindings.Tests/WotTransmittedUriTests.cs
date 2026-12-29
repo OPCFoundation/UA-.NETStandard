@@ -546,10 +546,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             }
 
             public override WotBindingIdentity Identity =>
-                new WotBindingIdentity("test.exposed", "1.0", "urn:test:exposed");
+                new("test.exposed", "1.0", "urn:test:exposed");
 
             public override WotBindingCapability Capability =>
-                new WotBindingCapability(
+                new(
                     "urn:test:exposed",
                     "exposed",
                     WotBindingSources.Http,
@@ -617,8 +617,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
         private static WotAffordanceForm MakeForm(string href, params string[] security)
         {
-            using JsonDocument formDoc = JsonDocument.Parse("{}");
-            using JsonDocument affordanceDoc = JsonDocument.Parse("{}");
+            using var formDoc = JsonDocument.Parse("{}");
+            using var affordanceDoc = JsonDocument.Parse("{}");
             return new WotAffordanceForm(
                 WotAffordanceKind.Property,
                 "p",

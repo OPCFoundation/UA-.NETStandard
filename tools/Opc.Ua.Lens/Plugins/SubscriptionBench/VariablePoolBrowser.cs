@@ -45,7 +45,7 @@ internal sealed class VariablePoolBrowser
                     context, parent.Node, BrowseDirection.Forward, ReferenceTypeIds.HierarchicalReferences,
                     NodeClass.Object | NodeClass.Variable, budget, cancellationToken).ConfigureAwait(false))
                 {
-                    NodeId child = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                    var child = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                     if (child.IsNull || seen.Contains(child))
                     {
                         continue;

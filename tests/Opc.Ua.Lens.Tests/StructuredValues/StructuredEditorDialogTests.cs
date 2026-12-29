@@ -43,7 +43,7 @@ public sealed class StructuredEditorDialogTests
     {
         using var context = new StructuredValueTestContext();
         var view = new ModelInspectorView();
-        var owner = CreateOwner();
+        Window owner = CreateOwner();
         owner.Content = view;
         owner.Show();
         try
@@ -112,7 +112,7 @@ public sealed class StructuredEditorDialogTests
         var host = new ObserveTestHost();
         await using (host.ConfigureAwait(false))
         {
-            Variant original = Variant.From(((ArrayOf<int>)[1, 2, 3, 4, 5, 6]).ToMatrix([2, 3]));
+            var original = Variant.From(((ArrayOf<int>)[1, 2, 3, 4, 5, 6]).ToMatrix([2, 3]));
             context.Reader = (ids, _) => ValueTask.FromResult(ids[0].AttributeId switch
             {
                 Attributes.Value => Reply(original, Variant.From(DataTypeIds.Int32), Variant.From(2),
@@ -132,7 +132,7 @@ public sealed class StructuredEditorDialogTests
                 });
             var node = new NodeViewModel(
                 host.Host.Browser, NodeId.Null, new NodeId(1234u), "Matrix", NodeClass.Variable);
-            var owner = CreateOwner();
+            Window owner = CreateOwner();
             owner.Show();
             var dialog = new WriteValueDialog(node, context.Session.Object, context.Service);
             await using (dialog.ConfigureAwait(false))
@@ -226,7 +226,7 @@ public sealed class StructuredEditorDialogTests
                 });
             var node = new NodeViewModel(
                 host.Host.Browser, new NodeId(200u), new NodeId(1234u), "Method", NodeClass.Method);
-            var owner = CreateOwner();
+            Window owner = CreateOwner();
             owner.Show();
             var dialog = new MethodCallDialog(node, context.Session.Object, context.Service);
             await using (dialog.ConfigureAwait(false))

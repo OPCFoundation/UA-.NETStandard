@@ -20,7 +20,7 @@ public sealed class ContinuitySessionFactoryTests
     [Test]
     public void DefaultSameEndpointSetupIsAvailableButDoesNotAssertDurabilityOrRedundancy()
     {
-        var factory = CreateFactory(Profile());
+        WorkspaceContinuitySessionFactory factory = CreateFactory(Profile());
 
         Assert.That(factory.CheckSetup(ContinuityScenario.TransferOnLoad).CanStart, Is.True);
         Assert.That(factory.CheckSetup(ContinuityScenario.TransferOnLoad).Description, Does.Contain("unproven"));
@@ -33,7 +33,7 @@ public sealed class ContinuitySessionFactoryTests
     [Test]
     public void InteractivePasswordsAndUnconfiguredApplicationIdentityCannotBeCopiedIntoLabSessions()
     {
-        var username = CreateFactory(Profile() with
+        WorkspaceContinuitySessionFactory username = CreateFactory(Profile() with
         {
             IdentityType = UserTokenType.UserName,
             IdentityName = "operator"
@@ -130,7 +130,10 @@ public sealed class ContinuitySessionFactoryTests
             Telemetry());
     }
 
-    private static AppTelemetryContext Telemetry() => new(new LogRingBuffer(16));
+    private static AppTelemetryContext Telemetry()
+    {
+        return new(new LogRingBuffer(16));
+    }
 
     private static ConnectionProfile Profile()
     {

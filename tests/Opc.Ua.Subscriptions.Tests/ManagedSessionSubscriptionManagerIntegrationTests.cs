@@ -600,7 +600,10 @@ namespace Opc.Ua.Subscriptions.Tests
                 }
             }
 
-            public Task<bool> WaitForSecondDataAsync(CancellationToken ct) => m_secondData.Task.WaitAsync(ct);
+            public Task<bool> WaitForSecondDataAsync(CancellationToken ct)
+            {
+                return m_secondData.Task.WaitAsync(ct);
+            }
         }
     }
 }

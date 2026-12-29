@@ -818,7 +818,7 @@ namespace Opc.Ua.Server.Tests
                 bool encrypted, bool sameChannel = false)
             {
                 string policyUri = encrypted ? SecurityPolicies.None : SecurityPolicies.Basic256Sha256;
-                var endpoint = sameChannel
+                EndpointDescription endpoint = sameChannel
                     ? m_channel.EndpointDescription!
                     : new EndpointDescription
                     {

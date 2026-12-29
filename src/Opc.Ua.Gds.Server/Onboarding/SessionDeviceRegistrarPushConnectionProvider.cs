@@ -73,7 +73,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             cancellationToken.ThrowIfCancellationRequested();
             ApplicationDescription snapshot = CoreUtils.Clone(application)!;
             string? applicationUri = snapshot.ApplicationUri;
-            ByteString expected = ByteString.From(expectedCertificate.Span);
+            var expected = ByteString.From(expectedCertificate.Span);
             DeviceRegistrarPushTarget target = await m_selectTarget(snapshot, cancellationToken)
                 .ConfigureAwait(false) ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);
@@ -169,7 +169,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 throw new ServiceResultException(
                     StatusCodes.BadNodeIdInvalid, "Push model addresses require stable local namespace identifiers.");
             }
-            NodeId resolved = ExpandedNodeId.ToNodeId(address, namespaces);
+            var resolved = ExpandedNodeId.ToNodeId(address, namespaces);
             if (resolved.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);

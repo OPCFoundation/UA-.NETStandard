@@ -81,7 +81,7 @@ namespace Opc.Ua.MachineTool.Tests
             var software = (SoftwareIdentificationState)runtime.State.Identification!.SoftwareIdentification!
                 .FindChild(fixture.Context.Context,
                     new QualifiedName("Controller", fixture.Context.InstanceNamespaceIndex))!;
-            var changes = initial with
+            MachineToolSnapshot changes = initial with
             {
                 Operation = initial.Operation with { Mode = MachineOperationMode.Service },
                 Software = [new MachineToolSoftware("Controller", "2")]
@@ -243,7 +243,7 @@ namespace Opc.Ua.MachineTool.Tests
             Assert.That(active.State!.CurrentState!.Value.Text, Is.EqualTo("Initializing"));
             Assert.That(active.State.LastTransition!.Id!.Value.IsNull, Is.True);
             second = second with { Phase = MachineToolProductionPhase.Running, TransitionSequence = 1 };
-            var next = initial with
+            MachineToolSnapshot next = initial with
             {
                 ActiveProgram = second,
                 Production = initial.Production with { Jobs = [job with { Programs = [first, second] }] }

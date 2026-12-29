@@ -336,7 +336,7 @@ namespace Opc.Ua.ECM.Server
             ArrayOf<EnumValueType> enumValues,
             CancellationToken cancellationToken)
         {
-            NodeId folderId = NodeId.Create(
+            var folderId = NodeId.Create(
                 Objects.AccuracyDomains, Namespaces.ECM, SystemContext.NamespaceUris);
             NodeState owner = FindPredefinedNode(folderId) ??
                 throw new InvalidOperationException("The ECM AccuracyDomains folder is not available.");

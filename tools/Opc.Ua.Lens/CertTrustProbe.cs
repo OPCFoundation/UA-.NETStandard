@@ -150,7 +150,10 @@ internal static class CertTrustProbe
 
         public ActivitySource ActivitySource { get; } = new("UaLens.CertTrustProbe");
 
-        public Meter CreateMeter() => new("UaLens.CertTrustProbe");
+        public Meter CreateMeter()
+        {
+            return new("UaLens.CertTrustProbe");
+        }
 
         public Meter CreateMeter(System.Reflection.Assembly assembly)
         {

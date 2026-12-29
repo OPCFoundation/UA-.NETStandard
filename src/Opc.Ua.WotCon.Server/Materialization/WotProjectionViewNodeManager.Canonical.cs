@@ -141,7 +141,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 BaseVariableState property;
                 if (descriptor.Role == WotCanonicalViewNodeRole.ProjectionRoot)
                 {
-                    PropertyState<NodeId> root = PropertyState<NodeId>.With<VariantBuilder>(parent);
+                    var root = PropertyState<NodeId>.With<VariantBuilder>(parent);
                     root.Value = Local(descriptor.NodeIdValue);
                     if (parent is not WoTProjectionGroupState group)
                     {
@@ -153,7 +153,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 else
                 {
-                    PropertyState<uint> version = PropertyState<uint>.With<VariantBuilder>(parent);
+                    var version = PropertyState<uint>.With<VariantBuilder>(parent);
                     version.Value = descriptor.VersionValue;
                     property = version;
                     m_canonicalMembership[parent.NodeId].Add(Local(descriptor.NodeId));
@@ -245,7 +245,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 source.GetReferences(SystemContext, references);
                 foreach (IReference reference in references)
                 {
-                    NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
+                    var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
                     if (owned.Contains((
                         source.NodeId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId)) ||
                         reference.ReferenceTypeId == Ua.ReferenceTypeIds.HasTypeDefinition ||
@@ -408,7 +408,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             for (int i = 0; i < state.SourceFacts.Count; i++)
             {
                 CanonicalViewSource source = state.SourceFacts[i];
-                NodeId nodeId = ExpandedNodeId.ToNodeId(ExpandedNodeId.Parse(source.NodeId), Server.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(ExpandedNodeId.Parse(source.NodeId), Server.NamespaceUris);
                 if (nodeId.IsNull && !source.Available)
                 {
                     continue;
@@ -483,7 +483,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private NodeId Local(ExpandedNodeId nodeId)
         {
-            NodeId local = ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris);
             if (local.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid, "A candidate NodeId cannot be resolved.");

@@ -458,7 +458,7 @@ namespace Opc.Ua.Di.Tests
                 "PumpNodeManager.m_liveSignals is gone - update this regression test.");
 
             var signals = (Array)field!.GetValue(m_manager)!;
-            List<NodeId> published = signals
+            var published = signals
                 .Cast<object>()
                 .Select(entry => ((BaseVariableState)((ITuple)entry)[0]!).NodeId)
                 .ToList();

@@ -294,7 +294,10 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
     private bool CanChangeEngine => m_disposal is null &&
         Connection.Snapshot.Phase != ConnectionPhase.Connecting;
 
-    public PluginHost CreatePluginHost() => m_pluginHost;
+    public PluginHost CreatePluginHost()
+    {
+        return m_pluginHost;
+    }
 
     public Task<IPlugin> OpenToolAsync(
         PluginKind kind,
@@ -692,10 +695,12 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
     }
 
     private static bool IsConnectionFailure(Exception error)
-        => error is AggregateException or ServiceResultException or InvalidOperationException
-            or ArgumentException or System.IO.IOException or UnauthorizedAccessException
-            or TimeoutException or System.Net.Sockets.SocketException or OperationCanceledException
-            or System.Security.Cryptography.CryptographicException or NotSupportedException;
+    {
+        return error is AggregateException or ServiceResultException or InvalidOperationException
+                or ArgumentException or System.IO.IOException or UnauthorizedAccessException
+                or TimeoutException or System.Net.Sockets.SocketException or OperationCanceledException
+                or System.Security.Cryptography.CryptographicException or NotSupportedException;
+    }
 
     [RelayCommand]
     private async Task AddTabAsync()
@@ -714,7 +719,9 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
 
     [RelayCommand]
     private Task CloseTabAsync(IPlugin? tab)
-        => tab is null ? Task.CompletedTask : Workspace.CloseAsync(tab);
+    {
+        return tab is null ? Task.CompletedTask : Workspace.CloseAsync(tab);
+    }
 
     private Task<IPlugin> OpenDocumentAsync(
         PluginKind kind,
@@ -1274,16 +1281,19 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
         m_lastLogIndex = snapshot.Cursor;
     }
 
-    private static string LevelTag(LogLevel level) => level switch
+    private static string LevelTag(LogLevel level)
     {
-        LogLevel.Trace => "trce",
-        LogLevel.Debug => "dbug",
-        LogLevel.Information => "info",
-        LogLevel.Warning => "warn",
-        LogLevel.Error => "err ",
-        LogLevel.Critical => "crit",
-        _ => string.Empty
-    };
+        return level switch
+        {
+            LogLevel.Trace => "trce",
+            LogLevel.Debug => "dbug",
+            LogLevel.Information => "info",
+            LogLevel.Warning => "warn",
+            LogLevel.Error => "err ",
+            LogLevel.Critical => "crit",
+            _ => string.Empty
+        };
+    }
 
     private async Task DisposeCoreAsync()
     {

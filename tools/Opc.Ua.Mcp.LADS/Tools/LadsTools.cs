@@ -498,7 +498,7 @@ namespace Opc.Ua.Mcp.Tools
         private static NodeId ParseNode(string nodeId)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
-            NodeId parsed = NodeId.Parse(nodeId);
+            var parsed = NodeId.Parse(nodeId);
             return parsed.IsNull
                 ? throw new ArgumentException("A non-null NodeId is required.", nameof(nodeId))
                 : parsed;

@@ -254,8 +254,7 @@ internal sealed partial class EventFilterDialog : Window
             chain.Add(current);
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = current,
                     BrowseDirection = BrowseDirection.Inverse,
                     ReferenceTypeId = ReferenceTypeIds.HasSubtype,
@@ -271,7 +270,7 @@ internal sealed partial class EventFilterDialog : Window
             {
                 break;
             }
-            NodeId parent = ExpandedNodeId.ToNodeId(
+            var parent = ExpandedNodeId.ToNodeId(
                 br.Results[0].References[0].NodeId, session.NamespaceUris);
             if (parent.IsNull || chain.Contains(parent))
             {
@@ -286,8 +285,7 @@ internal sealed partial class EventFilterDialog : Window
         {
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = t,
                     BrowseDirection = BrowseDirection.Forward,
                     ReferenceTypeId = ReferenceTypeIds.HasChild,

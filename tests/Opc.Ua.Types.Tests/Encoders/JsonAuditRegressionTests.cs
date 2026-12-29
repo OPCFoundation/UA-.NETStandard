@@ -458,7 +458,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     current = current.InnerDiagnosticInfo;
                 }
                 var variant = new Variant(
-                    new Variant[] { new Variant(new Variant[] { new Variant(depth) }) });
+                    new Variant[] { new(new Variant[] { new(depth) }) });
 
                 foreach (Action<JsonEncoder> write in new Action<JsonEncoder>[]
                 {
@@ -623,7 +623,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             // An offset-less value was converted with ToUniversalTime, which
             // treats it as host-local time, so the result depended on the
             // time zone of the decoding host (a non-UTC zone is forced here).
-            using BuiltIn.LocalTimeZoneScope scope = BuiltIn.LocalTimeZoneScope.Create();
+            using var scope = BuiltIn.LocalTimeZoneScope.Create();
             ServiceMessageContext context = CreateContext();
             using var decoder = new JsonDecoder(
                 "{\"Value\":\"2024-01-01T00:00:00\",\"Utc\":\"2024-01-01T00:00:00Z\"}",

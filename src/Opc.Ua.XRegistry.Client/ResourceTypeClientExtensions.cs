@@ -191,7 +191,7 @@ namespace Opc.Ua.XRegistry.Client
             /// <inheritdoc />
             public async ValueTask DisposeAsync()
             {
-                using var cleanup = Failure is null
+                using CancellationTokenSource? cleanup = Failure is null
                     ? null
                     : new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 if (Failure is IReceivedCallFailure received)

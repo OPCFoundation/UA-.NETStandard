@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -200,7 +201,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Category("NodeManagerLifecycle")]
         public async Task EmptyRetiredGenerationDrainDoesNotBlockShutdownAsync()
         {
-            NodeManagerLifecycle lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
+            var lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
             var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
             Assert.That(lifecycle.RetiredNodeManagerCount, Is.Zero);
             master.EventSources.NotifyRetiredGenerationDrainObserver();
@@ -518,7 +519,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var ownerRootId = new NodeId(kRootNodeId, ownerNamespaceIndex);
                 NodeState ownerRoot = RequireLifecycleValue(owner!.Find(ownerRootId));
 
-                var unsupportedManager = CreateLifecycleNodeManager(unsupportedUri);
+                Mock<IAsyncNodeManager> unsupportedManager = CreateLifecycleNodeManager(unsupportedUri);
                 var unsupportedFactory = new Mock<IAsyncNodeManagerFactory>();
                 unsupportedFactory.Setup(value => value.CreateAsync(
                     It.IsAny<INodeProviderContext>(),
@@ -538,7 +539,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         unsupportedSourceId, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NodeHandle?>(new NodeHandle()));
 
-                var candidate = CreateLifecycleNodeManager(candidateUri);
+                Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(candidateUri);
                 candidate.Setup(manager => manager.CreateAddressSpaceAsync(
                     It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
@@ -693,7 +694,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var ownerRootId = new NodeId(kRootNodeId, ownerNamespaceIndex);
                 NodeState ownerRoot = RequireLifecycleValue(owner!.Find(ownerRootId));
 
-                var unsupportedManager = CreateLifecycleNodeManager(unsupportedUri);
+                Mock<IAsyncNodeManager> unsupportedManager = CreateLifecycleNodeManager(unsupportedUri);
                 var unsupportedFactory = new Mock<IAsyncNodeManagerFactory>();
                 unsupportedFactory.Setup(value => value.CreateAsync(
                     It.IsAny<INodeProviderContext>(),
@@ -713,7 +714,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         unsupportedSourceId, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NodeHandle?>(new NodeHandle()));
 
-                var candidate = CreateLifecycleNodeManager(candidateUri);
+                Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(candidateUri);
                 candidate.Setup(manager => manager.CreateAddressSpaceAsync(
                     It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
@@ -1664,7 +1665,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(server.RequestManager.TrackedRequestCount, Is.Zero);
             Assert.That(factoryA.CreateCount, Is.EqualTo(2));
             Assert.That(factoryB.CreateCount, Is.EqualTo(1));
-            List<NodeManagerRegistration> registrations = m_server.NodeManagerLifecycle.Registrations.ToList();
+            var registrations = m_server.NodeManagerLifecycle.Registrations.ToList();
             Assert.That(registrations, Does.Contain(registrationA));
             Assert.That(registrations, Does.Contain(registrationB));
             Assert.That(registrations.Any(value => ReferenceEquals(value.NodeManager, staleManagerA.Object)), Is.False);
@@ -1817,7 +1818,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(server.RequestManager.TrackedRequestCount, Is.Zero);
             Assert.That(replacementFactoryA.CreateCount, Is.EqualTo(2));
             Assert.That(replacementFactoryB.CreateCount, Is.EqualTo(1));
-            List<NodeManagerRegistration> registrations = m_server.NodeManagerLifecycle.Registrations.ToList();
+            var registrations = m_server.NodeManagerLifecycle.Registrations.ToList();
             Assert.That(registrations, Does.Contain(replacementA));
             Assert.That(registrations, Does.Contain(replacementB));
             Assert.That(registrations, Does.Not.Contain(originalA));
@@ -8867,7 +8868,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             string namespaceUri,
             CapabilityReadProbeHistorianProvider provider)
         {
-            var manager = CreateLifecycleNodeManager(namespaceUri);
+            Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(namespaceUri);
             Mock<INodeManagerReadinessNotification> readiness =
                 manager.As<INodeManagerReadinessNotification>();
             var factory = new Mock<IAsyncNodeManagerFactory>();

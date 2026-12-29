@@ -18,6 +18,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.Logging;
 using UaLens.Connection;
+using UaLens.Subscriptions;
 using UaLens.Themes;
 using UaLens.ViewModels;
 using UaLens.Workspace;
@@ -128,7 +129,7 @@ internal sealed class ShellPresenter
             return false;
         }
 
-        Visual? current = source as Visual;
+        var current = source as Visual;
         while (current is not null)
         {
             if (current is NodeAttributesView)
@@ -249,7 +250,7 @@ internal sealed class ShellPresenter
         m_window.RequiredControl<MenuItem>("MenuThemeDarkNavy").Click += async (_, _) =>
             await m_changeThemeAsync(ThemePreset.DarkNavy).ConfigureAwait(true);
 
-        var diagnostics = m_window.RequiredControl<DiagnosticsView>("DiagnosticsPanel");
+        DiagnosticsView diagnostics = m_window.RequiredControl<DiagnosticsView>("DiagnosticsPanel");
         diagnostics.BindPublishLog(m_vm.PublishLog);
         diagnostics.BindCaptures(m_vm.Captures);
         diagnostics.HideRequested += () => SetDiagnostics(false);
@@ -260,7 +261,7 @@ internal sealed class ShellPresenter
 
     private void WireConnectionStrip()
     {
-        var history = m_window.RequiredControl<Button>("EndpointHistoryButton");
+        Button history = m_window.RequiredControl<Button>("EndpointHistoryButton");
         m_historyFlyout = new MenuFlyout();
         history.Flyout = m_historyFlyout;
         history.Click += (_, _) => RefreshHistoryFlyout();
@@ -273,7 +274,7 @@ internal sealed class ShellPresenter
 
     private void WireTabStrip()
     {
-        var tabStrip = m_window.RequiredControl<ListBox>("TabStrip");
+        ListBox tabStrip = m_window.RequiredControl<ListBox>("TabStrip");
         tabStrip.SizeChanged += (_, _) =>
         {
             if (m_vm.SelectedTab is { } selected)
@@ -362,7 +363,7 @@ internal sealed class ShellPresenter
         m_window.RequiredControl<Button>("WelcomeAddToolBtn").Click += async (_, _) =>
             await OpenCatalogAsync().ConfigureAwait(true);
 
-        var list = m_window.RequiredControl<ListBox>("WelcomeRecentList");
+        ListBox list = m_window.RequiredControl<ListBox>("WelcomeRecentList");
         list.ItemsSource = m_welcomeItems;
         list.SelectionChanged += (_, _) =>
         {
@@ -382,7 +383,7 @@ internal sealed class ShellPresenter
 
     private void BuildOpenToolMenu()
     {
-        var host = m_window.RequiredControl<MenuItem>("MenuOpenTool");
+        MenuItem host = m_window.RequiredControl<MenuItem>("MenuOpenTool");
         foreach (ToolCatalogGroup group in ToolCatalog.Build())
         {
             var groupItem = new MenuItem { Header = group.Name };
@@ -456,7 +457,7 @@ internal sealed class ShellPresenter
         tab.IsRenaming = true;
         Dispatcher.UIThread.Post(() =>
         {
-            var tabStrip = m_window.RequiredControl<ListBox>("TabStrip");
+            ListBox tabStrip = m_window.RequiredControl<ListBox>("TabStrip");
             if (tabStrip.ContainerFromItem(tab) is not { } container)
             {
                 return;
@@ -545,7 +546,10 @@ internal sealed class ShellPresenter
         });
     }
 
-    private void OnThemeChanged() => Dispatcher.UIThread.Post(SyncTheme);
+    private void OnThemeChanged()
+    {
+        Dispatcher.UIThread.Post(SyncTheme);
+    }
 
     private void UpdateWorkspacePresence()
     {
@@ -556,7 +560,7 @@ internal sealed class ShellPresenter
 
     private void RefreshActiveToolActions()
     {
-        var menu = m_window.RequiredControl<MenuItem>("MenuActiveToolActions");
+        MenuItem menu = m_window.RequiredControl<MenuItem>("MenuActiveToolActions");
         menu.Items.Clear();
         System.Collections.Generic.IReadOnlyList<MenuItem>? actions = m_vm.SelectedTab?.ContributeMenuItems();
         if (actions is { Count: > 0 })
@@ -606,7 +610,7 @@ internal sealed class ShellPresenter
         {
             return false;
         }
-        var counters = adapter.Counters;
+        SubscriptionCounters counters = adapter.Counters;
         long total = counters.DataValues + counters.EventValues + counters.KeepAlives;
         DateTime now = DateTime.UtcNow;
         if (total > m_lastActivityCount)
@@ -620,17 +624,17 @@ internal sealed class ShellPresenter
 
     private void UpdateTabStatus()
     {
-        var counters = m_window.RequiredControl<TextBlock>("SubscriptionCountersText");
-        var warning = m_window.RequiredControl<TextBlock>("StatusWarningText");
+        TextBlock counters = m_window.RequiredControl<TextBlock>("SubscriptionCountersText");
+        TextBlock warning = m_window.RequiredControl<TextBlock>("StatusWarningText");
         SubscriptionViewModel? tab = m_vm.SelectedSubscriptionTab;
-        var adapter = tab?.Adapter;
+        ISubscriptionAdapter? adapter = tab?.Adapter;
         if (tab is null || adapter is null)
         {
             counters.Text = "—";
             warning.IsVisible = false;
             return;
         }
-        var c = adapter.Counters;
+        SubscriptionCounters c = adapter.Counters;
         long received = c.DataValues + c.EventValues + c.KeepAlives;
         counters.Text =
             $"pub={adapter.CurrentPublishingInterval.TotalMilliseconds:0}ms  items={tab.Items.Count}  " +
@@ -662,7 +666,7 @@ internal sealed class ShellPresenter
         {
             m_syncing = false;
         }
-        var panel = m_window.RequiredControl<DiagnosticsView>("DiagnosticsPanel");
+        DiagnosticsView panel = m_window.RequiredControl<DiagnosticsView>("DiagnosticsPanel");
         panel.IsVisible = show;
         panel.Bind(show ? m_vm.Connection.Session : null);
     }
@@ -685,7 +689,7 @@ internal sealed class ShellPresenter
 
     private void ToggleAddressSpace()
     {
-        var menu = m_window.RequiredControl<MenuItem>("MenuToggleAddressSpace");
+        MenuItem menu = m_window.RequiredControl<MenuItem>("MenuToggleAddressSpace");
         menu.IsChecked = !menu.IsChecked;
         m_vm.IsAddressSpaceVisible = menu.IsChecked;
         ApplyAddressSpaceVisibility(menu.IsChecked);
@@ -730,7 +734,7 @@ internal sealed class ShellPresenter
 
     private void UpdateLeftStackRows()
     {
-        var grid = m_window.RequiredControl<Grid>("LeftStackGrid");
+        Grid grid = m_window.RequiredControl<Grid>("LeftStackGrid");
         if (grid.RowDefinitions.Count < 7)
         {
             return;
@@ -748,7 +752,7 @@ internal sealed class ShellPresenter
 
     private void ApplyAddressSpaceVisibility(bool show)
     {
-        var grid = m_window.RequiredControl<Grid>("MainBody");
+        Grid grid = m_window.RequiredControl<Grid>("MainBody");
         if (grid.ColumnDefinitions.Count < 3)
         {
             return;
@@ -763,7 +767,7 @@ internal sealed class ShellPresenter
         m_window.RequiredControl<MenuItem>("MenuThemeSystem").IsChecked = current == ThemePreset.System;
         m_window.RequiredControl<MenuItem>("MenuThemeLight").IsChecked = current == ThemePreset.Light;
         m_window.RequiredControl<MenuItem>("MenuThemeDark").IsChecked = current == ThemePreset.DarkStandard;
-        var navy = m_window.RequiredControl<MenuItem>("MenuThemeDarkNavy");
+        MenuItem navy = m_window.RequiredControl<MenuItem>("MenuThemeDarkNavy");
         navy.IsChecked = current == ThemePreset.DarkNavy;
         navy.IsVisible = navy.IsVisible || current == ThemePreset.DarkNavy;
     }
@@ -909,7 +913,7 @@ internal sealed class ShellPresenter
 
     private void InvokeMenu(string name)
     {
-        var item = m_window.RequiredControl<MenuItem>(name);
+        MenuItem item = m_window.RequiredControl<MenuItem>(name);
         if (item.IsEnabled)
         {
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -917,7 +921,9 @@ internal sealed class ShellPresenter
     }
 
     private IBrush Brush(string key)
-        => Application.Current?.FindResource(key) as IBrush ?? Brushes.Transparent;
+    {
+        return Application.Current?.FindResource(key) as IBrush ?? Brushes.Transparent;
+    }
 
     private static string? BuildGesture(KeyEventArgs e)
     {

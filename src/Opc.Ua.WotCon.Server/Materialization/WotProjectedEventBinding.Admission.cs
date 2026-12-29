@@ -107,8 +107,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             "Transparent activation supports Core event types without custom instance declarations.");
                     }
                 }
-                ExpandedNodeId identity = NodeId.ToExpandedNodeId(localId, m_context.NamespaceUris);
-                NodeId remoteId = ExpandedNodeId.ToNodeId(identity, source.Context.NamespaceUris);
+                var identity = NodeId.ToExpandedNodeId(localId, m_context.NamespaceUris);
+                var remoteId = ExpandedNodeId.ToNodeId(identity, source.Context.NamespaceUris);
                 if (remoteId.IsNull)
                 {
                     throw new ServiceResultException(

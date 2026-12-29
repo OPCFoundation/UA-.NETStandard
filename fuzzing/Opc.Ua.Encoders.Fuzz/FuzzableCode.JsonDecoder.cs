@@ -734,8 +734,8 @@ namespace Opc.Ua.Fuzzing
                 return true;
             }
 
-            NodeId leftLocal = ExpandedNodeId.ToNodeId(left, context.NamespaceUris);
-            NodeId rightLocal = ExpandedNodeId.ToNodeId(right, context.NamespaceUris);
+            var leftLocal = ExpandedNodeId.ToNodeId(left, context.NamespaceUris);
+            var rightLocal = ExpandedNodeId.ToNodeId(right, context.NamespaceUris);
             return !leftLocal.IsNull &&
                 !rightLocal.IsNull &&
                 leftLocal == rightLocal;
@@ -754,8 +754,8 @@ namespace Opc.Ua.Fuzzing
                     return false;
                 }
 
-                using JsonDocument left = JsonDocument.Parse(serialized);
-                using JsonDocument right = JsonDocument.Parse(serialized2);
+                using var left = JsonDocument.Parse(serialized);
+                using var right = JsonDocument.Parse(serialized2);
                 return IsJsonEquivalentText(left.RootElement, right.RootElement, context);
             }
             catch (JsonException)
@@ -795,8 +795,8 @@ namespace Opc.Ua.Fuzzing
             JsonElement right,
             IServiceMessageContext context)
         {
-            using var leftProperties = left.EnumerateObject();
-            using var rightProperties = right.EnumerateObject();
+            using JsonElement.ObjectEnumerator leftProperties = left.EnumerateObject();
+            using JsonElement.ObjectEnumerator rightProperties = right.EnumerateObject();
             while (true)
             {
                 bool leftHasValue = leftProperties.MoveNext();
@@ -1061,7 +1061,7 @@ namespace Opc.Ua.Fuzzing
 
         private static string CanonicalizeRawJson(string rawJson)
         {
-            using JsonDocument document = JsonDocument.Parse(rawJson);
+            using var document = JsonDocument.Parse(rawJson);
             using var stream = new MemoryStream();
             using (var writer = new Utf8JsonWriter(stream))
             {

@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
+using Moq.Language;
 using NUnit.Framework;
 using Opc.Ua;
 using Opc.Ua.Client;
@@ -116,7 +117,7 @@ public sealed class InspectorAndBrowserTests
     {
         var dispatcher = new GuardedDispatcher();
         var pending = new TaskCompletionSource<ReadResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var session = BrowseSession();
+        Mock<ISession> session = BrowseSession();
         session.Setup(value => value.BrowseAsync(
             null, null, 0, It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BrowseResponse
@@ -168,8 +169,8 @@ public sealed class InspectorAndBrowserTests
     public async Task ReferenceDirectionFilterControlsBrowse(int filterValue, BrowseDirection expected)
     {
         var filter = (ReferenceDirectionFilter)filterValue;
-        BrowseDirection actual = (BrowseDirection)(-1);
-        var session = BrowseSession();
+        var actual = (BrowseDirection)(-1);
+        Mock<ISession> session = BrowseSession();
         session.Setup(value => value.BrowseAsync(
             null, null, 0, It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
             .Callback<RequestHeader?, ViewDescription?, uint, ArrayOf<BrowseDescription>, CancellationToken>(
@@ -189,9 +190,9 @@ public sealed class InspectorAndBrowserTests
     [TestCase(true)]
     public async Task FailedBrowseCanRetryWithoutRebuildingSuccessfulBranches(bool badResult)
     {
-        var session = BrowseSession();
+        Mock<ISession> session = BrowseSession();
         var response = new BrowseResponse { Results = [new BrowseResult { References = [Reference("child")] }] };
-        var sequence = session.SetupSequence(value => value.BrowseAsync(
+        ISetupSequentialResult<ValueTask<BrowseResponse>> sequence = session.SetupSequence(value => value.BrowseAsync(
             null, null, 0, It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()));
         if (badResult)
         {
@@ -228,7 +229,7 @@ public sealed class InspectorAndBrowserTests
     [Test]
     public async Task RevealNodeExpandsHierarchyFromRootToTarget()
     {
-        var session = BrowseSession();
+        Mock<ISession> session = BrowseSession();
         var targetId = new NodeId("target", 0);
         session.Setup(value => value.BrowseAsync(
             null, null, 0, It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -278,7 +279,7 @@ public sealed class InspectorAndBrowserTests
     [Test]
     public async Task RevealVariableTypePreservesAndExpandsFullHierarchy()
     {
-        var session = BrowseSession();
+        Mock<ISession> session = BrowseSession();
         var targetId = new NodeId("PropertyVariableType", 0);
         var parentByChild = new Dictionary<NodeId, NodeId>
         {
@@ -355,7 +356,7 @@ public sealed class InspectorAndBrowserTests
     public async Task ContinuationFailureKeepsPartialResultAndReleasesCursorBeforeRetry(bool badResult)
     {
         ByteString cursor = new(new byte[] { 1, 2 });
-        var session = BrowseSession();
+        Mock<ISession> session = BrowseSession();
         session.SetupSequence(value => value.BrowseAsync(
             null, null, 0, It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BrowseResponse
@@ -405,7 +406,7 @@ public sealed class InspectorAndBrowserTests
     public async Task PendingBrowseIsSingleFlightAndSuccessfulEmptyNodeIsNotFailure()
     {
         var pending = new TaskCompletionSource<BrowseResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var session = BrowseSession();
+        Mock<ISession> session = BrowseSession();
         session.Setup(value => value.BrowseAsync(
             null, null, 0, It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
             .Returns(new ValueTask<BrowseResponse>(pending.Task));
@@ -427,7 +428,10 @@ public sealed class InspectorAndBrowserTests
             null, null, 0, It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    private static AppTelemetryContext Telemetry() => new(new LogRingBuffer());
+    private static AppTelemetryContext Telemetry()
+    {
+        return new(new LogRingBuffer());
+    }
 
     private static Mock<ISession> BrowseSession()
     {
@@ -436,23 +440,29 @@ public sealed class InspectorAndBrowserTests
         return session;
     }
 
-    private static ReferenceDescription Reference(string name) => new()
+    private static ReferenceDescription Reference(string name)
     {
-        NodeId = new ExpandedNodeId(name, 0),
-        ReferenceTypeId = ReferenceTypeIds.HasComponent,
-        DisplayName = new LocalizedText(name),
-        BrowseName = new QualifiedName(name),
-        NodeClass = NodeClass.Object
-    };
+        return new()
+        {
+            NodeId = new ExpandedNodeId(name, 0),
+            ReferenceTypeId = ReferenceTypeIds.HasComponent,
+            DisplayName = new LocalizedText(name),
+            BrowseName = new QualifiedName(name),
+            NodeClass = NodeClass.Object
+        };
+    }
 
-    private static ReferenceDescription Reference(NodeId nodeId, NodeClass nodeClass) => new()
+    private static ReferenceDescription Reference(NodeId nodeId, NodeClass nodeClass)
     {
-        NodeId = new ExpandedNodeId(nodeId),
-        ReferenceTypeId = ReferenceTypeIds.Organizes,
-        DisplayName = new LocalizedText(nodeId.ToString()),
-        BrowseName = new QualifiedName(nodeId.ToString()),
-        NodeClass = nodeClass
-    };
+        return new()
+        {
+            NodeId = new ExpandedNodeId(nodeId),
+            ReferenceTypeId = ReferenceTypeIds.Organizes,
+            DisplayName = new LocalizedText(nodeId.ToString()),
+            BrowseName = new QualifiedName(nodeId.ToString()),
+            NodeClass = nodeClass
+        };
+    }
 
     private sealed class GuardedDispatcher : IWorkspaceDispatcher
     {

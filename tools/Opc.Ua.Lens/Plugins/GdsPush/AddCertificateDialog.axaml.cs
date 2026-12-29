@@ -52,14 +52,14 @@ internal sealed partial class AddCertificateDialog : Window
 
     private void WireUp(TrustListBucket initialBucket)
     {
-        var destTrusted = this.RequiredControl<RadioButton>("DestTrusted");
-        var destIssuer = this.RequiredControl<RadioButton>("DestIssuer");
-        var browse = this.RequiredControl<Button>("BrowseButton");
-        var fileLabel = this.RequiredControl<TextBlock>("FileLabel");
-        var pemBox = this.RequiredControl<TextBox>("PemBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var err = this.RequiredControl<TextBlock>("ErrorLabel");
+        RadioButton destTrusted = this.RequiredControl<RadioButton>("DestTrusted");
+        RadioButton destIssuer = this.RequiredControl<RadioButton>("DestIssuer");
+        Button browse = this.RequiredControl<Button>("BrowseButton");
+        TextBlock fileLabel = this.RequiredControl<TextBlock>("FileLabel");
+        TextBox pemBox = this.RequiredControl<TextBox>("PemBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        TextBlock err = this.RequiredControl<TextBlock>("ErrorLabel");
 
         // Rejected is not a valid destination for Add (server-managed) —
         // fall back to Trusted in that case.

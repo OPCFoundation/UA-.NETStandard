@@ -284,13 +284,16 @@ namespace Opc.Ua.Tools.Tests
         /// <summary>
         /// Selects one stock owner with small live handle bounds so resource leaks are observable.
         /// </summary>
-        private static MachineryServerOptions Options() => new()
+        private static MachineryServerOptions Options()
         {
-            Parts = MachineryParts.BuildingBlocks | MachineryParts.Result,
-            InstanceNamespaceUri = "urn:opcfoundation:gms:mcp-tests",
-            MaxPinnedResultHandles = 2,
-            MaxConcurrentResultTransfers = 2
-        };
+            return new()
+            {
+                Parts = MachineryParts.BuildingBlocks | MachineryParts.Result,
+                InstanceNamespaceUri = "urn:opcfoundation:gms:mcp-tests",
+                MaxPinnedResultHandles = 2,
+                MaxConcurrentResultTransfers = 2
+            };
+        }
 
         /// <summary>The one GMS-compatible namespace-manager factory.</summary>
         private readonly Factory m_factory = new();

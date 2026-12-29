@@ -555,7 +555,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 ["urn:sourceU"] = SourceWithUnit
             };
             var resolver = new WotProjectionResolver(new MapThingResolver(map));
-            using WotDocument projection = WotDocument.Parse(Encoding.UTF8.GetBytes(SelectValueOnlyProjection));
+            using var projection = WotDocument.Parse(Encoding.UTF8.GetBytes(SelectValueOnlyProjection));
 
             WotConversionResult<WotDocument> resolved = await resolver.ResolveAsync(projection);
 

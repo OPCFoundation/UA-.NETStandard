@@ -78,7 +78,7 @@ namespace Opc.Ua.Fuzzing
         private static void DecodeVariantXml(byte[] input)
         {
             using var stream = new MemoryStream(input, writable: false);
-            using System.Xml.XmlReader reader = System.Xml.XmlReader.Create(
+            using var reader = System.Xml.XmlReader.Create(
                 stream, Utils.DefaultXmlReaderSettings());
             reader.MoveToContent();
             using var decoder = new XmlDecoder(reader, FuzzableCode.MessageContext);

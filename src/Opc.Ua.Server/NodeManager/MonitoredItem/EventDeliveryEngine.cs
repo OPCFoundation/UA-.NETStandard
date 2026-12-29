@@ -504,7 +504,7 @@ namespace Opc.Ua.Server
                     {
                         return;
                     }
-                    NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
+                    var authorization = NotificationAuthorization.Capture(session);
                     ServiceResult result = await owner
                         .ValidateEventRolePermissionsAsync(monitoredItem, e, cancellationToken)
                         .ConfigureAwait(false);

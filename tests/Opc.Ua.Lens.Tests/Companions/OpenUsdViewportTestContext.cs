@@ -65,7 +65,10 @@ namespace UaLens.Tests.Companions
             return Provider.OpenViewportAsync(Workflow.Context, Workflow.Target, cancellationToken);
         }
 
-        public OpenUsdViewportSession CreateSession() => Factory.Create(Workflow.Context.Telemetry);
+        public OpenUsdViewportSession CreateSession()
+        {
+            return Factory.Create(Workflow.Context.Telemetry);
+        }
 
         private async System.Collections.Generic.IAsyncEnumerable<OpenUsdWorkflowChange> Changes(
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -144,8 +147,10 @@ namespace UaLens.Tests.Companions
                 return Task.CompletedTask;
             }
 
-            public Task<UsdViewportStatistics> WaitForFirstFrameAsync(CancellationToken cancellationToken) =>
-                Task.FromResult(Statistics);
+            public Task<UsdViewportStatistics> WaitForFirstFrameAsync(CancellationToken cancellationToken)
+            {
+                return Task.FromResult(Statistics);
+            }
 
             public ValueTask SetCameraAsync(string? path, CancellationToken cancellationToken)
             {
@@ -171,7 +176,10 @@ namespace UaLens.Tests.Companions
                 return Capture(cancellationToken);
             }
 
-            public void Fail(Exception error) => Failed?.Invoke(this, error);
+            public void Fail(Exception error)
+            {
+                Failed?.Invoke(this, error);
+            }
 
             public ValueTask DisposeAsync()
             {
@@ -180,8 +188,10 @@ namespace UaLens.Tests.Companions
                 return ValueTask.CompletedTask;
             }
 
-            public static RetainedSceneFrame Frame() =>
-                new(2, 1, ByteString.From([1, 2, 3, 255, 4, 5, 6, 255]), 1, 1, 3);
+            public static RetainedSceneFrame Frame()
+            {
+                return new(2, 1, ByteString.From([1, 2, 3, 255, 4, 5, 6, 255]), 1, 1, 3);
+            }
         }
 
         internal sealed class TestSink : IUsdSink
@@ -195,13 +205,20 @@ namespace UaLens.Tests.Companions
                 Values.Writer.TryWrite(value);
             }
 
-            public IDisposable BeginBatch() => new Batch();
+            public IDisposable BeginBatch()
+            {
+                return new Batch();
+            }
 
-            public void ComposePrim(string primPath, OpenUsdCompositionArc arc, string? reference, bool active) =>
+            public void ComposePrim(string primPath, OpenUsdCompositionArc arc, string? reference, bool active)
+            {
                 throw new InvalidOperationException("Live telemetry must not create composition or command prims.");
+            }
 
-            public void SetTimeSample(string primPath, string propertyName, DateTime time, Variant value) =>
+            public void SetTimeSample(string primPath, string propertyName, DateTime time, Variant value)
+            {
                 throw new InvalidOperationException("Live telemetry must not create an unbounded history.");
+            }
 
             private sealed class Batch : IDisposable
             {

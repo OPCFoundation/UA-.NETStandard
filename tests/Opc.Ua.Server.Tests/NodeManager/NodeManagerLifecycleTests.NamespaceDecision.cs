@@ -33,7 +33,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             const string AliasUri = kModelNamespaceUri + ":GetterServingAlias";
             const string StagedAliasUri = kSecondModelNamespaceUri + ":GetterStagedAlias";
             master.RegisterNamespaceManager(AliasUri, serving);
-            var candidate = CreateLifecycleNodeManager(kSecondModelNamespaceUri);
+            Moq.Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kSecondModelNamespaceUri);
             bool committing = false;
             bool checkedReentry = false;
             ExecutionContext? publicationContext = null;
@@ -902,7 +902,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(host.RoutingRevision.NodeManagers, Is.EqualTo(before.NodeManagers),
                         "An alias mutation must not partially publish candidate managers.");
                     Assert.That(host.RoutingRevision.NamespaceManagers.TryGetValue(
-                        reservedNamespaceIndex, out var candidateRoutes) &&
+                        reservedNamespaceIndex, out IReadOnlyList<IAsyncNodeManager>? candidateRoutes) &&
                         candidateRoutes.Any(owner =>
                             !ReferenceEquals(owner, manager)), Is.False,
                         "The durable decision must finish before candidate routes become visible.");

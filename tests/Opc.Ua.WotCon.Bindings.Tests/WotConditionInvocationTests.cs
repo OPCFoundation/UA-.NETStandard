@@ -381,7 +381,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "resource", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document));
             WotBindingCompilation compilation = new OpcUaBindingPlanner().Compile(
                 request.Forms.Single(),

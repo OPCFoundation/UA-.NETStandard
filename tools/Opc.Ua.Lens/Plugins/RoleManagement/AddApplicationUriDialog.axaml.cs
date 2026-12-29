@@ -27,10 +27,10 @@ internal sealed partial class AddApplicationUriDialog : Window
 
     private void WireUp()
     {
-        var uriBox = this.RequiredControl<TextBox>("UriBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var err = this.RequiredControl<TextBlock>("ErrorLabel");
+        TextBox uriBox = this.RequiredControl<TextBox>("UriBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        TextBlock err = this.RequiredControl<TextBlock>("ErrorLabel");
 
         ok.Click += (_, _) =>
         {

@@ -36,8 +36,8 @@ namespace Opc.Ua.Robotics.Client
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ReferenceDescription reference = references[ii];
-                NodeId typeDefinition = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
-                NodeId nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                var typeDefinition = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                 if (!nodeId.IsNull &&
                     !typeDefinition.IsNull &&
                     await Session.NodeCache.IsTypeOfAsync(typeDefinition, wantedType, cancellationToken)
@@ -434,9 +434,9 @@ namespace Opc.Ua.Robotics.Client
             var nodes = new List<NodeId>();
             for (int ii = 0; ii < references.Count; ii++)
             {
-                NodeId typeDefinition = ExpandedNodeId.ToNodeId(
+                var typeDefinition = ExpandedNodeId.ToNodeId(
                     references[ii].TypeDefinition, Session.NamespaceUris);
-                NodeId nodeId = ExpandedNodeId.ToNodeId(references[ii].NodeId, Session.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(references[ii].NodeId, Session.NamespaceUris);
                 if (!nodeId.IsNull &&
                     !typeDefinition.IsNull &&
                     await Session.NodeCache.IsTypeOfAsync(typeDefinition, wantedType, cancellationToken)
@@ -468,7 +468,7 @@ namespace Opc.Ua.Robotics.Client
             var nodes = new List<NodeId>(references.Count);
             for (int ii = 0; ii < references.Count; ii++)
             {
-                NodeId nodeId = ExpandedNodeId.ToNodeId(references[ii].NodeId, Session.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(references[ii].NodeId, Session.NamespaceUris);
                 if (!nodeId.IsNull)
                 {
                     nodes.Add(nodeId);
@@ -760,7 +760,7 @@ namespace Opc.Ua.Robotics.Client
                     readIds.Add(new ReadValueId { NodeId = properties[ii], AttributeId = Attributes.Value });
                 }
             }
-            ArrayOf<ReadValueId> nodesToRead = readIds.ToArrayOf();
+            var nodesToRead = readIds.ToArrayOf();
             ReadResponse response = await Session.ReadAsync(
                 null,
                 0,
@@ -870,7 +870,7 @@ namespace Opc.Ua.Robotics.Client
                 for (int jj = 0; jj < references.Count; jj++)
                 {
                     ReferenceDescription reference = references[jj];
-                    NodeId target = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                    var target = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                     if (target.IsNull)
                     {
                         continue;
@@ -1254,7 +1254,7 @@ namespace Opc.Ua.Robotics.Client
             {
                 return [];
             }
-            ArrayOf<ReadValueId> nodesToRead = nodes.ToArrayOf();
+            var nodesToRead = nodes.ToArrayOf();
             ReadResponse response = await Session.ReadAsync(
                 null,
                 0,
@@ -1274,7 +1274,7 @@ namespace Opc.Ua.Robotics.Client
             var nodes = new List<NodeId>(references.Count);
             for (int ii = 0; ii < references.Count; ii++)
             {
-                NodeId nodeId = ExpandedNodeId.ToNodeId(references[ii].NodeId, Session.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(references[ii].NodeId, Session.NamespaceUris);
                 if (!nodeId.IsNull)
                 {
                     nodes.Add(nodeId);

@@ -29,7 +29,7 @@ internal static class EncodedValueIO
     public static async Task<(byte[] Bytes, EncodingFormat Format, string FileName)> LoadAsync(Window owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
-        var storage = owner.StorageProvider;
+        IStorageProvider storage = owner.StorageProvider;
         var opts = new FilePickerOpenOptions
         {
             Title = "Load OPC UA value",

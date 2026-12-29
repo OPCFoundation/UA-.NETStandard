@@ -256,7 +256,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             byte[] document,
             Dictionary<string, ByteString>? contents = null)
         {
-            ByteString bytes = ByteString.From(document);
+            var bytes = ByteString.From(document);
             contents?.Add(WotContentDigest.ToHex(WotContentDigest.Compute(bytes)), bytes);
             await registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {

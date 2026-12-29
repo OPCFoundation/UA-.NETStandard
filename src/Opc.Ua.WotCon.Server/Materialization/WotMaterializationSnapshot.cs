@@ -404,7 +404,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         group.Resources.SetItem(resource.ResourceId, resource), group.Epoch), pinned.Generation);
                 }
             }
-            var roots = selection.ToList()
+            WotResource[] roots = selection.ToList()
                 .Where(selected => selected.Resource.Enabled && selected.Version?.HasContent == true)
                 .Select(selected => PinVersion(selected.Resource, selected.Version!)).ToArray();
             var content = ImmutableDictionary.CreateBuilder<string, ByteString>(StringComparer.Ordinal);
@@ -442,7 +442,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         throw new ServiceResultException(
                             StatusCodes.BadDecodingError, "Acquired bytes do not match the captured exact Version.");
                     }
-                    ByteString captured = ByteString.From(bytes.Span.ToArray());
+                    var captured = ByteString.From(bytes.Span.ToArray());
                     content[version.DigestHex] = captured;
                     return captured;
                 }

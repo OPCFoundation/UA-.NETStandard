@@ -25,10 +25,10 @@ internal sealed partial class RangeDialog : Window
     public RangeDialog(DateTime start, DateTime end)
     {
         InitializeComponent();
-        var startPicker = this.RequiredControl<UtcDateTimePicker>("StartPicker");
-        var endPicker = this.RequiredControl<UtcDateTimePicker>("EndPicker");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        UtcDateTimePicker startPicker = this.RequiredControl<UtcDateTimePicker>("StartPicker");
+        UtcDateTimePicker endPicker = this.RequiredControl<UtcDateTimePicker>("EndPicker");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         startPicker.Value = start.Kind == DateTimeKind.Utc ? start : start.ToUniversalTime();
         endPicker.Value = end.Kind == DateTimeKind.Utc ? end : end.ToUniversalTime();

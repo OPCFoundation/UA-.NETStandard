@@ -40,13 +40,19 @@ namespace Opc.Ua.GranulateDrying.Tests
         /// Starts the actual endpoint once for this registration route.
         /// </summary>
         [OneTimeSetUp]
-        public Task StartAsync() => m_host.StartAsync();
+        public Task StartAsync()
+        {
+            return m_host.StartAsync();
+        }
 
         /// <summary>
         /// Releases the fixture's sessions and owned server resources.
         /// </summary>
         [OneTimeTearDown]
-        public async Task StopAsync() => await m_host.DisposeAsync().ConfigureAwait(false);
+        public async Task StopAsync()
+        {
+            await m_host.DisposeAsync().ConfigureAwait(false);
+        }
 
         /// <summary>
         /// Proves concrete standard types, mandatory placeholders, namespace ownership, and AMB composition.
@@ -645,7 +651,10 @@ namespace Opc.Ua.GranulateDrying.Tests
         /// <summary>
         /// Creates unique generic device names on the shared fixture endpoint.
         /// </summary>
-        private string Name() => "Dryer" + Interlocked.Increment(ref m_nextDevice);
+        private string Name()
+        {
+            return "Dryer" + Interlocked.Increment(ref m_nextDevice);
+        }
 
         /// <summary>
         /// The public runtime/client test fixture.

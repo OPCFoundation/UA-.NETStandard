@@ -571,7 +571,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(originalChannel.ClientChannelCertificate.IsEmpty, Is.True);
                 harness.Node.DataType = DataTypeIds.ByteString;
                 harness.Node.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
-                ByteString first = ByteString.From("protected-before-rebind"u8);
+                var first = ByteString.From("protected-before-rebind"u8);
                 harness.Node.Value = first;
                 using var originalOperation = new OperationContext(
                     new RequestHeader(), originalChannel, RequestType.CreateMonitoredItems,
@@ -630,7 +630,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     plaintext ? originalChannel : reboundChannel, RequestType.Publish, RequestLifetime.None)
                     .ConfigureAwait(false);
                 AssertPayload(Publish(item, publication), first);
-                ByteString next = ByteString.From("protected-after-rebind"u8);
+                var next = ByteString.From("protected-after-rebind"u8);
                 harness.Node.Value = next;
                 await harness.Node.ClearChangeMasksAsync(harness.Owner.SystemContext, false).ConfigureAwait(false);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));

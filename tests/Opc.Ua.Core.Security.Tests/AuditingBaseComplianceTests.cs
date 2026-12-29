@@ -352,8 +352,8 @@ namespace Opc.Ua.Core.Security.Tests
         {
             ExpandedNodeId[] valid =
                 [Constants.ScalarStaticInt32, Constants.ScalarStaticDouble, Constants.ScalarStaticString];
-            NodeId unknown1 = new NodeId("AuditBase_Unknown_" + Guid.NewGuid().ToString("N"), 2);
-            NodeId unknown2 = new NodeId(Guid.NewGuid(), 2);
+            var unknown1 = new NodeId("AuditBase_Unknown_" + Guid.NewGuid().ToString("N"), 2);
+            var unknown2 = new NodeId(Guid.NewGuid(), 2);
 
             await using AuditEventRecorder recorder = await StartRecorderAsync(WriteFields).ConfigureAwait(false);
 

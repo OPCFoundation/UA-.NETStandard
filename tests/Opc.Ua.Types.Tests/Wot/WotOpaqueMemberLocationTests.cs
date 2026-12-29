@@ -42,7 +42,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void EveryOpaqueMemberIsLocatedByItsOwnPointer()
         {
-            using JsonDocument parsed = JsonDocument.Parse(
+            using var parsed = JsonDocument.Parse(
                 "{\"title\":\"Tank\"," +
                 "\"uav:metadata\":{\"a\":1}," +
                 "\"count\":3,\"enabled\":true,\"absent\":null," +
@@ -51,7 +51,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"uav:actionConfiguration\":{\"c\":3}}," +
                 "[{\"uav:eventConfiguration\":{\"d\":4}}]]}");
 
-            List<WotOpaqueMember> found =
+            var found =
                 WotBindingConformance.FindOpaqueMembers(parsed.RootElement).ToList();
 
             Assert.That(
@@ -67,10 +67,10 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void APointerTokenIsEscaped()
         {
-            using JsonDocument parsed = JsonDocument.Parse(
+            using var parsed = JsonDocument.Parse(
                 "{\"a/b\":{\"c~d\":{\"uav:metadata\":{}}}}");
 
-            List<WotOpaqueMember> found =
+            var found =
                 WotBindingConformance.FindOpaqueMembers(parsed.RootElement).ToList();
 
             Assert.That(
@@ -87,10 +87,10 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void AnOpaqueValueIsNotWalkedInto()
         {
-            using JsonDocument parsed = JsonDocument.Parse(
+            using var parsed = JsonDocument.Parse(
                 "{\"uav:metadata\":{\"uav:eventConfiguration\":{\"nested\":true}}}");
 
-            List<WotOpaqueMember> found =
+            var found =
                 WotBindingConformance.FindOpaqueMembers(parsed.RootElement).ToList();
 
             Assert.Multiple(() =>
@@ -113,7 +113,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("null")]
         public void ADocumentWithNothingOpaqueReportsNothing(string json)
         {
-            using JsonDocument parsed = JsonDocument.Parse(json);
+            using var parsed = JsonDocument.Parse(json);
 
             Assert.That(
                 WotBindingConformance.FindOpaqueMembers(parsed.RootElement), Is.Empty);

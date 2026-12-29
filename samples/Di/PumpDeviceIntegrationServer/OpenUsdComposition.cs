@@ -88,7 +88,7 @@ namespace Pumps
                 OpenUsdRepresentationState plantRep = SystemContext.CreateRepresentation(
                     deviceSet, m_plantStage.NodeId, PlantPrimPath, ns);
 
-                NodeId pumpTypeId = NodeId.Create(
+                var pumpTypeId = NodeId.Create(
                     Opc.Ua.Pumps.ObjectTypes.PumpType,
                     Opc.Ua.Pumps.Namespaces.Pumps,
                     Context.NamespaceUris);

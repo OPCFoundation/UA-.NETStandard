@@ -371,7 +371,7 @@ namespace Opc.Ua.Recycling
             Stream model = typeof(RecyclingCoordinator).Assembly
                 .GetManifestResourceStream("Recycling.Model.xml")
                 ?? throw new InvalidOperationException("The compiled sample model identity resource is missing.");
-            await using var modelLifetime = model.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable modelLifetime = model.ConfigureAwait(false);
             byte[] modelHash = await SHA256.HashDataAsync(model, cancellationToken).ConfigureAwait(false);
             hash.AppendData(JournalModelHash(modelHash));
             return Convert.ToHexString(hash.GetHashAndReset());
@@ -523,7 +523,7 @@ namespace Opc.Ua.Recycling
         {
             ProcessParticipant? existing = before.Participants.Span.ToArray()
                 .FirstOrDefault(participant => participant.Process == command.Process);
-            var participants = before.Participants.Span.ToArray().ToList();
+            List<ProcessParticipant> participants = before.Participants.Span.ToArray().ToList();
             if (command.Kind == RecyclingCommandKind.Register)
             {
                 if ((existing != null && existing.Identity != principal.Identity) ||

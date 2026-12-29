@@ -320,7 +320,10 @@ namespace UaLens.Plugins.Companions.Providers
             /// <summary>
             /// Tests equality of the immutable preflight observations.
             /// </summary>
-            public bool Matches(TaskEvidence current) => this == current;
+            public bool Matches(TaskEvidence current)
+            {
+                return this == current;
+            }
         }
     }
 }

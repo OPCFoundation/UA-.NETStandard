@@ -75,7 +75,7 @@ namespace AggregationServer
             }
             try
             {
-                using WotDocument document = WotDocument.Parse(content.Memory, options);
+                using var document = WotDocument.Parse(content.Memory, options);
                 if (!document.TryGetNativeProjection(out JsonElement native))
                 {
                     IReadOnlyDictionary<string, ByteString> declarations =
@@ -208,7 +208,7 @@ namespace AggregationServer
                 native.WriteTo(writer);
                 writer.WriteEndObject();
             }
-            using WotDocument partition = WotDocument.Parse(output.ToArray(), options);
+            using var partition = WotDocument.Parse(output.ToArray(), options);
             WotConversionResult<UANodeSet> extracted = WotNodeSetConverter.ToNodeSetResult(partition, options);
             if (!extracted.Success || extracted.Value is null)
             {

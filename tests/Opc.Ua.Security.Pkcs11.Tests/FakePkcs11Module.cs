@@ -696,7 +696,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             ECParameters ecc = m_eccKey.ExportParameters(false);
             byte[] point = [0x04, .. ecc.Q.X!, .. ecc.Q.Y!];
             byte[] curve;
-            using (Certificate eccCertificate = Certificate.FromRawData(EccCertificate))
+            using (var eccCertificate = Certificate.FromRawData(EccCertificate))
             {
                 curve = eccCertificate.PublicKey.EncodedParameters?.RawData ??
                     throw new InvalidOperationException("The ECC test certificate carries no curve parameters.");
@@ -845,7 +845,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             ECParameters parameters = signer.ExportParameters(false);
             byte[] point = [0x04, .. parameters.Q.X!, .. parameters.Q.Y!];
             byte[] curve;
-            using (Certificate eccCertificate = Certificate.FromRawData(EccCertificate))
+            using (var eccCertificate = Certificate.FromRawData(EccCertificate))
             {
                 // The token's ECC key is P-256 too, so its certificate names the same curve.
                 curve = eccCertificate.PublicKey.EncodedParameters!.RawData;

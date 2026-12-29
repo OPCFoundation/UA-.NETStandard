@@ -278,7 +278,7 @@ namespace Opc.Ua.Server
 
                         try
                         {
-                            using Certificate cert = Certificate.FromRawData(certIdent.RawData);
+                            using var cert = Certificate.FromRawData(certIdent.RawData);
                             ConsiderCertificate(cert, certIdent.CertificateType);
                         }
                         catch (Exception ex)

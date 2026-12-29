@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using NUnit.Framework;
 using Opc.Ua;
+using Opc.Ua.PubSub.Encoding;
 using UaLens.Plugins.PubSub;
 
 namespace UaLens.Tests.PubSub;

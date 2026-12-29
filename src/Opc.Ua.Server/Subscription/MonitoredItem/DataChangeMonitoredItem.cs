@@ -846,7 +846,7 @@ namespace Opc.Ua.Server
                     Generation,
                     out emission);
             }
-            using var emissionLease = emission;
+            using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
             if (!admitted)
             {
                 return;

@@ -43,10 +43,10 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
-            DateTimeUtc acquiredTimestamp = (DateTimeUtc)acquired;
+            var acquiredTimestamp = (DateTimeUtc)acquired;
             var provider = new TestMeasurementProvider(Snapshot(
                 "plant/line-1",
                 new EcmMeasurementReading(
@@ -135,7 +135,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var acquired = new DateTime(2026, 8, 14, 9, 20, 0, DateTimeKind.Utc);
             EcmMeasurementReading reading;
@@ -303,7 +303,7 @@ namespace Opc.Ua.ECM.Tests
             ushort ecmNamespace = manager.SystemContext.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var firstTime = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var secondTime = new DateTime(2026, 8, 14, 9, 10, 12, DateTimeKind.Utc);
-            DateTimeUtc secondTimestamp = (DateTimeUtc)secondTime;
+            var secondTimestamp = (DateTimeUtc)secondTime;
             var provider = new TestMeasurementProvider(
                 Snapshot("meter/initial",
                     FloatReading(nameof(BrowseNames.AcActivePowerTotal), 10f,
@@ -683,7 +683,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var units = new Mock<EUInformation> { CallBase = true };
             units.Setup(value => value.Clone()).Returns(() => units.Object);
@@ -994,7 +994,7 @@ namespace Opc.Ua.ECM.Tests
                     : Variant.From(numbers.ToArrayOf())
             };
             EcmMeasurementSnapshot invalidSnapshot = Snapshot("meter/rejected", invalid);
-            var provider = refresh
+            TestMeasurementProvider provider = refresh
                 ? new TestMeasurementProvider(
                     Snapshot("meter/original",
                         FloatReading(nameof(BrowseNames.DcCurrent), 7f, StatusCodes.Good, acquired)),
@@ -1051,7 +1051,7 @@ namespace Opc.Ua.ECM.Tests
                 StatusCode = quality,
                 SourceTimestamp = acquired.AddSeconds(1)
             });
-            var provider = refresh
+            TestMeasurementProvider provider = refresh
                 ? new TestMeasurementProvider(Snapshot("meter/original", initial), invalid)
                 : new TestMeasurementProvider(invalid);
             BaseObjectState parent = await AddParentAsync(manager, "SelfCloningDevice");
@@ -1089,7 +1089,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             await AddAccuracyDomainsFolderAsync(manager, ecmNamespace);
             ArrayOf<EnumValueType> classes = new EnumValueType[]
@@ -1144,7 +1144,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             byte[] identifier = [1, 2, 3];
             var accuracyDomainId = new NodeId(new ByteString(identifier.AsMemory()), ecmNamespace);
@@ -1273,7 +1273,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var translations = new Dictionary<string, string>
             {
@@ -1350,7 +1350,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             await AddAccuracyDomainsFolderAsync(manager, ecmNamespace);
             object[] arguments = [new System.Text.StringBuilder("A")];
@@ -1361,7 +1361,7 @@ namespace Opc.Ua.ECM.Tests
                 var browseName = new QualifiedName("UnsupportedLocalizedAccuracy", ecmNamespace);
                 await Assert.ThrowsAsync<ArgumentException>(async () =>
                     await manager.CreateAccuracyDomainAsync(browseName, new[] { metadata }.ToArrayOf()));
-                NodeId folderId = NodeId.Create(Objects.AccuracyDomains, Namespaces.ECM, context.NamespaceUris);
+                var folderId = NodeId.Create(Objects.AccuracyDomains, Namespaces.ECM, context.NamespaceUris);
                 NodeState folder = manager.FindPredefinedNode(folderId) ??
                     throw new InvalidOperationException("The accuracy folder is missing.");
                 Assert.That(folder.FindChild(context, browseName), Is.Null);
@@ -1526,7 +1526,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             await AddAccuracyDomainsFolderAsync(manager, ecmNamespace);
             var browseName = new QualifiedName("InvalidAccuracy", ecmNamespace);
@@ -1541,7 +1541,7 @@ namespace Opc.Ua.ECM.Tests
             await Assert.ThrowsAsync<ArgumentException>(async () =>
                 await manager.CreateAccuracyDomainAsync(browseName, new[] { first, second }.ToArrayOf()));
 
-            NodeId folderId = NodeId.Create(Objects.AccuracyDomains, Namespaces.ECM, context.NamespaceUris);
+            var folderId = NodeId.Create(Objects.AccuracyDomains, Namespaces.ECM, context.NamespaceUris);
             NodeState folder = manager.FindPredefinedNode(folderId) ??
                 throw new InvalidOperationException("The accuracy folder is missing.");
             Assert.That(folder.FindChild(context, browseName), Is.Null);
@@ -1557,7 +1557,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             await AddAccuracyDomainsFolderAsync(manager, ecmNamespace);
             AccuracyDomainState domain = await manager.CreateAccuracyDomainAsync(
@@ -2026,7 +2026,7 @@ namespace Opc.Ua.ECM.Tests
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
             ushort ecmNamespace = manager.SystemContext.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             var acquired = new DateTime(2026, 8, 14, 12, 0, 0, DateTimeKind.Utc);
-            DateTimeUtc acquiredTimestamp = (DateTimeUtc)acquired;
+            var acquiredTimestamp = (DateTimeUtc)acquired;
             var provider = new TestMeasurementProvider(
                 Snapshot("meter/available",
                     FloatReading(nameof(BrowseNames.DcCurrent), 6.25f,

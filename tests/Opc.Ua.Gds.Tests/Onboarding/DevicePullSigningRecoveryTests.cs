@@ -84,16 +84,16 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             PullDcaSigningBinding binding;
             PullDcaCredentials prior;
             PullDcaCredentials fresh;
-            using (var files = OpenFiles())
+            using (PushRegistrarCheckpointFiles files = OpenFiles())
             {
                 DevicePullJournal journal = CreateJournal(files);
-                using var keys = CreateKeys(files, journal);
+                using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
                 using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
                 binding = await PrepareBindingAsync(keys, reorderedNamespaces: true).ConfigureAwait(false);
                 prior = Issue(binding.SigningRequest, kApplicationUri, "CN=Prior");
                 fresh = Issue(binding.SigningRequest, kApplicationUri, "CN=Renamed by authority");
-                using Certificate first = Certificate.FromRawData(prior.Certificate);
-                using Certificate second = Certificate.FromRawData(fresh.Certificate);
+                using var first = Certificate.FromRawData(prior.Certificate);
+                using var second = Certificate.FromRawData(fresh.Certificate);
                 using RSA firstKey = first.GetRSAPublicKey()!;
                 using RSA secondKey = second.GetRSAPublicKey()!;
                 Assert.That(firstKey.ExportParameters(false).Modulus,
@@ -108,7 +108,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     [s_profile.CertificateTypeId], [ByteString.From(callerBytes)]).ConfigureAwait(false);
                 Array.Fill(callerBytes, (byte)0);
                 await StartJournalAsync(journal, binding).ConfigureAwait(false);
-                await using var session = CreateSession();
+                await using SessionRequestContextTestContext session = CreateSession();
                 PullDcaSigningBinding resolved = await ResolveAsync(journal, binding, session).ConfigureAwait(false);
                 var recovery = new DevicePullSigningRecovery(
                     journal, keys, _ => Task.FromResult(session.ManagedSession));
@@ -125,11 +125,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     It.IsAny<ValidationOptions>(), It.IsAny<CancellationToken>()), Times.Never);
             }
 
-            using var reopened = OpenFiles();
+            using PushRegistrarCheckpointFiles reopened = OpenFiles();
             DevicePullJournal restarted = CreateJournal(reopened);
-            using var reopenedKeys = CreateKeys(reopened, restarted);
+            using DevicePullSigningKeyStore reopenedKeys = CreateKeys(reopened, restarted);
             await reopenedKeys.ReconcileStagedAsync().ConfigureAwait(false);
-            await using var newSession = CreateSession();
+            await using SessionRequestContextTestContext newSession = CreateSession();
             PullDcaSigningBinding resumed = await ResolveAsync(restarted, binding, newSession).ConfigureAwait(false);
             await reopenedKeys.RestoreSigningRequestAsync(resumed).ConfigureAwait(false);
             var restartedRecovery = new DevicePullSigningRecovery(
@@ -172,16 +172,16 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("malformed")]
         public async Task BaselineQueriesPreserveErrorsAndFallbackToAllGroups(string scenario)
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding prepared = await PrepareBindingAsync(keys).ConfigureAwait(false);
             PullDcaCredentials prior = Issue(prepared.SigningRequest, kApplicationUri, "CN=Prior");
-            await using var session = CreateSession();
-            NodeId getCertificates = ExpandedNodeId.ToNodeId(
+            await using SessionRequestContextTestContext session = CreateSession();
+            var getCertificates = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_GetCertificates, session.MessageContext.NamespaceUris);
-            NodeId start = ExpandedNodeId.ToNodeId(
+            var start = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_StartSigningRequest,
                 session.MessageContext.NamespaceUris);
             int baselineCalls = 0;
@@ -225,7 +225,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         Results = results
                     });
                 }
-                var method = ((CallRequest)request).MethodsToCall[0];
+                CallMethodRequest method = ((CallRequest)request).MethodsToCall[0];
                 if (method.MethodId == start)
                 {
                     starts++;
@@ -328,22 +328,22 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InvalidBaselineCertificatePreventsSigningDispatch()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding prepared = await PrepareBindingAsync(keys).ConfigureAwait(false);
-            await using var session = CreateSession();
-            NodeId getCertificates = ExpandedNodeId.ToNodeId(
+            await using SessionRequestContextTestContext session = CreateSession();
+            var getCertificates = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_GetCertificates, session.MessageContext.NamespaceUris);
-            NodeId start = ExpandedNodeId.ToNodeId(
+            var start = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_StartSigningRequest,
                 session.MessageContext.NamespaceUris);
             int baselineCalls = 0;
             int starts = 0;
             session.Handler = (request, _) =>
             {
-                var method = ((CallRequest)request).MethodsToCall[0];
+                CallMethodRequest method = ((CallRequest)request).MethodsToCall[0];
                 if (method.MethodId == start)
                 {
                     starts++;
@@ -381,11 +381,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var files = new PushRegistrarCheckpointFiles(
                 Path.Combine(m_directory, "checkpoints"), fileSystem.Object);
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding prepared = await PrepareBindingAsync(keys).ConfigureAwait(false);
-            await using var session = CreateSession();
-            NodeId getCertificates = ExpandedNodeId.ToNodeId(
+            await using SessionRequestContextTestContext session = CreateSession();
+            var getCertificates = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_GetCertificates, session.MessageContext.NamespaceUris);
             int starts = 0;
             session.Handler = (request, _) =>
@@ -428,13 +428,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task UnknownStartRetainsBaselineAndDoesNotDispatchAgain()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding prepared = await PrepareBindingAsync(keys).ConfigureAwait(false);
-            await using var session = CreateSession();
-            NodeId getCertificates = ExpandedNodeId.ToNodeId(
+            await using SessionRequestContextTestContext session = CreateSession();
+            var getCertificates = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_GetCertificates, session.MessageContext.NamespaceUris);
             int starts = 0;
             session.Handler = (request, _) =>
@@ -475,14 +475,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ConsumedFinishUsesDeviceRecoveryBeforePublishingAndInstalling()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
             await keys.RecordAssignmentsAsync(binding with { RequestId = NodeId.Null }, [], []).ConfigureAwait(false);
             await StartJournalAsync(journal, binding).ConfigureAwait(false);
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             PullDcaSigningBinding resolved = await ResolveAsync(journal, binding, session).ConfigureAwait(false);
             PullDcaCredentials candidate = Issue(binding.SigningRequest, kApplicationUri, "CN=Renamed");
             var recovery = new DevicePullSigningRecovery(journal, keys, _ => Task.FromResult(session.ManagedSession));
@@ -571,9 +571,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("missing-baseline")]
         public async Task RecoveryRejectsMismatchedBindingKeyCertificateTrustAndChannel(string scenario)
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
             if (scenario != "missing-baseline")
@@ -582,7 +582,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     binding with { RequestId = NodeId.Null }, [], []).ConfigureAwait(false);
             }
             await StartJournalAsync(journal, binding).ConfigureAwait(false);
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             PullDcaSigningBinding resolved = await ResolveAsync(journal, binding, session).ConfigureAwait(false);
             ByteString signingRequest = scenario == "key"
                 ? ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(m_identity).AsSpan())
@@ -644,9 +644,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task BaselineFromDifferentAttemptCannotAuthorizeReplacement()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding first = await PrepareBindingAsync(keys).ConfigureAwait(false);
             await keys.RecordAssignmentsAsync(first with { RequestId = NodeId.Null }, [], []).ConfigureAwait(false);
@@ -656,7 +656,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             await files.WriteAsync(AssignmentKey(replacement.AttemptId), baseline, CancellationToken.None)
                 .ConfigureAwait(false);
             await StartJournalAsync(journal, replacement).ConfigureAwait(false);
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             PullDcaSigningBinding resolved = await ResolveAsync(journal, replacement, session).ConfigureAwait(false);
             var recovery = new DevicePullSigningRecovery(journal, keys, _ => Task.FromResult(session.ManagedSession));
             PullDcaCredentials candidate = Issue(replacement.SigningRequest, kApplicationUri, "CN=Issued");
@@ -675,16 +675,16 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task CorruptBaselineDoesNotPublishReceipt()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
             await keys.RecordAssignmentsAsync(binding with { RequestId = NodeId.Null }, [], []).ConfigureAwait(false);
             await files.WriteAsync(AssignmentKey(binding.AttemptId), new byte[] { 1, 2 }, CancellationToken.None)
                 .ConfigureAwait(false);
             await StartJournalAsync(journal, binding).ConfigureAwait(false);
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             PullDcaSigningBinding resolved = await ResolveAsync(journal, binding, session).ConfigureAwait(false);
             var recovery = new DevicePullSigningRecovery(journal, keys, _ => Task.FromResult(session.ManagedSession));
             PullDcaCredentials candidate = Issue(binding.SigningRequest, kApplicationUri, "CN=Issued");
@@ -704,14 +704,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("channel")]
         public async Task ResetOrChannelChangeDuringRecoveryPreventsPublication(string transition)
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
             await keys.RecordAssignmentsAsync(binding with { RequestId = NodeId.Null }, [], []).ConfigureAwait(false);
             await StartJournalAsync(journal, binding).ConfigureAwait(false);
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             PullDcaSigningBinding resolved = await ResolveAsync(journal, binding, session).ConfigureAwait(false);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -839,7 +839,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             PullDcaSigningBinding binding,
             SessionRequestContextTestContext session)
         {
-            ArrayOf<string> namespaces = session.MessageContext.NamespaceUris.ToArrayOf();
+            var namespaces = session.MessageContext.NamespaceUris.ToArrayOf();
             DevicePullJournalCheckpoint current = await journal.ReadForSessionAsync(namespaces).ConfigureAwait(false);
             Assert.That(current.Binding.AttemptId, Is.EqualTo(binding.AttemptId));
             return await journal.ResolveAsync(

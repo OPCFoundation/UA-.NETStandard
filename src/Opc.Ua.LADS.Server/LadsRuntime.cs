@@ -147,7 +147,7 @@ namespace Opc.Ua.LADS.Server
             {
                 if (m_deviceSet == null)
                 {
-                    NodeId id = NodeId.Create(Opc.Ua.Di.Objects.DeviceSet, DiNodeManager.DiNamespaceUri, NamespaceUris);
+                    var id = NodeId.Create(Opc.Ua.Di.Objects.DeviceSet, DiNodeManager.DiNamespaceUri, NamespaceUris);
                     m_deviceSet = Manager.FindPredefinedNode(id) ??
                         throw ServiceResultException.Create(
                             StatusCodes.BadConfigurationError,

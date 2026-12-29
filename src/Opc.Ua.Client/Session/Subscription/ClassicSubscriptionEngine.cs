@@ -744,7 +744,7 @@ namespace Opc.Ua.Client
                 if (notificationMessage.NotificationData.Count > 0)
                 {
                     Subscription? owner = republished ? FindSubscription(subscriptionId) : null;
-                    var handle = owner != null
+                    AcknowledgementHandle handle = owner != null
                         ? new AcknowledgementHandle(owner.GetAcknowledgementScope(), notificationMessage.SequenceNumber)
                         : default;
                     if (!republished || !m_endedRepublishHandles.Contains(handle))
@@ -1288,7 +1288,7 @@ namespace Opc.Ua.Client
             task.ContinueWith(
                 static (completed, state) =>
                 {
-                    var (engine, count) = ((ClassicSubscriptionEngine, int))state!;
+                    (ClassicSubscriptionEngine? engine, int count) = ((ClassicSubscriptionEngine, int))state!;
                     if (completed.IsFaulted)
                     {
                         engine.m_logger.AcknowledgementDecisionFailed(completed.Exception, count);

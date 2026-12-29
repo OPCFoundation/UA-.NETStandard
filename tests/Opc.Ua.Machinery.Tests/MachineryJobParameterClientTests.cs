@@ -44,7 +44,7 @@ namespace Opc.Ua.Machinery.Tests
                 }.ToArrayOf()
             };
 
-            MachineryJobOrderParameters planned = MachineryJobOrderParameters.FromJobOrder(order);
+            var planned = MachineryJobOrderParameters.FromJobOrder(order);
 
             Assert.That(planned.JobName[0].Text, Is.EqualTo("Batch"));
             Assert.That(planned.OrderNumbers.Count, Is.EqualTo(2));
@@ -97,7 +97,7 @@ namespace Opc.Ua.Machinery.Tests
                 }.ToArrayOf()
             };
 
-            MachineryJobOrderParameters planned = MachineryJobOrderParameters.FromJobOrder(order);
+            var planned = MachineryJobOrderParameters.FromJobOrder(order);
 
             Assert.That(planned.Overproduction, Is.True);
             Assert.That(
@@ -145,7 +145,7 @@ namespace Opc.Ua.Machinery.Tests
                 }.ToArrayOf()
             };
 
-            MachineryJobResponseParameters actual =
+            var actual =
                 MachineryJobResponseParameters.FromJobResponse(response);
 
             Assert.That(actual.JobName[0].Text, Is.EqualTo("Batch"));
@@ -173,7 +173,7 @@ namespace Opc.Ua.Machinery.Tests
         [Test]
         public void AnEmptyResponseReadsAsNothingCarried()
         {
-            MachineryJobResponseParameters actual = MachineryJobResponseParameters.FromJobResponse(
+            var actual = MachineryJobResponseParameters.FromJobResponse(
                 new V2.ISA95JobResponseDataType { JobResponseID = "R-0", JobOrderID = "J-0" });
 
             Assert.That(actual.RunsCompleted, Is.Null);

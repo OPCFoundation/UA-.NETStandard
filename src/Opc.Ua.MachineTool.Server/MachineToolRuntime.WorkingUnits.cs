@@ -111,8 +111,8 @@ namespace Opc.Ua.MachineTool.Server
                     }
                     if (!initializing &&
                         (m_workingUnits[spindle.Name] is not SpindleMonitoringState state ||
-                            (state.Override != null) != spindle.Override.HasValue ||
-                            (state.IsUsedAsAxis != null) != spindle.IsUsedAsAxis.HasValue))
+                            state.Override != null != spindle.Override.HasValue ||
+                            state.IsUsedAsAxis != null != spindle.IsUsedAsAxis.HasValue))
                     {
                         throw Configuration("A refresh cannot change spindle type or optional-member selection.");
                     }

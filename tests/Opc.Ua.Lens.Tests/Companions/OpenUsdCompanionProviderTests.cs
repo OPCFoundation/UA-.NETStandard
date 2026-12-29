@@ -427,7 +427,7 @@ public sealed class OpenUsdCompanionProviderTests
         var session = new CellProviderTestSession(ModelUri);
         var folder = new NodeId("assets", session.NamespaceIndex);
         session.Children[(s_stage, "Assets")] = folder;
-        ByteString continuation = ByteString.From([1, 2, 3]);
+        var continuation = ByteString.From([1, 2, 3]);
         session.Session.Setup(item => item.BrowseAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                 It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))

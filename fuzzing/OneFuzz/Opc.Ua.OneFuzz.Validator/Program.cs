@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -171,7 +172,7 @@ namespace Opc.Ua.OneFuzz
         {
             using var assembly = new CallbackAssembly(path);
             Stream output = Console.OpenStandardOutput();
-            await using var outputDisposal = output.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable outputDisposal = output.ConfigureAwait(false);
             using var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = true });
             writer.WriteStartObject();
             writer.WriteString("assembly", Path.GetFileName(path));
@@ -198,7 +199,7 @@ namespace Opc.Ua.OneFuzz
             List<(TargetArea Area, TargetSpec Target, int Inputs)> replays)
         {
             var stream = new FileStream(report, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            await using var streamDisposal = stream.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable streamDisposal = stream.ConfigureAwait(false);
             using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
             writer.WriteStartObject();
             writer.WriteNumber("schemaVersion", 1);

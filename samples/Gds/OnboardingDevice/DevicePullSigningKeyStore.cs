@@ -243,7 +243,7 @@ namespace OnboardingDevice
                 {
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
                 }
-                using Certificate assigned = Certificate.FromRawData(copies[i]);
+                using var assigned = Certificate.FromRawData(copies[i]);
                 if (!assigned.RawData.AsSpan().SequenceEqual(copies[i].Span))
                 {
                     throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
@@ -349,7 +349,7 @@ namespace OnboardingDevice
                 {
                     throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
                 }
-                using Certificate issued = Certificate.FromRawData(credentials.Certificate);
+                using var issued = Certificate.FromRawData(credentials.Certificate);
                 if (!issued.RawData.AsSpan().SequenceEqual(credentials.Certificate.Span))
                 {
                     throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
@@ -442,7 +442,7 @@ namespace OnboardingDevice
                 }
                 StagedKey staged = await RequireStagedAsync(cancellationToken).ConfigureAwait(false);
                 RequireMatch(staged, checkpoint.Binding.SigningKeyCertificate, checkpoint.Binding.SigningRequest);
-                using Certificate issued = Certificate.FromRawData(issuedCertificate);
+                using var issued = Certificate.FromRawData(issuedCertificate);
                 Certificate retained = await LoadKeyAsync(staged.Certificate, cancellationToken).ConfigureAwait(false);
                 try
                 {
@@ -670,7 +670,7 @@ namespace OnboardingDevice
         /// </summary>
         private async ValueTask<Certificate> LoadKeyAsync(ByteString certificate, CancellationToken ct)
         {
-            using Certificate expected = Certificate.FromRawData(certificate);
+            using var expected = Certificate.FromRawData(certificate);
             using ICertificateStore store = OpenStore();
             if (!store.SupportsLoadPrivateKey)
             {
@@ -730,7 +730,7 @@ namespace OnboardingDevice
         /// </summary>
         private async ValueTask DeleteKeyAsync(ByteString certificate, CancellationToken ct)
         {
-            using Certificate expected = Certificate.FromRawData(certificate);
+            using var expected = Certificate.FromRawData(certificate);
             using ICertificateStore store = OpenStore();
             using CertificateCollection initial = await store.FindByThumbprintAsync(expected.Thumbprint, ct)
                 .ConfigureAwait(false);
@@ -798,7 +798,7 @@ namespace OnboardingDevice
                 {
                     throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
                 }
-                using Certificate issuer = Certificate.FromRawData(bytes);
+                using var issuer = Certificate.FromRawData(bytes);
                 if (!issuer.RawData.AsSpan().SequenceEqual(bytes.Span))
                 {
                     throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
@@ -888,7 +888,7 @@ namespace OnboardingDevice
                     {
                         throw new InvalidDataException("The assignment baseline contains an incomplete entry.");
                     }
-                    using Certificate certificate = Certificate.FromRawData(bytes);
+                    using var certificate = Certificate.FromRawData(bytes);
                     if (!certificate.RawData.AsSpan().SequenceEqual(bytes.Span))
                     {
                         throw new InvalidDataException("The assignment baseline contains invalid DER.");

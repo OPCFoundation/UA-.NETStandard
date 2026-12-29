@@ -43,7 +43,7 @@ namespace Opc.Ua.Types.Tests.Wot
                         "<ExpandedNodeId><Identifier>svr=1;ns=1;i=42</Identifier></ExpandedNodeId></Value>")
                 }
             ];
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Namespaces.OpcUa, "urn:review:b", "urn:review:a"]);
             context.ServerUris = new StringTable(["urn:remote"]);
             WotNodeSetConverterOptions options = IndependentOptions();
@@ -421,7 +421,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static ServiceMessageContext CreateRemoteIdentityContext(ArrayOf<string> remotes, string kind)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Namespaces.OpcUa, "urn:review:b", "urn:review:a"]);
             context.ServerUris = new StringTable(kind switch
             {

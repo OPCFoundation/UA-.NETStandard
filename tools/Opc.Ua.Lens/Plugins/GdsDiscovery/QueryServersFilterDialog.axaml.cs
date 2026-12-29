@@ -17,12 +17,12 @@ internal sealed partial class QueryServersFilterDialog : Window
     public QueryServersFilterDialog(QueryServersFilter initial)
     {
         InitializeComponent();
-        var appName = this.RequiredControl<TextBox>("AppNameBox");
-        var appUri = this.RequiredControl<TextBox>("AppUriBox");
-        var productUri = this.RequiredControl<TextBox>("ProductUriBox");
-        var caps = this.RequiredControl<TextBox>("CapabilitiesBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        TextBox appName = this.RequiredControl<TextBox>("AppNameBox");
+        TextBox appUri = this.RequiredControl<TextBox>("AppUriBox");
+        TextBox productUri = this.RequiredControl<TextBox>("ProductUriBox");
+        TextBox caps = this.RequiredControl<TextBox>("CapabilitiesBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         appName.Text = initial.ApplicationName ?? string.Empty;
         appUri.Text = initial.ApplicationUri ?? string.Empty;
@@ -54,8 +54,10 @@ internal sealed partial class QueryServersFilterDialog : Window
         cancel.Click += (_, _) => Close(null);
     }
 
-    private static string? NullIfBlank(string? s) =>
-        string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    private static string? NullIfBlank(string? s)
+    {
+        return string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    }
 
     private void InitializeComponent()
     {

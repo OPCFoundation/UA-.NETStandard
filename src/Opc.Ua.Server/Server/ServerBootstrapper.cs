@@ -275,7 +275,7 @@ namespace Opc.Ua.Server
                 // CreateMasterNodeManagerAsync is an extensibility point returning the public
                 // IMasterNodeManager, so this is the single place the internal capability is
                 // resolved; the lifecycle and hosted NodeManagers receive it explicitly.
-                IDynamicNodeManagerHost? host = masterNodeManager as IDynamicNodeManagerHost;
+                var host = masterNodeManager as IDynamicNodeManagerHost;
                 m_host.NodeManagerHost = host;
                 if (host is not null)
                 {

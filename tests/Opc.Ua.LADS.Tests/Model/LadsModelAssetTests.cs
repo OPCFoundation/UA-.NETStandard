@@ -208,8 +208,8 @@ namespace Opc.Ua.LADS.Tests.Model
             Dictionary<NodeId, NodeState> nodes = LadsTestContext.IndexNodes(
                 context,
                 new NodeStateCollection().AddLadsTypeSystem(context));
-            NodeId baseId = NodeId.Create(expected, Machinery.Namespaces.Machinery, context.NamespaceUris);
-            NodeId typeId = NodeId.Create(ladsType, LadsModel.NamespaceUri, context.NamespaceUris);
+            var baseId = NodeId.Create(expected, Machinery.Namespaces.Machinery, context.NamespaceUris);
+            var typeId = NodeId.Create(ladsType, LadsModel.NamespaceUri, context.NamespaceUris);
             Assert.Multiple(() =>
             {
                 Assert.That(nodes.TryGetValue(baseId, out NodeState? baseType), Is.True);

@@ -335,8 +335,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             foreach (CanonicalViewDefinition definition in definitions.Values.OrderBy(
                 definition => definition.ResourceXid, StringComparer.Ordinal))
             {
-                ExpandedNodeId viewId = ExpandedNodeId.Parse(definition.ViewNodeId);
-                ExpandedNodeId resourceId = ExpandedNodeId.Parse(definition.ResourceNodeId);
+                var viewId = ExpandedNodeId.Parse(definition.ViewNodeId);
+                var resourceId = ExpandedNodeId.Parse(definition.ResourceNodeId);
                 WotCanonicalViewPublication? previousView = FindCanonicalView(expected, definition.ResourceXid);
                 if (!members.TryGetValue(definition.ResourceXid, out HashSet<string>? membership))
                 {
@@ -374,7 +374,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 references.Add(new WotCanonicalViewReference(viewId, hasProjection, resourceId, true));
                 string versionNode = CanonicalRoleId(allocationNamespaceUri, "view-version", definition.ViewNodeId);
                 ClaimCanonicalRole(roles, versionNode, "version:" + definition.ResourceXid);
-                ExpandedNodeId versionId = ExpandedNodeId.Parse(versionNode);
+                var versionId = ExpandedNodeId.Parse(versionNode);
                 nodes.Add(new WotCanonicalViewNode(
                     versionId, definition.ResourceXid, WotCanonicalViewNodeRole.ViewVersion, NodeClass.Variable,
                     new WotBrowsePathElement(null, "ViewVersion"), new ExpandedNodeId(Ua.VariableTypeIds.PropertyType),
@@ -393,8 +393,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         allocationNamespaceUri, "projection-root", child.ViewNodeId, definition.ViewNodeId, link.Key);
                     ClaimCanonicalRole(roles, wrapperNode, "group:" + definition.ResourceXid + ":" + link.Key);
                     ClaimCanonicalRole(roles, propertyNode, "root:" + definition.ResourceXid + ":" + link.Key);
-                    ExpandedNodeId wrapperId = ExpandedNodeId.Parse(wrapperNode);
-                    ExpandedNodeId propertyId = ExpandedNodeId.Parse(propertyNode);
+                    var wrapperId = ExpandedNodeId.Parse(wrapperNode);
+                    var propertyId = ExpandedNodeId.Parse(propertyNode);
                     nodes.Add(new WotCanonicalViewNode(
                         wrapperId, definition.ResourceXid, WotCanonicalViewNodeRole.Group, NodeClass.Object,
                         new WotBrowsePathElement(allocationNamespaceUri, link.Key),

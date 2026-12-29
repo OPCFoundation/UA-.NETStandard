@@ -54,7 +54,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [Test]
         public void PartitionKeyNormalizesIpv4MappedAddresses()
         {
-            IPAddress ipv4 = IPAddress.Parse("192.0.2.7");
+            var ipv4 = IPAddress.Parse("192.0.2.7");
 
             Assert.That(
                 HttpsRateLimiterStartupContributor.GetPartitionKey(CreateContext(ipv4.MapToIPv6())),

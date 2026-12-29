@@ -165,7 +165,7 @@ namespace Opc.Ua.MachineTool.Tests
                 Location = new LocalizedText("Magazine"),
                 ToolIdentifier = "GLOBAL-123"
             };
-            var initial = production with
+            MachineToolSnapshot initial = production with
             {
                 Equipment = equipment.Equipment,
                 Prognoses = new() { Entries = [jobForecast, partForecast, toolForecast] }
@@ -269,7 +269,7 @@ namespace Opc.Ua.MachineTool.Tests
                     }
                 ]
             };
-            var next = initial with
+            MachineToolSnapshot next = initial with
             {
                 Production = initial.Production with { Jobs = [initial.Production.Jobs[0], newJob] },
                 Prognoses = new()
@@ -307,7 +307,7 @@ namespace Opc.Ua.MachineTool.Tests
             await provider.SetSnapshotAsync(next).ConfigureAwait(false);
             await runtime.RefreshAsync().ConfigureAwait(false);
             ulong accepted = runtime.Prognoses.Observation!.Revision;
-            var removed = next with { Production = next.Production with { Jobs = [oldAborted] } };
+            MachineToolSnapshot removed = next with { Production = next.Production with { Jobs = [oldAborted] } };
             await provider.SetSnapshotAsync(removed).ConfigureAwait(false);
             await Assert.ThrowsAsync<ServiceResultException>(async () => await runtime.RefreshAsync().ConfigureAwait(false));
             Assert.That(runtime.Prognoses.Observation.Revision, Is.EqualTo(accepted));
@@ -345,7 +345,7 @@ namespace Opc.Ua.MachineTool.Tests
             await using var fixture = new MachineToolRuntimeFixture([new MachineToolEquipmentModelProvider()]);
             await fixture.StartAsync().ConfigureAwait(false);
             MachineToolPrognosis basis = MachineToolPrognosisValidationTests.Example().Prognoses!.Entries[0];
-            var forecast = basis with
+            MachineToolPrognosis forecast = basis with
             {
                 Key = "Calibration",
                 NamespaceUri = GmsModel.NamespaceUri,
@@ -429,7 +429,7 @@ namespace Opc.Ua.MachineTool.Tests
             await fixture.StartAsync().ConfigureAwait(false);
             MachineToolTool tool = MachineToolEquipmentLifetimeTests.Tool("Tool", 1) with { Identifier = "SharedTool" };
             MachineToolPrognosis basis = MachineToolPrognosisValidationTests.Example().Prognoses!.Entries[0];
-            var forecast = basis with
+            MachineToolPrognosis forecast = basis with
             {
                 Kind = MachineToolPrognosisKind.ToolUnload,
                 Activity = LocalizedText.Null,

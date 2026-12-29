@@ -1548,7 +1548,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
             {
                 return NodeId.Null;
             }
-            ReferenceTypeNode referenceTypeNode = (ReferenceTypeNode)await session
+            var referenceTypeNode = (ReferenceTypeNode)await session
                 .ReadNodeAsync(referenceType, NodeClass.ReferenceType)
                 .ConfigureAwait(false);
             if (inverse)

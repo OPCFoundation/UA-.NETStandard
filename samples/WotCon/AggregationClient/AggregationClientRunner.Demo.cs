@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,7 +45,7 @@ namespace AggregationClient
                     Func<CancellationToken, Task<ManagedSession>> connect = sourceHost.Services
                         .GetRequiredService<Func<CancellationToken, Task<ManagedSession>>>();
                     ManagedSession source = await connect(cancellationToken).ConfigureAwait(false);
-                    await using var sourceLifetime = source.ConfigureAwait(false);
+                    await using ConfiguredAsyncDisposable sourceLifetime = source.ConfigureAwait(false);
                     ITelemetryContext telemetry = sourceHost.Services.GetRequiredService<ITelemetryContext>();
                     for (int pumpIndex = 0; pumpIndex < pumps.Count; pumpIndex++)
                     {
@@ -375,7 +376,7 @@ namespace AggregationClient
                 throw new ServiceResultException(
                     StatusCodes.BadNodeIdUnknown, $"Action {action.LocalId} has no unique local owner.");
             }
-            NodeId parent = ExpandedNodeId.ToNodeId(parents[0].NodeId, session.NamespaceUris);
+            var parent = ExpandedNodeId.ToNodeId(parents[0].NodeId, session.NamespaceUris);
             _ = await session.CallAsync(parent, action.LocalId, cancellationToken, inputs.ToArray() ?? [])
                 .ConfigureAwait(false);
         }
@@ -396,7 +397,7 @@ namespace AggregationClient
             var events = new List<DemoEvent>();
             foreach (WotRegistryDocument document in documents)
             {
-                using JsonDocument json = JsonDocument.Parse(document.Content.Memory);
+                using var json = JsonDocument.Parse(document.Content.Memory);
                 JsonElement root = json.RootElement;
                 if (root.TryGetProperty("actions", out JsonElement actionMap))
                 {
@@ -450,7 +451,7 @@ namespace AggregationClient
 
         private static NodeId ResolvePortableId(ManagedSession session, string value)
         {
-            NodeId result = ExpandedNodeId.ToNodeId(ExpandedNodeId.Parse(value), session.NamespaceUris);
+            var result = ExpandedNodeId.ToNodeId(ExpandedNodeId.Parse(value), session.NamespaceUris);
             if (result.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid, $"Could not resolve '{value}'.");

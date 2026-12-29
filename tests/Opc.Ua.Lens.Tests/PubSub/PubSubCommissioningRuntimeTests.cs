@@ -179,7 +179,7 @@ public sealed class PubSubCommissioningRuntimeTests
                         ? [PubSubTestRuntime.Field(1, "Duplicate"), PubSubTestRuntime.Field(2, "Duplicate")]
                         : [PubSubTestRuntime.Field(42, "Answer")]
                 }));
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);

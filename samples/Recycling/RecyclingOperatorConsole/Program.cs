@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Runtime.CompilerServices;
+
 namespace Opc.Ua.Recycling.OperatorConsole;
 
 /// <summary>
@@ -14,7 +16,7 @@ internal static class Program
     private static async Task Main(string[] args)
     {
         WebApplication application = OperatorConsoleHost.Build(args);
-        await using var applicationScope = application.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable applicationScope = application.ConfigureAwait(false);
         await application.RunAsync().ConfigureAwait(false);
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using Opc.Ua.Mcp.Serialization;
 using Opc.Ua.Pumps;
@@ -94,7 +95,7 @@ namespace Opc.Ua.Mcp.Tools
                 items.Add(Value(value, context));
             }
             var groups = new JsonObject();
-            foreach (var group in values.Groups)
+            foreach (KeyValuePair<string, PumpValueSet> group in values.Groups)
             {
                 groups[group.Key] = ValueSet(group.Value, context);
             }
@@ -171,12 +172,12 @@ namespace Opc.Ua.Mcp.Tools
                 return null;
             }
             var groups = new JsonObject();
-            foreach (var group in value.Groups)
+            foreach (KeyValuePair<string, PumpValueSet> group in value.Groups)
             {
                 groups[group.Key] = ValueSet(group.Value, context);
             }
             var active = new JsonArray();
-            foreach (var signal in value.ActiveSignals)
+            foreach (KeyValuePair<string, PumpValue> signal in value.ActiveSignals)
             {
                 active.Add(new JsonObject
                 {
@@ -203,7 +204,7 @@ namespace Opc.Ua.Mcp.Tools
                 return null;
             }
             var groups = new JsonObject();
-            foreach (var group in value.Groups)
+            foreach (KeyValuePair<string, PumpValueSet> group in value.Groups)
             {
                 groups[group.Key] = ValueSet(group.Value, context);
             }

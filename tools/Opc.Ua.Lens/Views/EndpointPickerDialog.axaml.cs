@@ -27,10 +27,10 @@ internal sealed partial class EndpointPickerDialog : Window
     {
         InitializeComponent();
 
-        var tree = this.RequiredControl<TreeView>("Tree");
-        var status = this.RequiredControl<TextBlock>("StatusLabel");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        TreeView tree = this.RequiredControl<TreeView>("Tree");
+        TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         ArrayOf<PickerNode> roots = CreateNodes(endpoints, allowConfiguredIdentities);
         tree.ItemsSource = roots.ToArray();

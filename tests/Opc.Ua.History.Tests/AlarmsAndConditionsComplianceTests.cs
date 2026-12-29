@@ -714,7 +714,7 @@ namespace Opc.Ua.History.Tests
         {
             NodeId alarm = RequireCttAlarm("AlarmConditionType");
             ByteString eventId = await WaitForEventIdAsync(alarm).ConfigureAwait(false);
-            NodeId unknown = new NodeId("Alarms.NoSuchCondition." + Guid.NewGuid().ToString("N"), alarm.NamespaceIndex);
+            var unknown = new NodeId("Alarms.NoSuchCondition." + Guid.NewGuid().ToString("N"), alarm.NamespaceIndex);
             CallMethodResult result = await CallMethodOnAlarmAsync(
                 unknown, MethodIds.AcknowledgeableConditionType_Confirm,
                 new Variant(eventId), new Variant(new LocalizedText("en", "unknown condition"))).ConfigureAwait(false);
@@ -963,7 +963,7 @@ namespace Opc.Ua.History.Tests
             }
             Assert.That(value.WrappedValue.TryGetValue(out DateTimeUtc utc), Is.True,
                 $"EnabledState/TransitionTime of {name}: '{value.WrappedValue}' {value.StatusCode}");
-            DateTime t = utc.ToDateTime();
+            var t = utc.ToDateTime();
             Assert.That(t, Is.InRange(notBefore, DateTime.UtcNow.AddSeconds(1)), $"EnabledState/TransitionTime of {name}");
         }
 
@@ -1271,10 +1271,7 @@ namespace Opc.Ua.History.Tests
                 Assert.That(HasSource(e, sourceName) || HasSource(e, otherName), Is.True, "OR");
             }
 
-            static bool HasSource(ArrayOf<Variant> e, string? name)
-            {
-                return e[2].TryGetValue(out string? s) && s == name;
-            }
+            static bool HasSource(ArrayOf<Variant> e, string? name) => e[2].TryGetValue(out string? s) && s == name;
         }
 
         /// <summary>
@@ -1426,20 +1423,11 @@ namespace Opc.Ua.History.Tests
                     $"Filter {i} delivered an event it excludes.");
             }
 
-            bool IsSource(ArrayOf<Variant> e)
-            {
-                return HasSource(e, sourceName);
-            }
+            bool IsSource(ArrayOf<Variant> e) => HasSource(e, sourceName);
 
-            static bool HasCondition(ArrayOf<Variant> e, string name)
-            {
-                return e[3].TryGetValue(out string? s) && s == name;
-            }
+            static bool HasCondition(ArrayOf<Variant> e, string name) => e[3].TryGetValue(out string? s) && s == name;
 
-            static bool HasSource(ArrayOf<Variant> e, string? name)
-            {
-                return e[2].TryGetValue(out string? s) && s == name;
-            }
+            static bool HasSource(ArrayOf<Variant> e, string? name) => e[2].TryGetValue(out string? s) && s == name;
         }
 
         // ---------------------------------------------------------------
@@ -1650,13 +1638,25 @@ namespace Opc.Ua.History.Tests
             }
         }
 
-        private static bool? IsActive(EventFieldList e) => Bool(e, AlarmEventCollector.FieldIndex.ActiveStateId);
+        private static bool? IsActive(EventFieldList e)
+        {
+            return Bool(e, AlarmEventCollector.FieldIndex.ActiveStateId);
+        }
 
-        private static bool? IsAcked(EventFieldList e) => Bool(e, AlarmEventCollector.FieldIndex.AckedStateId);
+        private static bool? IsAcked(EventFieldList e)
+        {
+            return Bool(e, AlarmEventCollector.FieldIndex.AckedStateId);
+        }
 
-        private static bool? IsConfirmed(EventFieldList e) => Bool(e, AlarmEventCollector.FieldIndex.ConfirmedStateId);
+        private static bool? IsConfirmed(EventFieldList e)
+        {
+            return Bool(e, AlarmEventCollector.FieldIndex.ConfirmedStateId);
+        }
 
-        private static bool? IsEnabled(EventFieldList e) => Bool(e, AlarmEventCollector.FieldIndex.EnabledStateId);
+        private static bool? IsEnabled(EventFieldList e)
+        {
+            return Bool(e, AlarmEventCollector.FieldIndex.EnabledStateId);
+        }
 
         private static bool? Bool(EventFieldList e, AlarmEventCollector.FieldIndex index)
         {

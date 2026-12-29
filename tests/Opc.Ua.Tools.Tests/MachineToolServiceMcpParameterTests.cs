@@ -12,8 +12,8 @@ using ModelContextProtocol.Protocol;
 using NUnit.Framework;
 using Opc.Ua.Mcp.Tools;
 using Opc.Ua.Tests;
-using V2 = Opc.Ua.ISA95.JobControl.V2;
 using static Opc.Ua.Tools.Tests.MachineToolServiceMcpHarness;
+using V2 = Opc.Ua.ISA95.JobControl.V2;
 
 namespace Opc.Ua.Tools.Tests
 {

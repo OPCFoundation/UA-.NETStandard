@@ -360,7 +360,7 @@ internal sealed partial class AlarmsPlugin : ObservableObject, IPlugin, IWorkspa
         }
         if (source.NamespaceIndex != 0 && string.IsNullOrEmpty(source.NamespaceUri) && m_host.Session is { } session)
         {
-            NodeId local = ExpandedNodeId.ToNodeId(source, session.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(source, session.NamespaceUris);
             source = NodeId.ToExpandedNodeId(local, session.NamespaceUris);
         }
         return new AlarmSource(source.ToString(), SourceName);

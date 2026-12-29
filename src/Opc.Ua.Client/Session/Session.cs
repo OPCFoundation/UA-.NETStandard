@@ -3247,7 +3247,7 @@ namespace Opc.Ua.Client
             {
                 return typeId;
             }
-            NodeId nodeId = ExpandedNodeId.ToNodeId(typeId, NamespaceUris);
+            var nodeId = ExpandedNodeId.ToNodeId(typeId, NamespaceUris);
             return nodeId.IsNull ? typeId : nodeId;
         }
 

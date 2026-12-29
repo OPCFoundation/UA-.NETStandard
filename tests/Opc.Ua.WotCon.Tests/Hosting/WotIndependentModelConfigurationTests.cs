@@ -68,7 +68,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
             {
                 services.AddSingleton(resourceStore);
             }
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             services.AddSingleton<IServiceMessageContext>(context);
             services.AddSingleton<IWotProjectionHost>(runtime.Observe(host.RecordCommitted));
             using var views = new LifecycleWotViewProjectionHost(runtime.Lifecycle);

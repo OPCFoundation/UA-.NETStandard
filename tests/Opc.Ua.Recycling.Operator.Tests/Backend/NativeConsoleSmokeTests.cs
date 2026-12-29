@@ -37,8 +37,10 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
         [Test]
         [Category("NativeSmoke")]
         [Explicit("Set OPCUA_RECYCLING_OPERATOR_NATIVE_EXE to the actual published NativeAOT executable.")]
-        public Task NativeConsoleAuthenticatesStreamsAndControlsTheRealCoordinatorAsync() =>
-            VerifyNativeConsoleAsync(gracefulShutdown: false);
+        public Task NativeConsoleAuthenticatesStreamsAndControlsTheRealCoordinatorAsync()
+        {
+            return VerifyNativeConsoleAsync(gracefulShutdown: false);
+        }
 
         /// <summary>
         /// A real operating-system signal shuts down the native console without stopping its coordinator.
@@ -46,8 +48,10 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
         [Test]
         [Category("NativeSmoke")]
         [Explicit("Set OPCUA_RECYCLING_OPERATOR_NATIVE_EXE to the actual published NativeAOT executable.")]
-        public Task NativeConsoleGracefullyStopsWithoutStoppingTheCoordinatorAsync() =>
-            VerifyNativeConsoleAsync(gracefulShutdown: true);
+        public Task NativeConsoleGracefullyStopsWithoutStoppingTheCoordinatorAsync()
+        {
+            return VerifyNativeConsoleAsync(gracefulShutdown: true);
+        }
 
         /// <summary>
         /// Exercises the actual executable, optionally including isolated graceful process termination.
@@ -167,7 +171,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
                 Assert.That(shell.StatusCode, Is.EqualTo(HttpStatusCode.OK));
                 Assert.That(await shell.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false),
                     Does.Contain("data-testid=\"plant-schematic\""));
-                using JsonDocument session = JsonDocument.Parse(await http.GetStringAsync(
+                using var session = JsonDocument.Parse(await http.GetStringAsync(
                     new Uri("/api/session", UriKind.Relative), timeout.Token).ConfigureAwait(false));
                 string csrf = session.RootElement.GetProperty("csrfToken").GetString()!;
                 using HttpResponseMessage events = await http.GetAsync(
@@ -186,7 +190,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
                     {
                         continue;
                     }
-                    using JsonDocument observed = JsonDocument.Parse(line["data: ".Length..]);
+                    using var observed = JsonDocument.Parse(line["data: ".Length..]);
                     if (observed.RootElement.GetProperty("available").GetBoolean())
                     {
                         runId = observed.RootElement.GetProperty("runId").GetString()!;
@@ -206,7 +210,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
                 command.Headers.Add("X-CSRF-Token", csrf);
                 using HttpResponseMessage result = await http.SendAsync(command, timeout.Token).ConfigureAwait(false);
                 Assert.That(result.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-                using JsonDocument receipt = JsonDocument.Parse(
+                using var receipt = JsonDocument.Parse(
                     await result.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
                 Assert.That(receipt.RootElement.GetProperty("state").GetString(), Is.EqualTo("Accepted"));
                 Assert.That(environment.Coordinator.Current.Lifecycle, Is.EqualTo(RunLifecycle.Paused));

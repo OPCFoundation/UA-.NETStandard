@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Tests.Configuration
             await binder.BindAsync(subject, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(host.Added, Has.Count.GreaterThanOrEqualTo(1));
-            KeyCredentialConfigurationFolderState? folder =
+            var folder =
                 host.Added[0] as KeyCredentialConfigurationFolderState;
             Assert.That(folder, Is.Not.Null, "The passive node is replaced by a typed folder.");
             Assert.That(folder!.NodeId, Is.EqualTo(KeyCredentialPushSubject.StandardConfigurationFolderNodeId));

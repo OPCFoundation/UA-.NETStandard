@@ -147,7 +147,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void APayloadOverTheConfiguredBoundFailsClosed()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 WotTestData.Utf8(Envelope()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(
@@ -202,7 +202,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                 plaintext.TrimEnd(',') +
                 "}";
-            using WotDocument synthesizing = WotDocument.Parse(
+            using var synthesizing = WotDocument.Parse(
                 WotTestData.Utf8(withoutEnvelope));
             Assert.That(
                 WotNodeSetConverter.ToNodeSetResult(synthesizing).Value,
@@ -228,7 +228,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static void AssertFailsClosed(string json, WotDiagnosticCode code)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(json));
+            using var document = WotDocument.Parse(WotTestData.Utf8(json));
 
             WotConversionResult<UANodeSet>? result = null;
             Assert.That(

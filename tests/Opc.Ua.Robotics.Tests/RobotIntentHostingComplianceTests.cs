@@ -31,7 +31,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task DirectBuildContextWithExecutorExecutesIntent()
         {
-            await using ComplianceServerFixture fixture = new ComplianceServerFixture();
+            await using var fixture = new ComplianceServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
             var executor = new RecordingExecutor();
             IRobotIntentBuildContext context = fixture.Manager.CreateRobotIntentBuildContext(executor);
@@ -62,7 +62,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task DirectBuildContextWithoutExecutorFailsAtBuildTime()
         {
-            await using ComplianceServerFixture fixture = new ComplianceServerFixture();
+            await using var fixture = new ComplianceServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
             IRobotIntentBuildContext context = fixture.Manager.CreateRobotIntentBuildContext();
 
@@ -97,7 +97,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task MotionProfilePublishesProfileAndRequiredFacetUris()
         {
             var executor = new RecordingExecutor();
-            await using ComplianceServerFixture fixture = new ComplianceServerFixture();
+            await using var fixture = new ComplianceServerFixture();
             await fixture.StartAsync(new MotionProfileRunner(executor)).ConfigureAwait(false);
 
             string[] profiles = GetPublishedServerProfiles(fixture);
@@ -126,7 +126,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task FacetOnlyControllerPublishesFacetUrisWithoutProfile()
         {
             var executor = new RecordingExecutor();
-            await using ComplianceServerFixture fixture = new ComplianceServerFixture();
+            await using var fixture = new ComplianceServerFixture();
             await fixture.StartAsync(new WaitFacetRunner(executor)).ConfigureAwait(false);
 
             string[] expectedRobotEntries =
@@ -150,7 +150,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task FacetInNoProfileIsPublishedWhenControllerClaimsIt()
         {
             var executor = new RecordingExecutor();
-            await using ComplianceServerFixture fixture = new ComplianceServerFixture();
+            await using var fixture = new ComplianceServerFixture();
             await fixture.StartAsync(new ForceFacetRunner(executor)).ConfigureAwait(false);
 
             string[] expectedRobotEntries =
@@ -175,7 +175,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             const string existingProfile = "urn:existing-server-profile";
             var executor = new RecordingExecutor();
-            await using ComplianceServerFixture fixture = new ComplianceServerFixture();
+            await using var fixture = new ComplianceServerFixture();
             await fixture.StartAsync(new WaitFacetRunner(executor), new[] { existingProfile }).ConfigureAwait(false);
 
             Assert.That(
@@ -192,7 +192,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task PublicationSkippedBeforeServerObjectExistsPublishesFacetUrisWhenItAppears()
         {
             var executor = new RecordingExecutor();
-            await using ComplianceServerFixture fixture = new ComplianceServerFixture();
+            await using var fixture = new ComplianceServerFixture();
             await fixture.StartAsync(new WaitFacetRunner(executor)).ConfigureAwait(false);
             ServerObjectState serverObject = fixture.Server.CurrentInstance.ServerObject;
             serverObject.ServerCapabilities!.ServerProfileArray!.Value = Array.Empty<string>().ToArrayOf();

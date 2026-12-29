@@ -133,7 +133,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
 
             private static JsonElement CreateForm(string href)
             {
-                using JsonDocument document = JsonDocument.Parse(new JsonObject { ["href"] = href }.ToJsonString());
+                using var document = JsonDocument.Parse(new JsonObject { ["href"] = href }.ToJsonString());
                 return document.RootElement.Clone();
             }
         }

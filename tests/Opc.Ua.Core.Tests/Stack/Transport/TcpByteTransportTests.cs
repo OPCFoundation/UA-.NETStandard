@@ -875,7 +875,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Is.True,
                 ex.ToString());
 
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
             while (true)
             {
                 try

@@ -31,7 +31,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             byte[] certificate = [1, 2];
             byte[] issuer = [3, 4];
             var offered = new PullDcaCertificateReceipt(ByteString.From(certificate), [ByteString.From(issuer)]);
-            using (var first = Store(secrets))
+            using (SecretStorePullDcaCertificateReceiptStore first = Store(secrets))
             {
                 PullDcaCertificateReceipt result = await first.GetOrCreateAsync(
                     Registrar(), Id("app"), Id("request"), Profile(),
@@ -41,7 +41,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(result.Certificate.ToArray(), Is.EqualTo(new byte[] { 1, 2 }));
                 Assert.That(result.IssuerCertificates[0].ToArray(), Is.EqualTo(new byte[] { 3, 4 }));
             }
-            using var restarted = Store(secrets, reordered: true);
+            using SecretStorePullDcaCertificateReceiptStore restarted = Store(secrets, reordered: true);
 
             PullDcaCertificateReceipt restored = await restarted.GetOrCreateAsync(
                 Registrar(2), Id("app", 2), Id("request", 2), Profile(2),
@@ -65,7 +65,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var secrets = new InMemorySecretStore();
             PullDcaCertificateProfile profile = Profile() with { CertificateGroupId = NodeId.Null };
             int receiveCount = 0;
-            using (var first = Store(secrets))
+            using (SecretStorePullDcaCertificateReceiptStore first = Store(secrets))
             {
                 await first.GetOrCreateAsync(
                     Registrar(), Id("app"), Id("request"), profile, _ =>
@@ -74,7 +74,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         return new ValueTask<PullDcaCertificateReceipt>(Receipt());
                     }).ConfigureAwait(false);
             }
-            using var restarted = Store(secrets, reordered: true);
+            using SecretStorePullDcaCertificateReceiptStore restarted = Store(secrets, reordered: true);
 
             PullDcaCertificateReceipt restored = await restarted.GetOrCreateAsync(
                 Registrar(2), Id("app", 2), Id("request", 2),
@@ -96,7 +96,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(false)]
         public async Task DefaultAndExplicitCertificateGroupsRemainDistinct(bool defaultGroupFirst)
         {
-            using var store = Store(new InMemorySecretStore());
+            using SecretStorePullDcaCertificateReceiptStore store = Store(new InMemorySecretStore());
             PullDcaCertificateProfile defaultGroup = Profile() with { CertificateGroupId = NodeId.Null };
             PullDcaCertificateProfile initial = defaultGroupFirst ? defaultGroup : Profile();
             PullDcaCertificateProfile changed = defaultGroupFirst ? Profile() : defaultGroup;
@@ -115,7 +115,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ConcurrentRetryWithinOneAdapterReceivesOnlyOnce()
         {
-            using var store = Store(new InMemorySecretStore());
+            using SecretStorePullDcaCertificateReceiptStore store = Store(new InMemorySecretStore());
             var release = new TaskCompletionSource<PullDcaCertificateReceipt>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             int calls = 0;
@@ -149,7 +149,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task ProfileMismatchStopsBeforeReceivingAgain(bool changeGroup)
         {
-            using var store = Store(new InMemorySecretStore());
+            using SecretStorePullDcaCertificateReceiptStore store = Store(new InMemorySecretStore());
             await ReceiveAsync(store).ConfigureAwait(false);
             PullDcaCertificateProfile changed = changeGroup
                 ? Profile() with { CertificateGroupId = Id("other") }
@@ -173,7 +173,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task RequestBindingSeparatesIndependentOutput(string difference)
         {
             var secrets = new InMemorySecretStore();
-            using var original = Store(secrets);
+            using SecretStorePullDcaCertificateReceiptStore original = Store(secrets);
             await ReceiveAsync(original).ConfigureAwait(false);
             using var changedScope = difference == "scope" ? Store(secrets, scope: "other-device") : null;
             SecretStorePullDcaCertificateReceiptStore selected = changedScope ?? original;
@@ -216,13 +216,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     await backing.SetAsync(id, bytes, ct).ConfigureAwait(false);
                     throw failure;
                 });
-            using (var first = Store(secrets.Object))
+            using (SecretStorePullDcaCertificateReceiptStore first = Store(secrets.Object))
             {
                 IOException? actual = await Assert.ThrowsAsync<IOException>(async () =>
                     await ReceiveAsync(first).ConfigureAwait(false));
                 Assert.That(actual, Is.SameAs(failure));
             }
-            using var restarted = Store(backing);
+            using SecretStorePullDcaCertificateReceiptStore restarted = Store(backing);
 
             PullDcaCertificateReceipt result = await restarted.GetOrCreateAsync(
                 Registrar(), Id("app"), Id("request"), Profile(),
@@ -243,7 +243,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var failure = new IOException("Receipt read failed.");
             secrets.Setup(s => s.GetAsync(It.IsAny<SecretIdentifier>(), It.IsAny<CancellationToken>()))
                 .Throws(failure);
-            using var store = Store(secrets.Object);
+            using SecretStorePullDcaCertificateReceiptStore store = Store(secrets.Object);
 
             IOException? actual = await Assert.ThrowsAsync<IOException>(async () =>
                 await store.GetOrCreateAsync(Registrar(), Id("app"), Id("request"), Profile(),
@@ -268,7 +268,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     It.IsAny<SecretIdentifier>(), It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
                 .Returns((SecretIdentifier id, ReadOnlyMemory<byte> bytes, CancellationToken ct) =>
                     backing.SetAsync(id, bytes, ct));
-            using var store = Store(secrets.Object);
+            using SecretStorePullDcaCertificateReceiptStore store = Store(secrets.Object);
             var failure = new IOException("FinishRequest failed before returning output.");
 
             IOException? actual = await Assert.ThrowsAsync<IOException>(async () =>
@@ -307,7 +307,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     persisted = bytes.ToArray();
                     return backing.SetAsync(id, bytes, ct);
                 });
-            using var store = Store(secrets.Object);
+            using SecretStorePullDcaCertificateReceiptStore store = Store(secrets.Object);
             await ReceiveAsync(store).ConfigureAwait(false);
             byte[] damaged = corruption switch
             {
@@ -346,7 +346,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             secrets.SetupGet(s => s.StoreType).Returns("test");
             secrets.Setup(s => s.GetAsync(It.IsAny<SecretIdentifier>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ISecret?>((ISecret?)null));
-            using var store = Store(secrets.Object);
+            using SecretStorePullDcaCertificateReceiptStore store = Store(secrets.Object);
             using var cancellation = new CancellationTokenSource();
             PullDcaCertificateReceipt Receive(CancellationToken _)
             {

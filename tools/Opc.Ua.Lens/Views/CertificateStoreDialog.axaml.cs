@@ -86,9 +86,9 @@ internal sealed partial class CertificateStoreDialog : Window
 
     private void WireUp()
     {
-        var trustedList = this.RequiredControl<ListBox>("TrustedList");
-        var issuerList = this.RequiredControl<ListBox>("IssuerList");
-        var rejectedList = this.RequiredControl<ListBox>("RejectedList");
+        ListBox trustedList = this.RequiredControl<ListBox>("TrustedList");
+        ListBox issuerList = this.RequiredControl<ListBox>("IssuerList");
+        ListBox rejectedList = this.RequiredControl<ListBox>("RejectedList");
         m_statusLabel = this.FindControl<TextBlock>("StatusLabel");
         m_resultLabel = this.FindControl<TextBlock>("ResultLabel");
         m_storeTabs = this.RequiredControl<TabControl>("StoreTabs");

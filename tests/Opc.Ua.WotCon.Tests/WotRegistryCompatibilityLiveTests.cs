@@ -182,7 +182,7 @@ namespace Opc.Ua.WotCon.Tests
                             evt.Xid == stored.Xid &&
                             evt.ResourceId == "legacy"),
                         Is.False);
-                    NodeId abstractResourceEvent = ExpandedNodeId.ToNodeId(
+                    var abstractResourceEvent = ExpandedNodeId.ToNodeId(
                         ObjectTypeIds.WoTResourceEventType, server.CurrentInstance.NamespaceUris);
                     Assert.That(reportedEvents.Any(evt =>
                         evt.EventType!.Value == abstractResourceEvent), Is.False);

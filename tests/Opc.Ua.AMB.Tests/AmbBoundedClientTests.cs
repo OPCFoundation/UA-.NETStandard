@@ -328,8 +328,8 @@ namespace Opc.Ua.AMB.Tests
         public async Task ExactReferenceLimitAndEmptyPagesReleaseNoConsumedTokensAsync()
         {
             Mock<ISession> session = CreateSession();
-            ByteString first = ByteString.From(1);
-            ByteString second = ByteString.From(2);
+            var first = ByteString.From(1);
+            var second = ByteString.From(2);
             int browseCalls = 0;
             SetupBrowse(session, _ => ++browseCalls == 1
                 ? new BrowseResult { References = [Reference("one")], ContinuationPoint = first }
@@ -359,7 +359,7 @@ namespace Opc.Ua.AMB.Tests
         public async Task OneBeyondReferenceLimitReleasesAcquiredContinuationAsync(bool emptyRelease)
         {
             Mock<ISession> session = CreateSession();
-            ByteString point = ByteString.From(7);
+            var point = ByteString.From(7);
             SetupBrowse(session, _ => new BrowseResult
             {
                 References = [Reference("one"), Reference("two"), Reference("three")],
@@ -395,7 +395,7 @@ namespace Opc.Ua.AMB.Tests
         public async Task EmptyPagesCountAndReusedContinuationIsReleasedOnceAsync()
         {
             Mock<ISession> session = CreateSession();
-            ByteString point = ByteString.From(8);
+            var point = ByteString.From(8);
             SetupBrowse(session, _ => new BrowseResult { ContinuationPoint = point });
             int advanced = 0;
             int released = 0;
@@ -425,8 +425,8 @@ namespace Opc.Ua.AMB.Tests
         {
             Mock<ISession> session = CreateSession();
             using var cancellation = new CancellationTokenSource();
-            ByteString first = ByteString.From(11);
-            ByteString second = ByteString.From(12);
+            var first = ByteString.From(11);
+            var second = ByteString.From(12);
             SetupBrowse(session, _ =>
             {
                 if (!afterNext)
@@ -486,9 +486,9 @@ namespace Opc.Ua.AMB.Tests
         public async Task MalformedNextResponseReleasesOldAndAllReturnedContinuationsAsync()
         {
             Mock<ISession> session = CreateSession();
-            ByteString first = ByteString.From(21);
-            ByteString second = ByteString.From(22);
-            ByteString third = ByteString.From(23);
+            var first = ByteString.From(21);
+            var second = ByteString.From(22);
+            var third = ByteString.From(23);
             SetupBrowse(session, _ => new BrowseResult { ContinuationPoint = first });
             session.Setup(s => s.BrowseNextAsync(
                 It.IsAny<RequestHeader?>(), false, It.IsAny<ArrayOf<ByteString>>(), It.IsAny<CancellationToken>()))
@@ -516,7 +516,7 @@ namespace Opc.Ua.AMB.Tests
         public async Task NonGoodBrowseIsNeverAnEmptyResultAndReleasesItsTokenAsync(StatusCode status)
         {
             Mock<ISession> session = CreateSession();
-            ByteString point = ByteString.From(31);
+            var point = ByteString.From(31);
             SetupBrowse(session, _ => new BrowseResult { StatusCode = status, ContinuationPoint = point });
             var released = new List<ByteString>();
             SetupRelease(session, released);
@@ -672,7 +672,7 @@ namespace Opc.Ua.AMB.Tests
             var alias = new NodeId("alias", 4);
             var child = new NodeId("child", 4);
             var remote = new ExpandedNodeId(new NodeId("remote", 4), null, 2);
-            NodeId category = ExpandedNodeId.ToNodeId(
+            var category = ExpandedNodeId.ToNodeId(
                 ObjectIds.AssetsByProductInstanceUri, session.Object.NamespaceUris);
             var browsed = new List<NodeId>();
             SetupBrowse(session, request =>
@@ -955,7 +955,7 @@ namespace Opc.Ua.AMB.Tests
         private static Mock<ISession> CreateSession()
         {
             var session = new Mock<ISession>(MockBehavior.Strict);
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.NamespaceUris.GetIndexOrAppend("urn:unrelated");
             context.NamespaceUris.GetIndexOrAppend(Namespaces.AMB);
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.Di.Namespaces.OpcUaDi);

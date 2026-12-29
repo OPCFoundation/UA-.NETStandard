@@ -47,7 +47,7 @@ public sealed class PerformanceStateTests
     [Test]
     public void RoundTripsACallTargetPreservingArgumentBuiltInTypes()
     {
-        var arguments = new[]
+        Argument[] arguments = new[]
         {
             new Argument { Name = "count", DataType = new NodeId((uint)BuiltInType.UInt32), ValueRank = -1 }
         };

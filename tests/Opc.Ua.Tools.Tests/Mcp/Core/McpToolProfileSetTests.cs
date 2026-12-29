@@ -182,7 +182,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [TestCase("autoid", 36)]
         public void CompanionProfileNamesParseWithoutReusingExistingNumericValues(string name, int value)
         {
-            McpToolProfileSet set = McpToolProfileSet.Parse(name);
+            var set = McpToolProfileSet.Parse(name);
 
             Assert.That(set.Enumerate(), Is.EqualTo(new[] { (McpToolProfile)value }));
             Assert.That(McpToolProfileSet.Parse(set.ToString()), Is.EqualTo(set));

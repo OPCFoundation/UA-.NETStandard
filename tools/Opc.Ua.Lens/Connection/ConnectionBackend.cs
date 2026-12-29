@@ -226,7 +226,7 @@ internal sealed class StackConnectionBackend : IConfiguredConnectionBackend, IAs
                 new ChannelManagerSessionFactory(resources.Channels, m_telemetry, engineFactory: engineFactory),
                 resources.Identities,
                 profile);
-            var builder = new ManagedSessionBuilder(configuration, m_telemetry)
+            ManagedSessionBuilder builder = new ManagedSessionBuilder(configuration, m_telemetry)
                 .UseEndpoint(configuredEndpoint)
                 .WithIdentityProvider(resources.Identities)
                 .UseSessionFactory(factory)

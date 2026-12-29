@@ -40,11 +40,15 @@ namespace Opc.Ua.PackML.Tests
             return context;
         }
 
-        public static QualifiedName Name(ISystemContext context, string name = "Unit") =>
-            new(name, checked((ushort)context.NamespaceUris.GetIndex("urn:packml:test:units")));
+        public static QualifiedName Name(ISystemContext context, string name = "Unit")
+        {
+            return new(name, checked((ushort)context.NamespaceUris.GetIndex("urn:packml:test:units")));
+        }
 
-        public static TaskCompletionSource<bool> Signal() =>
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public static TaskCompletionSource<bool> Signal()
+        {
+            return new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
     }
 
     internal sealed class EquipmentProvider : IPackMLEquipmentProvider
@@ -103,12 +107,21 @@ namespace Opc.Ua.PackML.Tests
     internal sealed class ManualTimeProvider : TimeProvider
     {
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => m_ticks;
+        public override long GetTimestamp()
+        {
+            return m_ticks;
+        }
 
-        public override DateTimeOffset GetUtcNow() =>
-            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(m_ticks);
+        public override DateTimeOffset GetUtcNow()
+        {
+            return new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(m_ticks);
+        }
 
-        public void Advance(TimeSpan amount) => m_ticks += amount.Ticks;
+        public void Advance(TimeSpan amount)
+        {
+            m_ticks += amount.Ticks;
+        }
+
         private long m_ticks;
     }
 

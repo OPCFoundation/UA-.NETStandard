@@ -15,7 +15,10 @@ namespace UaLens.Tests.Administration;
 
 public sealed partial class UserDialogWorkflowTests
 {
-    private static string NewPassword() => "  " + Guid.NewGuid().ToString("N") + "  ";
+    private static string NewPassword()
+    {
+        return "  " + Guid.NewGuid().ToString("N") + "  ";
+    }
 
     private static void SetMask(Window dialog, UserConfigurationMask mask)
     {

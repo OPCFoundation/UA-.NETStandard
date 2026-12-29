@@ -38,7 +38,10 @@ internal static class NodeClassIcons
     /// <param name="IsOutline">When true, the tile renders with a transparent fill and a stroke; instance kinds render filled.</param>
     public sealed record Tile(string Letter, IBrush Accent, bool IsOutline);
 
-    private static SolidColorBrush Brush(string hex) => new(Color.Parse(hex));
+    private static SolidColorBrush Brush(string hex)
+    {
+        return new(Color.Parse(hex));
+    }
 
     /// <summary>White text for solid-fill tiles (good contrast on saturated colours).</summary>
     public static IBrush WhiteText { get; } = new SolidColorBrush(Color.Parse("#F8FAFC"));
@@ -67,12 +70,16 @@ internal sealed class NodeClassToLetterConverter : IValueConverter
     public static readonly NodeClassToLetterConverter Instance = new();
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => value is NodeClass cls && NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t)
-            ? t.Letter
-            : string.Empty;
+    {
+        return value is NodeClass cls && NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t)
+                ? t.Letter
+                : string.Empty;
+    }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }
 
 /// <summary>
@@ -96,7 +103,9 @@ internal sealed class NodeClassToFillConverter : IValueConverter
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }
 
 /// <summary>Maps a <see cref="NodeClass"/> to its tile border brush.</summary>
@@ -116,7 +125,9 @@ internal sealed class NodeClassToStrokeConverter : IValueConverter
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }
 
 /// <summary>
@@ -140,7 +151,9 @@ internal sealed class NodeClassToForegroundConverter : IValueConverter
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }
 
 /// <summary>Maps a <see cref="NodeClass"/> to <c>true</c> when a tile exists; lets templates hide the tile for unknown kinds.</summary>
@@ -149,8 +162,12 @@ internal sealed class NodeClassToIconVisibilityConverter : IValueConverter
     public static readonly NodeClassToIconVisibilityConverter Instance = new();
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => value is NodeClass cls && NodeClassIcons.Tiles.ContainsKey(cls);
+    {
+        return value is NodeClass cls && NodeClassIcons.Tiles.ContainsKey(cls);
+    }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }

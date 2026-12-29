@@ -724,16 +724,16 @@ namespace Opc.Ua.Tools.Tests
         [TestCase(true, false)]
         public async Task LocalCancellationAndTimeoutNeverAbortUnrelatedOperations(bool timeout, bool delayDelivery)
         {
-            var deliverCancellation = NewSignal();
+            TaskCompletionSource<bool> deliverCancellation = NewSignal();
             if (delayDelivery)
             {
                 m_mcp.CancellationDelivery = deliverCancellation.Task;
             }
-            var foreignEntered = NewSignal();
-            var ownEntered = NewSignal();
-            var release = NewSignal();
-            var foreignFinished = NewSignal();
-            var ownFinished = NewSignal();
+            TaskCompletionSource<bool> foreignEntered = NewSignal();
+            TaskCompletionSource<bool> ownEntered = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
+            TaskCompletionSource<bool> foreignFinished = NewSignal();
+            TaskCompletionSource<bool> ownFinished = NewSignal();
             CancellationToken foreignToken = default;
             m_fixture.WorkProvider.Setup(provider => provider.ReadAsync(
                     It.IsAny<WmtpRecordQuery>(), It.IsAny<CancellationToken>()))
@@ -836,8 +836,8 @@ namespace Opc.Ua.Tools.Tests
         [Test]
         public async Task ExplicitWireAbortHonorsOwnerPolicyAndCancelsOnlyTheSelectedPeripheral()
         {
-            var entered = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             CancellationToken activeToken = default;
             m_fixture.WorkProvider.Setup(provider => provider.ReadAsync(
                     It.IsAny<WmtpRecordQuery>(), It.IsAny<CancellationToken>()))

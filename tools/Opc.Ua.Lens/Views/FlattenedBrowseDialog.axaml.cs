@@ -58,12 +58,12 @@ internal sealed partial class FlattenedBrowseDialog : Window
         InitializeComponent();
         Title = "Flatten: " + options.Title;
 
-        var list = this.RequiredControl<ListBox>("ResultsList");
-        var header = this.RequiredControl<TextBlock>("HeaderLabel");
-        var status = this.RequiredControl<TextBlock>("StatusLabel");
-        var progress = this.RequiredControl<ProgressBar>("Progress");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        ListBox list = this.RequiredControl<ListBox>("ResultsList");
+        TextBlock header = this.RequiredControl<TextBlock>("HeaderLabel");
+        TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
+        ProgressBar progress = this.RequiredControl<ProgressBar>("Progress");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         header.Text = options.Header ?? $"Live flat browse under {options.Root}.";
         list.ItemsSource = m_results;
@@ -129,8 +129,7 @@ internal sealed partial class FlattenedBrowseDialog : Window
 
                 ArrayOf<BrowseDescription> browse = new BrowseDescription[]
                 {
-                    new BrowseDescription
-                    {
+                    new() {
                         NodeId = node,
                         BrowseDirection = BrowseDirection.Forward,
                         ReferenceTypeId = m_options.ReferenceTypeId ?? ReferenceTypeIds.HierarchicalReferences,
@@ -164,7 +163,7 @@ internal sealed partial class FlattenedBrowseDialog : Window
                 foreach (ReferenceDescription r in refs)
                 {
                     m_cts.Token.ThrowIfCancellationRequested();
-                    NodeId childId = ExpandedNodeId.ToNodeId(r.NodeId, m_options.Session.NamespaceUris);
+                    var childId = ExpandedNodeId.ToNodeId(r.NodeId, m_options.Session.NamespaceUris);
                     if (childId.IsNull || !seen.Add(childId))
                     {
                         continue;

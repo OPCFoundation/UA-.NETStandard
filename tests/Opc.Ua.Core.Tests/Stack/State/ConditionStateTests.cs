@@ -687,7 +687,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 throw new AggregateException("The test and its cleanup both failed.", failures);
             }
 
-            List<Exception> distinctFailures = cleanupFailures
+            var distinctFailures = cleanupFailures
                 .Where((failure, index) => !cleanupFailures.Take(index)
                     .Any(previous => ReferenceEquals(previous, failure)))
                 .ToList();

@@ -1339,7 +1339,7 @@ internal sealed class ConnectionService : IConnectionWorkspace
                 }
                 continue;
             }
-            if ((endpoint.SecurityMode != MessageSecurityMode.None) != options.UseSecurity)
+            if (endpoint.SecurityMode != MessageSecurityMode.None != options.UseSecurity)
             {
                 continue;
             }

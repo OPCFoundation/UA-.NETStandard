@@ -41,7 +41,10 @@ internal sealed class ContinuityTestLease : IContinuitySessionLease
         return Task.CompletedTask;
     }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync()
+    {
+        return ValueTask.CompletedTask;
+    }
 
     private readonly ContinuityStackTestContext m_context;
 }

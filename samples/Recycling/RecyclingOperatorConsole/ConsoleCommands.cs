@@ -201,8 +201,9 @@ internal sealed class ConsoleCommands(
     /// <summary>
     /// Only known validation/authorization failures establish that a mutation was rejected before commit.
     /// </summary>
-    private static bool IsPreCommitRejection(StatusCode status) =>
-        status == StatusCodes.BadInvalidArgument ||
+    private static bool IsPreCommitRejection(StatusCode status)
+    {
+        return status == StatusCodes.BadInvalidArgument ||
         status == StatusCodes.BadInvalidState ||
         status == StatusCodes.BadOutOfRange ||
         status == StatusCodes.BadUserAccessDenied ||
@@ -210,20 +211,27 @@ internal sealed class ConsoleCommands(
         status == StatusCodes.BadNotSupported ||
         status == StatusCodes.BadTooManyOperations ||
         status == StatusCodes.BadNotFound;
+    }
 
     /// <summary>
     /// Creates a non-authoritative pending workstation receipt.
     /// </summary>
-    private static CommandResult Pending(CommandRequest request) => new(
+    private static CommandResult Pending(CommandRequest request)
+    {
+        return new(
         request.RequestId, "Pending", request.Kind, request.RunId, request.ExpectedRevision,
         null, null, "Pending", "Awaiting authoritative coordinator outcome.", DateTime.UtcNow);
+    }
 
     /// <summary>
     /// Projects a bounded most-recent-first receipt list.
     /// </summary>
-    private void Publish() => feed.SetCommands(
+    private void Publish()
+    {
+        feed.SetCommands(
         m_entries.Values.Select(static item => item.Result)
             .OrderByDescending(static item => item.UpdatedUtc).ToArray());
+    }
 
     /// <summary>
     /// Retains the original normalized transport command and original browser envelope.

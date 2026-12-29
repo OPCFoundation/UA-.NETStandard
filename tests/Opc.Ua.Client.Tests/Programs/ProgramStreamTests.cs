@@ -36,7 +36,7 @@ namespace Opc.Ua.Client.Tests.Programs
         public void SetUp()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris.GetIndexOrAppend("urn:unrelated");
             context.NamespaceUris.GetIndexOrAppend(Ua.Programs.Namespaces.OpcUaPrograms);
             m_session = new Mock<ISessionClient>(MockBehavior.Strict);

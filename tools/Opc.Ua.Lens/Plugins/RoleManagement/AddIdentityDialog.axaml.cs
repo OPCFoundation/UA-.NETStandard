@@ -30,11 +30,11 @@ internal sealed partial class AddIdentityDialog : Window
 
     private void WireUp()
     {
-        var typeBox = this.RequiredControl<ComboBox>("CriteriaTypeBox");
-        var criteriaBox = this.RequiredControl<TextBox>("CriteriaBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var err = this.RequiredControl<TextBlock>("ErrorLabel");
+        ComboBox typeBox = this.RequiredControl<ComboBox>("CriteriaTypeBox");
+        TextBox criteriaBox = this.RequiredControl<TextBox>("CriteriaBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        TextBlock err = this.RequiredControl<TextBlock>("ErrorLabel");
 
         // Pre-populate the combo from the IdentityCriteriaType enum so the
         // list stays in sync with the SDK without per-value duplication

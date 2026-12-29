@@ -20,7 +20,7 @@ internal sealed partial class PerformanceSettingsDialog : Window
     public PerformanceSettingsDialog()
     {
         InitializeComponent();
-        var close = this.RequiredControl<Button>("CloseButton");
+        Button close = this.RequiredControl<Button>("CloseButton");
         close.Click += (_, _) => Close();
     }
 

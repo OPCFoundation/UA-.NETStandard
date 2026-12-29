@@ -1296,7 +1296,7 @@ namespace Opc.Ua.Types.Tests.Utils
         [Test]
         public void UpdateRangeByteStringMatrixReturnsNoDataForSubstringBeyondElementsWithWrongSliceDimensions()
         {
-            ByteString one = ByteString.From(new byte[] { 0x01 });
+            var one = ByteString.From(new byte[] { 0x01 });
             MatrixOf<ByteString> dst = new ByteString[,] { { one, one }, { one, one } }.ToMatrixOf();
             MatrixOf<ByteString> slice = new ByteString[,]
             {
@@ -2019,7 +2019,7 @@ namespace Opc.Ua.Types.Tests.Utils
                 numericRange.UpdateRange(ref text, "xy"),
                 Is.EqualTo(StatusCodes.BadIndexRangeDataMismatch));
 
-            ByteString bytes = ByteString.From(new byte[] { 1, 2, 3 });
+            var bytes = ByteString.From(new byte[] { 1, 2, 3 });
             Assert.That(
                 numericRange.UpdateRange(ref bytes, ByteString.From(new byte[] { 9, 9 })),
                 Is.EqualTo(StatusCodes.BadIndexRangeDataMismatch));

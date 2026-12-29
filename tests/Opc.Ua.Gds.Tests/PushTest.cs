@@ -1288,8 +1288,8 @@ namespace Opc.Ua.Gds.Tests
                 Is.GreaterThan(0),
                 "The DefaultApplicationGroup must report at least one certificate.");
 
-            List<NodeId> returnedTypeIds = certificateTypeIds.ToList();
-            List<ByteString> returnedCertificates = certificates.ToList();
+            var returnedTypeIds = certificateTypeIds.ToList();
+            var returnedCertificates = certificates.ToList();
             for (int i = 0; i < returnedCertificates.Count; i++)
             {
                 Assert.That(
@@ -1297,7 +1297,7 @@ namespace Opc.Ua.Gds.Tests
                     Is.False,
                     $"No certificate was returned for type {returnedTypeIds[i]}.");
 
-                using Certificate x509 = Certificate.FromRawData(returnedCertificates[i]);
+                using var x509 = Certificate.FromRawData(returnedCertificates[i]);
                 Assert.That(
                     x509,
                     Is.Not.Null,
@@ -1530,7 +1530,7 @@ namespace Opc.Ua.Gds.Tests
                     victimConfig.SecurityConfiguration.TrustedIssuerCertificates.StorePath!);
                 using (ICertificateStore issuerStore = victimIssuerStoreId.OpenStore(telemetry))
                 {
-                    using Certificate victimCaPublic = Certificate.FromRawData(victimCa.RawData);
+                    using var victimCaPublic = Certificate.FromRawData(victimCa.RawData);
                     await issuerStore.AddAsync(victimCaPublic).ConfigureAwait(false);
                     await issuerStore.AddCRLAsync(emptyCaCrl).ConfigureAwait(false);
                 }

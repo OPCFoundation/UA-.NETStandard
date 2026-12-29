@@ -134,11 +134,11 @@ namespace Opc.Ua.MachineTool.Tests
         {
             SystemContext context = ModelTestContext.CreateSystemContext(MachineToolParts.MachineTool);
             MachineToolState machine = context.CreateInstanceOfMachineToolType();
-            var production = RequireChild<ProductionState>(
+            ProductionState production = RequireChild<ProductionState>(
                 context, machine, "Production", Namespaces.MachineTool);
-            var active = RequireChild<ProductionActiveProgramState>(
+            ProductionActiveProgramState active = RequireChild<ProductionActiveProgramState>(
                 context, production, "ActiveProgram", Namespaces.MachineTool);
-            var state = RequireChild<ProductionProgramStateMachineState>(
+            ProductionProgramStateMachineState state = RequireChild<ProductionProgramStateMachineState>(
                 context, active, "State", Namespaces.MachineTool);
             var number = RequireChild<BaseVariableState>(context, active, "NumberInList", Opc.Ua.Namespaces.OpcUa);
             RequireChild<BaseVariableState>(context, active, "Name", Namespaces.MachineTool);
@@ -174,11 +174,11 @@ namespace Opc.Ua.MachineTool.Tests
         {
             SystemContext context = ModelTestContext.CreateSystemContext(MachineToolParts.MachineTool);
             MachineToolState machine = context.CreateInstanceOfMachineToolType();
-            var identification = RequireChild<MachineToolIdentificationState>(
+            MachineToolIdentificationState identification = RequireChild<MachineToolIdentificationState>(
                 context, machine, "Identification", Di.Namespaces.OpcUaDi);
-            var manufacturer = RequireChild<BaseVariableState>(
+            BaseVariableState manufacturer = RequireChild<BaseVariableState>(
                 context, identification, "Manufacturer", Di.Namespaces.OpcUaDi);
-            var serial = RequireChild<BaseVariableState>(
+            BaseVariableState serial = RequireChild<BaseVariableState>(
                 context, identification, "SerialNumber", Di.Namespaces.OpcUaDi);
             Assert.Multiple(() =>
             {
@@ -199,14 +199,14 @@ namespace Opc.Ua.MachineTool.Tests
         {
             SystemContext context = ModelTestContext.CreateSystemContext(MachineToolParts.Wmtp);
             WirelessMachineToolPeripheralState peripheral = context.CreateInstanceOfWirelessMachineToolPeripheralType();
-            var information = RequireChild<BaseObjectState>(
+            BaseObjectState information = RequireChild<BaseObjectState>(
                 context, peripheral, "DeviceInformation", WMTP.Namespaces.WMTP);
             var identification = RequireChild<Machinery.MachineryComponentIdentificationState>(
                 context, information, "Identification", Di.Namespaces.OpcUaDi);
             RequireChild<BaseVariableState>(context, identification, "Manufacturer", Di.Namespaces.OpcUaDi);
             RequireChild<BaseVariableState>(context, identification, "SerialNumber", Di.Namespaces.OpcUaDi);
             RequireChild<BaseObjectState>(context, peripheral, "Measurements", WMTP.Namespaces.WMTP);
-            var blocks = RequireChild<BaseObjectState>(
+            BaseObjectState blocks = RequireChild<BaseObjectState>(
                 context, peripheral, "MachineryBuildingBlocks", Machinery.Namespaces.Machinery);
 
             Assert.Multiple(() =>
@@ -232,9 +232,9 @@ namespace Opc.Ua.MachineTool.Tests
         {
             SystemContext context = ModelTestContext.CreateSystemContext(MachineToolParts.Wmtp);
             WMTPMeasurementState measurement = context.CreateInstanceOfWMTPMeasurementType();
-            var signal = RequireChild<BaseVariableState>(
+            BaseVariableState signal = RequireChild<BaseVariableState>(
                 context, measurement, "AnalogSignal", PADIM.Namespaces.PADIM);
-            var units = RequireChild<BaseVariableState>(
+            BaseVariableState units = RequireChild<BaseVariableState>(
                 context, signal, "EngineeringUnits", Opc.Ua.Namespaces.OpcUa);
             RequireChild<BaseVariableState>(context, signal, "EURange", Opc.Ua.Namespaces.OpcUa);
             Assert.Multiple(() =>
@@ -256,13 +256,13 @@ namespace Opc.Ua.MachineTool.Tests
         {
             SystemContext context = ModelTestContext.CreateSystemContext(MachineToolParts.Wmtp);
             WMTPMeasurementState measurement = context.CreateInstanceOfWMTPMeasurementType();
-            var trigger = RequireChild<MethodState>(
+            MethodState trigger = RequireChild<MethodState>(
                 context, measurement, "SetTriggerSettings", WMTP.Namespaces.WMTP);
-            var delta = RequireChild<MethodState>(
+            MethodState delta = RequireChild<MethodState>(
                 context, measurement, "SetDeltaCondition", WMTP.Namespaces.WMTP);
-            var kind = RequireChild<MultiStateValueDiscreteState<uint>>(
+            MultiStateValueDiscreteState<uint> kind = RequireChild<MultiStateValueDiscreteState<uint>>(
                 context, measurement, "TypeOfMeasurement", WMTP.Namespaces.WMTP);
-            var sample = RequireChild<MultiStateValueDiscreteState<uint>>(
+            MultiStateValueDiscreteState<uint> sample = RequireChild<MultiStateValueDiscreteState<uint>>(
                 context, measurement, "TypeOfSample", WMTP.Namespaces.WMTP);
             Assert.That(kind.EnumValues!.Value.IsNull, Is.False);
             Assert.That(sample.EnumValues!.Value.IsNull, Is.False);
@@ -289,7 +289,7 @@ namespace Opc.Ua.MachineTool.Tests
                 1005, WMTP.Namespaces.WMTP, context.NamespaceUris)];
             Assert.That(measurementType.SuperTypeId, Is.EqualTo(ExpandedNodeId.ToNodeId(
                 Machinery.ProcessValues.ObjectTypeIds.ProcessValueType, context.NamespaceUris)));
-            var zeroPoint = RequireChild<MethodState>(
+            MethodState zeroPoint = RequireChild<MethodState>(
                 context, nodes[measurementType.SuperTypeId], "ZeroPointAdjustment", PADIM.Namespaces.PADIM);
             Assert.That(zeroPoint.ModellingRuleId, Is.EqualTo(new NodeId(Opc.Ua.Objects.ModellingRule_Optional)));
         }
@@ -303,13 +303,13 @@ namespace Opc.Ua.MachineTool.Tests
             SystemContext context = ModelTestContext.CreateSystemContext(MachineToolParts.Wmtp);
             WMTPWorkCycleDataState work = context.CreateInstanceOfWMTPWorkCycleDataType();
             WMTPServiceCycleDataState service = context.CreateInstanceOfWMTPServiceCycleDataType();
-            var workReport = RequireChild<MethodState>(
+            MethodState workReport = RequireChild<MethodState>(
                 context, work, "CombinedReportAll", WMTP.Namespaces.WMTP);
-            var serviceReport = RequireChild<MethodState>(
+            MethodState serviceReport = RequireChild<MethodState>(
                 context, service, "CombinedReportAll", WMTP.Namespaces.WMTP);
             RequireChild<MethodState>(context, work, "AbortOperation", WMTP.Namespaces.WMTP);
             RequireChild<MethodState>(context, service, "AbortOperation", WMTP.Namespaces.WMTP);
-            var count = RequireChild<MethodState>(
+            MethodState count = RequireChild<MethodState>(
                 context, work, "ReportNumberOfStoredRecords", WMTP.Namespaces.WMTP);
             Assert.Multiple(() =>
             {
@@ -334,9 +334,9 @@ namespace Opc.Ua.MachineTool.Tests
             roots.AddMachineToolTypeSystem(context, MachineToolParts.Wmtp);
             Dictionary<NodeId, NodeState> nodes = ModelTestContext.IndexNodes(context, roots);
             NodeState configuration = nodes[NodeId.Create(5001, WMTP.Namespaces.WMTP, context.NamespaceUris)];
-            var time = RequireChild<SetDeviceTimeMethodState>(
+            SetDeviceTimeMethodState time = RequireChild<SetDeviceTimeMethodState>(
                 context, configuration, "SetDeviceTime", WMTP.Namespaces.WMTP);
-            var calibration = RequireChild<SwitchCalibrationModeMethodState>(
+            SwitchCalibrationModeMethodState calibration = RequireChild<SwitchCalibrationModeMethodState>(
                 context, configuration, "SwitchCalibrationMode", WMTP.Namespaces.WMTP);
             Assert.Multiple(() =>
             {
@@ -383,9 +383,9 @@ namespace Opc.Ua.MachineTool.Tests
         {
             SystemContext context = ModelTestContext.CreateSystemContext(MachineToolParts.Wmtp);
             WMTPOutputState output = context.CreateInstanceOfWMTPOutputType();
-            var units = RequireChild<BaseVariableState>(
+            BaseVariableState units = RequireChild<BaseVariableState>(
                 context, output, "EngineeringUnits", WMTP.Namespaces.WMTP);
-            var timestamp = RequireChild<BaseVariableState>(
+            BaseVariableState timestamp = RequireChild<BaseVariableState>(
                 context, output, "Timestamp", WMTP.Namespaces.WMTP);
             var value = RequireChild<BaseVariableState>(context, output, "ActualValue", WMTP.Namespaces.WMTP);
             Assert.Multiple(() =>

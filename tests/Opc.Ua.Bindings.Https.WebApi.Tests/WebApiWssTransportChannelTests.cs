@@ -1309,7 +1309,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             m_handshakeReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var cancellation = new CancellationTokenSource();
             using var channel = new WebApiWssTransportChannel(new TelemetryStub(), timeProvider: time);
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 100;
             TransportChannelSettings settings = CreateChannelSettings(configuration);
             Task opening = channel.OpenAsync(m_baseUri, settings, cancellation.Token).AsTask();

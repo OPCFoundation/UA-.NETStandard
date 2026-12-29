@@ -190,30 +190,39 @@ public sealed class ConsoleFeedTests
     /// <summary>
     /// Creates a feed without starting a transport or introducing a runtime fake-data mode.
     /// </summary>
-    private static ConsoleFeed Create(TimeProvider? clock = null) => new(
+    private static ConsoleFeed Create(TimeProvider? clock = null)
+    {
+        return new(
         _ => throw new InvalidOperationException("Transport must not start in projection tests."),
         new ConsoleOptions { LineId = "line" },
         Mock.Of<ITelemetryContext>(context => context.LoggerFactory == NullLoggerFactory.Instance), clock);
+    }
 
     /// <summary>
     /// Wraps a good authoritative observation.
     /// </summary>
-    private static CoordinatorNotification Good(CommittedSnapshot image) => new(image, true, string.Empty);
+    private static CoordinatorNotification Good(CommittedSnapshot image)
+    {
+        return new(image, true, string.Empty);
+    }
 
     /// <summary>
     /// Creates a minimal immutable committed image with a JavaScript-unsafe exact mass.
     /// </summary>
-    private static CommittedSnapshot Image(long revision, long tick) => new()
+    private static CommittedSnapshot Image(long revision, long tick)
     {
-        RunId = "run",
-        ConfigurationId = "config",
-        Revision = revision,
-        Tick = tick,
-        LogicalSeconds = tick,
-        SourceTimestampUtc = DateTime.UnixEpoch.AddSeconds(tick),
-        SourceMass = new MaterialMass(9007199254740993, 0, 0, 0, 0, 0),
-        Stages = [new StageSnapshot { Process = RecyclingProcess.Sorting }]
-    };
+        return new()
+        {
+            RunId = "run",
+            ConfigurationId = "config",
+            Revision = revision,
+            Tick = tick,
+            LogicalSeconds = tick,
+            SourceTimestampUtc = DateTime.UnixEpoch.AddSeconds(tick),
+            SourceMass = new MaterialMass(9007199254740993, 0, 0, 0, 0, 0),
+            Stages = [new StageSnapshot { Process = RecyclingProcess.Sorting }]
+        };
+    }
 
     /// <summary>
     /// Deterministic injectable wall clock.
@@ -223,7 +232,10 @@ public sealed class ConsoleFeedTests
         /// <summary>
         /// Reads the controlled UTC wall clock.
         /// </summary>
-        public override DateTimeOffset GetUtcNow() => Now;
+        public override DateTimeOffset GetUtcNow()
+        {
+            return Now;
+        }
 
         /// <summary>
         /// Current simulated wall time, unrelated to material ticks.

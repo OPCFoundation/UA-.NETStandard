@@ -372,7 +372,7 @@ internal sealed class ConnectionTransportCatalog : ITransportChannelBindings
 
     private static DefaultTransportBindingRegistry CreateDefaultBindings(IChannelCaptureRegistry capture)
     {
-        DefaultTransportBindingRegistry registry = DefaultTransportBindingRegistry.WithDefaultTcp();
+        var registry = DefaultTransportBindingRegistry.WithDefaultTcp();
         PcapBindings.InstallClient(registry, capture);
         registry.RegisterChannelFactory(new HttpsTransportChannelFactory());
         registry.RegisterChannelFactory(new OpcHttpsTransportChannelFactory());

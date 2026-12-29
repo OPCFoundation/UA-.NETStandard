@@ -650,7 +650,7 @@ namespace Opc.Ua.PackML
                         return guard;
                     }
                     token.ThrowIfCancellationRequested();
-                    var (result, _) = await InvokeTransitionAsync(
+                    (ServiceResult? result, bool _) = await InvokeTransitionAsync(
                         target.Value.Machine,
                         previous,
                         () => target.Value.Machine.DoCauseAsync(
@@ -739,7 +739,7 @@ namespace Opc.Ua.PackML
                     {
                         previous = CurrentStateCore();
                     }
-                    var (result, _) = await TryCompleteActingStateAsync(previous).ConfigureAwait(false);
+                    (ServiceResult? result, bool _) = await TryCompleteActingStateAsync(previous).ConfigureAwait(false);
                     if (result == null)
                     {
                         return ServiceResult.Create(
@@ -1239,7 +1239,7 @@ namespace Opc.Ua.PackML
             {
                 return (null, false);
             }
-            var (result, reconciled) = await InvokeTransitionAsync(
+            (ServiceResult? result, bool reconciled) = await InvokeTransitionAsync(
                 target,
                 previous,
                 () => target.DoTransitionAsync(

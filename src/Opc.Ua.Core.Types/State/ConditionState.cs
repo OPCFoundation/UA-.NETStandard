@@ -356,7 +356,7 @@ namespace Opc.Ua
                 return;
             }
 
-            PropertyState<bool> copy = PropertyState<bool>.With<VariantBuilder>(branch);
+            var copy = PropertyState<bool>.With<VariantBuilder>(branch);
             copy.Create(context, source);
             branch.SupportsFilteredRetain = copy;
         }
@@ -1135,7 +1135,7 @@ namespace Opc.Ua
         /// </summary>
         private void RecordEventId(ConditionState owner, ByteString eventId)
         {
-            var (_, reported) = owner.CaptureReportedEvent();
+            (ByteString _, ReportedConditionEvent? reported) = owner.CaptureReportedEvent();
             RecordEventId(eventId, reported);
         }
 

@@ -22,13 +22,15 @@ internal sealed partial class GdsManagementPlugin : IWorkspaceState
     /// object. No live session or registered-application result is included.
     /// </summary>
     public JsonElement CaptureState()
-        => JsonSerializer.SerializeToElement(
-            new GdsManagementState
-            {
-                EndpointUrl = EndpointUrl ?? string.Empty,
-                FilterText = FilterText ?? string.Empty
-            },
-            GdsManagementStateJsonContext.Default.GdsManagementState);
+    {
+        return JsonSerializer.SerializeToElement(
+                new GdsManagementState
+                {
+                    EndpointUrl = EndpointUrl ?? string.Empty,
+                    FilterText = FilterText ?? string.Empty
+                },
+                GdsManagementStateJsonContext.Default.GdsManagementState);
+    }
 
     /// <summary>
     /// Restores the GDS endpoint URL and filter offline. No session is

@@ -29,7 +29,7 @@ namespace Opc.Ua.Server.Tests
                 bool saved = false;
                 int released = 0;
                 holder.BrowseContinuationPointsReleased += () => Interlocked.Increment(ref released);
-                Task saving = Task.Run(async () =>
+                var saving = Task.Run(async () =>
                 {
                     readyToSave.TrySetResult(true);
                     await start.Task.ConfigureAwait(false);
@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Tests
                         // Disposal may win before the cache takes ownership.
                     }
                 });
-                Task disposing = Task.Run(async () =>
+                var disposing = Task.Run(async () =>
                 {
                     readyToDispose.TrySetResult(true);
                     await start.Task.ConfigureAwait(false);

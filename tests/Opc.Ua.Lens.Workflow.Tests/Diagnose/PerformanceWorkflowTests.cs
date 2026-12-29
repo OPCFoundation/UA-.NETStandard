@@ -45,7 +45,7 @@ public sealed partial class PerformanceWorkflowTests
                 Assert.That(dialog.DataContext, Is.SameAs(plugin));
                 Slider rate = DesktopInteraction.Control<Slider>(dialog, "RateSlider");
                 rate.Value = 450;
-                var durationInput = dialog.GetLogicalDescendants().OfType<NumericUpDown>().Single();
+                NumericUpDown durationInput = dialog.GetLogicalDescendants().OfType<NumericUpDown>().Single();
                 durationInput.Value = duration;
                 ComboBox units = dialog.GetLogicalDescendants().OfType<ComboBox>()
                     .Single(combo => ReferenceEquals(combo.ItemsSource, plugin.DurationUnitOptions));

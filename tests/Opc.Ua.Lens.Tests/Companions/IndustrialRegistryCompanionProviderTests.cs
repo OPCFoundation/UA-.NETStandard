@@ -106,7 +106,7 @@ public sealed class IndustrialRegistryCompanionProviderTests
     {
         var session = new IndustrialCompanionTestSession();
         CompanionTarget target = Resource(session);
-        ByteString document = ByteString.From(
+        var document = ByteString.From(
             """{"securityDefinitions":{"scheme":"basic"},"private":"redaction-probe"}"""u8);
         int reads = 0;
         bool closed = false;
@@ -185,7 +185,7 @@ public sealed class IndustrialRegistryCompanionProviderTests
     {
         var session = new IndustrialCompanionTestSession();
         CompanionTarget target = Resource(session);
-        ByteString document = ByteString.From(Encoding.UTF8.GetBytes(
+        var document = ByteString.From(Encoding.UTF8.GetBytes(
             "{}" + new string(' ', IndustrialCompanionAccess.MaxDocumentBytes - 2)));
         int offset = 0;
         bool closed = false;
@@ -199,7 +199,7 @@ public sealed class IndustrialRegistryCompanionProviderTests
             {
                 Assert.That(request.InputArguments[1].TryGetValue(out int count), Is.True);
                 int length = Math.Min(count, document.Length - offset);
-                ByteString chunk = ByteString.From(document.Span.Slice(offset, length));
+                var chunk = ByteString.From(document.Span.Slice(offset, length));
                 offset += length;
                 return Good([Variant.From(chunk)]);
             }

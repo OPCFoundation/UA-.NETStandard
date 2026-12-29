@@ -223,7 +223,7 @@ namespace Opc.Ua.Export
             };
             XDocument document;
             using (var stringReader = new StringReader(xml))
-            using (XmlReader reader = XmlReader.Create(stringReader, settings))
+            using (var reader = XmlReader.Create(stringReader, settings))
             {
                 document = XDocument.Load(reader);
             }

@@ -92,7 +92,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 fileName);
             Assert.That(File.Exists(path), Is.True, $"'{path}' should exist.");
             using FileStream stream = File.OpenRead(path);
-            UANodeSet? nodeSet = UANodeSet.Read(stream);
+            var nodeSet = UANodeSet.Read(stream);
             Assert.That(nodeSet, Is.Not.Null);
             return nodeSet!;
         }

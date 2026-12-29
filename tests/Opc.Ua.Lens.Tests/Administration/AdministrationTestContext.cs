@@ -41,10 +41,14 @@ internal sealed class AdministrationTestContext : IAsyncDisposable
     /// so no session-dependent work runs until a connection notification is delivered.
     /// </summary>
     public IPlugin Create(PluginKind kind)
-        => PluginRegistry.For(kind).Factory(Host);
+    {
+        return PluginRegistry.For(kind).Factory(Host);
+    }
 
     public ValueTask DisposeAsync()
-        => Connection.DisposeAsync();
+    {
+        return Connection.DisposeAsync();
+    }
 
     /// <summary>
     /// Minimal cooperating-tools context: it never opens documents, mutates the
@@ -68,6 +72,8 @@ internal sealed class AdministrationTestContext : IAsyncDisposable
             PluginKind kind,
             EndpointDescription? discoveryEndpoint = null,
             CancellationToken cancellationToken = default)
-            => throw new NotSupportedException("The administration tests do not open cooperating tools.");
+        {
+            throw new NotSupportedException("The administration tests do not open cooperating tools.");
+        }
     }
 }

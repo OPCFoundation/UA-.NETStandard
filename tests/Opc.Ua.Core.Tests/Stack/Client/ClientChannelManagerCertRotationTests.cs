@@ -942,7 +942,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         /// </summary>
         private static Certificate ReissueCertificateWithSameKey(Certificate original, RSA key)
         {
-            X509SignatureGenerator generator = X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pkcs1);
+            var generator = X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pkcs1);
             using Certificate issued = s_factory.CreateCertificate("CN=new-rsa")
                 .SetRSAPublicKey(key)
                 .CreateForRSA(generator);

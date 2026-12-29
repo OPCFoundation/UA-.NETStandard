@@ -31,7 +31,7 @@ namespace Opc.Ua.PADIM.Server
             State = state as PADIMState ??
                 throw new ArgumentException("The state must be a generated PADIMType or subtype.", nameof(state));
             TimeProvider = timeProvider ?? global::System.TimeProvider.System;
-            NodeId padimType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PADIMType, Context.NamespaceUris);
+            var padimType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PADIMType, Context.NamespaceUris);
             if (!Context.TypeTable.IsTypeOf(state.TypeDefinitionId, padimType))
             {
                 throw new ArgumentException("The device must implement PADIMType.", nameof(state));

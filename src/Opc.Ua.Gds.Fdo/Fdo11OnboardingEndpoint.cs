@@ -57,10 +57,13 @@ namespace Opc.Ua.Gds.Fdo
         /// </summary>
         public FdoHttpPrivateTrust? PrivateTrust { get; }
 
-        private static IPAddress Copy(IPAddress address) => address.AddressFamily ==
+        private static IPAddress Copy(IPAddress address)
+        {
+            return address.AddressFamily ==
             System.Net.Sockets.AddressFamily.InterNetworkV6
                 ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
                 : new IPAddress(address.GetAddressBytes());
+        }
 
         private readonly IPAddress m_ipAddress;
     }

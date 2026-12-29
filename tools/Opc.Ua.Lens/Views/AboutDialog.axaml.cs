@@ -51,10 +51,10 @@ internal sealed partial class AboutDialog : Window
     {
         InitializeComponent();
 
-        var versionLabel = this.RequiredControl<TextBlock>("VersionLabel");
-        var licenseBox = this.RequiredControl<TextBox>("LicenseBox");
-        var websiteBtn = this.RequiredControl<Button>("WebsiteButton");
-        var closeBtn = this.RequiredControl<Button>("CloseButton");
+        TextBlock versionLabel = this.RequiredControl<TextBlock>("VersionLabel");
+        TextBox licenseBox = this.RequiredControl<TextBox>("LicenseBox");
+        Button websiteBtn = this.RequiredControl<Button>("WebsiteButton");
+        Button closeBtn = this.RequiredControl<Button>("CloseButton");
 
         string version = typeof(AboutDialog).Assembly.GetName().Version?.ToString() ?? "(unknown)";
         versionLabel.Text = $"Version {version}";

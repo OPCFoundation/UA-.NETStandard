@@ -197,7 +197,7 @@ namespace Opc.Ua.OpenUsd.Tests
             UsdStage reparsed = UsdaReader.Parse(UsdaWriter.Write(stage), stage.StageName);
 
             UsdPrim prim2 = reparsed.Find("/P")!;
-            List<UsdAttribute> matching = prim2.Attributes
+            var matching = prim2.Attributes
                 .Where(a => a.Name == "inputs:surface").ToList();
 
             Assert.That(matching, Has.Count.EqualTo(1),
@@ -224,7 +224,7 @@ namespace Opc.Ua.OpenUsd.Tests
             UsdStage reparsed = UsdaReader.Parse(UsdaWriter.Write(stage), stage.StageName);
 
             UsdPrim prim2 = reparsed.Find("/P")!;
-            List<UsdAttribute> matching = prim2.Attributes
+            var matching = prim2.Attributes
                 .Where(a => a.Name == "xformOp:translate").ToList();
 
             Assert.That(matching, Has.Count.EqualTo(1),

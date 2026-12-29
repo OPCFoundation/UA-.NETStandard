@@ -61,7 +61,7 @@ namespace UaLens.Tests.Samples
                     EndpointDescription endpoint = context.Session.Endpoint;
                     UserTokenPolicy policy = endpoint.UserIdentityTokens.ToList()
                         .Single(value => value.TokenType == UserTokenType.Anonymous);
-                    ConnectionProfile profile = ConnectionProfile.Create(
+                    var profile = ConnectionProfile.Create(
                         endpoint, policy, SubscriptionEngineKind.ChannelV2);
                     var credentials = new ProfileCredentialProvider();
                     var connectionBackend = new StackConnectionBackend(context.Telemetry,
@@ -167,7 +167,7 @@ namespace UaLens.Tests.Samples
                             NodeId primarySessionId = context.Session.SessionId;
                             UserTokenPolicy policy = context.Session.Endpoint.UserIdentityTokens.ToList()
                                 .Single(value => value.TokenType == UserTokenType.Anonymous);
-                            ConnectionProfile profile = ConnectionProfile.Create(
+                            var profile = ConnectionProfile.Create(
                                 context.Session.Endpoint, policy, SubscriptionEngineKind.ChannelV2);
                             var credentials = new ProfileCredentialProvider();
                             var connectionBackend = new StackConnectionBackend(telemetry,

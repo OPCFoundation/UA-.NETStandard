@@ -115,7 +115,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 .Callback<IAliasNameStore>(backing.Unregister);
             m_mockServer.As<IAliasNameStoreRegistryProvider>()
                 .SetupGet(provider => provider.AliasNameStoreRegistry).Returns(legacy.Object);
-            var manager = CreateManager(new AliasNameNodeManagerOptions
+            AliasNameNodeManager manager = CreateManager(new AliasNameNodeManagerOptions
             {
                 NamespaceUri = c_namespaceUri,
                 RegisterWithServerRegistry = true,
@@ -196,7 +196,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     .ConfigureAwait(false);
                 await ((INodeManagerReadinessNotification)previous).OnServerReadyAsync().ConfigureAwait(false);
             }
-            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(m_mockServer.Object);
+            var generations = NodeManagerGenerationRegistry.Of(m_mockServer.Object);
             NodeManagerGeneration original = generations.GetOrCreate(previous);
             Assert.That(original.Gate.TryEnter(out int stripe), Is.True);
             var preparation = new ChangePreparer(m_mockServer.Object);
@@ -277,13 +277,13 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 });
             m_mockServer.As<IAliasNameStoreRegistryProvider>()
                 .SetupGet(provider => provider.AliasNameStoreRegistry).Returns(registry.Object);
-            var manager = CreateManager(new AliasNameNodeManagerOptions
+            AliasNameNodeManager manager = CreateManager(new AliasNameNodeManagerOptions
             {
                 NamespaceUri = c_namespaceUri,
                 MaterializeAliasNodes = false,
                 RefreshAliasNodesOnChange = false
             });
-            Task first = Task.Run(async () => await manager.OnServerReadyAsync().ConfigureAwait(false));
+            var first = Task.Run(async () => await manager.OnServerReadyAsync().ConfigureAwait(false));
             Task? second = null;
             try
             {
@@ -392,7 +392,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             [
                 new AliasNameCategoryDescriptor(new NodeId("MyCategory", 1), new QualifiedName("MyCategory", 1))
             ]);
-            var manager = CreateManager(new AliasNameNodeManagerOptions
+            AliasNameNodeManager manager = CreateManager(new AliasNameNodeManagerOptions
             {
                 NamespaceUri = c_namespaceUri,
                 MaterializeAliasNodes = false,

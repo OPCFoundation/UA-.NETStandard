@@ -76,7 +76,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     string conditionName = index < 2 ? "ConditionA" : "ConditionB";
                     string pumpName = index < 2 ? "PumpA" : "PumpB";
                     bool retained = index % 2 != 0;
-                    ByteString originalId = ByteString.From(new byte[] { 0xD3, 0xC1, 0x01, (byte)index });
+                    var originalId = ByteString.From(new byte[] { 0xD3, 0xC1, 0x01, (byte)index });
                     DateTimeUtc boundary = DateTimeUtc.Now;
                     await ReportConditionAsync(source, conditionName, pumpName, retained, true, originalId, ct,
                         ConfigurePrivateCoreFields).ConfigureAwait(false);
@@ -188,7 +188,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 NodeId action = ExpandedNodeId.Parse(
                     "nsu=" + LocalNamespace + ";s=Ack", destination.Session.NamespaceUris);
                 var comment = new LocalizedText("Private identity route");
-                ByteString sourceEventId = ByteString.From(new byte[] { 0xD3, 0xA1, 0x01, 0x01 });
+                var sourceEventId = ByteString.From(new byte[] { 0xD3, 0xA1, 0x01, 0x01 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", true, true, sourceEventId, ct)
                     .ConfigureAwait(false);
                 ArrayOf<Variant> occurrence = await events.ReadAsync(ct).ConfigureAwait(false);
@@ -286,10 +286,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             }
             Assert.That(notification.Data.TryGetValue(["ConditionId"], out _), Is.False);
 
-            static int CountFields(WotEventData data)
-            {
-                return data.HasValue ? 1 : data.Members.Values.Sum(CountFields);
-            }
+            static int CountFields(WotEventData data) => data.HasValue ? 1 : data.Members.Values.Sum(CountFields);
         }
 
         private static async Task<WoTEventBindingTypeClient> PrivateConditionProvenanceAsync(

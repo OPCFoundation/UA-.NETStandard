@@ -37,7 +37,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             lock (m_gate)
             {
-                var key = (binding.ResourceXid, binding.JsonPointer);
+                (string ResourceXid, string JsonPointer) key = (binding.ResourceXid, binding.JsonPointer);
                 if (!m_bindings.TryGetValue(key, out List<WotProjectedEventBinding>? generations))
                 {
                     generations = [];
@@ -56,7 +56,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             lock (m_gate)
             {
                 ReleaseTransparentBinding(binding);
-                var key = (binding.ResourceXid, binding.JsonPointer);
+                (string ResourceXid, string JsonPointer) key = (binding.ResourceXid, binding.JsonPointer);
                 if (m_bindings.TryGetValue(key, out List<WotProjectedEventBinding>? generations))
                 {
                     generations.Remove(binding);

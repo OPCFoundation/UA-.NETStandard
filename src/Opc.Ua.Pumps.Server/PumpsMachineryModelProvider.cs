@@ -39,14 +39,14 @@ namespace Opc.Ua.Pumps.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            NodeId machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, context.NamespaceUris);
+            var machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == machines))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,
                     "Pumps composition requires MachineryParts.BuildingBlocks on the owner.");
             }
-            NodeId pumpType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PumpType, context.NamespaceUris);
+            var pumpType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PumpType, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == pumpType))
             {
                 nodes.AddOpcUaPumps(context);

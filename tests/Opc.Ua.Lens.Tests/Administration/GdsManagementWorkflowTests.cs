@@ -32,7 +32,7 @@ public sealed partial class GdsManagementWorkflowTests
             ServerCapabilities = [string.Empty, "DA", null!, "HA"]
         };
 
-        RegisteredApp app = RegisteredApp.FromRecord(record);
+        var app = RegisteredApp.FromRecord(record);
 
         Assert.That(app.Record, Is.SameAs(record));
         Assert.That(app.ApplicationId, Is.EqualTo(new NodeId("press", 2)));
@@ -57,7 +57,7 @@ public sealed partial class GdsManagementWorkflowTests
             ApplicationType = ApplicationType.Client,
             DiscoveryUrls = [string.Empty, "opc.tcp://viewer.test"]
         };
-        RegisteredApp unresolved = RegisteredApp.FromDescription(description);
+        var unresolved = RegisteredApp.FromDescription(description);
         Assert.That(unresolved.ApplicationName, Is.EqualTo("urn:unresolved:viewer"));
         Assert.That(unresolved.ApplicationId.IsNull, Is.True);
         Assert.That(unresolved.Record, Is.Null);
@@ -67,7 +67,7 @@ public sealed partial class GdsManagementWorkflowTests
         Assert.That(unresolved.DiscoveryUrls, Is.EqualTo("opc.tcp://viewer.test"));
         Assert.That(unresolved.ServerCapabilities, Is.Empty);
 
-        RegisteredApp unnamed = RegisteredApp.FromRecord(new ApplicationRecordDataType
+        var unnamed = RegisteredApp.FromRecord(new ApplicationRecordDataType
         {
             ApplicationId = new NodeId(7600),
             ApplicationUri = null!,

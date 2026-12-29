@@ -69,9 +69,9 @@ namespace Opc.Ua.LADS.Tests.Server
             ILadsDevice device = await connection.Server.DeviceAsync().ConfigureAwait(false);
             ILadsFunctionalUnit unit = device.GetFunctionalUnit(UnitName);
             ILadsProgramManager programs = unit.Programs!;
-            var top = unit.GetFunction<IAnalogControlFunction>("Top");
-            var heater = unit.GetFunction<IAnalogControlFunction>("Group/Heater");
-            var idle = unit.GetFunction<IAnalogControlFunction>("Group/Idle");
+            IAnalogControlFunction top = unit.GetFunction<IAnalogControlFunction>("Top");
+            IAnalogControlFunction heater = unit.GetFunction<IAnalogControlFunction>("Group/Heater");
+            IAnalogControlFunction idle = unit.GetFunction<IAnalogControlFunction>("Group/Idle");
             var valve = unit.GetFunction<ITwoStateDiscreteControlFunction>("Group/Inner/Valve");
             string runId = await programs.StartProgramAsync(TemplateName).ConfigureAwait(false);
             await LadsAssert.EventuallyAsync(
@@ -126,7 +126,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 () => clock.HasDelay(TimeSpan.FromMinutes(10)),
                 "The first step did not enter its delay.").ConfigureAwait(false);
             LadsProgramRun run = unit.Programs!.ActiveRun!;
-            var stateNode = unit.Node.FunctionalUnitState!.RunningStateMachine!.CurrentState!;
+            FiniteStateVariableState stateNode = unit.Node.FunctionalUnitState!.RunningStateMachine!.CurrentState!;
             NodeStateChangedAsyncHandler? previous = stateNode.OnStateChangedAsync;
             var failure = new InvalidOperationException("Running-state notification failed.");
             var paused = new LadsNotificationTestSupport.Gate
@@ -514,9 +514,9 @@ namespace Opc.Ua.LADS.Tests.Server
             string operation,
             bool abort)
         {
-            var entered = NewSignal();
-            var cancelled = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> cancelled = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             LadsProgramRun? callbackRun = null;
             LadsRunningStateValue callbackTarget = default;
             CancellationToken callbackToken = default;
@@ -622,11 +622,11 @@ namespace Opc.Ua.LADS.Tests.Server
         public async Task ExecutorCompletionDuringPendingPauseAbortsAndBlocksRestartUntilCallbackDrainsAsync(
             bool suspended)
         {
-            var executionStarted = NewSignal();
-            var finishExecution = NewSignal();
-            var entered = NewSignal();
-            var cancelled = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> executionStarted = NewSignal();
+            TaskCompletionSource<bool> finishExecution = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> cancelled = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             CancellationToken callbackToken = default;
             var executor = new ControlledExecutor(
                 async (_, target, cancellationToken) =>
@@ -780,9 +780,9 @@ namespace Opc.Ua.LADS.Tests.Server
         {
             bool reject = action == "Reject";
             bool cancel = action is "Stop" or "Abort";
-            var entered = NewSignal();
-            var executorFinished = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> executorFinished = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var executor = new ControlledExecutor(
                 async (run, target, cancellationToken) =>
                 {
@@ -871,10 +871,10 @@ namespace Opc.Ua.LADS.Tests.Server
         [TestCase("Dispose")]
         public async Task ResultStoreFailureFaultsAcceptedEndAndResultWaiterAfterCleanupAsync(string action)
         {
-            var entered = NewSignal();
-            var saving = NewSignal();
-            var release = NewSignal();
-            var executorExited = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> saving = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
+            TaskCompletionSource<bool> executorExited = NewSignal();
             var failure = new InvalidOperationException("The result snapshot could not be saved.");
             var store = new Mock<ILadsStore>();
             store.Setup(value => value.SaveAsync(
@@ -975,8 +975,8 @@ namespace Opc.Ua.LADS.Tests.Server
         [TestCase(true)]
         public async Task ActiveRunCancellationPublishesCancelledAcknowledgmentBeforeExecutionEndsAsync(bool abort)
         {
-            var entered = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var executor = new ControlledExecutor(
                 async (_, _, cancellationToken) =>
                 {
@@ -1027,9 +1027,9 @@ namespace Opc.Ua.LADS.Tests.Server
         [Test]
         public async Task ProviderRejectionRetainsFailureWhenStopCancelsExecutionAsync()
         {
-            var entered = NewSignal();
-            var cancelled = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> cancelled = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var executor = new ControlledExecutor(
                 (_, _, _) => new ValueTask<ServiceResult>(StatusCodes.BadInvalidState),
                 async (_, cancellationToken) =>
@@ -1333,7 +1333,7 @@ namespace Opc.Ua.LADS.Tests.Server
             await unit.Programs!.StartProgramAsync(TemplateName).ConfigureAwait(false);
             await executionStarted.Task.WaitAsync(s_timeout).ConfigureAwait(false);
 
-            var runningNode = unit.Node.FunctionalUnitState!.RunningStateMachine!;
+            RunningStateMachineState runningNode = unit.Node.FunctionalUnitState!.RunningStateMachine!;
             MethodState hold = runningNode.Hold!;
             MethodState unhold = runningNode.Unhold!;
             var observations = new List<string>();
@@ -1523,8 +1523,8 @@ namespace Opc.Ua.LADS.Tests.Server
         [TestCase("Dispose")]
         public async Task EarlyEndOrDisposalWaitsForPublishedRunLifetimeAsync(string action)
         {
-            var entered = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var executor = new ControlledExecutor(
                 (_, _, _) => new ValueTask<ServiceResult>(ServiceResult.Good),
                 async (_, cancellationToken) =>
@@ -1631,9 +1631,9 @@ namespace Opc.Ua.LADS.Tests.Server
         [TestCase(true)]
         public async Task ExecutorFailureOverridesOverlappingEndRequestAsync(bool abort)
         {
-            var entered = NewSignal();
-            var cancelled = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> cancelled = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var executor = new ControlledExecutor(
                 (_, _, _) => new ValueTask<ServiceResult>(ServiceResult.Good),
                 async (_, cancellationToken) =>
@@ -1679,8 +1679,8 @@ namespace Opc.Ua.LADS.Tests.Server
         [TestCase(true)]
         public async Task EndRequestBeforeFinalizationOverridesCompletedCandidateAsync(bool abort)
         {
-            var finish = NewSignal();
-            var executorReturned = NewSignal();
+            TaskCompletionSource<bool> finish = NewSignal();
+            TaskCompletionSource<bool> executorReturned = NewSignal();
             var executor = new ControlledExecutor(
                 (_, _, _) => new ValueTask<ServiceResult>(ServiceResult.Good),
                 async (_, _) =>
@@ -1764,9 +1764,9 @@ namespace Opc.Ua.LADS.Tests.Server
         [TestCase(true)]
         public async Task EndDuringResultPublicationWaitsThenTransitionsStandaloneAsync(bool abort)
         {
-            var finish = NewSignal();
-            var saving = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> finish = NewSignal();
+            TaskCompletionSource<bool> saving = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var store = new Mock<ILadsStore>();
             store.Setup(value => value.SaveAsync(
                     It.IsAny<string>(), It.IsAny<LadsStoredDeviceData>(), It.IsAny<CancellationToken>()))
@@ -1819,8 +1819,8 @@ namespace Opc.Ua.LADS.Tests.Server
         [TestCase("Cancel")]
         public async Task FailedAcknowledgmentNeverPublishesHeldOrCompletesTheRunAsync(string failure)
         {
-            var entered = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var executor = new ControlledExecutor(async (_, _, cancellationToken) =>
             {
                 entered.TrySetResult(true);
@@ -1888,10 +1888,10 @@ namespace Opc.Ua.LADS.Tests.Server
         [Test]
         public async Task HoldSupersedesPendingSuspendWithoutOverlappingHardwareCallbacksAsync()
         {
-            var suspending = NewSignal();
-            var cancelled = NewSignal();
-            var release = NewSignal();
-            var holding = NewSignal();
+            TaskCompletionSource<bool> suspending = NewSignal();
+            TaskCompletionSource<bool> cancelled = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
+            TaskCompletionSource<bool> holding = NewSignal();
             var executor = new ControlledExecutor(async (run, target, cancellationToken) =>
             {
                 if (target == LadsRunningStateValue.Suspended)
@@ -1956,8 +1956,8 @@ namespace Opc.Ua.LADS.Tests.Server
             string functionName,
             bool useClient)
         {
-            var completing = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> completing = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var provider = new ControlledFunctionProvider(async (_, target, cancellationToken) =>
             {
                 if (target == LadsRunningStateValue.Completing)
@@ -2111,8 +2111,8 @@ namespace Opc.Ua.LADS.Tests.Server
             string failure,
             bool completing)
         {
-            var entered = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var provider = new ControlledFunctionProvider(async (_, _, cancellationToken) =>
             {
                 entered.TrySetResult(true);
@@ -2204,9 +2204,9 @@ namespace Opc.Ua.LADS.Tests.Server
             bool abort,
             bool completing)
         {
-            var entered = NewSignal();
-            var cancelled = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> cancelled = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             var provider = new ControlledFunctionProvider(async (_, _, cancellationToken) =>
             {
                 entered.TrySetResult(true);

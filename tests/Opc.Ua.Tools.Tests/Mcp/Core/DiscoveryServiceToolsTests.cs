@@ -25,7 +25,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 discoveryUrl,
                 McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
             JsonElement servers = GetRequiredProperty(root, "servers");
 
@@ -51,7 +51,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.ServerUrl,
                 McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             if (root.TryGetProperty("error", out JsonElement error))
@@ -79,7 +79,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 discoveryUrls,
                 sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             if (root.TryGetProperty("error", out JsonElement error))
@@ -106,7 +106,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 discoveryUrls,
                 sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             if (root.TryGetProperty("error", out JsonElement error))

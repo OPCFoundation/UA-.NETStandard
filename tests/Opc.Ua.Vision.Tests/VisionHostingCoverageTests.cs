@@ -109,7 +109,7 @@ namespace Opc.Ua.Vision.Tests
             services.AddSingleton(family.Object);
             services.AddSingleton<IDiModelProvider>(family.Object);
             using ServiceProvider provider = services.BuildServiceProvider();
-            RecordingDiProvider neutral = (RecordingDiProvider)provider.GetServices<IDiModelProvider>()
+            var neutral = (RecordingDiProvider)provider.GetServices<IDiModelProvider>()
                 .Single(model => model is RecordingDiProvider);
             neutral.Order = neutralOrder;
             IAsyncNodeManagerFactory factory = hosted

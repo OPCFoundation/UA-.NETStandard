@@ -213,7 +213,7 @@ namespace Opc.Ua.GMS.Tests
                         ],
                         DiagnosticInfos = []
                     }));
-            NodeId release = NodeId.Create(7007, Machinery.Result.Namespaces.MachineryResult, message.NamespaceUris);
+            var release = NodeId.Create(7007, Machinery.Result.Namespaces.MachineryResult, message.NamespaceUris);
             session.Setup(value => value.CallAsync(
                 null, It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns((RequestHeader _, ArrayOf<CallMethodRequest> requests, CancellationToken cancellationToken) =>

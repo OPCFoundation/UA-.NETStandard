@@ -827,7 +827,7 @@ namespace Opc.Ua.Export
                     {
                         continue;
                     }
-                    NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
+                    var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                     if (!nodeTable.TryGetValue(targetId, out NodeState? target) ||
                         (isMethod
                             ? !IsMethodArgumentProperty(target)

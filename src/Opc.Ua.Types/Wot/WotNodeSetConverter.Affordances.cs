@@ -52,7 +52,7 @@ namespace Opc.Ua.Wot
             string modelUri = GeneratedNamespaceUri(nodeSet);
             string rootLocal = LocalName(GetUavString(document, "browseName")) ??
                 SanitizeName(document.Title) ?? "Thing";
-            WotReferenceTypeNames references = WotReferenceTypeNames.Build(nodeSet);
+            var references = WotReferenceTypeNames.Build(nodeSet);
             var payloadDiagnostics = new List<WotDiagnostic>();
             DataTypeDefinitionContext? payloadTypes = null;
             var mapped = new List<WotConvertedAffordance>();
@@ -131,7 +131,7 @@ namespace Opc.Ua.Wot
                     {
                         continue;
                     }
-                    QualifiedName qualified = QualifiedName.Parse(node.BrowseName);
+                    var qualified = QualifiedName.Parse(node.BrowseName);
                     string? nodeNamespace = qualified.NamespaceIndex == 0
                         ? WotVocabulary.OpcUaNamespace
                         : nodeSet.NamespaceUris is { } uris && qualified.NamespaceIndex <= uris.Length

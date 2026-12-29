@@ -32,7 +32,7 @@ namespace Opc.Ua.Scales.Server
                 throw new ArgumentNullException(nameof(manager));
             }
             options?.Validate();
-            NodeId scaleType = ExpandedNodeId.ToNodeId(
+            var scaleType = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.ScaleDeviceType, manager.SystemContext.NamespaceUris);
             if (manager.FindPredefinedNode(scaleType) == null)
             {

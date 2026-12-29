@@ -127,7 +127,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstallRetainsIdentityBeforeTrustAndEndpointActivation()
         {
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
 
             await installer.InstallAsync(Credentials(m_identity)).ConfigureAwait(false);
 
@@ -159,7 +159,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             policy.Setup(value => value.RequireReadyAsync(kApplicationUri, deadline.Token))
                 .Returns(() => ready ? default : new ValueTask(Task.FromException(
                     new ServiceResultException(StatusCodes.BadInvalidState, "Software installation is incomplete."))));
-            using var installer = CreateInstaller(softwareUpdates: policy.Object);
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller(softwareUpdates: policy.Object);
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await installer.InstallAsync(Credentials(m_identity), deadline.Token)
@@ -191,7 +191,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             policy.Setup(value => value.RequireReadyAsync(kApplicationUri, It.IsAny<CancellationToken>()))
                 .Returns(() => ready ? default : new ValueTask(Task.FromException(
                     new ServiceResultException(StatusCodes.BadInvalidState, "Software installation is incomplete."))));
-            using (var original = CreateInstaller(softwareUpdates: policy.Object))
+            using (ProvisionableDeviceSecurityInstaller original = CreateInstaller(softwareUpdates: policy.Object))
             {
                 await original.PreserveDefaultsAsync().ConfigureAwait(false);
             }
@@ -200,7 +200,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_activeCertificate = replacement.AddRef();
             previous.Dispose();
             m_events.Clear();
-            using var restarted = CreateInstaller(softwareUpdates: policy.Object);
+            using ProvisionableDeviceSecurityInstaller restarted = CreateInstaller(softwareUpdates: policy.Object);
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await restarted.CaptureAsync().ConfigureAwait(false));
@@ -228,7 +228,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task FactorySecurityRemainsAvailableWhileSoftwareIsIncomplete()
         {
             var policy = new Mock<IProvisionableDeviceSoftwareUpdatePolicy>(MockBehavior.Strict);
-            using var installer = CreateInstaller(softwareUpdates: policy.Object);
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller(softwareUpdates: policy.Object);
 
             await installer.PreserveDefaultsAsync().ConfigureAwait(false);
             ProvisionableDeviceCredentials? captured = await installer.CaptureAsync().ConfigureAwait(false);
@@ -282,7 +282,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task StartupPreservesIdentityBeforeExternalApplicationCertificateReplacement()
         {
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
             await installer.PreserveDefaultsAsync().ConfigureAwait(false);
             Certificate previous = m_activeCertificate;
             using Certificate replacement = CreateCertificate(kApplicationUri);
@@ -308,7 +308,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task DefaultVerificationNeverRecapturesMissingOriginalTrust(bool removeDefaults)
         {
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
             await installer.PreserveDefaultsAsync().ConfigureAwait(false);
             var id = new SecretIdentifier(
                 "ProvisionableDeviceDefaults-" +
@@ -351,7 +351,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task MissingOriginalDefaultsRejectPreservationResetAndInstallationAfterIdentityRotation(
             int operation)
         {
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
             await installer.PreserveDefaultsAsync().ConfigureAwait(false);
             var id = new SecretIdentifier(
                 "ProvisionableDeviceDefaults-" +
@@ -402,7 +402,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task CaptureReadsAppliedSlotWithoutMutatingStores(bool replaceIdentity)
         {
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
             await installer.PreserveDefaultsAsync().ConfigureAwait(false);
             using Certificate replacement = CreateCertificate(kApplicationUri);
             if (replaceIdentity)
@@ -439,7 +439,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task CaptureRequiresPreviouslyRetainedIdentity()
         {
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
             await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await installer.CaptureAsync().ConfigureAwait(false));
 
@@ -454,7 +454,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task CaptureRejectsSlotWithoutPrivateKey()
         {
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
             await installer.PreserveDefaultsAsync().ConfigureAwait(false);
             Certificate previous = m_activeCertificate;
             using Certificate replacement = CreateCertificate(kApplicationUri);
@@ -475,14 +475,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ResetRejectsTrustDefaultsFromAnotherConfiguredScope()
         {
-            using (var original = CreateInstaller())
+            using (ProvisionableDeviceSecurityInstaller original = CreateInstaller())
             {
                 await original.InstallAsync(Credentials(m_identity)).ConfigureAwait(false);
             }
             m_events.Clear();
             ProvisionableDeviceSecurityInstallerOptions options = CreateOptions();
             options.CertificateGroupId = new NodeId("other-group", 0);
-            using var replacement = CreateInstaller(options: options);
+            using ProvisionableDeviceSecurityInstaller replacement = CreateInstaller(options: options);
 
             await Assert.ThrowsAsync<System.IO.InvalidDataException>(async () =>
                 await replacement.ResetToServerDefaultsAsync().ConfigureAwait(false));
@@ -518,7 +518,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task InstallRejectsApplicationUriMismatchBeforeStoreMutation()
         {
             using Certificate invalidCertificate = CreateCertificate("urn:device:other");
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await installer.InstallAsync(Credentials(invalidCertificate)).ConfigureAwait(false));
@@ -570,7 +570,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     It.IsAny<CancellationToken>()))
                 .Returns((NodeId _, string _, CancellationToken _) =>
                     throw new InvalidOperationException("Endpoint activation failed."));
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
 
             InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await installer.InstallAsync(Credentials(rotatedCertificate)).ConfigureAwait(false));
@@ -593,8 +593,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             Certificate rotated = CreateCertificate(kApplicationUri);
             m_rotatedCertificate = rotated;
-            Guid attemptId = Guid.NewGuid();
-            ByteString issued = ByteString.From(rotated.RawData.AsSpan());
+            var attemptId = Guid.NewGuid();
+            var issued = ByteString.From(rotated.RawData.AsSpan());
             var pullKeys = new Mock<IProvisionableDevicePullKeyProvider>(MockBehavior.Strict);
             pullKeys.Setup(provider => provider.GetSigningKeyAsync(attemptId, issued, It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<Certificate?>(rotated.AddRef()));
@@ -605,14 +605,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .Returns(() => Interlocked.Increment(ref trustWrites) == 1
                     ? Task.FromException(new IOException("Trust update interrupted."))
                     : Task.CompletedTask);
-            using (var first = CreateInstaller(pullKeys: pullKeys.Object))
+            using (ProvisionableDeviceSecurityInstaller first = CreateInstaller(pullKeys: pullKeys.Object))
             {
                 IOException? error = await Assert.ThrowsAsync<IOException>(async () =>
                     await first.InstallForPullAsync(attemptId, Credentials(rotated)).ConfigureAwait(false));
                 Assert.That(error!.Message, Is.EqualTo("Trust update interrupted."));
             }
 
-            using var reopened = CreateInstaller(pullKeys: pullKeys.Object);
+            using ProvisionableDeviceSecurityInstaller reopened = CreateInstaller(pullKeys: pullKeys.Object);
             await reopened.InstallForPullAsync(attemptId, Credentials(rotated)).ConfigureAwait(false);
 
             Assert.That(m_activeCertificate.Thumbprint, Is.EqualTo(rotated.Thumbprint));
@@ -633,8 +633,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             Certificate rotated = CreateCertificate(kApplicationUri);
             m_rotatedCertificate = rotated;
-            Guid attemptId = Guid.NewGuid();
-            ByteString issued = ByteString.From(rotated.RawData.AsSpan());
+            var attemptId = Guid.NewGuid();
+            var issued = ByteString.From(rotated.RawData.AsSpan());
             var pullKeys = new Mock<IProvisionableDevicePullKeyProvider>(MockBehavior.Strict);
             pullKeys.Setup(provider => provider.GetSigningKeyAsync(attemptId, issued, It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<Certificate?>(rotated.AddRef()));
@@ -650,7 +650,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     }
                     return default;
                 });
-            using (var first = CreateInstaller(pullKeys: pullKeys.Object))
+            using (ProvisionableDeviceSecurityInstaller first = CreateInstaller(pullKeys: pullKeys.Object))
             {
                 InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                     await first.InstallForPullAsync(attemptId, Credentials(rotated)).ConfigureAwait(false));
@@ -659,7 +659,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(m_activeCertificate.Thumbprint, Is.EqualTo(rotated.Thumbprint));
             Assert.That(activations, Is.EqualTo(1));
 
-            using var reopened = CreateInstaller(pullKeys: pullKeys.Object);
+            using ProvisionableDeviceSecurityInstaller reopened = CreateInstaller(pullKeys: pullKeys.Object);
             await reopened.InstallForPullAsync(attemptId, Credentials(rotated)).ConfigureAwait(false);
 
             Assert.That(activations, Is.EqualTo(2));
@@ -678,7 +678,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             Certificate rotated = CreateCertificate(kApplicationUri);
             m_rotatedCertificate = rotated;
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await installer.InstallForPullAsync(Guid.NewGuid(), Credentials(rotated)).ConfigureAwait(false));
@@ -701,12 +701,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Certificate rotated = CreateCertificate(kApplicationUri);
             m_rotatedCertificate = rotated;
             using Certificate unrelated = CreateCertificate(kApplicationUri);
-            Guid attemptId = Guid.NewGuid();
+            var attemptId = Guid.NewGuid();
             var pullKeys = new Mock<IProvisionableDevicePullKeyProvider>(MockBehavior.Strict);
             pullKeys.Setup(provider => provider.GetSigningKeyAsync(
                     attemptId, It.IsAny<ByteString>(), It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<Certificate?>(unrelated.AddRef()));
-            using var installer = CreateInstaller(pullKeys: pullKeys.Object);
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller(pullKeys: pullKeys.Object);
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await installer.InstallForPullAsync(attemptId, Credentials(rotated)).ConfigureAwait(false));
@@ -728,7 +728,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             Certificate rotated = CreateCertificate(kApplicationUri);
             m_rotatedCertificate = rotated;
-            Guid attemptId = Guid.NewGuid();
+            var attemptId = Guid.NewGuid();
             var pullKeys = new Mock<IProvisionableDevicePullKeyProvider>(MockBehavior.Strict);
             pullKeys.Setup(provider => provider.GetSigningKeyAsync(
                     attemptId, It.IsAny<ByteString>(), It.IsAny<CancellationToken>()))
@@ -738,7 +738,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     CertificateIdentifier.GetCertificateType(m_identity), It.IsAny<char[]?>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Certificate?)null);
-            using var installer = CreateInstaller(pullKeys: pullKeys.Object);
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller(pullKeys: pullKeys.Object);
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await installer.InstallForPullAsync(attemptId, Credentials(rotated)).ConfigureAwait(false));
@@ -764,13 +764,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Certificate rotated = CreateCertificate(kApplicationUri);
             m_rotatedCertificate = rotated;
             using Certificate unrelated = CreateCertificate(kApplicationUri);
-            Guid attemptId = Guid.NewGuid();
-            ByteString issued = ByteString.From(rotated.RawData.AsSpan());
+            var attemptId = Guid.NewGuid();
+            var issued = ByteString.From(rotated.RawData.AsSpan());
             var pullKeys = new Mock<IProvisionableDevicePullKeyProvider>(MockBehavior.Strict);
             pullKeys.Setup(provider => provider.GetSigningKeyAsync(
                     attemptId, issued, It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<Certificate?>(rotated.AddRef()));
-            using var installer = CreateInstaller(pullKeys: pullKeys.Object);
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller(pullKeys: pullKeys.Object);
             await installer.InstallForPullAsync(attemptId, Credentials(rotated)).ConfigureAwait(false);
             await installer.VerifyInstalledPullKeyAsync(issued).ConfigureAwait(false);
 
@@ -809,7 +809,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     m_events.Add("claim");
                     return new ValueTask<Certificate?>(rotatedCertificate.AddRef());
                 });
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
 
             await installer.InstallAsync(Credentials(rotatedCertificate)).ConfigureAwait(false);
             Assert.That(
@@ -873,7 +873,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     m_events.Add("restore");
                     return new ValueTask<bool>(true);
                 });
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await installer.InstallAsync(Credentials(m_identity)).ConfigureAwait(false));
@@ -918,7 +918,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     It.IsAny<CancellationToken>()))
                 .Returns((NodeId _, string _, CancellationToken _) =>
                     throw new InvalidOperationException("Endpoint activation failed."));
-            using var installer = CreateInstaller();
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller();
 
             AggregateException? error = await Assert.ThrowsAsync<AggregateException>(async () =>
                 await installer.InstallAsync(Credentials(rotatedCertificate)).ConfigureAwait(false));
@@ -943,7 +943,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .Returns([]);
             ProvisionableDeviceSecurityInstallerOptions options = CreateOptions();
             options.CertificatePasswordProvider = passwordProvider.Object;
-            using var installer = CreateInstaller(options: options);
+            using ProvisionableDeviceSecurityInstaller installer = CreateInstaller(options: options);
             Certificate rotatedCertificate = CreateCertificate(kApplicationUri);
             m_rotatedCertificate = rotatedCertificate;
             m_pendingKeys.Setup(s => s.TryPeekMatchingAsync(
@@ -1007,7 +1007,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     {
                         if (enumeratePublicCertificates)
                         {
-                            using Certificate publicCertificate = Certificate.FromRawData(certificate.RawData);
+                            using var publicCertificate = Certificate.FromRawData(certificate.RawData);
                             snapshot.Add(publicCertificate);
                         }
                         else

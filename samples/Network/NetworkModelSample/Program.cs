@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -126,7 +127,7 @@ try
         NetworkStreamValues stream = await client.ReadStreamAsync(talkers[0], ct).ConfigureAwait(false);
         IAsyncEnumerator<DataValueChange> changes = client.ObserveAsync(
             stream.State.NodeId, session.DefaultStreaming, cancellationToken: ct).GetAsyncEnumerator(ct);
-        await using var changesLifetime = changes.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable changesLifetime = changes.ConfigureAwait(false);
         if (!await changes.MoveNextAsync().ConfigureAwait(false))
         {
             throw new InvalidOperationException("The state subscription ended before its initial observation.");

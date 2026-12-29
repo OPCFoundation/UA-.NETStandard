@@ -725,7 +725,7 @@ namespace UaLens.Plugins.PubSub
 
         public static bool IsScalarType(BuiltInType type)
         {
-            return type is >= BuiltInType.Boolean and <= BuiltInType.ByteString or
+            return type is (>= BuiltInType.Boolean and <= BuiltInType.ByteString) or
                 BuiltInType.NodeId or BuiltInType.ExpandedNodeId or BuiltInType.StatusCode or
                 BuiltInType.QualifiedName or BuiltInType.LocalizedText;
         }

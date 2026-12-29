@@ -389,7 +389,7 @@ namespace Opc.Ua.WotCon.Tests
                 ImmutableDictionary<string, WotResourceGroup>.Empty;
             if (hasResource)
             {
-                WotResourceVersion version = WotResourceVersion.CreatePlaceholder(
+                var version = WotResourceVersion.CreatePlaceholder(
                     "v1",
                     s_unixEpoch);
                 var resource = new WotResource(

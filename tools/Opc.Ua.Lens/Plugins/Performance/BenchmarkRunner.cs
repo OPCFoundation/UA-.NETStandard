@@ -315,7 +315,7 @@ internal sealed class BenchmarkRunner : IAsyncDisposable
             bool drained = false;
             try
             {
-                Task drain = Task.WhenAll(pending);
+                var drain = Task.WhenAll(pending);
                 try
                 {
                     await drain.WaitAsync(m_drainTimeout, m_timeProvider, CancellationToken.None).ConfigureAwait(false);

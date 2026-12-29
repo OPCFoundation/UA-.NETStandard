@@ -414,11 +414,11 @@ namespace Opc.Ua.WotCon.Tests
                 m_client.Session.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri),
                 "Versions", StatusCodes.BadNodeIdUnknown, "Typed Versions container is missing.", default)
                 .ConfigureAwait(false);
-            NodeId expectedVersionsType = ExpandedNodeId.ToNodeId(
+            var expectedVersionsType = ExpandedNodeId.ToNodeId(
                 kind == WoTDocumentKindEnum.ThingModel
                     ? ObjectTypeIds.ThingModelVersionsType : ObjectTypeIds.ThingDescriptionVersionsType,
                 m_client.Session.NamespaceUris);
-            NodeId expectedDocumentType = ExpandedNodeId.ToNodeId(
+            var expectedDocumentType = ExpandedNodeId.ToNodeId(
                 kind == WoTDocumentKindEnum.ThingModel
                     ? ObjectTypeIds.ThingModelFileType : ObjectTypeIds.ThingDescriptionFileType,
                 m_client.Session.NamespaceUris);

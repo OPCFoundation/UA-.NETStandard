@@ -243,7 +243,7 @@ namespace Opc.Ua.AutoID.Tests
                 return;
             }
             bool rfid = kind == AutoIdReaderKind.Rfid;
-            BaseVariableState variable = (BaseVariableState)children.Single(child =>
+            var variable = (BaseVariableState)children.Single(child =>
                 child.BrowseName.Name == (rfid ? "TagTypes" : "TemplateName"));
             Variant selection = rfid ? Variant.From(new uint[] { 1 }.ToArrayOf()) : Variant.From("B");
             WriteResponse write = await m_session.WriteAsync(null,
@@ -295,7 +295,7 @@ namespace Opc.Ua.AutoID.Tests
                         Value = new DataValue(Variant.From(new LocalizedText[] { new("Changed") }.ToArrayOf()))
                     }], CancellationToken.None).ConfigureAwait(false);
                 Assert.That(denied.Results[0], Is.EqualTo(StatusCodes.BadNotWritable));
-                BaseVariableState antennas = (BaseVariableState)children.Single(child =>
+                var antennas = (BaseVariableState)children.Single(child =>
                     child.BrowseName.Name == "EnableAntennas");
                 DateTimeUtc timestamp = antennas.Timestamp;
                 int commits = provider.Writes;

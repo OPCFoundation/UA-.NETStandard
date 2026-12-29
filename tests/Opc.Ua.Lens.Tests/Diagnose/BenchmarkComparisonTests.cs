@@ -85,7 +85,7 @@ public sealed class BenchmarkComparisonTests
     {
         const long baseline = 9_007_199_254_740_992;
         var delta = new BenchmarkCountDelta(baseline, baseline + 1);
-        BenchmarkMetricRow row = BenchmarkMetricRow.Create("Completed ops", delta);
+        var row = BenchmarkMetricRow.Create("Completed ops", delta);
 
         Assert.That(delta.AbsoluteDelta, Is.EqualTo(1));
         Assert.That(delta.RelativePercent, Is.EqualTo(100.0 / baseline));
@@ -248,7 +248,7 @@ public sealed class BenchmarkComparisonTests
         var histogram = new LatencyHistogram();
         histogram.Record(1);
         histogram.Record(3);
-        BenchmarkRun run = BenchmarkRun.Create(configuration, histogram.Capture(), 1,
+        var run = BenchmarkRun.Create(configuration, histogram.Capture(), 1,
             TimeSpan.FromSeconds(0.25), BenchmarkComparisonTestData.Epoch, BenchmarkCompletion.Stopped, "Stopped");
 
         Assert.That(run.AchievedRate, Is.EqualTo(8));

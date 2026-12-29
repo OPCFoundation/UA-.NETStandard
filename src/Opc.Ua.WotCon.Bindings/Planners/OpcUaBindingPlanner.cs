@@ -967,7 +967,7 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             List<string> candidates = [];
             try
             {
-                using JsonDocument json = JsonDocument.Parse(declaration);
+                using var json = JsonDocument.Parse(declaration);
                 JsonElement array = json.RootElement;
                 if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() == 0)
                 {

@@ -99,7 +99,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         {
             var peer = new CommonClientPeer();
             NodeId instance = new(612u, 1);
-            NodeId method = ExpandedNodeId.ToNodeId(MethodIds.MachineConfigurationType_GetPage,
+            var method = ExpandedNodeId.ToNodeId(MethodIds.MachineConfigurationType_GetPage,
                 peer.Context.NamespaceUris);
             using var cancellation = new CancellationTokenSource();
             peer.Session.Setup(session => session.CallAsync(
@@ -157,7 +157,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         {
             var peer = new CommonClientPeer();
             var client = new PlasticsRubberClient(peer.Session.Object, peer.Telemetry);
-            NodeId declared = ExpandedNodeId.ToNodeId(
+            var declared = ExpandedNodeId.ToNodeId(
                 alarm ? ObjectTypeIds.HelpOffNormalAlarmType : ObjectTypeIds.LogbookEventType,
                     peer.Context.NamespaceUris);
             NodeId actual = subtype ? new NodeId(990u, 1) : declared;
@@ -226,7 +226,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         {
             var peer = new CommonClientPeer();
             var client = new PlasticsRubberClient(peer.Session.Object, peer.Telemetry);
-            NodeId declared = ExpandedNodeId.ToNodeId(
+            var declared = ExpandedNodeId.ToNodeId(
                 alarm ? ObjectTypeIds.HelpOffNormalAlarmType : ObjectTypeIds.LogbookEventType,
                     peer.Context.NamespaceUris);
             NodeId actual = missing ? NodeId.Null : new NodeId(991u, 1);
@@ -292,7 +292,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         [Test]
         public async Task HostingRegistrationIsIdempotentAndForwardsCallerCancellationAndFailure()
         {
-            var telemetry = NUnitTelemetryContext.Create();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var cancellation = new CancellationTokenSource();
             var failure = new InvalidOperationException("Session acquisition failed");
             int calls = 0;
@@ -311,7 +311,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             Assert.That(builder.Object.AddPlasticsRubberClient(), Is.SameAs(builder.Object));
             builder.Object.AddPlasticsRubberClient();
             using ServiceProvider provider = services.BuildServiceProvider();
-            var factory = provider.GetRequiredService<PlasticsRubberClientFactory>();
+            PlasticsRubberClientFactory factory = provider.GetRequiredService<PlasticsRubberClientFactory>();
             var create = provider.GetRequiredService<Func<CancellationToken, Task<PlasticsRubberClient>>>();
             Assert.Multiple(() =>
             {

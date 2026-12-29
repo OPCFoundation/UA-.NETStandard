@@ -23,7 +23,7 @@ public sealed partial class ClassicEngineAdapterTests
         public ClassicProtocol()
         {
             var channel = new Mock<ITransportChannel>();
-            ServiceMessageContext messages = ServiceMessageContext.Create(Telemetry);
+            var messages = ServiceMessageContext.Create(Telemetry);
             channel.SetupGet(value => value.MessageContext).Returns(messages);
             channel.Setup(value => value.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
                 .Returns((IServiceRequest request, CancellationToken token) =>
@@ -84,6 +84,9 @@ public sealed partial class ClassicEngineAdapterTests
         public AppTelemetryContext Telemetry { get; } = new(new LogRingBuffer(32));
         public Session Session { get; }
         public List<IServiceRequest> Requests { get; } = [];
-        public void Dispose() => Session.Dispose();
+        public void Dispose()
+        {
+            Session.Dispose();
+        }
     }
 }

@@ -361,9 +361,9 @@ namespace Opc.Ua.Wot
             {
                 throw new ArgumentException("A portable NodeId is required.", nameof(value));
             }
-            ExpandedNodeId expanded = ExpandedNodeId.Parse(value);
+            var expanded = ExpandedNodeId.Parse(value);
             int delimiter = value.StartsWith("nsu=", StringComparison.Ordinal) ? value.IndexOf(';', 4, StringComparison.Ordinal) : -1;
-            NodeId identifier = NodeId.Parse(delimiter < 0 ? value : value[(delimiter + 1)..]);
+            var identifier = NodeId.Parse(delimiter < 0 ? value : value[(delimiter + 1)..]);
             if (identifier.IsNull)
             {
                 throw new ArgumentException("A canonical identity cannot be null.", nameof(value));

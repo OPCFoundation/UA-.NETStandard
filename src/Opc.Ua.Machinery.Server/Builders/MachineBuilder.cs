@@ -229,7 +229,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                     "The machine already declares a process value named '{0}'.",
                     name);
             }
-            ProcessValueBuilder processValue = ProcessValueBuilder.Create(Scope, State, name);
+            var processValue = ProcessValueBuilder.Create(Scope, State, name);
             m_processValues.Add(processValue.State);
             configure(processValue);
             return this;
@@ -408,7 +408,7 @@ namespace Opc.Ua.Machinery.Server.Builders
             Scope.EnsureMutable();
             Scope.EnsurePart(MachineryParts.BuildingBlocks, "Components");
             MachineryBuilderUtilities.EnsureDescendant(Scope.Context, State, components);
-            NodeId type = NodeId.Create(
+            var type = NodeId.Create(
                 Opc.Ua.Machinery.ObjectTypes.MachineComponentsType,
                 Opc.Ua.Machinery.Namespaces.Machinery,
                 Scope.Context.NamespaceUris);
@@ -472,7 +472,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                     "The process value '{0}' is already bound.",
                     state.BrowseName);
             }
-            ProcessValueBuilder processValue = ProcessValueBuilder.Adopt(Scope, state);
+            var processValue = ProcessValueBuilder.Adopt(Scope, state);
             if (ReferenceEquals(state.Parent, State) && !m_processValueNames.Add(state.BrowseName))
             {
                 throw ServiceResultException.Create(

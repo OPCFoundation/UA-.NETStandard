@@ -24,7 +24,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static void AddPreparedSourceCorrelation(UANodeSet nodeSet, ExpandedNodeId root, WotResource resource)
         {
             var namespaces = new NamespaceTable([Ua.Namespaces.OpcUa, .. nodeSet.NamespaceUris ?? []]);
-            NodeId rootId = ExpandedNodeId.ToNodeId(root, namespaces);
+            var rootId = ExpandedNodeId.ToNodeId(root, namespaces);
             UANode? node = nodeSet.Items?.SingleOrDefault(candidate =>
                 NodeId.Parse(candidate.NodeId ??
                     throw new ServiceResultException(

@@ -919,7 +919,7 @@ namespace Opc.Ua.Lds.Server
                         (name.Length == 4 &&
                             (name.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
                                 name.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
-                            (name[3] is >= '1' and <= '9' or '¹' or '²' or '³')))
+                            (name[3] is (>= '1' and <= '9') or '¹' or '²' or '³')))
                     {
                         return false;
                     }

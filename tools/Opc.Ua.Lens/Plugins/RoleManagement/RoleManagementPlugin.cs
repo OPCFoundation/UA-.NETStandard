@@ -114,7 +114,9 @@ internal sealed partial class RoleManagementPlugin : ObservableObject, IPlugin
     }
 
     private static MenuItem CreateMenuItem(string header, System.Windows.Input.ICommand cmd)
-        => new() { Header = header, Command = cmd };
+    {
+        return new() { Header = header, Command = cmd };
+    }
 
     public ValueTask DisposeAsync()
     {

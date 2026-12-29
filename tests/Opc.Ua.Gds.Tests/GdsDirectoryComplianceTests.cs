@@ -351,7 +351,7 @@ namespace Opc.Ua.Gds.Tests
             Assert.That(unregister.StatusCode, Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
 
             // Push Model 003: every ServerConfiguration Method of the server.
-            NodeId serverConfiguration = ExpandedNodeId.ToNodeId(Ua.ObjectIds.ServerConfiguration, insecure.NamespaceUris);
+            var serverConfiguration = ExpandedNodeId.ToNodeId(Ua.ObjectIds.ServerConfiguration, insecure.NamespaceUris);
             (ExpandedNodeId Method, Variant[] Arguments)[] calls =
             [
                 (Ua.MethodIds.ServerConfiguration_UpdateCertificate,

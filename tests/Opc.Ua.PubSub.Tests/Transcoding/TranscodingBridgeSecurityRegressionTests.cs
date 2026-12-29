@@ -158,7 +158,7 @@ namespace Opc.Ua.PubSub.Tests.Transcoding
             var transport = new CapturingTransport();
             await using PubSubConnection target = NewTarget(transport, wrapper, maxFrameSize: 64);
             await target.EnableAsync().ConfigureAwait(false);
-            var message = NewUadpMessage(
+            PubSub.Encoding.Uadp.UadpNetworkMessage message = NewUadpMessage(
                 PublisherId.FromByte(1), 8, 12, Field("value", new Variant(new string('x', 256))));
             ReadOnlyMemory<byte> encoded = UadpEncoder.EncodeWithSecurityBoundary(
                 message, NewContext().EncodingContext, out int boundary);

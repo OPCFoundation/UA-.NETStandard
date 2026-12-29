@@ -16,6 +16,7 @@ using Opc.Ua.Configuration;
 using Opc.Ua.Gds.Server;
 using Opc.Ua.Gds.Server.Database;
 using Opc.Ua.Gds.Server.Database.Linq;
+using Opc.Ua.Gds.Server.Hosting;
 using Opc.Ua.Gds.Server.Onboarding;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
@@ -202,7 +203,7 @@ static async Task ConfigureConnectedRegistrarAsync(
         throw new ArgumentException("Connected registrar mode requires --dcaApplicationUri.");
     bool autoApprove = GetBooleanOption(builder, "autoApprove");
     Directory.CreateDirectory(pkiRoot);
-    JsonApplicationsDatabase database = JsonApplicationsDatabase.Load(Path.Combine(pkiRoot, "applications.json"));
+    var database = JsonApplicationsDatabase.Load(Path.Combine(pkiRoot, "applications.json"));
     builder.Services.AddSingleton<IApplicationsDatabase>(database);
     builder.Services.AddSingleton<ICertificateRequest>(database);
     builder.Services.AddHostedFileSystemDeviceRegistrarLifecycle(Path.Combine(pkiRoot, "device-lifecycle.json"));
@@ -216,7 +217,7 @@ static async Task ConfigureConnectedRegistrarAsync(
         builder.Services.AddSingleton<IDeviceRegistrarPushScheduler>(policy);
         builder.Services.AddSingleton<IDeviceRegistrarManagerProvider>(policy);
     }
-    var gds = builder.Services.AddOpcUa()
+    IGdsServerBuilder gds = builder.Services.AddOpcUa()
         .AddGdsServer(options =>
         {
             options.ApplicationName = "OnboardingRegistrar";

@@ -33,7 +33,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void PrimCountAndPaths_MatchReference()
         {
-            List<string> paths = _stage.AllPrims().Select(p => p.Path).OrderBy(p => p, System.StringComparer.Ordinal).ToList();
+            var paths = _stage.AllPrims().Select(p => p.Path).OrderBy(p => p, System.StringComparer.Ordinal).ToList();
             Assert.That(paths, Has.Count.EqualTo(12));
             Assert.That(paths, Is.EqualTo(s_stringValues1));
         }

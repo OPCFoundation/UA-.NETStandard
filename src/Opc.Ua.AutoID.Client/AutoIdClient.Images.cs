@@ -46,16 +46,16 @@ namespace Opc.Ua.AutoID.Client
                 {
                     continue;
                 }
-                NodeId folderId = ExpandedNodeId.ToNodeId(folder.NodeId, Session.NamespaceUris);
+                var folderId = ExpandedNodeId.ToNodeId(folder.NodeId, Session.NamespaceUris);
                 ArrayOf<ReferenceDescription> files = await BrowseReferencesAsync(
                     folderId, BrowseDirection.Forward, Types.ReferenceTypeIds.Organizes,
                     NodeClass.Object, cancellationToken).ConfigureAwait(false);
-                FileSystemClient owner = FileSystemClient.OpenServerFileSystem(Session);
+                var owner = FileSystemClient.OpenServerFileSystem(Session);
                 for (int j = 0; j < files.Count; j++)
                 {
                     ReferenceDescription file = files[j];
-                    NodeId fileId = ExpandedNodeId.ToNodeId(file.NodeId, Session.NamespaceUris);
-                    NodeId typeId = ExpandedNodeId.ToNodeId(file.TypeDefinition, Session.NamespaceUris);
+                    var fileId = ExpandedNodeId.ToNodeId(file.NodeId, Session.NamespaceUris);
+                    var typeId = ExpandedNodeId.ToNodeId(file.TypeDefinition, Session.NamespaceUris);
                     if (fileId.IsNull ||
                         typeId.IsNull ||
                         !await Session.NodeCache.IsTypeOfAsync(

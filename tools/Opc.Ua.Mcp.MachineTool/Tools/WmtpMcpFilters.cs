@@ -76,7 +76,7 @@ namespace Opc.Ua.Mcp.Tools
                             "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$";
                         break;
                 }
-                using JsonDocument document = JsonDocument.Parse(schema.ToJsonString());
+                using var document = JsonDocument.Parse(schema.ToJsonString());
                 tool.InputSchema = document.RootElement.Clone();
             }
         }

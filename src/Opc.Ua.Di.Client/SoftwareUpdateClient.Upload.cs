@@ -522,7 +522,7 @@ namespace Opc.Ua.Di.Client
                     StatusCodes.BadDecodingError,
                     $"Could not resolve an unambiguous local {description}.");
             }
-            NodeId nodeId = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, Session.NamespaceUris);
+            var nodeId = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, Session.NamespaceUris);
             return !nodeId.IsNull ? nodeId : throw new ServiceResultException(
                 StatusCodes.BadNodeIdUnknown,
                 $"Could not resolve {description} in the current namespace table.");

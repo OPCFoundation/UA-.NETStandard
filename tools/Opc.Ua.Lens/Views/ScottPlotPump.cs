@@ -304,7 +304,9 @@ internal sealed class HistogramPump : IScottPlotPump
     /// Test hook — total sample count for a given item.
     /// </summary>
     internal int SampleCountFor(int itemId)
-        => m_sampleCount.TryGetValue(itemId, out int n) ? n : 0;
+    {
+        return m_sampleCount.TryGetValue(itemId, out int n) ? n : 0;
+    }
 
     public void Bind(Plot plot, Action refresh)
     {

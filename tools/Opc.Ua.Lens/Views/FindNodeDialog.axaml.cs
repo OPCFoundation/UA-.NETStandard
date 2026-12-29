@@ -29,10 +29,10 @@ internal sealed partial class FindNodeDialog : Window
         m_browser = browser ?? throw new ArgumentNullException(nameof(browser));
         InitializeComponent();
 
-        var startBox = this.RequiredControl<TextBox>("StartNodeBox");
-        var pathsBox = this.RequiredControl<TextBox>("PathsBox");
-        var resolve = this.RequiredControl<Button>("ResolveButton");
-        var close = this.RequiredControl<Button>("CloseButton");
+        TextBox startBox = this.RequiredControl<TextBox>("StartNodeBox");
+        TextBox pathsBox = this.RequiredControl<TextBox>("PathsBox");
+        Button resolve = this.RequiredControl<Button>("ResolveButton");
+        Button close = this.RequiredControl<Button>("CloseButton");
 
         if (!defaultStart.IsNull)
         {

@@ -90,7 +90,7 @@ namespace Opc.Ua.ECM.Server
         /// </summary>
         internal static void ConfigureMetadata(EnergyDevicePowerOffState node, IEcmWolProvider provider)
         {
-            ByteString mac = ByteString.From(provider.MacAddress.Span);
+            var mac = ByteString.From(provider.MacAddress.Span);
             double recovery = provider.RegularTimeToOperate;
             double minimum = provider.TimeMinPause;
             uint power = provider.ModePowerConsumption;
@@ -100,10 +100,10 @@ namespace Opc.Ua.ECM.Server
             }
             EcmControlResult.ValidateDuration(recovery, nameof(provider));
             EcmControlResult.ValidateDuration(minimum, nameof(provider));
-            var packetNode = Required(node.WOLMagicPacket);
-            var recoveryNode = Required(node.RegularTimeToOperate);
-            var minimumNode = Required(node.TimeMinPause);
-            var powerNode = Required(node.ModePowerConsumption);
+            PropertyState<ByteString> packetNode = Required(node.WOLMagicPacket);
+            BaseDataVariableState<double> recoveryNode = Required(node.RegularTimeToOperate);
+            BaseDataVariableState<double> minimumNode = Required(node.TimeMinPause);
+            BaseDataVariableState<uint> powerNode = Required(node.ModePowerConsumption);
             _ = Required(node.SwitchOffWOL);
             packetNode.Value = mac;
             recoveryNode.Value = recovery;

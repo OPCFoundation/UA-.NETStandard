@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -34,7 +35,7 @@ public sealed class NodeAttributesViewModelTests
             "24:RolePermissions|25:UserRolePermissions|26:AccessRestrictions";
         string[] expected = (common + (tail.Length == 0 ? string.Empty : "|" + tail)).Split('|');
 
-        var actual = NodeAttributeSets.SupportedAttributes(nodeClass);
+        IReadOnlyList<NodeAttributeSets.Entry> actual = NodeAttributeSets.SupportedAttributes(nodeClass);
 
         Assert.That(actual.Select(entry => $"{entry.AttributeId}:{entry.Name}"), Is.EqualTo(expected));
         Assert.That(actual.Select(entry => entry.AttributeId).Distinct().Count(), Is.EqualTo(expected.Length));

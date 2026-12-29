@@ -514,15 +514,15 @@ namespace Opc.Ua.AMB.Client
         private static NodeId TranslateNodeId(ExpandedNodeId nodeId, ISession source, ISession target)
         {
             ISession namespaceOwner = IsRemote(nodeId) ? target : source;
-            NodeId resolved = ExpandedNodeId.ToNodeId(nodeId.WithServerIndex(0), namespaceOwner.NamespaceUris);
+            var resolved = ExpandedNodeId.ToNodeId(nodeId.WithServerIndex(0), namespaceOwner.NamespaceUris);
             if (resolved.IsNull || namespaceOwner.NamespaceUris.GetString(resolved.NamespaceIndex) is null)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadNodeIdInvalid,
                     "An AMB reference namespace is not present in its server session.");
             }
-            ExpandedNodeId portableId = NodeId.ToExpandedNodeId(resolved, namespaceOwner.NamespaceUris);
-            NodeId targetId = ExpandedNodeId.ToNodeId(portableId, target.NamespaceUris);
+            var portableId = NodeId.ToExpandedNodeId(resolved, namespaceOwner.NamespaceUris);
+            var targetId = ExpandedNodeId.ToNodeId(portableId, target.NamespaceUris);
             if (targetId.IsNull)
             {
                 throw new ServiceResultException(

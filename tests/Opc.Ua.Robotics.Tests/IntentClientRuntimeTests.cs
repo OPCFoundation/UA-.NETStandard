@@ -973,7 +973,7 @@ namespace Opc.Ua.Robotics.Client.Tests
         private static Mock<ISession> CreateSession()
         {
             var telemetry = new Mock<ITelemetryContext>();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry.Object);
+            var context = ServiceMessageContext.Create(telemetry.Object);
             context.NamespaceUris.GetIndexOrAppend("http://opcfoundation.org/UA/RobotIntent/");
             var session = new Mock<ISession>();
             session.SetupGet(s => s.NamespaceUris).Returns(context.NamespaceUris);

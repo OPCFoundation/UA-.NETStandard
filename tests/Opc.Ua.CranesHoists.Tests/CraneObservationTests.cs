@@ -59,7 +59,7 @@ namespace Opc.Ua.CranesHoists.Tests
         public async Task EventObservationPreservesIdentityAndOverflowEvidence()
         {
             var harness = new Harness();
-            ByteString eventId = ByteString.From(new byte[] { 1, 2, 3 });
+            var eventId = ByteString.From(new byte[] { 1, 2, 3 });
             Task<CraneObservation> operation = harness.Client.ObserveEventsAsync(new NodeId(42, 1),
                 new CraneObservationOptions { MaximumNotifications = 1 }).AsTask();
             await harness.EmitEventAsync(Opc.Ua.ObjectTypeIds.EventQueueOverflowEventType, eventId)

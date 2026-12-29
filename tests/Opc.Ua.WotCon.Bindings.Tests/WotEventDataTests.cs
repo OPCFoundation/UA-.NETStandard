@@ -101,10 +101,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public void TwoPrefixesForOneNamespaceNormalizeToOnePath()
         {
-            static string? Resolve(string prefix)
-            {
-                return prefix is "pump" or "p2" ? "urn:example:pump" : null;
-            }
+            static string? Resolve(string prefix) => prefix is "pump" or "p2" ? "urn:example:pump" : null;
 
             Assert.That(
                 new WotResolvedEventSelectClause("i=2041", "pump:Trace").GetNormalizedBrowsePath(Resolve),

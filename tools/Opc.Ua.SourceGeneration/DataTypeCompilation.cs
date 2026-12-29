@@ -396,7 +396,7 @@ namespace Opc.Ua.SourceGeneration
                 {
                     continue;
                 }
-                Location location = comp.Location.ToLocation(compilation);
+                var location = comp.Location.ToLocation(compilation);
                 if (comp.UnresolvedBaseDefinition.Length > 0)
                 {
                     sourceContext.ReportDiagnostic(

@@ -606,7 +606,7 @@ namespace Opc.Ua.InformationModel.Tests
                 {
                     continue;
                 }
-                NodeId node = ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris);
+                var node = ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris);
                 ArrayOf<DataValue> attributes = await ReadAttributesAsync(Session, node,
                     Attributes.UserAccessLevel, Attributes.AccessLevelEx, Attributes.ValueRank).ConfigureAwait(false);
                 byte userAccessLevel = attributes[0].GetValue<byte>(0);
@@ -739,7 +739,7 @@ namespace Opc.Ua.InformationModel.Tests
             Assert.That(StatusCode.IsGood(maskValue.StatusCode), Is.True);
             uint mask = maskValue.GetValue(0u);
             uint[] attributeIds = s_attributesByNodeClass[NodeClass.Variable]
-                .Where(a => ((mask & MaskBit(a, NodeClass.Variable)) != 0) == writable)
+                .Where(a => (mask & MaskBit(a, NodeClass.Variable)) != 0 == writable)
                 .ToArray();
             Assert.That(attributeIds, Is.Not.Empty);
             ArrayOf<DataValue> current = await ReadAttributesAsync(Session, node, attributeIds).ConfigureAwait(false);

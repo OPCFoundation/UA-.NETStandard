@@ -294,7 +294,7 @@ namespace Opc.Ua.Gds.Server
             byte[] encoded = secret.Bytes.ToArray();
             try
             {
-                using JsonDocument document = JsonDocument.Parse(encoded);
+                using var document = JsonDocument.Parse(encoded);
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object || root.GetProperty("version").GetInt32() != 1)
                 {

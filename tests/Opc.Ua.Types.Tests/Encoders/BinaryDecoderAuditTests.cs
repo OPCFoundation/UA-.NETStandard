@@ -545,7 +545,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             for (int depth = 1; depth <= 10; depth++)
             {
-                Variant value = Variant.From(42);
+                var value = Variant.From(42);
                 for (int ii = 1; ii < depth; ii++)
                 {
                     value = Variant.From(new DataValue(value));

@@ -68,12 +68,12 @@ internal sealed partial class CertificateRequestDialog : Window
 
     private void WireUp()
     {
-        var groupBox = this.RequiredControl<ComboBox>("GroupBox");
-        var typeLabel = this.RequiredControl<TextBlock>("TypeLabel");
-        var subjectBox = this.RequiredControl<TextBox>("SubjectBox");
-        var back = this.RequiredControl<Button>("BackButton");
-        var next = this.RequiredControl<Button>("NextButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        ComboBox groupBox = this.RequiredControl<ComboBox>("GroupBox");
+        TextBlock typeLabel = this.RequiredControl<TextBlock>("TypeLabel");
+        TextBox subjectBox = this.RequiredControl<TextBox>("SubjectBox");
+        Button back = this.RequiredControl<Button>("BackButton");
+        Button next = this.RequiredControl<Button>("NextButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         groupBox.ItemsSource = m_groups;
         if (m_groups.Count > 0)
@@ -109,15 +109,15 @@ internal sealed partial class CertificateRequestDialog : Window
 
     private async Task OnNextAsync()
     {
-        var err = this.RequiredControl<TextBlock>("ErrorLabel");
+        TextBlock err = this.RequiredControl<TextBlock>("ErrorLabel");
         SetError(err, null);
-        var subjectBox = this.RequiredControl<TextBox>("SubjectBox");
-        var regenBox = this.RequiredControl<CheckBox>("RegenKeyBox");
-        var csrBox = this.RequiredControl<TextBox>("CsrBox");
-        var signedBox = this.RequiredControl<TextBox>("SignedBox");
-        var callApplyChangesBox = this.RequiredControl<CheckBox>("CallApplyChangesBox");
-        var next = this.RequiredControl<Button>("NextButton");
-        var back = this.RequiredControl<Button>("BackButton");
+        TextBox subjectBox = this.RequiredControl<TextBox>("SubjectBox");
+        CheckBox regenBox = this.RequiredControl<CheckBox>("RegenKeyBox");
+        TextBox csrBox = this.RequiredControl<TextBox>("CsrBox");
+        TextBox signedBox = this.RequiredControl<TextBox>("SignedBox");
+        CheckBox callApplyChangesBox = this.RequiredControl<CheckBox>("CallApplyChangesBox");
+        Button next = this.RequiredControl<Button>("NextButton");
+        Button back = this.RequiredControl<Button>("BackButton");
 
         try
         {
@@ -224,13 +224,13 @@ internal sealed partial class CertificateRequestDialog : Window
 
     private void RefreshUi()
     {
-        var header = this.RequiredControl<TextBlock>("StepHeader");
-        var step1 = this.RequiredControl<Control>("Step1");
-        var step2 = this.RequiredControl<Control>("Step2");
-        var step3 = this.RequiredControl<Control>("Step3");
-        var step4 = this.RequiredControl<Control>("Step4");
-        var back = this.RequiredControl<Button>("BackButton");
-        var next = this.RequiredControl<Button>("NextButton");
+        TextBlock header = this.RequiredControl<TextBlock>("StepHeader");
+        Control step1 = this.RequiredControl<Control>("Step1");
+        Control step2 = this.RequiredControl<Control>("Step2");
+        Control step3 = this.RequiredControl<Control>("Step3");
+        Control step4 = this.RequiredControl<Control>("Step4");
+        Button back = this.RequiredControl<Button>("BackButton");
+        Button next = this.RequiredControl<Button>("NextButton");
 
         step1.IsVisible = m_step == 1;
         step2.IsVisible = m_step == 2;

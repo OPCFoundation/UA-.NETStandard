@@ -23,9 +23,11 @@ internal sealed partial class UserManagementPlugin : IWorkspaceState
     /// versioned envelope.
     /// </summary>
     public JsonElement CaptureState()
-        => JsonSerializer.SerializeToElement(
-            new UserManagementState(),
-            UserManagementStateJsonContext.Default.UserManagementState);
+    {
+        return JsonSerializer.SerializeToElement(
+                new UserManagementState(),
+                UserManagementStateJsonContext.Default.UserManagementState);
+    }
 
     /// <summary>
     /// Restores configuration only. This tool has none, so restore merely

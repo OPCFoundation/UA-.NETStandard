@@ -266,7 +266,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                 MachineryComponentIdentificationState => ObjectTypes.MachineryComponentIdentificationType,
                 _ => ObjectTypes.MachineryItemIdentificationType
             };
-            NodeId requiredType = NodeId.Create(identifier, Namespaces.Machinery, Context.NamespaceUris);
+            var requiredType = NodeId.Create(identifier, Namespaces.Machinery, Context.NamespaceUris);
             if (!Context.TypeTable.IsTypeOf(identification.TypeDefinitionId, requiredType))
             {
                 throw ServiceResultException.Create(
@@ -603,7 +603,7 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// </summary>
         private BaseDataVariableState<DeviceHealthEnumeration> EnsureDeviceHealth()
         {
-            var browseName = m_blocks.DiName(DiBrowseNames.DeviceHealth);
+            QualifiedName browseName = m_blocks.DiName(DiBrowseNames.DeviceHealth);
             BaseDataVariableState<DeviceHealthEnumeration>? existing =
                 MachineryBuilderUtilities
                     .FindChild<BaseDataVariableState<DeviceHealthEnumeration>>(
@@ -615,7 +615,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                 return existing;
             }
 
-            BaseDataVariableState<DeviceHealthEnumeration> variable =
+            var variable =
                 BaseDataVariableState<DeviceHealthEnumeration>
                     .With<EnumerationBuilder<DeviceHealthEnumeration>>(State);
             variable.SymbolicName = DiBrowseNames.DeviceHealth;
@@ -642,7 +642,7 @@ namespace Opc.Ua.Machinery.Server.Builders
 
         private FolderState EnsureDeviceHealthAlarms()
         {
-            var browseName = m_blocks.DiName(DiBrowseNames.DeviceHealthAlarms);
+            QualifiedName browseName = m_blocks.DiName(DiBrowseNames.DeviceHealthAlarms);
             return MachineryBuilderUtilities.FindChild<FolderState>(
                     m_blocks.Context,
                     State,

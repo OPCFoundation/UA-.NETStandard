@@ -34,7 +34,7 @@ public sealed class CapabilityServiceTests
     [TestCaseSource(nameof(s_failedEvidenceCases))]
     public void FailedEvidenceNeverBecomesAnEmptySuccess(StatusCode status, int expected)
     {
-        CapabilityResult result = CapabilityResult.FromFailure(status);
+        var result = CapabilityResult.FromFailure(status);
 
         Assert.That(result.State, Is.EqualTo((CapabilityState)expected));
         Assert.That(result.CanExecute, Is.False);

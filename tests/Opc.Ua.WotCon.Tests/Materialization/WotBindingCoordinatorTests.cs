@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.WotCon.Bindings;
 using Opc.Ua.WotCon.Bindings.Planners;
 using Opc.Ua.WotCon.Server.Materialization;
@@ -319,7 +320,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await Upsert(registry, "td-a", Td("urn:td-a", "mem://store/v2")).ConfigureAwait(false);
             WotRegistrySnapshot before = registry.Current;
             WotCommittedPublicationState published = coordinator.CommittedPublication;
-            var registrations = m_runtime.Lifecycle.Registrations;
+            ArrayOf<NodeManagerRegistration> registrations = m_runtime.Lifecycle.Registrations;
             await Assert.ThatAsync(async () =>
                 await coordinator.RefreshAsync(new WotRefreshRequest()).ConfigureAwait(false),
                 Throws.TypeOf<System.IO.IOException>().With.Message.EqualTo("Injected shadow reload failure."))

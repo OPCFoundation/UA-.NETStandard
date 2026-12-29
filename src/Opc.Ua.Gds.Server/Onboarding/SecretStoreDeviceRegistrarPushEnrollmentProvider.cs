@@ -145,7 +145,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 throw new ArgumentException("The original device CSR is required.", nameof(certificateRequest));
             }
-            ByteString csr = ByteString.From(certificateRequest.Span);
+            var csr = ByteString.From(certificateRequest.Span);
             SecretIdentifier identifier = GetIdentifier(identity.ProductInstanceUri, applicationId);
             await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try

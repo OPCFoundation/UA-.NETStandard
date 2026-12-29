@@ -809,7 +809,7 @@ namespace Opc.Ua.Server
                 proposed = ByteString.From(handle!.State!.Stream.ToArray());
             }
 
-            IRecoverableApplicationConfigurationFileProvider? recoverableProvider =
+            var recoverableProvider =
                 m_provider as IRecoverableApplicationConfigurationFileProvider;
             if (m_provider.RequiresConfirmation && recoverableProvider == null)
             {

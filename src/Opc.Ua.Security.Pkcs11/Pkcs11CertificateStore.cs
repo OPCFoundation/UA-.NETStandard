@@ -158,7 +158,7 @@ namespace Opc.Ua.Security.Pkcs11
             foreach (byte[] encoded in GetToken().FindCertificates())
             {
                 // Add takes its own reference, so this handle has to be released.
-                using Certificate candidate = Certificate.FromRawData(encoded);
+                using var candidate = Certificate.FromRawData(encoded);
                 results.Add(candidate);
             }
 
@@ -227,7 +227,7 @@ namespace Opc.Ua.Security.Pkcs11
 
             int destroyed = GetToken().DestroyCertificates(encoded =>
             {
-                using Certificate candidate = Certificate.FromRawData(encoded);
+                using var candidate = Certificate.FromRawData(encoded);
                 return string.Equals(
                     candidate.Thumbprint,
                     thumbprint,
@@ -321,7 +321,7 @@ namespace Opc.Ua.Security.Pkcs11
                     continue;
                 }
 
-                using Certificate candidate = Certificate.FromRawData(entry.Key);
+                using var candidate = Certificate.FromRawData(entry.Key);
 
                 if (HasSamePublicKey(candidate, certificate))
                 {
@@ -512,7 +512,7 @@ namespace Opc.Ua.Security.Pkcs11
 
             foreach (byte[] encoded in GetToken().FindCertificates())
             {
-                Certificate candidate = Certificate.FromRawData(encoded);
+                var candidate = Certificate.FromRawData(encoded);
 
                 try
                 {
@@ -555,7 +555,7 @@ namespace Opc.Ua.Security.Pkcs11
 
             foreach (KeyValuePair<byte[], byte[]?> entry in token.FindCertificatesWithIds())
             {
-                Certificate candidate = Certificate.FromRawData(entry.Key);
+                var candidate = Certificate.FromRawData(entry.Key);
 
                 try
                 {
@@ -589,7 +589,7 @@ namespace Opc.Ua.Security.Pkcs11
             {
                 foreach (byte[] encoded in token.FindCertificatesWithoutId())
                 {
-                    using Certificate candidate = Certificate.FromRawData(encoded);
+                    using var candidate = Certificate.FromRawData(encoded);
 
                     if (!Matches(candidate, thumbprint, subjectName, applicationUri, certificateType))
                     {

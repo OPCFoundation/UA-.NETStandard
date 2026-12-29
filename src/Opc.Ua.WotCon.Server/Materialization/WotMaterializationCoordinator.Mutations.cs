@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.WotCon.Server.Registry;
@@ -196,14 +197,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
                                 affected.UnionWith(closure.MemberXids);
                             }
                         }
-                        ArrayOf<WoTResourceSelectorDataType> selection = mutation.Previous.AllResources()
+                        var selection = mutation.Previous.AllResources()
                             .Where(resource => affected.Contains(resource.Xid))
                             .Select(resource => new WoTResourceSelectorDataType
                             {
                                 Kind = resource.Kind,
                                 Xid = resource.Xid
                             }).ToArrayOf();
-                        WotCapturedRefreshRequest request = WotCapturedRefreshRequest.Capture(new WotRefreshRequest
+                        var request = WotCapturedRefreshRequest.Capture(new WotRefreshRequest
                         {
                             RequestId = requestId,
                             CallerContext = callerContext,
@@ -224,7 +225,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         IWotProjectionPublication publication = await nativeCapture
                             .BeginAsync(callerContext, cancellationToken)
                             .ConfigureAwait(false);
-                        await using var sourceLifetime = publication.ConfigureAwait(false);
+                        await using ConfiguredAsyncDisposable sourceLifetime = publication.ConfigureAwait(false);
                         if (!ReferenceEquals(mutation.Previous, registryPublication.Current) ||
                             !publication.IsCurrent ||
                             !IsCurrentCapture(capture))

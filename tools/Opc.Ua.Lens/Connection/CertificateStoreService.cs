@@ -110,7 +110,7 @@ internal sealed class CertificateStoreService : ICertificateStoreAccess
 
         try
         {
-            using Opc.Ua.Security.Certificates.Certificate wrapper = Opc.Ua.Security.Certificates.Certificate.From(cert);
+            using var wrapper = Opc.Ua.Security.Certificates.Certificate.From(cert);
             await store.AddAsync(wrapper, password: null, ct).ConfigureAwait(false);
             CertificateStoreServiceLog.CertificateAdded(m_log, cert.Thumbprint, cert.Subject, kind);
             return true;
@@ -165,7 +165,7 @@ internal sealed class CertificateStoreService : ICertificateStoreAccess
 
         try
         {
-            using Opc.Ua.Security.Certificates.Certificate wrapper = Opc.Ua.Security.Certificates.Certificate.From(cert);
+            using var wrapper = Opc.Ua.Security.Certificates.Certificate.From(cert);
             await trusted.AddAsync(wrapper, password: null, ct).ConfigureAwait(false);
         }
         finally

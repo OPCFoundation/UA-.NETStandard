@@ -377,7 +377,7 @@ namespace Opc.Ua.Types.Tests.Wot
         private static bool TryParse(
             string json, out ArrayOf<WotEventSelectClause> clauses, out string error)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             return WotEventSelectClauses.TryParse(
                 document.RootElement, out clauses, out error, out _);
         }

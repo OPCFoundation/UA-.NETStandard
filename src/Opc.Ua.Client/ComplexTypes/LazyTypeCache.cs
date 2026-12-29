@@ -270,7 +270,7 @@ namespace Opc.Ua.Client
 
         private void AddJoinedWaits(HashSet<Key> overlaps, long started, HashSet<Task<Outcome>> waits)
         {
-            foreach (var group in overlaps.GroupBy(key => m_pending[key].Batch))
+            foreach (IGrouping<Batch, Key> group in overlaps.GroupBy(key => m_pending[key].Batch))
             {
                 // A caller needing the whole group must observe its failure, including closure limits.
                 if (group.Count() == group.Key.Ids.Count)

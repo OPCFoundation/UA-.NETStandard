@@ -70,7 +70,7 @@ public sealed class EventViewStateTests
     public void RestoreRejectsAnUnknownVersion()
     {
         IServiceMessageContext context = ServiceMessageContext.Create(null);
-        using JsonDocument document = JsonDocument.Parse(
+        using var document = JsonDocument.Parse(
             "{\"version\":99,\"title\":\"keep\",\"fields\":[],\"sources\":[]}");
         JsonElement state = document.RootElement.Clone();
 
@@ -81,7 +81,7 @@ public sealed class EventViewStateTests
     public void RestoreRejectsASourceMissingItsNodeId()
     {
         IServiceMessageContext context = ServiceMessageContext.Create(null);
-        using JsonDocument document = JsonDocument.Parse(
+        using var document = JsonDocument.Parse(
             "{\"version\":1,\"title\":\"keep\",\"fields\":[\"EventId\"]," +
             "\"sources\":[{\"nodeId\":\"\",\"name\":\"broken\"}]}");
         JsonElement state = document.RootElement.Clone();

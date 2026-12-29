@@ -1543,7 +1543,7 @@ namespace Opc.Ua
             int maxBodyDepth = GetMaxNestingDepth() - m_writer.CurrentDepth + 1;
             try
             {
-                using JsonDocument document = JsonDocument.Parse(
+                using var document = JsonDocument.Parse(
                     rawJson,
                     new JsonDocumentOptions { MaxDepth = maxBodyDepth });
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
@@ -1615,7 +1615,7 @@ namespace Opc.Ua
         {
             try
             {
-                using JsonDocument document = JsonDocument.Parse(
+                using var document = JsonDocument.Parse(
                     rawJson,
                     new JsonDocumentOptions { MaxDepth = int.MaxValue });
                 return true;

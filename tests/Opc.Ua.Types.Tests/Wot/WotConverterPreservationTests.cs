@@ -80,7 +80,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     source, new WotNodeSetConverterOptions(), diagnostics));
                 Assert.That(diagnostics, Is.Empty);
             }
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
             var options = new WotNodeSetConverterOptions
             {
                 PreservationMode = reverseMode,
@@ -101,7 +101,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             string originalId = json["uav:id"]!.GetValue<string>();
             json["uav:id"] = "nsu=http://example.org/Repro/;i=3002";
-            using (WotDocument tampered = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString())))
+            using (var tampered = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString())))
             {
                 WotConversionResult<UANodeSet> conflict = WotNodeSetConverter.ToNodeSetResult(tampered, options);
                 Assert.That(conflict.HasErrors, Is.True);
@@ -119,7 +119,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     Is.True);
 
                 json["uav:nodes"]!["nodes"]![0]!["browseName"] = "1:Tampered";
-                using WotDocument tampered = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
+                using var tampered = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
                 WotConversionResult<UANodeSet> conflict = WotNodeSetConverter.ToNodeSetResult(tampered, options);
                 Assert.That(conflict.HasErrors, Is.True);
                 Assert.That(conflict.Diagnostics.Any(d => d.Code == WotDiagnosticCode.NativeProjectionConflict),
@@ -156,7 +156,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(diagnostics.Any(d => d.Code == WotDiagnosticCode.NodeCountExceeded), Is.True);
             JsonNode json = JsonNode.Parse(generated.Utf8Json.Span)!;
             json["uav:nodes"] = JsonNode.Parse(projection);
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
 
             WotConversionResult<UANodeSet> truncated = WotNodeSetConverter.ToNodeSetResult(document);
             Assert.That(truncated.HasErrors, Is.True);
@@ -168,7 +168,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(overLimit.Diagnostics.Any(d => d.Code == WotDiagnosticCode.NativeProjectionConflict), Is.True);
 
             json["uav:nodes"]!["nodes"]![0]!["browseName"] = "1:Tampered";
-            using WotDocument tampered = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
+            using var tampered = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
             WotConversionResult<UANodeSet> conflict = WotNodeSetConverter.ToNodeSetResult(tampered);
             Assert.That(conflict.HasErrors, Is.True);
             Assert.That(conflict.Diagnostics.Any(d => d.Code == WotDiagnosticCode.NativeProjectionConflict), Is.True);
@@ -199,7 +199,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonNode json = JsonNode.Parse(generated.Utf8Json.Span)!;
             json["uav:nodeSet"]!["data"] = Convert.ToBase64String(payload);
             json["uav:nodeSet"]!["sha256"] = digest;
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(
                 document, new WotNodeSetConverterOptions { MaxJsonDepth = 64 });

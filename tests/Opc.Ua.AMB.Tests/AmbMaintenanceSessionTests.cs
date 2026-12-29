@@ -56,7 +56,7 @@ namespace Opc.Ua.AMB.Tests
             using ISession session = await clientFixture.ConnectAsync(
                 new Uri(server.EndpointUrl),
                 SecurityPolicies.None).ConfigureAwait(false);
-            NodeId diMaintenance = ExpandedNodeId.ToNodeId(
+            var diMaintenance = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Di.ObjectTypeIds.MaintenanceRequiredAlarmType,
                 session.NamespaceUris);
             ushort amb = (ushort)session.NamespaceUris.GetIndex(Namespaces.AMB);

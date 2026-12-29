@@ -530,12 +530,18 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         /// <summary>
         /// Dequeues a ResendData request observed by the scripted server.
         /// </summary>
-        public ValueTask<CallRequest> NextResendAsync() => m_resends.Reader.ReadAsync(CancellationToken);
+        public ValueTask<CallRequest> NextResendAsync()
+        {
+            return m_resends.Reader.ReadAsync(CancellationToken);
+        }
 
         /// <summary>
         /// Dequeues a snapshot delivered to the application handler.
         /// </summary>
-        public ValueTask<ReceivedSnapshot> NextSnapshotAsync() => m_snapshots.Reader.ReadAsync(CancellationToken);
+        public ValueTask<ReceivedSnapshot> NextSnapshotAsync()
+        {
+            return m_snapshots.Reader.ReadAsync(CancellationToken);
+        }
 
         /// <summary>
         /// Dequeues the next monitored-item creation request received by the script,

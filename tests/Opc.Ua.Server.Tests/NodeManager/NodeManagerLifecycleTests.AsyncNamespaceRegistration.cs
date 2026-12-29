@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -199,7 +200,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool stillRegistered =
                 ((IDynamicNodeManagerBatchHost)master).RoutingRevision.NamespaceManagers.TryGetValue(
                     namespaceIndex,
-                    out var managers) &&
+                    out IReadOnlyList<IAsyncNodeManager>? managers) &&
                 managers.Contains(manager);
             Assert.That(stillRegistered, Is.EqualTo(!unregister));
             if (!unregister)

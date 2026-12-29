@@ -30,7 +30,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             using var documents = new WotDocumentSet(
                 "a", [new("a", CreateModel("urn:test:a")), new("b", CreateModel("urn:test:b"))]);
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris.Append("urn:test:b");
             context.NamespaceUris.Append("urn:test:a");
             Structure structure = CreateValueStructure(kind);

@@ -63,7 +63,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                         throw new InvalidOperationException("Binding enrichment added malformed routing residue.");
                     }
                     string pointer = member.GetAttribute("Pointer");
-                    JsonNode? value = JsonNode.Parse(Convert.FromBase64String(member.InnerText));
+                    var value = JsonNode.Parse(Convert.FromBase64String(member.InnerText));
                     if (!permitted.TryGetValue(pointer, out List<JsonNode>? candidates) ||
                         !candidates.Any(candidate => JsonNode.DeepEquals(candidate, value)))
                     {

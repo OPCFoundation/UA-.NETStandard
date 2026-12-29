@@ -648,7 +648,7 @@ namespace Opc.Ua.Server.Tests
             OperationContext context = CreateContext(
                 CreateEndpoint(SecurityPolicies.Basic256Sha256, MessageSecurityMode.Sign));
 
-            Nonce stale = Nonce.CreateNonce(SecurityPolicies.ECC_nistP256);
+            var stale = Nonce.CreateNonce(SecurityPolicies.ECC_nistP256);
             System.Reflection.FieldInfo ecdhField = typeof(Nonce).GetField(
                 "m_ecdh",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;

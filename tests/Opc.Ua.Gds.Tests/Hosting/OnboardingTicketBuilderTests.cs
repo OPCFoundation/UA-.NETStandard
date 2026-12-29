@@ -172,8 +172,8 @@ namespace Opc.Ua.Gds.Tests.Hosting
             manager.VerifyNoOtherCalls();
 
             var customServices = new ServiceCollection();
-            var customTrust = new Mock<IOnboardingIdentityTrustProvider>().Object;
-            var customSelector = new Mock<IOnboardingIdentitySelector>().Object;
+            IOnboardingIdentityTrustProvider customTrust = new Mock<IOnboardingIdentityTrustProvider>().Object;
+            IOnboardingIdentitySelector customSelector = new Mock<IOnboardingIdentitySelector>().Object;
             customServices.AddSingleton(customTrust);
             customServices.AddSingleton(customSelector);
             customServices.AddOpcUa().AddGdsServer(_ => { }).AddOnboardingIdentities("identity-trusted");
@@ -186,13 +186,13 @@ namespace Opc.Ua.Gds.Tests.Hosting
         public void AddOnboardingTicketsPreservesCustomTrustProviderAndValidator()
         {
             var services = new ServiceCollection();
-            var customTrustProvider = new Mock<IOnboardingTicketTrustProvider>().Object;
-            var customValidator = new Mock<IOnboardingTicketValidator>().Object;
+            IOnboardingTicketTrustProvider customTrustProvider = new Mock<IOnboardingTicketTrustProvider>().Object;
+            IOnboardingTicketValidator customValidator = new Mock<IOnboardingTicketValidator>().Object;
             services.AddSingleton(customTrustProvider);
             services.AddSingleton(customValidator);
             services.AddOpcUa().AddGdsServer(_ => { }).AddOnboardingTickets("ticket-trusted");
             var manager = new Mock<ICertificateManager>(MockBehavior.Strict);
-            var certificateProvider = new Mock<ICertificateProvider>(MockBehavior.Strict).Object;
+            ICertificateProvider certificateProvider = new Mock<ICertificateProvider>(MockBehavior.Strict).Object;
             manager.SetupGet(m => m.CertificateProvider).Returns(certificateProvider);
             services.AddSingleton(manager.Object);
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -340,7 +340,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
             var manager = new Mock<ICertificateManager>(MockBehavior.Strict);
             manager.Setup(m => m.RegisterTrustList(
                 OnboardingTicketTrustProvider.TicketAuthorities, "ticket-trusted", expectedIssuerStorePath));
-            var certificateProvider = new Mock<ICertificateProvider>(MockBehavior.Strict).Object;
+            ICertificateProvider certificateProvider = new Mock<ICertificateProvider>(MockBehavior.Strict).Object;
             manager.SetupGet(m => m.CertificateProvider).Returns(certificateProvider);
             services.AddSingleton(manager.Object);
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();

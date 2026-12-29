@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Mail;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -34,7 +35,7 @@ namespace Opc.Ua.OneFuzz
                     "Cannot configure a completed drop. Rebuild with -OwnershipProfile to preserve its evidence.");
             }
 
-            using JsonDocument document = JsonDocument.Parse(
+            using var document = JsonDocument.Parse(
                 await File.ReadAllBytesAsync(profilePath).ConfigureAwait(false));
             JsonElement profile = document.RootElement;
             JsonContract.RejectDuplicateProperties(profile);
@@ -156,7 +157,7 @@ namespace Opc.Ua.OneFuzz
             List<TargetArea> areas,
             Dictionary<string, HashSet<string>> closures)
         {
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path));
+            using var document = JsonDocument.Parse(File.ReadAllBytes(path));
             JsonElement config = document.RootElement;
             JsonContract.RejectDuplicateProperties(config);
             if (config.GetProperty("ConfigVersion").GetInt32() != 3)
@@ -180,7 +181,7 @@ namespace Opc.Ua.OneFuzz
                 if (entry.GetProperty("Skip").GetBoolean() ||
                     JsonContract.String(fuzzer, "$type") != "libfuzzerDotNet" ||
                     !actual.Add(key) ||
-                    !expected.TryGetValue(key, out var pair))
+                    !expected.TryGetValue(key, out (TargetArea Area, TargetSpec Target) pair))
                 {
                     throw new InvalidDataException($"Skipped, duplicate, or unexpected configured callback: {key}");
                 }
@@ -338,7 +339,7 @@ namespace Opc.Ua.OneFuzz
 
             var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             created.Add(path);
-            await using var outputDisposal = output.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable outputDisposal = output.ConfigureAwait(false);
             byte[] bytes = Encoding.UTF8.GetBytes(string.Join('\n', tokens.Order(StringComparer.Ordinal)) + "\n");
             await output.WriteAsync(bytes).ConfigureAwait(false);
             return relative;
@@ -415,7 +416,7 @@ namespace Opc.Ua.OneFuzz
                 char.IsAsciiLetterOrDigit(value[0]) &&
                 char.IsAsciiLetterOrDigit(value[^1]) &&
                 !value.Contains("--", StringComparison.Ordinal) &&
-                value.All(static c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
+                value.All(static c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
         }
 
         private static string? ValidateDictionaryOption(string root, JsonElement job, TargetSpec target)

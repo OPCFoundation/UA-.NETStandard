@@ -944,8 +944,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
             var dcaId = new NodeId("singleton-dca", 2);
             var managedId = new NodeId("existing-managed", 2);
-            ByteString selected = ByteString.From(new byte[] { 4, 5, 6 });
-            ByteString installed = ByteString.From(new byte[] { 1, 2, 3 });
+            var selected = ByteString.From(new byte[] { 4, 5, 6 });
+            var installed = ByteString.From(new byte[] { 1, 2, 3 });
             await lifecycle.RecordCandidateAsync(Device, dcaId, selected, false).ConfigureAwait(false);
             await lifecycle.AssociateApplicationAsync(Device, managedId, string.Empty).ConfigureAwait(false);
             await lifecycle.RestrictToDcaApplicationAsync(Device).ConfigureAwait(false);
@@ -971,7 +971,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ServiceResultException? registration = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await runtime.RegisterManagedApplicationAsync(
                     context, CreateApplication(), string.Empty).ConfigureAwait(false));
-            var managed = CreateApplication();
+            ApplicationRecordDataType managed = CreateApplication();
             managed.ApplicationId = managedId;
             ServiceResultException? issuance = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await authorization.RequireManagedCertificateIssuanceAsync(context, managed, string.Empty)
@@ -1076,7 +1076,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         private static (SessionSystemContext Context, DeviceRegistrarState Registrar) CreateRegistrar()
         {
             SessionSystemContext context = CreateContext(registrarAdmin: true, softwareAdmin: true);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(context.Telemetry);
+            var messageContext = ServiceMessageContext.Create(context.Telemetry);
             messageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Gds.Namespaces.OpcUaGds);
             messageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
             messageContext.NamespaceUris.GetIndexOrAppend(RolesNamespace);

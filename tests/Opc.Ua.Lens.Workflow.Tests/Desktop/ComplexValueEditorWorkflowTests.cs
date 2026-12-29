@@ -78,7 +78,7 @@ public sealed class ComplexValueEditorWorkflowTests
         return AvaloniaDesktopTestHost.RunAsync(async () =>
         {
             using var context = new StructuredValueTestContext();
-            var type = context.Register("UnionDesktop", StructureType.Union,
+            StructuredValueTestContext.NativeType type = context.Register("UnionDesktop", StructureType.Union,
             [
                 StructuredValueTestContext.Field("Number", DataTypeIds.Int32),
                 StructuredValueTestContext.Field("Text", DataTypeIds.String)
@@ -126,7 +126,7 @@ public sealed class ComplexValueEditorWorkflowTests
         {
             using var context = new StructuredValueTestContext();
             var editor = new ComplexValueEditor();
-            var definition = Enumeration();
+            EnumDefinition definition = Enumeration();
             try
             {
                 await editor.InitializeAsync(DataTypeIds.Int32, definition, context.Service,
@@ -300,7 +300,7 @@ public sealed class ComplexValueEditorWorkflowTests
         return AvaloniaDesktopTestHost.RunAsync(async () =>
         {
             using var context = new StructuredValueTestContext();
-            Variant original = Variant.From(((ArrayOf<int>)[1, 2, 3, 4, 5, 6]).ToMatrix([2, 3]));
+            var original = Variant.From(((ArrayOf<int>)[1, 2, 3, 4, 5, 6]).ToMatrix([2, 3]));
             var editor = new ComplexValueEditor();
             try
             {
@@ -522,11 +522,11 @@ public sealed class ComplexValueEditorWorkflowTests
         return AvaloniaDesktopTestHost.RunAsync(async () =>
         {
             using var context = new StructuredValueTestContext();
-            var childType = context.Register("NestedChild", StructureType.Structure,
+            StructuredValueTestContext.NativeType childType = context.Register("NestedChild", StructureType.Structure,
                 [StructuredValueTestContext.Field("Counter", DataTypeIds.Int32)]);
             IEncodeable childSource = childType.Type.CreateInstance();
             ((IStructure)childSource)["Counter"] = Variant.From(7);
-            var field = array
+            StructureField field = array
                 ? new StructureField
                 {
                     Name = "Payload",
@@ -535,7 +535,7 @@ public sealed class ComplexValueEditorWorkflowTests
                     ArrayDimensions = [2u, 3u]
                 }
                 : StructuredValueTestContext.Field("Payload", childType.DataTypeId);
-            var parentType = context.Register("NestedParent", StructureType.Structure,
+            StructuredValueTestContext.NativeType parentType = context.Register("NestedParent", StructureType.Structure,
                 [field, StructuredValueTestContext.Field("Neighbor", DataTypeIds.Int32)]);
             IEncodeable original = parentType.Type.CreateInstance();
             Variant originalPayload = array
@@ -618,7 +618,7 @@ public sealed class ComplexValueEditorWorkflowTests
         return AvaloniaDesktopTestHost.RunAsync(async () =>
         {
             using var context = new StructuredValueTestContext();
-            Variant original = Variant.From((ArrayOf<int>)[11, 22, 33]);
+            var original = Variant.From((ArrayOf<int>)[11, 22, 33]);
             var editor = new ComplexValueEditor();
             try
             {

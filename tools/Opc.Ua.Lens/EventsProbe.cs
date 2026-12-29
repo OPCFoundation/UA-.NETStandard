@@ -207,7 +207,7 @@ internal static class EventsProbe
                     // Dump any warnings the SDK logged during the probe.
                     Console.WriteLine();
                     Console.WriteLine("---- SDK log buffer ----");
-                    foreach (var entry in logBuf.SnapshotList())
+                    foreach (LogEntry entry in logBuf.SnapshotList())
                     {
                         Console.WriteLine($"  [{entry.Level}] {entry.Category}: {entry.Message}");
                     }

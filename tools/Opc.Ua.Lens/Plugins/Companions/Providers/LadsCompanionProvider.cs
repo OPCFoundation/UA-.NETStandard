@@ -529,7 +529,7 @@ namespace UaLens.Plugins.Companions.Providers
 
         private static NodeId ParseNode(string text)
         {
-            NodeId node = NodeId.Parse(text);
+            var node = NodeId.Parse(text);
             return node.IsNull
                 ? throw new ArgumentException("A non-null NodeId is required.", nameof(text))
                 : node;

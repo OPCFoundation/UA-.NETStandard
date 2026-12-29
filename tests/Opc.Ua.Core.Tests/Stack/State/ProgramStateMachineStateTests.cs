@@ -1074,7 +1074,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
         {
             ProgramStateMachineState machine = CreateMachine(out _, out _);
             using var cancellation = new CancellationTokenSource();
-            ServiceResult expected = ServiceResult.Create(StatusCodes.BadNotSupported, "equipment rejected completion");
+            var expected = ServiceResult.Create(StatusCodes.BadNotSupported, "equipment rejected completion");
             ServiceResult result = await machine.ExecuteStateOperationAsync(m_context, ct =>
             {
                 Assert.That(ct, Is.EqualTo(cancellation.Token));

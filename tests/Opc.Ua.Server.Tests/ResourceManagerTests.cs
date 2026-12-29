@@ -520,8 +520,8 @@ namespace Opc.Ua.Server.Tests
         {
             using var resourceManager = new ResourceManager(
                 new ApplicationConfiguration(NUnitTelemetryContext.Create()));
-            Variant number = Variant.From(42);
-            Variant text = Variant.From(CreateHelloText());
+            var number = Variant.From(42);
+            var text = Variant.From(CreateHelloText());
 
             Assert.That(resourceManager.TranslateValue(["de-DE"], number), Is.EqualTo(number));
             Assert.That(resourceManager.TranslateValue(["de-DE"], Variant.Null), Is.EqualTo(Variant.Null));
@@ -648,17 +648,17 @@ namespace Opc.Ua.Server.Tests
             using var resourceManager = new ResourceManager(
                 new ApplicationConfiguration(NUnitTelemetryContext.Create()));
             var units = new EUInformation { DisplayName = CreateHelloText() };
-            Variant stored = Variant.FromStructure(units);
-            Variant derived = Variant.FromStructure(new DerivedEngineeringUnits { DisplayName = CreateHelloText() });
-            Variant range = Variant.FromStructure(new Range { Low = 1, High = 2 });
-            Variant nullArray = Variant.From(default(ArrayOf<ExtensionObject>));
-            Variant emptyArray = Variant.From(ArrayOf.Empty<ExtensionObject>());
-            Variant encoded = Variant.From(new ExtensionObject(
+            var stored = Variant.FromStructure(units);
+            var derived = Variant.FromStructure(new DerivedEngineeringUnits { DisplayName = CreateHelloText() });
+            var range = Variant.FromStructure(new Range { Low = 1, High = 2 });
+            var nullArray = Variant.From(default(ArrayOf<ExtensionObject>));
+            var emptyArray = Variant.From(ArrayOf.Empty<ExtensionObject>());
+            var encoded = Variant.From(new ExtensionObject(
                 new ExpandedNodeId("units", "urn:alternative"), "unsupported encoded body"));
-            Variant nullMatrix = Variant.From(default(MatrixOf<ExtensionObject>));
+            var nullMatrix = Variant.From(default(MatrixOf<ExtensionObject>));
             ExtensionObject[] unrelated = [new(new Range { Low = 1, High = 2 }), ExtensionObject.Null];
-            Variant unrelatedMatrix = Variant.From(unrelated.ToArrayOf().ToMatrix(1, 2));
-            Variant emptyMatrix = Variant.From(ArrayOf.Empty<ExtensionObject>().ToMatrix(0, 2));
+            var unrelatedMatrix = Variant.From(unrelated.ToArrayOf().ToMatrix(1, 2));
+            var emptyMatrix = Variant.From(ArrayOf.Empty<ExtensionObject>().ToMatrix(0, 2));
 
             Assert.That(resourceManager.TranslateValue([], stored), Is.EqualTo(stored));
             Assert.That(resourceManager.TranslateValue(["de-DE"], range), Is.EqualTo(range));

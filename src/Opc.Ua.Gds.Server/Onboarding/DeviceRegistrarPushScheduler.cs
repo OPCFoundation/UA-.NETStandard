@@ -177,7 +177,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 {
                     throw new ServiceResultException(StatusCodes.BadServerHalted);
                 }
-                Guid id = Guid.NewGuid();
+                var id = Guid.NewGuid();
                 if (m_workStore != null)
                 {
                     try

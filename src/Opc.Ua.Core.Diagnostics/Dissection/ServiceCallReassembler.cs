@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Globalization;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -467,7 +468,7 @@ namespace Opc.Ua.Pcap.Dissection
 
             if (value is IConvertableToArray)
             {
-                var countProperty = value.GetType().GetProperty("Count");
+                PropertyInfo? countProperty = value.GetType().GetProperty("Count");
                 if (countProperty?.CanRead == true &&
                     countProperty.PropertyType == typeof(int) &&
                     countProperty.GetIndexParameters().Length == 0 &&

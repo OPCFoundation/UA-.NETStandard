@@ -116,7 +116,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerRoutingTable.RoutingSnapshot captured = context.Execution.RoutingSnapshot!;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task overlapping = Task.Run(async () =>
+            var overlapping = Task.Run(async () =>
             {
                 using RequestExecutionState.RoutingScope scope = routing.CaptureRequest(context);
                 entered.SetResult(true);

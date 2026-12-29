@@ -24,14 +24,14 @@ internal sealed partial class LocalePickerDialog : Window
         m_connection = connection ?? throw new ArgumentNullException(nameof(connection));
         InitializeComponent();
 
-        var newBox = this.RequiredControl<TextBox>("NewLocaleBox");
-        var add = this.RequiredControl<Button>("AddButton");
-        var list = this.RequiredControl<ListBox>("LocaleList");
-        var up = this.RequiredControl<Button>("UpButton");
-        var down = this.RequiredControl<Button>("DownButton");
-        var remove = this.RequiredControl<Button>("RemoveButton");
-        var apply = this.RequiredControl<Button>("ApplyButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        TextBox newBox = this.RequiredControl<TextBox>("NewLocaleBox");
+        Button add = this.RequiredControl<Button>("AddButton");
+        ListBox list = this.RequiredControl<ListBox>("LocaleList");
+        Button up = this.RequiredControl<Button>("UpButton");
+        Button down = this.RequiredControl<Button>("DownButton");
+        Button remove = this.RequiredControl<Button>("RemoveButton");
+        Button apply = this.RequiredControl<Button>("ApplyButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         list.ItemsSource = m_locales;
 

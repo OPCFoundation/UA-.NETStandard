@@ -151,7 +151,7 @@ namespace Opc.Ua.Server.Tests
                 var manager = new Mock<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [manager.Object]);
-                using var item = CreateValueMonitoredItem(
+                using DataChangeMonitoredItem item = CreateValueMonitoredItem(
                     server.Object,
                     manager.Object,
                     new NodeHandle { NodeId = new NodeId(1, 1) });

@@ -88,7 +88,7 @@ namespace Opc.Ua.ECM.Tests
             await using EcmMeasurementBinding binding = await CreateMeasurementBindingAsync(
                 manager,
                 inputProfiles).ConfigureAwait(false);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
 
             Assert.That(binding.ProfileNames, Is.EquivalentTo(expectedProfiles));
@@ -112,7 +112,7 @@ namespace Opc.Ua.ECM.Tests
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
             await using EcmWolBinding binding = CreateWolBinding(manager, locking);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
 
             Assert.That(binding.IsDisposed, Is.False);
@@ -132,7 +132,7 @@ namespace Opc.Ua.ECM.Tests
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
             await using EcmPowerBinding binding = CreatePowerBinding(manager, supportsWol: false, locking: false);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
 
             Assert.That(binding.SupportsWol, Is.False);
@@ -156,7 +156,7 @@ namespace Opc.Ua.ECM.Tests
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
             await using EcmPowerBinding binding = CreatePowerBinding(manager, supportsWol: true, locking: true);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
 
             Assert.That(binding.SupportsWol, Is.True);
@@ -181,7 +181,7 @@ namespace Opc.Ua.ECM.Tests
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
             await using EcmPowerBinding binding = CreatePowerBinding(manager, supportsWol: false, locking: true);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
 
             Assert.That(binding.SupportsWol, Is.False);
@@ -205,7 +205,7 @@ namespace Opc.Ua.ECM.Tests
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
             await using EcmPowerBinding binding = CreatePowerBinding(manager, supportsWol: true, locking: false);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
 
             Assert.That(binding.SupportsWol, Is.True);
@@ -296,7 +296,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             await using EcmPowerBinding power = CreatePowerBinding(manager, supportsWol: true, locking: true);
             await using EcmWolBinding wol = CreateWolBinding(manager, locking: false);
             await using EcmMeasurementBinding e0 = await CreateMeasurementBindingAsync(
@@ -340,7 +340,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             await using EcmPowerBinding power = CreatePowerBinding(manager, supportsWol: true, locking: true);
             await using EcmWolBinding wol = CreateWolBinding(manager, locking: false);
             await using EcmMeasurementBinding measurement = await CreateMeasurementBindingAsync(
@@ -383,7 +383,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             await using EcmPowerBinding power = CreatePowerBinding(manager, supportsWol: true, locking: true);
             await using EcmWolBinding wol = CreateWolBinding(manager, locking: false);
             await using EcmMeasurementBinding measurement = await CreateMeasurementBindingAsync(

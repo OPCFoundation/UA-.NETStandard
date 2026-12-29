@@ -66,5 +66,8 @@ internal static class VariantProbe
         return rc;
     }
 
-    private static void Fail(string msg) => Console.WriteLine("FAIL: " + msg);
+    private static void Fail(string msg)
+    {
+        Console.WriteLine("FAIL: " + msg);
+    }
 }

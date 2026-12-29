@@ -127,8 +127,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
                                 AddNodeReference(reference, requireNode: true);
                             }
                         }
-                        else if (property.Name == "@type" && !pinnedType ||
-                            property.Name == "rel" && !value.TryGetProperty("uav:refId", out _))
+                        else if ((property.Name == "@type" && !pinnedType) ||
+                            (property.Name == "rel" && !value.TryGetProperty("uav:refId", out _)))
                         {
                             foreach (string name in Strings(property.Value))
                             {

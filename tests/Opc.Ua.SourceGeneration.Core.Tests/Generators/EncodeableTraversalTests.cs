@@ -35,7 +35,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 NUnitTelemetryContext.Create(logLevel: LogLevel.Error),
                 out _).Single(p => p.Key.EndsWith("Opc.Ua.DataTypes.g.cs", StringComparison.Ordinal)).Value;
 
-            Dictionary<string, string> walkers = CSharpSyntaxTree.ParseText(code).GetRoot().DescendantNodes()
+            var walkers = CSharpSyntaxTree.ParseText(code).GetRoot().DescendantNodes()
                 .OfType<MethodDeclarationSyntax>()
                 .Where(m => m.Parent is TypeDeclarationSyntax type &&
                     m.Identifier.ValueText == $"Visit{type.Identifier.ValueText}Fields")
@@ -63,7 +63,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 string.Empty,
                 NUnitTelemetryContext.Create(logLevel: LogLevel.Error),
                 new GeneratorOptions { OmitFluentApi = true, OmitEventRecords = true });
-            Dictionary<string, string> generated = files.CreatedFiles
+            var generated = files.CreatedFiles
                 .ToDictionary(name => name, name => Encoding.UTF8.GetString(files.Get(name)));
             generated["Setup.cs"] = kSetup;
             Assembly assembly = DataTypeModelTests.Compile(generated);
@@ -96,10 +96,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 choice.GetType().GetProperty("SwitchField")!.GetValue(choice)!.ToString(), Is.EqualTo("Active"));
             Assert.That(choice.GetType().GetProperty("Inactive")!.GetValue(choice), Is.EqualTo(Variant.From(6)));
 
-            T Get<T>(string property)
-            {
-                return (T)type.GetProperty(property)!.GetValue(packet)!;
-            }
+            T Get<T>(string property) => (T)type.GetProperty(property)!.GetValue(packet)!;
         }
 
         /// <summary>

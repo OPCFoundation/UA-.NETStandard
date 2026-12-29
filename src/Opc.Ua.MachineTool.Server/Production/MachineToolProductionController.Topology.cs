@@ -389,8 +389,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Compares application program identity across successive active-program observations.
         /// </summary>
-        private static bool SameSelection(MachineToolProgram? previous, MachineToolProgram current) =>
-            previous != null && Key(previous) == Key(current) && previous.JobIdentifier == current.JobIdentifier;
+        private static bool SameSelection(MachineToolProgram? previous, MachineToolProgram current)
+        {
+            return previous != null && Key(previous) == Key(current) && previous.JobIdentifier == current.JobIdentifier;
+        }
 
         /// <summary>
         /// Checks typed-factory adoption before accepting any application resource into the live graph.
@@ -401,7 +403,7 @@ namespace Opc.Ua.MachineTool.Server
             where TState : BaseObjectState
         {
             TState node = created.State;
-            NodeId expected = ExpandedNodeId.ToNodeId(type, m_context.Context.NamespaceUris);
+            var expected = ExpandedNodeId.ToNodeId(type, m_context.Context.NamespaceUris);
             if (!ReferenceEquals(node.Parent, parent) ||
                 node.BrowseName != InstanceName(name) ||
                 node.NodeId.IsNull ||
@@ -710,20 +712,27 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Resolves a mandatory MachineTool subcomponent without reflection.
         /// </summary>
-        private BaseVariableState Child(NodeState parent, string name) =>
-            parent.FindChild(m_context.Context, ModelName(name)) as BaseVariableState ??
+        private BaseVariableState Child(NodeState parent, string name)
+        {
+            return parent.FindChild(m_context.Context, ModelName(name)) as BaseVariableState ??
             throw Invalid($"The generated node is missing {name}.");
+        }
 
         /// <summary>
         /// Qualifies a declaration browse name using the loaded MachineTool namespace.
         /// </summary>
-        private QualifiedName ModelName(string name) =>
-            new(name, (ushort)m_context.Context.NamespaceUris.GetIndex(Namespaces.MachineTool));
+        private QualifiedName ModelName(string name)
+        {
+            return new(name, (ushort)m_context.Context.NamespaceUris.GetIndex(Namespaces.MachineTool));
+        }
 
         /// <summary>
         /// Qualifies an application-owned list member.
         /// </summary>
-        private QualifiedName InstanceName(string name) => new(name, m_context.InstanceNamespaceIndex);
+        private QualifiedName InstanceName(string name)
+        {
+            return new(name, m_context.InstanceNamespaceIndex);
+        }
 
         /// <summary>
         /// Rejects duplicate or already registered factory identities throughout the entire detached tree.
@@ -748,14 +757,18 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Gets a job slot's stable application identity.
         /// </summary>
-        private static string Key(MachineToolProductionJob job) =>
-            string.IsNullOrEmpty(job.Key) ? job.Identifier : job.Key;
+        private static string Key(MachineToolProductionJob job)
+        {
+            return string.IsNullOrEmpty(job.Key) ? job.Identifier : job.Key;
+        }
 
         /// <summary>
         /// Gets a program slot's stable application identity.
         /// </summary>
-        private static string Key(MachineToolProgram program) =>
-            string.IsNullOrEmpty(program.Key) ? program.Name : program.Key;
+        private static string Key(MachineToolProgram program)
+        {
+            return string.IsNullOrEmpty(program.Key) ? program.Name : program.Key;
+        }
 
         /// <summary>
         /// Detects changes to the provider's ordered identities.

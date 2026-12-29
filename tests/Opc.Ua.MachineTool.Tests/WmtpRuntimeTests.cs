@@ -447,7 +447,7 @@ namespace Opc.Ua.MachineTool.Tests
                 };
                 equipment.Clock.Advance(TimeSpan.FromSeconds(2));
                 // A synchronous state-changed raise blocks the pulsing thread until release.
-                Task tick = Task.Run(equipment.Clock.Pulse);
+                var tick = Task.Run(equipment.Clock.Pulse);
                 try
                 {
                     await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);

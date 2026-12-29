@@ -107,7 +107,7 @@ namespace Opc.Ua.Recycling
                         faults.Count(window =>
                             window.Kind == RecyclingEquipmentFault.StrandBreak && window.StartTick == m_tick))
                 };
-                List<MaterialParcel> queue = m_parcels.Where(parcel => parcel.Stage == stage)
+                var queue = m_parcels.Where(parcel => parcel.Stage == stage)
                     .OrderBy(static parcel => parcel.Id).ToList();
                 if (!m_available.Contains(recipe.Process))
                 {
@@ -265,7 +265,7 @@ namespace Opc.Ua.Recycling
                 bool evaporation = stage is 14 or 16;
                 if (removal.Total > 0)
                 {
-                    var waste = parcel with
+                    MaterialParcel waste = parcel with
                     {
                         Id = Id(),
                         Contributions = removed,
@@ -339,7 +339,7 @@ namespace Opc.Ua.Recycling
                     }
                     ArrayOf<SourceContribution> merged = MaterialLedger.Merge(contributions);
                     MaterialMass mass = MaterialLedger.Sum(merged.Span.ToArray().Select(static source => source.Mass));
-                    ArrayOf<long> holdIds = holds.Order().ToArrayOf();
+                    var holdIds = holds.Order().ToArrayOf();
                     if (AboveLimit(mass.ColoredPolymer, mass.Dry, m_configuration.ColorLimitPpm))
                     {
                         holdIds = AddHold(holdIds, stage, "color");

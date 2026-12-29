@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.NodeManager
                     {
                         continue;
                     }
-                    NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
+                    var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                     if (nodes.TryGetValue(targetId, out NodeState? target))
                     {
                         if (target.ReferenceExists(reference.ReferenceTypeId, !reference.IsInverse, node.NodeId))

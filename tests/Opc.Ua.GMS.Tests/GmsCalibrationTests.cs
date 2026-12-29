@@ -127,7 +127,7 @@ namespace Opc.Ua.GMS.Tests
             var kinds = new MachineToolPrognosisKind[10];
             for (int i = 0; i < entries.Length; i++)
             {
-                MachineToolPrognosisKind kind = (MachineToolPrognosisKind)i;
+                var kind = (MachineToolPrognosisKind)i;
                 kinds[i] = kind;
                 var value = new MachineToolPrognosis
                 {

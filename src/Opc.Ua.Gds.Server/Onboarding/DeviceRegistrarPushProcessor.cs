@@ -528,8 +528,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             for (int index = 0; index < references.Count; index++)
             {
                 ReferenceDescription reference = references[index];
-                NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
-                NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
+                var node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
                 if (!node.IsNull &&
                     !type.IsNull &&
                     !seen.Contains(node) &&
@@ -770,7 +770,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             if (!holdsCertificate)
             {
-                ArrayOf<ByteString> issuers = issuance.IssuerCertificates.ToList()
+                var issuers = issuance.IssuerCertificates.ToList()
                     .Select(static issuer => ByteString.From(issuer.Span)).ToArrayOf();
                 await RequireManagedApprovalAsync(identity, dcaApplicationId, applicationId, ct)
                     .ConfigureAwait(false);
@@ -828,7 +828,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return defaultType;
             }
-            NodeId type = ExpandedNodeId.ToNodeId(selected, namespaces);
+            var type = ExpandedNodeId.ToNodeId(selected, namespaces);
             if (selected.ServerIndex != 0 ||
                 type.IsNull ||
                 (selected.NamespaceIndex != 0 && string.IsNullOrEmpty(selected.NamespaceUri)))
@@ -1812,7 +1812,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
                 }
                 CertificateGroup.VerifySigningRequestKey(certificateType, enrollment.CertificateRequest);
-                using Certificate certificate = Certificate.FromRawData(issuance.Certificate);
+                using var certificate = Certificate.FromRawData(issuance.Certificate);
                 if (!certificate.RawData.AsSpan().SequenceEqual(issuance.Certificate.Span) ||
                     !CertificateIdentifier.ValidateCertificateType(certificate, certificateType) ||
                     !X509Utils.GetApplicationUrisFromCertificate(certificate).Contains(applicationUri))

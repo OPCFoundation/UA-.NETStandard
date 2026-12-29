@@ -677,12 +677,12 @@ namespace Opc.Ua.WotCon.Tests.Samples
             var contexts = new WotNodeSetConverter.ArchiveContextIndex(options);
             foreach (string path in Directory.GetFiles(directory, "*.json"))
             {
-                using WotDocument sibling = WotDocument.Parse(File.ReadAllBytes(path), options);
+                using var sibling = WotDocument.Parse(File.ReadAllBytes(path), options);
                 contexts.Add(sibling);
             }
 
-            using WotDocument document = WotDocument.Parse(cpIdentifier, options);
-            using WotDocument wrong = WotDocument.Parse(conflicting, options);
+            using var document = WotDocument.Parse(cpIdentifier, options);
+            using var wrong = WotDocument.Parse(conflicting, options);
             WotConversionResult<UANodeSet> alone = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, options).ConfigureAwait(false);
             WotConversionResult<UANodeSet> withContext = await WotNodeSetConverter
@@ -698,7 +698,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             foreach (string path in Directory.GetFiles(directory, "*.json"))
             {
                 string siblingText = File.ReadAllText(path);
-                WotDocument parsed = WotDocument.Parse(Encoding.UTF8.GetBytes(siblingText.Replace(
+                var parsed = WotDocument.Parse(Encoding.UTF8.GetBytes(siblingText.Replace(
                     publication, "\"publicationDate\": \"2024-01-01T00:00:00Z\"", StringComparison.Ordinal)), options);
                 foreign.Add(parsed);
                 if (path.EndsWith("opc-ua-di-networktype.json", StringComparison.Ordinal))
@@ -719,7 +719,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             // The same identity spelled differently is one identity, not two witnesses.
             var respelled = new WotNodeSetConverter.ArchiveContextIndex(options);
             respelled.Add(document);
-            using WotDocument variant = WotDocument.Parse(Encoding.UTF8.GetBytes(text.Replace(
+            using var variant = WotDocument.Parse(Encoding.UTF8.GetBytes(text.Replace(
                 "nsu=http://opcfoundation.org/UA/DI/;i=", "ns=1;i=", StringComparison.Ordinal)), options);
             respelled.Add(variant);
 
@@ -930,7 +930,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             {
                 byte[] bytes = File.ReadAllBytes(path);
                 bool model = Encoding.UTF8.GetString(bytes).Contains("tm:ThingModel", StringComparison.Ordinal);
-                ByteString content = ByteString.From(bytes);
+                var content = ByteString.From(bytes);
                 contents[Opc.Ua.WotCon.Server.Registry.WotContentDigest.ToHex(
                     Opc.Ua.WotCon.Server.Registry.WotContentDigest.Compute(content))] = content;
                 await registry.UpsertResourceAsync(new Opc.Ua.WotCon.Server.Registry.WotUpsertResourceRequest
@@ -1925,7 +1925,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             var membersNameById = new Dictionary<string, string>(StringComparer.Ordinal);
             if (expectedSupport.Count > 0 && fileName != $"{pumpName}.Members.td.json")
             {
-                using WotDocument membersDocument = WotDocument.Parse(
+                using var membersDocument = WotDocument.Parse(
                     File.ReadAllBytes(DocumentPath($"{pumpName}.Members.td.json")),
                     WotAggregationDocumentGenerator.CreateLargeDocumentOptions());
                 WotConversionResult<WotDocument> membersResult = await resolver.ResolveAsync(membersDocument)

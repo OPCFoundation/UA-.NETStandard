@@ -417,7 +417,7 @@ namespace Opc.Ua.PackML.Client
             }
             if (requests.Count > 0)
             {
-                ArrayOf<ReadValueId> requestArray = requests.ToArrayOf();
+                var requestArray = requests.ToArrayOf();
                 ReadResponse response = await Session.ReadAsync(
                     null, 0, TimestampsToReturn.Both, requestArray, ct).ConfigureAwait(false);
                 if (StatusCode.IsBad(response.ResponseHeader.ServiceResult))

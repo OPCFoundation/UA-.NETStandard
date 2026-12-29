@@ -160,7 +160,7 @@ namespace Opc.Ua.Client.Tests
                     NUnitTelemetryContext.Create()));
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var registry = provider.GetRequiredService<ISecurityPolicyRegistry>();
+            ISecurityPolicyRegistry registry = provider.GetRequiredService<ISecurityPolicyRegistry>();
             var factory = provider.GetRequiredService<ISessionFactory>() as DefaultSessionFactory;
 
             Assert.That(factory, Is.Not.Null);

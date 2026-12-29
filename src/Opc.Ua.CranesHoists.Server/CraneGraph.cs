@@ -367,7 +367,7 @@ namespace Opc.Ua.CranesHoists.Server
                     Context, Context.CreateProtectiveFunctionType_Identification(state, true));
                 AddIdentification(state.Identification!, definition.Identification);
             }
-            NodeId protects = NodeId.Create(
+            var protects = NodeId.Create(
                 ReferenceTypes.ProtectsAxis, CranesHoistsModel.NamespaceUri, Context.NamespaceUris);
             foreach (string axis in definition.Axes)
             {
@@ -533,7 +533,7 @@ namespace Opc.Ua.CranesHoists.Server
             state.GetReferences(Context, references, Opc.Ua.ReferenceTypeIds.HasProperty, false);
             foreach (IReference reference in references)
             {
-                NodeId target = ExpandedNodeId.ToNodeId(reference.TargetId, Context.NamespaceUris);
+                var target = ExpandedNodeId.ToNodeId(reference.TargetId, Context.NamespaceUris);
                 NodeState? targetNode = m_system.BuildContext.Manager.FindPredefinedNode(target) ??
                     FindStagedNode(target);
                 if (targetNode is BaseVariableState declaration &&

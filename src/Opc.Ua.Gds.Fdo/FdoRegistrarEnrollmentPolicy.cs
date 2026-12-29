@@ -105,14 +105,14 @@ namespace Opc.Ua.Gds.Fdo
             }
             byte[] intent = CreateReceipt(runId, deviceGuid, attestationCertificate, certificateSigningRequest);
             intent[1] = IssuanceStarted;
-            ByteString expected = ByteString.From(intent);
+            var expected = ByteString.From(intent);
             await m_receipts.CreateAsync(_ => ValueTask.FromResult(ByteString.From(expected.Span)), ct)
                 .ConfigureAwait(false);
 
             using Certificate issued = await m_issuer.SigningRequestForAuthenticatedEvidenceAsync(
                 global::Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType, m_subjectName, m_applicationUri,
                 m_productInstanceUri, [], [], certificateSigningRequest, ct).ConfigureAwait(false);
-            ByteString certificate = ByteString.From(issued.RawData.AsSpan());
+            var certificate = ByteString.From(issued.RawData.AsSpan());
             byte[] receipt =
                 CreateReceipt(runId, deviceGuid, attestationCertificate, certificateSigningRequest, certificate);
             if (!await m_receipts.TryReplaceAsync(expected, ByteString.From(receipt), ct).ConfigureAwait(false))

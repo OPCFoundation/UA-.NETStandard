@@ -95,7 +95,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             }
 
             using var stream = new MemoryStream();
-            using (XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings
+            using (var writer = XmlWriter.Create(stream, new XmlWriterSettings
             {
                 Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
                 Indent = true,

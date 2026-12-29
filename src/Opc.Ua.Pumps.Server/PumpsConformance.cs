@@ -75,7 +75,7 @@ namespace Opc.Ua.Pumps.Server
                         supervision.Add(node);
                     }
                 }
-                NodeId diagnosticType = ExpandedNodeId.ToNodeId(
+                var diagnosticType = ExpandedNodeId.ToNodeId(
                     Di.ObjectTypeIds.DeviceHealthDiagnosticAlarmType, m_runtime.SystemContext.NamespaceUris);
                 Add(units, supervision.Count > 0 &&
                     supervision.TrueForAll(node =>
@@ -306,7 +306,7 @@ namespace Opc.Ua.Pumps.Server
         private bool HasWritableIdentification(PumpState pump)
         {
             PumpIdentificationState? identification = pump.Identification;
-            NodeId machineIdentificationType = ExpandedNodeId.ToNodeId(
+            var machineIdentificationType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Machinery.ObjectTypeIds.MachineIdentificationType,
                 m_runtime.SystemContext.NamespaceUris);
             if (identification is null ||
@@ -443,7 +443,7 @@ namespace Opc.Ua.Pumps.Server
             source.GetReferences(m_runtime.SystemContext, references, Opc.Ua.ReferenceTypeIds.GeneratesEvent, false);
             foreach (IReference reference in references)
             {
-                NodeId target = ExpandedNodeId.ToNodeId(reference.TargetId, m_runtime.SystemContext.NamespaceUris);
+                var target = ExpandedNodeId.ToNodeId(reference.TargetId, m_runtime.SystemContext.NamespaceUris);
                 if (!reference.TargetId.IsAbsolute &&
                     m_runtime.SystemContext.TypeTable.IsKnown(target) &&
                     m_runtime.SystemContext.TypeTable.IsTypeOf(target, requiredType))
@@ -467,7 +467,7 @@ namespace Opc.Ua.Pumps.Server
                 {
                     continue;
                 }
-                NodeId target = ExpandedNodeId.ToNodeId(reference.TargetId, m_runtime.SystemContext.NamespaceUris);
+                var target = ExpandedNodeId.ToNodeId(reference.TargetId, m_runtime.SystemContext.NamespaceUris);
                 if (m_runtime.Manager.FindPredefinedNode(target) is AlarmConditionState alarm &&
                     alarm.InputNode is { } input &&
                     input.Value == source.NodeId &&

@@ -135,7 +135,7 @@ namespace Opc.Ua.Server
                 : request.KeySizeInBits;
 
             RSAParameters parameters = GenerateRsaParameters(keySize, drbg, cancellationToken);
-            using RSA rsa = RSA.Create();
+            using var rsa = RSA.Create();
             try
             {
                 rsa.ImportParameters(parameters);
@@ -243,7 +243,7 @@ namespace Opc.Ua.Server
 
             try
             {
-                using ECDsa probe = ECDsa.Create(curve);
+                using var probe = ECDsa.Create(curve);
                 return probe.ExportExplicitParameters(false).Curve.Order!;
             }
             catch (PlatformNotSupportedException exception)
@@ -476,7 +476,7 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
 
                 BigInteger a = RandomInRange(2, nMinus1 - BigInteger.One, drbg);
-                BigInteger x = BigInteger.ModPow(a, d, n);
+                var x = BigInteger.ModPow(a, d, n);
                 if (x == BigInteger.One || x == nMinus1)
                 {
                     continue;
@@ -561,7 +561,7 @@ namespace Opc.Ua.Server
             BigInteger t = BigInteger.One;
             while (r != BigInteger.Zero)
             {
-                BigInteger quotient = BigInteger.DivRem(oldR, r, out BigInteger remainder);
+                var quotient = BigInteger.DivRem(oldR, r, out BigInteger remainder);
                 oldR = r;
                 r = remainder;
                 (oldS, s) = (s, oldS - (quotient * s));

@@ -115,7 +115,10 @@ namespace Microsoft.Extensions.DependencyInjection
             public CancellationToken CancellationToken { get; }
 
             /// <inheritdoc/>
-            public T GetRequiredService<T>() where T : notnull => m_machinery.GetRequiredService<T>();
+            public T GetRequiredService<T>() where T : notnull
+            {
+                return m_machinery.GetRequiredService<T>();
+            }
 
             /// <summary>
             /// The active Machinery configuration scope.

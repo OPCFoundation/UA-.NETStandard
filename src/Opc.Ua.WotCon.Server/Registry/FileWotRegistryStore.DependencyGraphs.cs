@@ -107,11 +107,11 @@ namespace Opc.Ua.WotCon.Server.Registry
             private static bool SameOrigin(WotRegistryOrigin? left, WotRegistryOrigin? right)
             {
                 return ReferenceEquals(left, right) ||
-                    left is not null &&
+                    (left is not null &&
                     right is not null &&
                         left.OriginUri == right.OriginUri &&
                     left.ServerUri == right.ServerUri &&
-                        left.RegistryNodeId == right.RegistryNodeId;
+                        left.RegistryNodeId == right.RegistryNodeId);
             }
 
             private readonly List<WotDependencySnapshot> m_sources = [];
@@ -139,7 +139,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     throw new InvalidDataException("A dependency observation has an invalid shared graph reference.");
                 }
-                if (!m_cache.TryGetValue(index, out var graph))
+                if (!m_cache.TryGetValue(index, out WotDependencySnapshot.ValidatedGraph? graph))
                 {
                     DependencyGraphDto source = graphs[index] ??
                         throw new InvalidDataException("A shared dependency graph is null.");

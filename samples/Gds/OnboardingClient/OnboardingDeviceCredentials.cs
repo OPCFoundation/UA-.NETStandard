@@ -89,7 +89,7 @@ namespace OnboardingClientSample
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using Certificate selected = Certificate.FromRawData(selectedIdentity);
+            using var selected = Certificate.FromRawData(selectedIdentity);
             CertificateIdentifier current = GetIdentifier();
             var identifier = new CertificateIdentifier
             {
@@ -151,7 +151,7 @@ namespace OnboardingClientSample
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
             }
-            ByteString csr = ByteString.From(
+            var csr = ByteString.From(
                 DefaultCertificateFactory.Instance.CreateSigningRequest(entry.Certificate));
             m_applicationId = applicationId;
             m_profile = profile;
@@ -240,7 +240,7 @@ namespace OnboardingClientSample
             {
                 throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
             }
-            using Certificate original = Certificate.FromRawData(signingKeyCertificate);
+            using var original = Certificate.FromRawData(signingKeyCertificate);
             if (!X509Utils.GetApplicationUrisFromCertificate(original).Contains(m_configuration.ApplicationUri))
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateUriInvalid);
@@ -282,7 +282,7 @@ namespace OnboardingClientSample
             {
                 throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
             }
-            using Certificate issued = Certificate.FromRawData(credentials.Certificate);
+            using var issued = Certificate.FromRawData(credentials.Certificate);
             if (!X509Utils.GetApplicationUrisFromCertificate(issued).Contains(m_configuration.ApplicationUri))
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateUriInvalid);
@@ -325,7 +325,7 @@ namespace OnboardingClientSample
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
             }
 
-            using Certificate issued = Certificate.FromRawData(credentials.Certificate);
+            using var issued = Certificate.FromRawData(credentials.Certificate);
             if (!X509Utils.GetApplicationUrisFromCertificate(issued).Contains(m_configuration.ApplicationUri) ||
                 !CertificateIdentifier.ValidateCertificateType(
                     issued, ObjectTypeIds.RsaSha256ApplicationCertificateType))
@@ -395,7 +395,7 @@ namespace OnboardingClientSample
                 {
                     throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
                 }
-                ByteString leaf = ByteString.From(registrar[0].RawData.AsSpan());
+                var leaf = ByteString.From(registrar[0].RawData.AsSpan());
                 await journal.RequireReceivedAsync(binding.AttemptId, leaf, credentials, cancellationToken)
                     .ConfigureAwait(false);
                 await InstallAsync(binding.ApplicationId, credentials, cancellationToken).ConfigureAwait(false);
@@ -439,8 +439,8 @@ namespace OnboardingClientSample
             }
             PullDcaCredentials credentials = SnapshotCredentials(checkpoint.Credentials ??
                 throw new InvalidDataException("The retained receipt has no complete credentials."));
-            using Certificate receivedCertificate = Certificate.FromRawData(credentials.Certificate);
-            using Certificate retainedSigningKey = Certificate.FromRawData(checkpoint.Binding.SigningKeyCertificate);
+            using var receivedCertificate = Certificate.FromRawData(credentials.Certificate);
+            using var retainedSigningKey = Certificate.FromRawData(checkpoint.Binding.SigningKeyCertificate);
             if (!X509Utils.GetApplicationUrisFromCertificate(receivedCertificate)
                 .Contains(m_configuration.ApplicationUri))
             {
@@ -544,7 +544,7 @@ namespace OnboardingClientSample
             PullDcaCredentials credentials,
             CancellationToken cancellationToken)
         {
-            using Certificate issued = Certificate.FromRawData(credentials.Certificate);
+            using var issued = Certificate.FromRawData(credentials.Certificate);
             CertificateIdentifier current = GetIdentifier();
             using Certificate? persisted = await FindPersistedPullIdentityAsync(issued, cancellationToken)
                 .ConfigureAwait(false);
@@ -560,7 +560,7 @@ namespace OnboardingClientSample
                     StatusCodes.BadSecurityChecksFailed,
                     "The persisted DCA private key does not match its certificate.");
             }
-            using Certificate signingKey = Certificate.FromRawData(binding.SigningKeyCertificate);
+            using var signingKey = Certificate.FromRawData(binding.SigningKeyCertificate);
             if (!HasSamePublicKey(persisted, signingKey))
             {
                 throw new ServiceResultException(
@@ -970,7 +970,7 @@ namespace OnboardingClientSample
                 }
                 using Certificate retained = await LoadRetainedKeyAsync(journal, entry, cancellationToken)
                     .ConfigureAwait(false);
-                using Certificate issued = Certificate.FromRawData(credentials.Certificate);
+                using var issued = Certificate.FromRawData(credentials.Certificate);
                 using Certificate combined = BindToRetainedKey(issued, retained);
                 using CertificateCollection chain = await ValidateChainAsync(issued, credentials, cancellationToken)
                     .ConfigureAwait(false);
@@ -1010,7 +1010,7 @@ namespace OnboardingClientSample
                     .SetLifeTime(kSigningKeyLifeTimeMonths)
                     .SetRSAKeySize(kSigningKeySize)
                     .CreateForRSA();
-                ByteString csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(key));
+                var csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(key));
                 var entry = new JournalEntry(
                     OnboardingSigningRequestState.Prepared,
                     m_configuration.ApplicationUri,
@@ -1088,7 +1088,7 @@ namespace OnboardingClientSample
                 }
                 using Certificate retained = await LoadRetainedKeyAsync(journal, entry, cancellationToken)
                     .ConfigureAwait(false);
-                using Certificate issued = Certificate.FromRawData(credentials.Certificate);
+                using var issued = Certificate.FromRawData(credentials.Certificate);
                 using Certificate combined = BindToRetainedKey(issued, retained);
                 await InstallCombinedAsync(issued, combined, credentials, cancellationToken).ConfigureAwait(false);
                 JournalEntry installed = entry with { State = OnboardingSigningRequestState.Installed };
@@ -1224,7 +1224,7 @@ namespace OnboardingClientSample
             {
                 for (int i = 0; i < credentials.IssuerCertificates.Count; i++)
                 {
-                    using Certificate issuer = Certificate.FromRawData(credentials.IssuerCertificates[i]);
+                    using var issuer = Certificate.FromRawData(credentials.IssuerCertificates[i]);
                     chain.Add(issuer);
                 }
                 var scope = new CertificateValidationScope(
@@ -1271,7 +1271,7 @@ namespace OnboardingClientSample
         private static Certificate LoadExternalLeaf(ByteString certificate)
         {
             byte[] encoded = certificate.ToArray();
-            using Certificate issued = Certificate.FromRawData(encoded);
+            using var issued = Certificate.FromRawData(encoded);
             if (!issued.RawData.AsSpan().SequenceEqual(encoded) || X509Utils.IsCertificateAuthority(issued))
             {
                 throw new ServiceResultException(
@@ -1352,7 +1352,7 @@ namespace OnboardingClientSample
             JournalEntry entry,
             CancellationToken cancellationToken)
         {
-            using Certificate expected = Certificate.FromRawData(entry.SigningCertificate);
+            using var expected = Certificate.FromRawData(entry.SigningCertificate);
             using ICertificateStore store = journal.OpenKeyStore(m_storeProviders);
             char[] password = GetSigningKeyPassword(journal, expected.Thumbprint);
             Certificate? retained;
@@ -1386,7 +1386,7 @@ namespace OnboardingClientSample
             JournalEntry entry,
             CancellationToken cancellationToken)
         {
-            using (Certificate key = Certificate.FromRawData(entry.SigningCertificate))
+            using (var key = Certificate.FromRawData(entry.SigningCertificate))
             using (ICertificateStore store = journal.OpenKeyStore(m_storeProviders))
             {
                 using CertificateCollection found = await store.FindByThumbprintAsync(
@@ -1468,12 +1468,12 @@ namespace OnboardingClientSample
             {
                 foreach (ByteString encoded in received.TrustedCertificates)
                 {
-                    using Certificate certificate = Certificate.FromRawData(encoded);
+                    using var certificate = Certificate.FromRawData(encoded);
                     result.TrustedCertificates.Add(certificate);
                 }
                 foreach (ByteString encoded in received.IssuerCertificates)
                 {
-                    using Certificate certificate = Certificate.FromRawData(encoded);
+                    using var certificate = Certificate.FromRawData(encoded);
                     result.IssuerCertificates.Add(certificate);
                 }
                 foreach (ByteString encoded in received.TrustedCrls)

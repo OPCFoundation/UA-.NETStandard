@@ -36,13 +36,13 @@ internal sealed partial class AddEndpointDialog : Window
 
     private void WireUp()
     {
-        var urlBox = this.RequiredControl<TextBox>("EndpointUrlBox");
-        var modeBox = this.RequiredControl<ComboBox>("SecurityModeBox");
-        var policyBox = this.RequiredControl<TextBox>("SecurityPolicyBox");
-        var transportBox = this.RequiredControl<TextBox>("TransportProfileBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var err = this.RequiredControl<TextBlock>("ErrorLabel");
+        TextBox urlBox = this.RequiredControl<TextBox>("EndpointUrlBox");
+        ComboBox modeBox = this.RequiredControl<ComboBox>("SecurityModeBox");
+        TextBox policyBox = this.RequiredControl<TextBox>("SecurityPolicyBox");
+        TextBox transportBox = this.RequiredControl<TextBox>("TransportProfileBox");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        TextBlock err = this.RequiredControl<TextBlock>("ErrorLabel");
 
         modeBox.ItemsSource = s_modes;
         modeBox.SelectedIndex = 0;

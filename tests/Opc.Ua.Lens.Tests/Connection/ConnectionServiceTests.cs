@@ -103,7 +103,7 @@ public sealed class ConnectionServiceTests
                 certificates.Object,
                 [new ConfiguredCertificatePasswordSource("pin-source", "Configured PIN", new CertificatePasswordProvider())])],
             [new ConfiguredAccessTokenSource("authority", "Configured authority", access.Object)]);
-        ConnectionProfile profile = ConnectionProfile.Create(
+        var profile = ConnectionProfile.Create(
             m_fixture.Endpoint, policy, SubscriptionEngineKind.ChannelV2,
             certificateIdentity: tokenType == UserTokenType.Certificate
                 ? new CertificateIdentityReference
@@ -352,8 +352,8 @@ public sealed class ConnectionServiceTests
             await m_fixture.ConnectAcceptOnceAsync().ConfigureAwait(false);
             long generation = m_fixture.Service.Snapshot.Generation;
             int deliveries = lifecycleDeliveries;
-            var disconnected = NewSignal();
-            var reconnected = NewSignal();
+            TaskCompletionSource disconnected = NewSignal();
+            TaskCompletionSource reconnected = NewSignal();
             viewModel.PropertyChanged += (_, args) =>
             {
                 if (args.PropertyName != nameof(MainViewModel.ConnectionStatus))
@@ -392,13 +392,20 @@ public sealed class ConnectionServiceTests
         public Control? HeaderToolbar => null;
         public string Status => string.Empty;
         public bool SupportsDuplicate => false;
-        public IReadOnlyList<MenuItem> ContributeMenuItems() => Array.Empty<MenuItem>();
+        public IReadOnlyList<MenuItem> ContributeMenuItems()
+        {
+            return Array.Empty<MenuItem>();
+        }
+
         public void OnActivated() { }
         public void OnDeactivated() { }
         public Exception? DisposeFailure { get; set; }
 
-        public ValueTask DisposeAsync() => DisposeFailure is { } error
+        public ValueTask DisposeAsync()
+        {
+            return DisposeFailure is { } error
             ? ValueTask.FromException(error) : ValueTask.CompletedTask;
+        }
     }
 
     [SetUp]
@@ -516,7 +523,7 @@ public sealed class ConnectionServiceTests
     [Test]
     public async Task AcceptOncePromptsOutsideValidationAndRetriesWithAnOwnedCertificate()
     {
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         var answer = new TaskCompletionSource<TrustChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task connecting = m_fixture.Workspace.ConnectAsync(m_fixture.Profile, certificatePrompt: async (request, _) =>
         {
@@ -579,9 +586,9 @@ public sealed class ConnectionServiceTests
     public async Task ReplacingTheTargetDoesNotReuseItsAcceptOnceDecision()
     {
         await m_fixture.ConnectAcceptOnceAsync().ConfigureAwait(false);
-        EndpointDescription replacement = (EndpointDescription)m_fixture.Endpoint.Clone();
+        var replacement = (EndpointDescription)m_fixture.Endpoint.Clone();
         replacement.EndpointUrl = "opc.tcp://localhost:4851/other";
-        ConnectionProfile profile = ConnectionProfile.Create(
+        var profile = ConnectionProfile.Create(
             replacement, replacement.UserIdentityTokens[0], SubscriptionEngineKind.Classic);
         m_fixture.Backend.Endpoints = [replacement];
 
@@ -598,8 +605,8 @@ public sealed class ConnectionServiceTests
     [Test]
     public async Task PermanentTrustCommitsBeforeRetryAndDoesNotBecomeAcceptOnce()
     {
-        var committing = NewSignal();
-        var allowCommit = NewSignal();
+        TaskCompletionSource committing = NewSignal();
+        TaskCompletionSource allowCommit = NewSignal();
         m_fixture.Backend.CommitAsync = async ct =>
         {
             committing.SetResult();
@@ -717,7 +724,7 @@ public sealed class ConnectionServiceTests
     [TestCase((int)TrustChoice.TrustPermanently)]
     public async Task CancellingAPromptIgnoresLateAcceptance(int lateAnswer)
     {
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         var answer = new TaskCompletionSource<TrustChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task connecting = m_fixture.Workspace.ConnectAsync(m_fixture.Profile, certificatePrompt: (_, _) =>
         {
@@ -739,7 +746,7 @@ public sealed class ConnectionServiceTests
     [Test]
     public async Task CancellingPersistenceRollsBackAndDoesNotRetry()
     {
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         m_fixture.Backend.CommitAsync = async ct =>
         {
             entered.SetResult();
@@ -761,7 +768,7 @@ public sealed class ConnectionServiceTests
     public async Task ASessionReturningAfterCancellationIsDisposedAndNeverPublished()
     {
         m_fixture.Backend.RequireTrust = false;
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         var returned = new TaskCompletionSource<IConnectionSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         m_fixture.Backend.OpenAsync = (_, _, _) =>
         {
@@ -784,7 +791,7 @@ public sealed class ConnectionServiceTests
     [Test]
     public async Task ASecondConnectIsRejectedWithoutDisturbingTheInFlightAttempt()
     {
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         var answer = new TaskCompletionSource<TrustChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task first = m_fixture.Workspace.ConnectAsync(m_fixture.Profile, certificatePrompt: (_, _) =>
         {
@@ -806,7 +813,7 @@ public sealed class ConnectionServiceTests
     [Test]
     public async Task DisconnectCancelsAnInFlightAttemptAndWaitsForCleanup()
     {
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         var answer = new TaskCompletionSource<TrustChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task connecting = m_fixture.Workspace.ConnectAsync(m_fixture.Profile, certificatePrompt: (_, _) =>
         {
@@ -826,7 +833,7 @@ public sealed class ConnectionServiceTests
     [Test]
     public async Task DisposeCancelsPendingTrustAndIsIdempotent()
     {
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         var answer = new TaskCompletionSource<TrustChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task connecting = m_fixture.Workspace.ConnectAsync(m_fixture.Profile, certificatePrompt: (_, _) =>
         {
@@ -880,8 +887,8 @@ public sealed class ConnectionServiceTests
         m_fixture.Backend.RequireTrust = false;
         await m_fixture.Workspace.ConnectAsync(m_fixture.Profile).ConfigureAwait(false);
         FakeConnectionSession session = m_fixture.Backend.Sessions[0];
-        var entered = NewSignal();
-        var released = NewSignal();
+        TaskCompletionSource entered = NewSignal();
+        TaskCompletionSource released = NewSignal();
         m_fixture.Workspace.ConnectionChangedAsync += async ct =>
         {
             ConnectionSnapshot snapshot = m_fixture.Workspace.Snapshot;
@@ -914,8 +921,8 @@ public sealed class ConnectionServiceTests
     {
         m_fixture.Backend.RequireTrust = false;
         await m_fixture.Workspace.ConnectAsync(m_fixture.Profile).ConfigureAwait(false);
-        var entered = NewSignal();
-        var released = NewSignal();
+        TaskCompletionSource entered = NewSignal();
+        TaskCompletionSource released = NewSignal();
         Func<CancellationToken, Task> changed = async _ =>
         {
             if (m_fixture.Workspace.CurrentSession is not null)
@@ -972,8 +979,8 @@ public sealed class ConnectionServiceTests
     public async Task ConnectDoesNotReturnUntilConnectionObserversFinishAttachingDocuments()
     {
         m_fixture.Backend.RequireTrust = false;
-        var entered = NewSignal();
-        var attached = NewSignal();
+        TaskCompletionSource entered = NewSignal();
+        TaskCompletionSource attached = NewSignal();
         Func<CancellationToken, Task> changed = async ct =>
         {
             Assert.That(m_fixture.Workspace.CurrentSession, Is.Not.Null);
@@ -1000,8 +1007,8 @@ public sealed class ConnectionServiceTests
         m_fixture.Backend.RequireTrust = false;
         await m_fixture.Workspace.ConnectAsync(m_fixture.Profile).ConfigureAwait(false);
         FakeConnectionSession session = m_fixture.Backend.Sessions[0];
-        var entered = NewSignal();
-        var detached = NewSignal();
+        TaskCompletionSource entered = NewSignal();
+        TaskCompletionSource detached = NewSignal();
         m_fixture.Workspace.ConnectionChangedAsync += async ct =>
         {
             Assert.That(m_fixture.Workspace.CurrentSession, Is.Null);

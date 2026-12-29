@@ -151,7 +151,7 @@ namespace Opc.Ua.Schema.Model.Tests
                 ]
             });
 
-            ModelDependencyV1? decoded = ModelDependencyV1.FromBase64Payload(dependency.ToBase64Payload());
+            var decoded = ModelDependencyV1.FromBase64Payload(dependency.ToBase64Payload());
 
             Assert.That(decoded, Is.Not.Null);
             IReadOnlyList<DependencyChild> children = decoded!.Nodes.Single().Children;

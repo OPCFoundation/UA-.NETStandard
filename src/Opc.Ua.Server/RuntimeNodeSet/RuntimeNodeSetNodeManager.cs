@@ -419,7 +419,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                                 SystemContext, references, ReferenceTypeIds.HasEncoding, isInverse: false);
                             foreach (IReference reference in references)
                             {
-                                NodeId encodingId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
+                                var encodingId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
                                 if (!encodingId.IsNull &&
                                     PredefinedNodes.TryGetValue(encodingId, out NodeState? encoding) &&
                                     encoding.BrowseName.Name == BrowseNames.DefaultBinary)

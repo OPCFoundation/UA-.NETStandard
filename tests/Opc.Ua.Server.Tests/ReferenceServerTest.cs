@@ -2429,7 +2429,7 @@ namespace Opc.Ua.Server.Tests
             bool semanticsChangedBitSet = false;
             bool eventReceived = false;
 
-            var deadline = DateTime.UtcNow.AddSeconds(10);
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
             while (!(semanticsChangedBitSet && eventReceived) && DateTime.UtcNow < deadline)
             {
                 requestHeader.Timestamp = DateTime.UtcNow;

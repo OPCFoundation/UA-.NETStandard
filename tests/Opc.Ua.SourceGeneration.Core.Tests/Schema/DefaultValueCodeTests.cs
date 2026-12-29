@@ -407,7 +407,7 @@ namespace Opc.Ua.Schema.Model.Tests
                 string.Join(
                     Environment.NewLine,
                     result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
-            Assembly assembly = Assembly.Load(pe.ToArray());
+            var assembly = Assembly.Load(pe.ToArray());
             return assembly.GetType("Probe")!
                 .GetMethod("Value")!
                 .Invoke(null, [namespaceUris ?? new NamespaceTable()])!;

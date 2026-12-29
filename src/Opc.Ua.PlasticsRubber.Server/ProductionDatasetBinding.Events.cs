@@ -121,7 +121,7 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// </summary>
         private async ValueTask<NodeId> CreateEventTypeAsync(uint baseType, string name, CancellationToken ct)
         {
-            NodeId superType = NodeId.Create(baseType, Namespaces.PlasticsRubber, m_owner.SystemContext.NamespaceUris);
+            var superType = NodeId.Create(baseType, Namespaces.PlasticsRubber, m_owner.SystemContext.NamespaceUris);
             var type = new BaseObjectTypeState
             {
                 NodeId = new NodeId(

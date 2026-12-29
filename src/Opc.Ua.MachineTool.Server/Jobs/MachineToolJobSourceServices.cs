@@ -48,7 +48,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Resolves exactly the same source for every facet within a machine scope.
         /// </summary>
-        private static MachineToolJobSource Resolve(IServiceProvider provider) =>
-            provider.GetRequiredService<MachineToolJobSource>();
+        private static MachineToolJobSource Resolve(IServiceProvider provider)
+        {
+            return provider.GetRequiredService<MachineToolJobSource>();
+        }
     }
 }
