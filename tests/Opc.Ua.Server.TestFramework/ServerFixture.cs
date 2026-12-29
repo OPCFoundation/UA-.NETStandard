@@ -235,6 +235,22 @@ namespace Opc.Ua.Server.TestFramework
                     serverConfig,
                     MessageSecurityMode.SignAndEncrypt,
                     SecurityPolicies.ML_DSA_ML_KEM_AesGcm);
+
+                foreach (string pqcPolicyUri in new[]
+                {
+                    SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_nistP256_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_nistP384_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_ChaChaPoly
+                })
+                {
+                    AddPolicyIfSupported(serverConfig, MessageSecurityMode.Sign, pqcPolicyUri);
+                    AddPolicyIfSupported(serverConfig, MessageSecurityMode.SignAndEncrypt, pqcPolicyUri);
+                }
                 AddPolicyIfSupported(
                     serverConfig,
                     MessageSecurityMode.Sign,

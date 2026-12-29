@@ -951,6 +951,7 @@ namespace Opc.Ua.Bindings
             m_oscRequestSignature = null;
 
             // write the asymmetric message.
+            TraceOpenSecureChannelRenew(renew);
             AsymmetricWriteResult written = await WriteAsymmetricMessageAsync(
                 TcpMessageType.Open,
                 m_handshakeOperation.RequestId,
@@ -1020,6 +1021,7 @@ namespace Opc.Ua.Bindings
             uint sequenceNumber;
             try
             {
+                TraceOpenSecureChannelRenew(State != TcpChannelState.Opening);
                 AsymmetricMessage message = await ReadAsymmetricMessageAsync(
                     messageChunk,
                     ClientCertificate,

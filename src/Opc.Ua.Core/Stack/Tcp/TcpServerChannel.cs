@@ -1489,6 +1489,7 @@ namespace Opc.Ua.Bindings
                 // writer has not numbered yet.
                 using (SendOrder.Enter())
                 {
+                    TraceOpenSecureChannelRenew(renew);
                     chunksToSend = WriteAsymmetricMessage(
                         TcpMessageType.Open,
                         requestId,
@@ -1559,6 +1560,7 @@ namespace Opc.Ua.Bindings
 
             // numbered and queued under SendOrder, which the caller holds; see
             // SendOpenSecureChannelResponseAsync.
+            TraceOpenSecureChannelRenew(renew);
             BufferCollection chunksToSend = WriteAsymmetricMessage(
                 TcpMessageType.Open,
                 requestId,
@@ -1615,6 +1617,7 @@ namespace Opc.Ua.Bindings
             // gate before.
             using (await SendOrder.EnterAsync(ct).ConfigureAwait(false))
             {
+                TraceOpenSecureChannelRenew(renew);
                 AsymmetricWriteResult written = await WriteAsymmetricMessageAsync(
                     TcpMessageType.Open,
                     requestId,

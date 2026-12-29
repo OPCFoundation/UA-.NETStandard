@@ -267,6 +267,113 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
             });
         }
 
+        [Test]
+        public void AnIssueResponseShowsTheRequestSignatureThatIsSignedButNotSent()
+        {
+            SecurityPolicyInfo policy = FindEnhancedPolicy();
+            byte[] signedData = CreateOpenSecureChannelData(449, 5, out int headerSize);
+
+            CryptoTrace.OpenSecureChannelSignature(
+                false, false, policy, null, null, new ArraySegment<byte>(signedData), headerSize, 5, [9, 9]);
+
+            string text = m_output.ToString();
+            Assert.Multiple(() =>
+            {
+                Assert.That(text, Does.StartWith(
+                    "============ Channel 7 OpenSecureChannel Issue Response Sign ============"));
+                Assert.That(text, Does.Contain("  SecurityPolicyUri=" + policy.Uri));
+                Assert.That(text, Does.Contain("  SenderCertificate=(null)"));
+                Assert.That(text, Does.Contain("  MessageSize=1234 "));
+                Assert.That(text, Does.Match(@"MessageHeader\s+Len=12:"));
+                Assert.That(text, Does.Match(@"SecurityHeader\s+Len=6:"));
+                Assert.That(text, Does.Match(@"SequenceHeader\s+Len=8:"));
+                Assert.That(text, Does.Match(@"Body\+Padding\s+Len=6:0100C1010000 "));
+                Assert.That(text, Does.Match(@"OscRequestSignature\s+Len=5:A1A2A3A4A5 "));
+                Assert.That(text, Does.Match(@"DataToSign\s+Len=37:"));
+                Assert.That(text, Does.Match(@"Signature\s+Len=2:0909 "));
+                Assert.That(text, Does.Contain("ChannelThumbprint"));
+            });
+        }
+
+        [Test]
+        public void ARenewRequestHasNoAppendedSignatureAndIsNotTheChannelThumbprint()
+        {
+            SecurityPolicyInfo policy = FindEnhancedPolicy();
+            byte[] signedData = CreateOpenSecureChannelData(446, 0, out int headerSize);
+
+            CryptoTrace.OpenSecureChannelSignature(
+                true, true, policy, null, null, new ArraySegment<byte>(signedData), headerSize, 0, [9, 9]);
+            CryptoTrace.OpenSecureChannelSignatureRejected(new InvalidOperationException("bad signature"));
+
+            string text = m_output.ToString();
+            Assert.Multiple(() =>
+            {
+                Assert.That(text, Does.StartWith(
+                    "============ Channel 7 OpenSecureChannel Renew Request Verify ============"));
+                Assert.That(text, Does.Not.Contain("OscRequestSignature"));
+                Assert.That(text, Does.Not.Contain("ChannelThumbprint"));
+                Assert.That(text, Does.Contain(
+                    "OpenSecureChannel Verify FAILED: InvalidOperationException: bad signature"));
+            });
+        }
+
+        [Test]
+        public void AnUnexpectedLayoutIsReportedInsteadOfThrowing()
+        {
+            SecurityPolicyInfo policy = FindEnhancedPolicy();
+
+            Assert.That(
+                () => CryptoTrace.OpenSecureChannelSignature(
+                    true, false, policy, null, null, new ArraySegment<byte>(new byte[10]), 40, 20, null),
+                Throws.Nothing);
+            Assert.That(m_output.ToString(), Does.Contain("(unexpected layout: headerSize=40 length=10)"));
+        }
+
+        private static SecurityPolicyInfo FindEnhancedPolicy()
+        {
+            using var registry = new SecurityPolicies();
+
+            foreach (SecurityPolicyInfo candidate in registry.Policies)
+            {
+                if (candidate.SecureChannelEnhancements &&
+                    candidate.AsymmetricSignatureAlgorithm != AsymmetricSignatureAlgorithm.None)
+                {
+                    return candidate;
+                }
+            }
+
+            Assert.Fail("No policy with SecureChannelEnhancements.");
+            return null!;
+        }
+
+        /// <summary>
+        /// A 12 byte message header for channel 7 with MessageSize 1234, a 6 byte
+        /// security header, the sequence header, a 6 byte body that starts with
+        /// the type id and the appended request signature.
+        /// </summary>
+        private static byte[] CreateOpenSecureChannelData(ushort typeId, int appended, out int headerSize)
+        {
+            headerSize = 18;
+            byte[] data = new byte[headerSize + 8 + 6 + appended];
+            data[0] = (byte)'O';
+            data[1] = (byte)'P';
+            data[2] = (byte)'N';
+            data[3] = (byte)'F';
+            data[4] = 0xD2;
+            data[5] = 0x04;
+            data[8] = 7;
+            data[26] = 1;
+            data[28] = (byte)(typeId & 0xFF);
+            data[29] = (byte)(typeId >> 8);
+
+            for (int ii = 0; ii < appended; ii++)
+            {
+                data[32 + ii] = (byte)(0xA1 + ii);
+            }
+
+            return data;
+        }
+
         /// <summary>
         /// A token of an AEAD policy and a 48 byte chunk: 24 bytes of headers,
         /// 8 bytes of ciphertext and a 16 byte tag.

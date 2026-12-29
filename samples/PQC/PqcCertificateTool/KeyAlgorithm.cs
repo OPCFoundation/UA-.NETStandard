@@ -29,6 +29,18 @@ namespace Pqc.Samples
         public static IReadOnlyList<KeyAlgorithm> All { get; } =
         [
             new KeyAlgorithm(
+                "nistP256",
+                builder => builder.SetECCurve(ECCurve.NamedCurves.nistP256).CreateForECDsa(),
+                (builder, issuer) => builder.CreateForECDsa(issuer)),
+            new KeyAlgorithm(
+                "brainpoolP256r1",
+                builder => builder.SetECCurve(ECCurve.NamedCurves.brainpoolP256r1).CreateForECDsa(),
+                (builder, issuer) => builder.CreateForECDsa(issuer)),
+            new KeyAlgorithm(
+                "brainpoolP384r1",
+                builder => builder.SetECCurve(ECCurve.NamedCurves.brainpoolP384r1).CreateForECDsa(),
+                (builder, issuer) => builder.CreateForECDsa(issuer)),
+            new KeyAlgorithm(
                 "nistP384",
                 builder => builder.SetECCurve(ECCurve.NamedCurves.nistP384).CreateForECDsa(),
                 (builder, issuer) => builder.CreateForECDsa(issuer)),

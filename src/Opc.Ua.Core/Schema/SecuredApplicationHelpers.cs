@@ -378,10 +378,20 @@ namespace Opc.Ua.Security
                 case SecurityPolicies.ECC_brainpoolP384r1_ChaChaPoly:
                     result = 14;
                     break;
+                case SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm:
+                case SecurityPolicies.ECC_ML_KEM_nistP256_ChaChaPoly:
+                case SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_AesGcm:
+                case SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly:
+                    result = 15;
+                    break;
+                case SecurityPolicies.ECC_ML_KEM_nistP384_AesGcm:
                 case SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly:
+                case SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_AesGcm:
+                case SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_ChaChaPoly:
                     result = 16;
                     break;
                 case SecurityPolicies.ML_DSA_ML_KEM_AesGcm:
+                case SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly:
                     result = 18;
                     break;
                 case SecurityPolicies.None:

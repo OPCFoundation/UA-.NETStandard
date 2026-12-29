@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
@@ -1127,6 +1128,9 @@ namespace Opc.Ua.Bindings
 
                     // write the signature.
                     signature = Sign(dataToSign, senderCertificate!);
+                    TraceOpenSecureChannelSignature(
+                        false, senderCertificate, receiverCertificate, dataToSign, headerSize,
+                        dataToSign.Count - encoder.Position, signature);
 
                     if (signature != null)
                     {
@@ -1404,6 +1408,9 @@ namespace Opc.Ua.Bindings
 
                     // write the signature.
                     signature = await SignAsync(dataToSign, senderCertificate!, ct).ConfigureAwait(false);
+                    TraceOpenSecureChannelSignature(
+                        false, senderCertificate, receiverCertificate, dataToSign, headerSize,
+                        dataToSign.Count - encoder.Position, signature);
 
                     if (signature != null)
                     {
@@ -2262,14 +2269,20 @@ namespace Opc.Ua.Bindings
                     plainText.Count - signatureSize);
             }
 
+            TraceOpenSecureChannelSignature(
+                true, senderCertificate, receiverCertificate, dataToVerify, headerSize,
+                dataToVerify.Count - (plainText.Count - signatureSize), signature);
+
             // verify the signature.
             if (!Verify(dataToVerify, signature, senderCertificate!))
             {
                 m_logger.UaSCChannelLog0();
 
-                throw ServiceResultException.Create(
+                ServiceResultException rejected = ServiceResultException.Create(
                     StatusCodes.BadSecurityChecksFailed,
                     "Could not verify the signature on the message.");
+                CryptoTrace.OpenSecureChannelSignatureRejected(rejected);
+                throw rejected;
             }
 
             // verify padding.
@@ -2347,6 +2360,55 @@ namespace Opc.Ua.Bindings
                 plainText.Offset + headerSize,
                 plainText.Count - headerSize - signatureSize - paddingCount);
         }
+
+        /// <summary>
+        /// Tells the interoperability trace whether the OpenSecureChannel message
+        /// that is signed or verified next belongs to a token renewal. Without
+        /// it the trace decides from the state of the channel, which a server
+        /// has already changed to Open when it answers an Issue request.
+        /// </summary>
+        [Conditional(CryptoTrace.Symbol)]
+        private protected void TraceOpenSecureChannelRenew(bool renew)
+        {
+#if OPCUA_CRYPTOTRACE
+            m_traceRenew = renew;
+#endif
+        }
+
+        /// <summary>
+        /// Hands the data an OpenSecureChannel signature covers to the
+        /// interoperability trace.
+        /// </summary>
+        [Conditional(CryptoTrace.Symbol)]
+        private void TraceOpenSecureChannelSignature(
+            bool verify,
+            Certificate? senderCertificate,
+            Certificate? receiverCertificate,
+            ArraySegment<byte> signedData,
+            int headerSize,
+            int oscRequestSignatureLength,
+            byte[]? signature)
+        {
+#if OPCUA_CRYPTOTRACE
+            bool renew = m_traceRenew ?? State == TcpChannelState.Open;
+            m_traceRenew = null;
+
+            CryptoTrace.OpenSecureChannelSignature(
+                verify,
+                renew,
+                NegotiatedSecurityPolicy,
+                senderCertificate,
+                receiverCertificate,
+                signedData,
+                headerSize,
+                oscRequestSignatureLength,
+                signature);
+#endif
+        }
+
+#if OPCUA_CRYPTOTRACE
+        private bool? m_traceRenew;
+#endif
 
         /// <summary>
         /// Adds an asymmetric signature to the end of the buffer.

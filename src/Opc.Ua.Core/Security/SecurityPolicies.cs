@@ -1199,7 +1199,19 @@ namespace Opc.Ua
                 SecurityPolicyInfo.ECC_curve25519_ChaChaPoly,
                 SecurityPolicyInfo.ECC_curve448,
                 SecurityPolicyInfo.ECC_curve448_AesGcm,
-                SecurityPolicyInfo.ECC_curve448_ChaChaPoly
+                SecurityPolicyInfo.ECC_curve448_ChaChaPoly,
+                SecurityPolicyInfo.ML_DSA_ML_KEM_ChaChaPoly,
+                SecurityPolicyInfo.ECC_ML_KEM_nistP256_AesGcm,
+                SecurityPolicyInfo.ECC_ML_KEM_nistP256_ChaChaPoly,
+                SecurityPolicyInfo.ECC_ML_KEM_nistP384_AesGcm,
+                SecurityPolicyInfo.ECC_ML_KEM_brainpoolP256r1_AesGcm,
+                SecurityPolicyInfo.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly,
+                SecurityPolicyInfo.ECC_ML_KEM_brainpoolP384r1_AesGcm,
+                SecurityPolicyInfo.ECC_ML_KEM_brainpoolP384r1_ChaChaPoly,
+                SecurityPolicyInfo.ECC_ML_KEM_curve25519_AesGcm,
+                SecurityPolicyInfo.ECC_ML_KEM_curve25519_ChaChaPoly,
+                SecurityPolicyInfo.ECC_ML_KEM_curve448_AesGcm,
+                SecurityPolicyInfo.ECC_ML_KEM_curve448_ChaChaPoly
             ]);
         }
 
@@ -1259,7 +1271,9 @@ namespace Opc.Ua
         [
             ECC_nistP256,
             ECC_nistP256_AesGcm,
-            ECC_nistP256_ChaChaPoly
+            ECC_nistP256_ChaChaPoly,
+            ECC_ML_KEM_nistP256_AesGcm,
+            ECC_ML_KEM_nistP256_ChaChaPoly
         ];
 
         private static readonly string[] s_eccNistP384PolicyUris =
@@ -1270,14 +1284,19 @@ namespace Opc.Ua
             ECC_nistP384,
             ECC_nistP384_AesGcm,
             ECC_nistP384_ChaChaPoly,
-            ECC_ML_KEM_nistP384_ChaChaPoly
+            ECC_ML_KEM_nistP384_ChaChaPoly,
+            ECC_ML_KEM_nistP384_AesGcm,
+            ECC_ML_KEM_nistP256_AesGcm,
+            ECC_ML_KEM_nistP256_ChaChaPoly
         ];
 
         private static readonly string[] s_eccBrainpoolP256r1PolicyUris =
         [
             ECC_brainpoolP256r1,
             ECC_brainpoolP256r1_AesGcm,
-            ECC_brainpoolP256r1_ChaChaPoly
+            ECC_brainpoolP256r1_ChaChaPoly,
+            ECC_ML_KEM_brainpoolP256r1_AesGcm,
+            ECC_ML_KEM_brainpoolP256r1_ChaChaPoly
         ];
 
         private static readonly string[] s_eccBrainpoolP384r1PolicyUris =
@@ -1287,26 +1306,35 @@ namespace Opc.Ua
             ECC_brainpoolP256r1_ChaChaPoly,
             ECC_brainpoolP384r1,
             ECC_brainpoolP384r1_AesGcm,
-            ECC_brainpoolP384r1_ChaChaPoly
+            ECC_brainpoolP384r1_ChaChaPoly,
+            ECC_ML_KEM_brainpoolP384r1_AesGcm,
+            ECC_ML_KEM_brainpoolP384r1_ChaChaPoly,
+            ECC_ML_KEM_brainpoolP256r1_AesGcm,
+            ECC_ML_KEM_brainpoolP256r1_ChaChaPoly
         ];
 
         private static readonly string[] s_eccCurve25519PolicyUris =
         [
             ECC_curve25519,
             ECC_curve25519_AesGcm,
-            ECC_curve25519_ChaChaPoly
+            ECC_curve25519_ChaChaPoly,
+            ECC_ML_KEM_curve25519_AesGcm,
+            ECC_ML_KEM_curve25519_ChaChaPoly
         ];
 
         private static readonly string[] s_eccCurve448PolicyUris =
         [
             ECC_curve448,
             ECC_curve448_AesGcm,
-            ECC_curve448_ChaChaPoly
+            ECC_curve448_ChaChaPoly,
+            ECC_ML_KEM_curve448_AesGcm,
+            ECC_ML_KEM_curve448_ChaChaPoly
         ];
 
         private static readonly string[] s_pqcMlDsaPolicyUris =
         [
-            ML_DSA_ML_KEM_AesGcm
+            ML_DSA_ML_KEM_AesGcm,
+            ML_DSA_ML_KEM_ChaChaPoly
         ];
 
         private sealed class SecurityPolicyRegistration : IDisposable
@@ -1468,6 +1496,82 @@ namespace Opc.Ua
         /// The policy is provisional until OPC UA defines the profile.
         /// </summary>
         public const string ML_DSA_ML_KEM_AesGcm = BaseUri + "ML_DSA_ML_KEM_AesGcm";
+
+        /// <summary>
+        /// The URI for the pure post-quantum security policy that uses ML-DSA
+        /// certificates and signatures, ML-KEM for key negotiation and
+        /// ChaCha20Poly1305. The policy is provisional until OPC UA defines
+        /// the profile.
+        /// </summary>
+        public const string ML_DSA_ML_KEM_ChaChaPoly = BaseUri + "ML_DSA_ML_KEM_ChaChaPoly";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with ECDH on nistP256 and uses AES-GCM.
+        /// </summary>
+        public const string ECC_ML_KEM_nistP256_AesGcm = BaseUri + "ECC_ML_KEM_nistP256_AesGcm";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with ECDH on nistP256 and uses ChaCha20Poly1305.
+        /// </summary>
+        public const string ECC_ML_KEM_nistP256_ChaChaPoly = BaseUri + "ECC_ML_KEM_nistP256_ChaChaPoly";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with ECDH on nistP384 and uses AES-GCM.
+        /// </summary>
+        public const string ECC_ML_KEM_nistP384_AesGcm = BaseUri + "ECC_ML_KEM_nistP384_AesGcm";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with ECDH on brainpoolP256r1 and uses AES-GCM.
+        /// </summary>
+        public const string ECC_ML_KEM_brainpoolP256r1_AesGcm = BaseUri + "ECC_ML_KEM_brainpoolP256r1_AesGcm";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with ECDH on brainpoolP256r1 and uses ChaCha20Poly1305.
+        /// </summary>
+        public const string ECC_ML_KEM_brainpoolP256r1_ChaChaPoly =
+            BaseUri + "ECC_ML_KEM_brainpoolP256r1_ChaChaPoly";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with ECDH on brainpoolP384r1 and uses AES-GCM.
+        /// </summary>
+        public const string ECC_ML_KEM_brainpoolP384r1_AesGcm = BaseUri + "ECC_ML_KEM_brainpoolP384r1_AesGcm";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with ECDH on brainpoolP384r1 and uses ChaCha20Poly1305.
+        /// </summary>
+        public const string ECC_ML_KEM_brainpoolP384r1_ChaChaPoly =
+            BaseUri + "ECC_ML_KEM_brainpoolP384r1_ChaChaPoly";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with X25519 and uses AES-GCM.
+        /// </summary>
+        public const string ECC_ML_KEM_curve25519_AesGcm = BaseUri + "ECC_ML_KEM_curve25519_AesGcm";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with X25519 and uses ChaCha20Poly1305.
+        /// </summary>
+        public const string ECC_ML_KEM_curve25519_ChaChaPoly = BaseUri + "ECC_ML_KEM_curve25519_ChaChaPoly";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with X448 and uses AES-GCM.
+        /// </summary>
+        public const string ECC_ML_KEM_curve448_AesGcm = BaseUri + "ECC_ML_KEM_curve448_AesGcm";
+
+        /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with X448 and uses ChaCha20Poly1305.
+        /// </summary>
+        public const string ECC_ML_KEM_curve448_ChaChaPoly = BaseUri + "ECC_ML_KEM_curve448_ChaChaPoly";
 
         /// <summary>
         /// The URI for the ECC_brainpoolP256r1 security policy.

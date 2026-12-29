@@ -63,6 +63,7 @@ It replaces the previous `Observability.md` and `PacketCapture.md` docs.
 - [6. Interoperability key trace (`OpcUaCryptoTrace`)](#6-interoperability-key-trace-opcuacryptotrace)
   - [Enabling the trace](#enabling-the-trace)
   - [Reading the output](#reading-the-output)
+  - [OpenSecureChannel signatures](#opensecurechannel-signatures)
   - [User identity token secrets](#user-identity-token-secrets)
   - [Scope](#scope)
 - [7. Related references](#7-related-references)
@@ -1826,6 +1827,53 @@ used, the masked IV, the additional data, the ciphertext and the tag for an
 AEAD policy, or the signature for a Sign only channel. A later message is
 printed in red, together with the error, when it fails to decrypt or verify.
 
+### OpenSecureChannel signatures
+
+Every OpenSecureChannel message prints one block when it is signed (`Sign`)
+and one before its signature is checked (`Verify`). The title names the
+channel, `Issue` or `Renew`, and `Request`, `Response` or `ServiceFault`. The
+first request of a channel carries channel id 0.
+
+```text
+============ Channel 2 OpenSecureChannel Issue Response Sign ============
+  SecurityPolicyUri=http://opcfoundation.org/UA/SecurityPolicy#ECC_ML_KEM_nistP384_AesGcm
+  AsymmetricSignatureAlgorithm=EcdsaSha384
+  SenderCertificate Subject=CN=PqcServer, O=OPC Foundation
+  SenderCertificate Thumbprint=97371EEABCB69286E832A31F764D7BFF1E1E27C4
+  ReceiverCertificate Subject=CN=PqcClient, O=OPC Foundation
+  ReceiverCertificate Thumbprint=BCE3AC5357BE0DFD24C239030E32D5E44D498A2D
+  MessageSize=2090 (as signed: the size of the chunk on the wire)
+  MessageHeader               Len=12:4F504E462A08000002000000 #939c154b
+  SecurityHeader              Len=734:45000000...4D498A2D #e5d95dd9
+  SequenceHeader              Len=8:0000000001000000 #01acecb5
+  Body+Padding                Len=1240:0100C101...6D240BBE #b24b19cd
+  The signature of the request is appended to the signed data; it is not sent.
+  OscRequestSignature         Len=96:BCA59E2A...0308A502 #163986d2
+  DataToSign                  Len=2090:4F504E46...0308A502 #a7b5da5e
+  Signature                   Len=96:2CD37F38...36938AF3 #3b0324f0
+  This signature is the ChannelThumbprint of the channel.
+============ Channel 2 OpenSecureChannel Issue Response Sign Finished ============
+```
+
+The values above are from a test run with throwaway keys.
+
+- `DataToSign` is everything handed to the signature algorithm; the lines
+  above it are its parts in order. The client and the server print the same
+  values, so the first part that differs shows where the signed data diverges.
+- The signature is not calculated on the message alone. For a policy with
+  SecureChannelEnhancements the response to an `Issue` request is signed
+  together with the signature of the request (`OscRequestSignature`), which is
+  appended to the signed data and is not sent. It is the `Signature` line of
+  the `Issue Request` block of the same channel. A `Renew` response is signed
+  without it.
+- `MessageSize` in the signed header is the size of the chunk on the wire,
+  which for an RSA policy is the size after encryption.
+- `SenderCertificate` is the certificate whose key signs, on both sides.
+- The signature of the `Issue Response` is the ChannelThumbprint that the
+  session signatures use later.
+- A signature that does not verify is followed by a red
+  `OpenSecureChannel Verify FAILED` line with the error.
+
 ### User identity token secrets
 
 The EphemeralKey negotiation for user identity tokens (OPC 10000-6 6.8.2) and
@@ -1851,9 +1899,10 @@ with the same labels on the client and on the server:
 
 ### Scope
 
-The trace covers the symmetric keys of an `opc.tcp` secure channel and the
-ECC user identity token secrets. It does not cover the asymmetric
-OpenSecureChannel signature, the `RsaEncryptedSecret` or PubSub.
+The trace covers the OpenSecureChannel signatures and the symmetric keys of an
+`opc.tcp` secure channel, and the ECC user identity token secrets. It does not
+cover the asymmetric encryption of an RSA OpenSecureChannel message, the
+`RsaEncryptedSecret` or PubSub.
 
 ## 7. Related references
 

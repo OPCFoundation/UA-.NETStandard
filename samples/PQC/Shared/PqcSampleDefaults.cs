@@ -119,10 +119,50 @@ namespace Pqc.Samples
                 "MLDsa65",
                 ObjectTypeIds.PqcMlDsaApplicationCertificateType),
             new PqcProfile(
+                nameof(SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly),
+                SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly,
+                "MLDsa65",
+                ObjectTypeIds.PqcMlDsaApplicationCertificateType),
+            new PqcProfile(
+                nameof(SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm),
+                SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm,
+                "nistP256",
+                ObjectTypeIds.EccNistP256ApplicationCertificateType),
+            new PqcProfile(
+                nameof(SecurityPolicies.ECC_ML_KEM_nistP256_ChaChaPoly),
+                SecurityPolicies.ECC_ML_KEM_nistP256_ChaChaPoly,
+                "nistP256",
+                ObjectTypeIds.EccNistP256ApplicationCertificateType),
+            new PqcProfile(
+                nameof(SecurityPolicies.ECC_ML_KEM_nistP384_AesGcm),
+                SecurityPolicies.ECC_ML_KEM_nistP384_AesGcm,
+                "nistP384",
+                ObjectTypeIds.EccNistP384ApplicationCertificateType),
+            new PqcProfile(
                 nameof(SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly),
                 SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly,
                 "nistP384",
                 ObjectTypeIds.EccNistP384ApplicationCertificateType),
+            new PqcProfile(
+                nameof(SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_AesGcm),
+                SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_AesGcm,
+                "brainpoolP256r1",
+                ObjectTypeIds.EccBrainpoolP256r1ApplicationCertificateType),
+            new PqcProfile(
+                nameof(SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly),
+                SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly,
+                "brainpoolP256r1",
+                ObjectTypeIds.EccBrainpoolP256r1ApplicationCertificateType),
+            new PqcProfile(
+                nameof(SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_AesGcm),
+                SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_AesGcm,
+                "brainpoolP384r1",
+                ObjectTypeIds.EccBrainpoolP384r1ApplicationCertificateType),
+            new PqcProfile(
+                nameof(SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_ChaChaPoly),
+                SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_ChaChaPoly,
+                "brainpoolP384r1",
+                ObjectTypeIds.EccBrainpoolP384r1ApplicationCertificateType),
             new PqcProfile(
                 nameof(SecurityPolicies.ECC_nistP384_ChaChaPoly),
                 SecurityPolicies.ECC_nistP384_ChaChaPoly,

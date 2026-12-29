@@ -27,6 +27,19 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         [TestCase(SecurityPolicies.ECC_nistP384, MessageSecurityMode.Sign)]
         [TestCase(SecurityPolicies.ECC_nistP256_AesGcm, MessageSecurityMode.Sign)]
         [TestCase(SecurityPolicies.ECC_nistP256_AesGcm, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm, MessageSecurityMode.Sign)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_nistP256_ChaChaPoly, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_nistP384_AesGcm, MessageSecurityMode.Sign)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_nistP384_AesGcm, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_AesGcm, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_AesGcm, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_ChaChaPoly, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ML_DSA_ML_KEM_AesGcm, MessageSecurityMode.SignAndEncrypt)]
+        [TestCase(SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly, MessageSecurityMode.Sign)]
+        [TestCase(SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly, MessageSecurityMode.SignAndEncrypt)]
         public void HkdfKeyDataLengthFollowsTheSecurityMode(string policyUri, MessageSecurityMode mode)
         {
             SecurityPolicyInfo? policy = SecurityPolicies.Default.GetInfo(policyUri);
@@ -138,10 +151,13 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             public static (ChannelToken Client, ChannelToken Server) Agree(KeyProbe client, KeyProbe server)
             {
+                // a key encapsulation policy is not symmetric: the server encapsulates
+                // to the EphemeralKey of the client, so it has to see the ClientNonce
+                // before it creates its own.
                 byte[] clientNonce = client.CreateNonce(null)!;
-                byte[] serverNonce = server.CreateNonce(null)!;
-                Assert.That(client.ValidateNonce(null, serverNonce), Is.True);
                 Assert.That(server.ValidateNonce(null, clientNonce), Is.True);
+                byte[] serverNonce = server.CreateNonce(null, responder: true)!;
+                Assert.That(client.ValidateNonce(null, serverNonce, responder: true), Is.True);
 
                 // the OpenSecureChannel exchange consumed the first sequence number; the
                 // AEAD policies feed the previous one into the nonce.

@@ -75,6 +75,9 @@ namespace Opc.Ua.Sessions.Tests
             .. SupportedEccPolicies,
             .. SecurityPolicies.Default.GetInfo(SecurityPolicies.ML_DSA_ML_KEM_AesGcm) != null
                 ? new[] { SecurityPolicies.ML_DSA_ML_KEM_AesGcm }
+                : [],
+            .. SecurityPolicies.Default.GetInfo(SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly) != null
+                ? new[] { SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly }
                 : []
         ];
 

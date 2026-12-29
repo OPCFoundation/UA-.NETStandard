@@ -592,8 +592,47 @@ and channel-policy boundaries. PubSub has its own
 
 ### Post-quantum security policies (provisional)
 
-Two security policies use the post-quantum algorithms of FIPS 203 (ML-KEM) and
-FIPS 204 (ML-DSA):
+Fourteen security policies use the post-quantum algorithms of FIPS 203 (ML-KEM)
+and FIPS 204 (ML-DSA): one hybrid policy for every ECC policy with authenticated
+encryption and two pure post-quantum policies.
+
+| Security policy | Replaces | Certificates | Key negotiation | Messages | Supported |
+| --- | --- | --- | --- | --- | --- |
+| ML_DSA_ML_KEM_AesGcm | the RSA policies | ML-DSA-65 or ML-DSA-87 | ML-KEM-768 | AES-256-GCM | yes |
+| ML_DSA_ML_KEM_ChaChaPoly | RSA_DH_ChaChaPoly | ML-DSA-65 or ML-DSA-87 | ML-KEM-768 | ChaCha20-Poly1305 | yes |
+| ECC_ML_KEM_nistP256_AesGcm | ECC_nistP256_AesGcm | ECC nistP256 or nistP384 | ML-KEM-768 + ECDH nistP256 | AES-256-GCM | yes |
+| ECC_ML_KEM_nistP256_ChaChaPoly | ECC_nistP256_ChaChaPoly | ECC nistP256 or nistP384 | ML-KEM-768 + ECDH nistP256 | ChaCha20-Poly1305 | yes |
+| ECC_ML_KEM_nistP384_AesGcm | ECC_nistP384_AesGcm | ECC nistP384 | ML-KEM-768 + ECDH nistP384 | AES-256-GCM | yes |
+| ECC_ML_KEM_nistP384_ChaChaPoly | ECC_nistP384_ChaChaPoly | ECC nistP384 | ML-KEM-768 + ECDH nistP384 | ChaCha20-Poly1305 | yes |
+| ECC_ML_KEM_brainpoolP256r1_AesGcm | ECC_brainpoolP256r1_AesGcm | ECC brainpoolP256r1 or brainpoolP384r1 | ML-KEM-768 + ECDH brainpoolP256r1 | AES-256-GCM | yes |
+| ECC_ML_KEM_brainpoolP256r1_ChaChaPoly | ECC_brainpoolP256r1_ChaChaPoly | ECC brainpoolP256r1 or brainpoolP384r1 | ML-KEM-768 + ECDH brainpoolP256r1 | ChaCha20-Poly1305 | yes |
+| ECC_ML_KEM_brainpoolP384r1_AesGcm | ECC_brainpoolP384r1_AesGcm | ECC brainpoolP384r1 | ML-KEM-768 + ECDH brainpoolP384r1 | AES-256-GCM | yes |
+| ECC_ML_KEM_brainpoolP384r1_ChaChaPoly | ECC_brainpoolP384r1_ChaChaPoly | ECC brainpoolP384r1 | ML-KEM-768 + ECDH brainpoolP384r1 | ChaCha20-Poly1305 | yes |
+| ECC_ML_KEM_curve25519_AesGcm | ECC_curve25519_AesGcm | Ed25519 | ML-KEM-768 + X25519 | AES-256-GCM | no |
+| ECC_ML_KEM_curve25519_ChaChaPoly | ECC_curve25519_ChaChaPoly | Ed25519 | ML-KEM-768 + X25519 | ChaCha20-Poly1305 | no |
+| ECC_ML_KEM_curve448_AesGcm | ECC_curve448_AesGcm | Ed448 | ML-KEM-1024 + X448 | AES-256-GCM | no |
+| ECC_ML_KEM_curve448_ChaChaPoly | ECC_curve448_ChaChaPoly | Ed448 | ML-KEM-1024 + X448 | ChaCha20-Poly1305 | no |
+
+A hybrid policy takes its certificates, its signature algorithm and its key
+derivation (HKDF with SHA-256 for the 256 bit curves, SHA-384 for the others)
+from the ECC policy it replaces, and always uses 256 bit keys for the messages:
+the AES-GCM policies use AES-256-GCM even where the ECC policy uses
+AES-128-GCM. Its ClientNonce is the ML-KEM encapsulation key followed by the
+ECC EphemeralKey and its ServerNonce is the ML-KEM ciphertext followed by the
+ECC EphemeralKey:
+
+| Hybrid policies | ClientNonce | ServerNonce |
+| --- | --- | --- |
+| nistP256, brainpoolP256r1 | 1184 + 64 = 1248 bytes | 1088 + 64 = 1152 bytes |
+| nistP384, brainpoolP384r1 | 1184 + 96 = 1280 bytes | 1088 + 96 = 1184 bytes |
+| curve25519 | 1184 + 32 = 1216 bytes | 1088 + 32 = 1120 bytes |
+| curve448 | 1568 + 56 = 1624 bytes | 1568 + 56 = 1624 bytes |
+
+The curve25519 and curve448 policies are defined but, like the ECC policies
+they replace, not supported on any platform yet. A policy is otherwise
+supported where the platform has ML-KEM, the curve and the cipher.
+
+The two policies below were the first ones; the others follow the same rules.
 
 - **ECC_ML_KEM_nistP384_ChaChaPoly** (hybrid)
   - ECC nistP384 application certificates and ECDSA with SHA-384 signatures,
@@ -628,8 +667,8 @@ for these policies, for every policy:
 
 The values are 32 bytes for `CreateSessionNonceLength` of every policy that
 negotiates keys (ECC, RSA-DH, ML-KEM), a `MinimumChunkSize` of 1024 bytes for
-the ECC policies, 8192 bytes for ECC_ML_KEM_nistP384_ChaChaPoly and 15360 bytes
-for ML_DSA_ML_KEM_AesGcm.
+the ECC policies, 8192 bytes for the hybrid ECC_ML_KEM policies and 15360 bytes
+for the ML_DSA_ML_KEM policies.
 
 **Hello2 and Acknowledge2.** A connection for a post-quantum policy is
 negotiated with the Hello2 and Acknowledge2 messages of the OPC UA Connection

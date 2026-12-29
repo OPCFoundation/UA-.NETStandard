@@ -1638,6 +1638,191 @@ namespace Opc.Ua
             SupportedCertificateTypes = [ObjectTypeIds.RsaSha256ApplicationCertificateType],
             PlatformSupport = SecurityPolicies.SupportsChaCha20Poly1305Policy
         };
+
+        /// <summary>
+        /// The pure post-quantum policy: ML-DSA-65 certificates and signatures,
+        /// ML-KEM-768 on its own for key negotiation and ChaCha20Poly1305.
+        /// </summary>
+        /// <remarks>
+        /// The same as <see cref="ML_DSA_ML_KEM_AesGcm"/> except for the
+        /// symmetric algorithm, which is not NIST approved.
+        /// </remarks>
+        public static readonly SecurityPolicyInfo ML_DSA_ML_KEM_ChaChaPoly =
+            new(ML_DSA_ML_KEM_AesGcm)
+        {
+            Uri = SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly,
+            Name = SecurityPolicies.GetNameFromUri(SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly),
+            SymmetricEncryptionAlgorithm = SymmetricEncryptionAlgorithm.ChaCha20Poly1305,
+            SymmetricSignatureAlgorithm = SymmetricSignatureAlgorithm.ChaCha20Poly1305,
+            IsFipsApproved = false,
+            PlatformSupport = () => SecurityPolicies.SupportsMLDsaPolicy() &&
+                SecurityPolicies.SupportsMLKemPolicy() &&
+                SecurityPolicies.SupportsChaCha20Poly1305Policy() &&
+                SecurityPolicies.SupportsCertificateType(ObjectTypeIds.PqcMlDsaApplicationCertificateType)
+        };
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with ECDH on
+        /// nistP256 and uses AES-256-GCM. It uses the same ECC certificates as
+        /// ECC_nistP256_AesGcm.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_nistP256_AesGcm = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm,
+            ECC_nistP256_AesGcm,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with ECDH on
+        /// nistP256 and uses ChaCha20Poly1305. It uses the same ECC certificates
+        /// as ECC_nistP256_ChaChaPoly.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_nistP256_ChaChaPoly = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_nistP256_ChaChaPoly,
+            ECC_nistP256_ChaChaPoly,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with ECDH on
+        /// nistP384 and uses AES-256-GCM. It uses the same ECC certificates as
+        /// ECC_nistP384_AesGcm.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_nistP384_AesGcm = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_nistP384_AesGcm,
+            ECC_nistP384_AesGcm,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with ECDH on
+        /// brainpoolP256r1 and uses AES-256-GCM. It uses the same ECC
+        /// certificates as ECC_brainpoolP256r1_AesGcm.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_brainpoolP256r1_AesGcm = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_AesGcm,
+            ECC_brainpoolP256r1_AesGcm,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with ECDH on
+        /// brainpoolP256r1 and uses ChaCha20Poly1305. It uses the same ECC
+        /// certificates as ECC_brainpoolP256r1_ChaChaPoly.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_brainpoolP256r1_ChaChaPoly = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly,
+            ECC_brainpoolP256r1_ChaChaPoly,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with ECDH on
+        /// brainpoolP384r1 and uses AES-256-GCM. It uses the same ECC
+        /// certificates as ECC_brainpoolP384r1_AesGcm.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_brainpoolP384r1_AesGcm = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_AesGcm,
+            ECC_brainpoolP384r1_AesGcm,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with ECDH on
+        /// brainpoolP384r1 and uses ChaCha20Poly1305. It uses the same ECC
+        /// certificates as ECC_brainpoolP384r1_ChaChaPoly.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_brainpoolP384r1_ChaChaPoly = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_ChaChaPoly,
+            ECC_brainpoolP384r1_ChaChaPoly,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with X25519
+        /// and uses AES-256-GCM. Like ECC_curve25519_AesGcm it is not supported
+        /// on any platform yet.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_curve25519_AesGcm = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_curve25519_AesGcm,
+            ECC_curve25519_AesGcm,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with X25519
+        /// and uses ChaCha20Poly1305. Like ECC_curve25519_ChaChaPoly it is not
+        /// supported on any platform yet.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_curve25519_ChaChaPoly = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_curve25519_ChaChaPoly,
+            ECC_curve25519_ChaChaPoly,
+            KeyEncapsulationAlgorithm.MLKem768);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-1024 with X448
+        /// and uses AES-256-GCM. Like ECC_curve448_AesGcm it is not supported
+        /// on any platform yet.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_curve448_AesGcm = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_curve448_AesGcm,
+            ECC_curve448_AesGcm,
+            KeyEncapsulationAlgorithm.MLKem1024);
+
+        /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-1024 with X448
+        /// and uses ChaCha20Poly1305. Like ECC_curve448_ChaChaPoly it is not
+        /// supported on any platform yet.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_curve448_ChaChaPoly = CreateEccMLKem(
+            SecurityPolicies.ECC_ML_KEM_curve448_ChaChaPoly,
+            ECC_curve448_ChaChaPoly,
+            KeyEncapsulationAlgorithm.MLKem1024);
+
+        /// <summary>
+        /// Creates the hybrid ECC-ML-KEM policy for an ECC policy with
+        /// authenticated encryption.
+        /// </summary>
+        /// <remarks>
+        /// OPC 10000-6, Post-Quantum Key Encapsulation: the certificates, the
+        /// signatures and the key derivation are those of the ECC policy. The
+        /// ClientNonce is the ML-KEM encapsulation key followed by the ECC
+        /// EphemeralKey and the ServerNonce is the ML-KEM ciphertext followed by
+        /// the ECC EphemeralKey, so the length of the ECC EphemeralKey is the
+        /// SecureChannelNonceLength of the ECC policy. An AES-GCM policy always
+        /// uses AES-256-GCM.
+        /// </remarks>
+        private static SecurityPolicyInfo CreateEccMLKem(
+            string uri,
+            SecurityPolicyInfo eccPolicy,
+            KeyEncapsulationAlgorithm keyEncapsulationAlgorithm)
+        {
+            // FIPS 203 Table 3: the sizes of the encapsulation key and of the ciphertext.
+            (int encapsulationKeyLength, int ciphertextLength) =
+                keyEncapsulationAlgorithm == KeyEncapsulationAlgorithm.MLKem1024
+                    ? (1568, 1568)
+                    : (1184, 1088);
+
+            bool aesGcm = eccPolicy.SymmetricEncryptionAlgorithm is
+                SymmetricEncryptionAlgorithm.Aes128Gcm or
+                SymmetricEncryptionAlgorithm.Aes256Gcm;
+            Func<bool>? eccPlatformSupport = eccPolicy.PlatformSupport;
+
+            return new SecurityPolicyInfo(eccPolicy)
+            {
+                Uri = uri,
+                Name = SecurityPolicies.GetNameFromUri(uri),
+                SecureChannelNonceLength = encapsulationKeyLength + eccPolicy.SecureChannelNonceLength,
+                ServerNonceLength = ciphertextLength + eccPolicy.SecureChannelNonceLength,
+                // the Nonces do not fit the minimum chunk of an ECC policy.
+                MinimumChunkSize = 0,
+                EphemeralKeyEncapsulationAlgorithm = keyEncapsulationAlgorithm,
+                SymmetricEncryptionKeyLength = 256 / 8,
+                SymmetricEncryptionAlgorithm = aesGcm
+                    ? SymmetricEncryptionAlgorithm.Aes256Gcm
+                    : eccPolicy.SymmetricEncryptionAlgorithm,
+                SymmetricSignatureAlgorithm = aesGcm
+                    ? SymmetricSignatureAlgorithm.Aes256Gcm
+                    : eccPolicy.SymmetricSignatureAlgorithm,
+                IsDefault = false,
+                IsDefaultEcc = false,
+                IsDefaultDeprecated = false,
+                PlatformSupport = () => SecurityPolicies.SupportsMLKemPolicy() &&
+                    (eccPlatformSupport == null || eccPlatformSupport())
+            };
+        }
     }
 
     /// <summary>

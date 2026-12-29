@@ -8,6 +8,7 @@
 using System;
 using System.Diagnostics;
 using Opc.Ua.Bindings;
+using Opc.Ua.Security.Certificates;
 #if OPCUA_CRYPTOTRACE
 using System.Collections.Generic;
 using System.Globalization;
@@ -19,8 +20,9 @@ using System.Text;
 namespace Opc.Ua
 {
     /// <summary>
-    /// Prints the intermediate values of the secure channel key negotiation and
-    /// of the first messages secured with each token, so that two implementations
+    /// Prints the intermediate values of the secure channel key negotiation, the
+    /// signature of every OpenSecureChannel message and the first messages
+    /// secured with each token, so that two implementations
     /// can be compared value by value during interoperability testing.
     /// </summary>
     /// <remarks>
@@ -344,6 +346,86 @@ namespace Opc.Ua
 #endif
         }
 
+        /// <summary>
+        /// Traces the asymmetric signature of an OpenSecureChannel message, on
+        /// the side that creates it and on the side that verifies it.
+        /// </summary>
+        /// <remarks>
+        /// The signature is not calculated on the message as it is sent. The
+        /// MessageSize in the header is the size after encryption, and with
+        /// SecureChannelEnhancements the response to an Issue request is signed
+        /// together with the signature of the request, which is appended to the
+        /// signed data but is not part of the message (OPC 10000-6 6.7.2.4). The
+        /// block shows each part and the whole of what was signed.
+        /// </remarks>
+        /// <param name="verify">Whether the signature is being verified.</param>
+        /// <param name="renew">Whether the channel is already open, so the token is renewed.</param>
+        /// <param name="policy">The security policy of the channel.</param>
+        /// <param name="senderCertificate">The certificate whose key signs.</param>
+        /// <param name="receiverCertificate">The certificate the header names as receiver.</param>
+        /// <param name="signedData">Everything handed to the signature algorithm.</param>
+        /// <param name="headerSize">The size of the message header and the security header.</param>
+        /// <param name="oscRequestSignatureLength">
+        /// The length of the request signature at the end of <paramref name="signedData"/>.
+        /// </param>
+        /// <param name="signature">The signature.</param>
+        [Conditional(Symbol)]
+        public static void OpenSecureChannelSignature(
+            bool verify,
+            bool renew,
+            SecurityPolicyInfo policy,
+            Certificate? senderCertificate,
+            Certificate? receiverCertificate,
+            ArraySegment<byte> signedData,
+            int headerSize,
+            int oscRequestSignatureLength,
+            byte[]? signature)
+        {
+#if OPCUA_CRYPTOTRACE
+            if (!Enabled ||
+                signedData.Array == null ||
+                policy.AsymmetricSignatureAlgorithm == AsymmetricSignatureAlgorithm.None)
+            {
+                return;
+            }
+
+            FlushIncompleteBlock();
+            Write(
+                verify ? ConsoleColor.Green : ConsoleColor.Cyan,
+                FormatOpenSecureChannelSignature(
+                    verify,
+                    renew,
+                    policy,
+                    senderCertificate,
+                    receiverCertificate,
+                    signedData.AsSpan(),
+                    headerSize,
+                    oscRequestSignatureLength,
+                    signature));
+#endif
+        }
+
+        /// <summary>
+        /// Reports that the signature traced by
+        /// <see cref="OpenSecureChannelSignature"/> was rejected.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void OpenSecureChannelSignatureRejected(Exception exception)
+        {
+#if OPCUA_CRYPTOTRACE
+            if (!Enabled)
+            {
+                return;
+            }
+
+            Write(
+                ConsoleColor.Red,
+                "!!!!!!!!!!!! OpenSecureChannel Verify FAILED: " +
+                exception.GetType().Name + ": " + exception.Message + " !!!!!!!!!!!!" +
+                Environment.NewLine);
+#endif
+        }
+
 #if OPCUA_CRYPTOTRACE
         /// <summary>
         /// Pauses and resumes the trace.
@@ -478,6 +560,133 @@ namespace Opc.Ua
 
             AppendFooter(text, title);
             return text.ToString();
+        }
+
+        private static string FormatOpenSecureChannelSignature(
+            bool verify,
+            bool renew,
+            SecurityPolicyInfo policy,
+            Certificate? senderCertificate,
+            Certificate? receiverCertificate,
+            ReadOnlySpan<byte> signedData,
+            int headerSize,
+            int oscRequestSignatureLength,
+            byte[]? signature)
+        {
+            const int sequenceHeaderSize = 8;
+            int messageEnd = signedData.Length - oscRequestSignatureLength;
+            int bodyStart = headerSize + sequenceHeaderSize;
+            bool layoutKnown = headerSize >= 12 && oscRequestSignatureLength >= 0 && bodyStart <= messageEnd;
+
+            // the message header is MessageType, MessageSize and SecureChannelId.
+            uint channelId = layoutKnown ? ReadUInt32(signedData, 8) : 0;
+            string kind = layoutKnown ? GetMessageKind(signedData[bodyStart..messageEnd]) : "Message";
+            string title = string.Format(
+                CultureInfo.InvariantCulture,
+                "Channel {0} OpenSecureChannel {1} {2} {3}",
+                channelId,
+                renew ? "Renew" : "Issue",
+                kind,
+                verify ? "Verify" : "Sign");
+
+            var text = new StringBuilder();
+            AppendHeader(text, title);
+            text.Append("  SecurityPolicyUri=").AppendLine(policy.Uri);
+            text.Append("  AsymmetricSignatureAlgorithm=")
+                .AppendLine(policy.AsymmetricSignatureAlgorithm.ToString());
+            AppendCertificate(text, "SenderCertificate", senderCertificate);
+            AppendCertificate(text, "ReceiverCertificate", receiverCertificate);
+
+            if (layoutKnown)
+            {
+                // the size that is signed is the size of the chunk after encryption.
+                text.Append("  MessageSize=")
+                    .Append(ReadUInt32(signedData, 4).ToString(CultureInfo.InvariantCulture))
+                    .AppendLine(" (as signed: the size of the chunk on the wire)");
+                AppendValue(text, "MessageHeader", signedData[..12]);
+                AppendValue(text, "SecurityHeader", signedData[12..headerSize]);
+                AppendValue(text, "SequenceHeader", signedData[headerSize..bodyStart]);
+                AppendValue(text, "Body+Padding", signedData[bodyStart..messageEnd]);
+
+                if (oscRequestSignatureLength > 0)
+                {
+                    text.AppendLine("  The signature of the request is appended to the signed data; it is not sent.");
+                    AppendValue(text, "OscRequestSignature", signedData[messageEnd..]);
+                }
+                else if (policy.SecureChannelEnhancements && kind == "Response")
+                {
+                    text.AppendLine(renew
+                        ? "  OscRequestSignature is not appended to a Renew response."
+                        : "  OscRequestSignature was not appended.");
+                }
+            }
+            else
+            {
+                text.Append("  (unexpected layout: headerSize=")
+                    .Append(headerSize)
+                    .Append(" length=")
+                    .Append(signedData.Length)
+                    .AppendLine(")");
+            }
+
+            AppendValue(text, "DataToSign", signedData);
+            AppendValue(text, "Signature", signature);
+
+            if (!renew && kind == "Response")
+            {
+                text.AppendLine("  This signature is the ChannelThumbprint of the channel.");
+            }
+
+            AppendFooter(text, title);
+            return text.ToString();
+        }
+
+        private static void AppendCertificate(StringBuilder text, string label, Certificate? certificate)
+        {
+            if (certificate == null)
+            {
+                text.Append("  ").Append(label).AppendLine("=(null)");
+                return;
+            }
+
+            // the trace must never be the reason a message fails.
+            try
+            {
+                text.Append("  ").Append(label).Append(" Subject=").AppendLine(certificate.Subject);
+                text.Append("  ").Append(label).Append(" Thumbprint=").AppendLine(certificate.Thumbprint);
+            }
+            catch (Exception e) when (e is CryptographicException or ObjectDisposedException)
+            {
+                text.Append("  ").Append(label).Append(" (unreadable: ").Append(e.Message).AppendLine(")");
+            }
+        }
+
+        /// <summary>
+        /// Names the message from the type id its body starts with.
+        /// </summary>
+        private static string GetMessageKind(ReadOnlySpan<byte> body)
+        {
+            // a four byte NodeId: encoding 1, namespace 0, UInt16 identifier.
+            if (body.Length < 4 || body[0] != 1 || body[1] != 0)
+            {
+                return "Message";
+            }
+
+            return (body[2] | (body[3] << 8)) switch
+            {
+                446 => "Request",
+                449 => "Response",
+                397 => "ServiceFault",
+                _ => "Message"
+            };
+        }
+
+        private static uint ReadUInt32(ReadOnlySpan<byte> data, int offset)
+        {
+            return data[offset] |
+                ((uint)data[offset + 1] << 8) |
+                ((uint)data[offset + 2] << 16) |
+                ((uint)data[offset + 3] << 24);
         }
 
         private static byte[]? MaskIv(byte[]? iv, uint tokenId, uint lastSequenceNumber)

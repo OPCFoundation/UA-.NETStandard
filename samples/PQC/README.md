@@ -18,9 +18,17 @@ The server exposes `opc.tcp://localhost:62600/PqcServer` with these security pro
 
 | Security policy | Modes | Certificates |
 | --- | --- | --- |
-| `ML_DSA_ML_KEM_AesGcm` (pure post-quantum: ML-DSA signatures, ML-KEM key encapsulation) | Sign, SignAndEncrypt | ML-DSA-65 |
-| `ECC_ML_KEM_nistP384_ChaChaPoly` (hybrid: ECC and ML-KEM key agreement) | Sign, SignAndEncrypt | ECC nistP384 |
+| `ML_DSA_ML_KEM_AesGcm`, `ML_DSA_ML_KEM_ChaChaPoly` (pure post-quantum: ML-DSA signatures, ML-KEM key encapsulation) | Sign, SignAndEncrypt | ML-DSA-65 |
+| `ECC_ML_KEM_nistP256_AesGcm`, `ECC_ML_KEM_nistP256_ChaChaPoly` (hybrid: ECC and ML-KEM key agreement) | Sign, SignAndEncrypt | ECC nistP256 |
+| `ECC_ML_KEM_nistP384_AesGcm`, `ECC_ML_KEM_nistP384_ChaChaPoly` (hybrid) | Sign, SignAndEncrypt | ECC nistP384 |
+| `ECC_ML_KEM_brainpoolP256r1_AesGcm`, `ECC_ML_KEM_brainpoolP256r1_ChaChaPoly` (hybrid) | Sign, SignAndEncrypt | ECC brainpoolP256r1 |
+| `ECC_ML_KEM_brainpoolP384r1_AesGcm`, `ECC_ML_KEM_brainpoolP384r1_ChaChaPoly` (hybrid) | Sign, SignAndEncrypt | ECC brainpoolP384r1 |
 | `ECC_nistP384_ChaChaPoly` (classic, for comparison) | Sign, SignAndEncrypt | ECC nistP384 |
+
+The hybrid policies for curve25519 and curve448 are defined by the stack but not
+supported on any platform yet, so the samples do not list them. A server
+certificate store created before the nistP256 and brainpool profiles were added
+has no certificates for them: create the certificates again with `-Force`.
 
 Every endpoint accepts the user identity tokens Anonymous, UserName and X509 Certificate.
 The server knows one user, `pqcuser` with the password `pqcpassword`. The X509 user
@@ -68,7 +76,7 @@ Options of the script:
 | Option | Meaning |
 | --- | --- |
 | `-Variant self-signed\|ca1\|ca2\|all` | The variant to create. Default: `all`. |
-| `-Algorithm nistP384,MLDsa65` | The key algorithms of the certificates: `nistP384` (ECC) and `MLDsa65` (ML-DSA-65). Default: the algorithms of all security profiles, which is both. |
+| `-Algorithm nistP384,MLDsa65` | The key algorithms of the certificates: `nistP256`, `nistP384`, `brainpoolP256r1`, `brainpoolP384r1` (ECC) and `MLDsa65` (ML-DSA-65). Default: the algorithms of all security profiles, which is all five. |
 | `-Force` | Replace a variant that exists. Without it an existing variant is an error. |
 | `-OutputPath <dir>` | The directory for the variants. Default: `samples/PQC/pki`. |
 

@@ -637,7 +637,9 @@ namespace Opc.Ua.Core.Tests.Security
                     SecurityPolicies.None,
                     SecurityPolicies.ECC_nistP256,
                     SecurityPolicies.ECC_nistP256_AesGcm,
-                    SecurityPolicies.ECC_nistP256_ChaChaPoly
+                    SecurityPolicies.ECC_nistP256_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_nistP256_ChaChaPoly
                 }).SetName("SecurityConfigurationBuildsExpectedSupportedPolicySetForEccNistP256CertificateType");
 
             yield return new TestCaseData(
@@ -652,7 +654,10 @@ namespace Opc.Ua.Core.Tests.Security
                     SecurityPolicies.ECC_nistP384,
                     SecurityPolicies.ECC_nistP384_AesGcm,
                     SecurityPolicies.ECC_nistP384_ChaChaPoly,
-                    SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly
+                    SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_nistP384_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_nistP256_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_nistP256_ChaChaPoly
                 }).SetName("SecurityConfigurationBuildsExpectedSupportedPolicySetForEccNistP384CertificateType");
 
             // the ML-DSA certificate type is not supported on a platform without ML-DSA.
@@ -664,7 +669,8 @@ namespace Opc.Ua.Core.Tests.Security
                     new[]
                     {
                         SecurityPolicies.None,
-                        SecurityPolicies.ML_DSA_ML_KEM_AesGcm
+                        SecurityPolicies.ML_DSA_ML_KEM_AesGcm,
+                        SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly
                     }).SetName("SecurityConfigurationBuildsExpectedSupportedPolicySetForMLDsa65CertificateType");
             }
 
@@ -676,7 +682,9 @@ namespace Opc.Ua.Core.Tests.Security
                     SecurityPolicies.None,
                     SecurityPolicies.ECC_brainpoolP256r1,
                     SecurityPolicies.ECC_brainpoolP256r1_AesGcm,
-                    SecurityPolicies.ECC_brainpoolP256r1_ChaChaPoly
+                    SecurityPolicies.ECC_brainpoolP256r1_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly
                 }).SetName("SecurityConfigurationBuildsExpectedSupportedPolicySetForEccBrainpoolP256r1CertificateType");
 
             yield return new TestCaseData(
@@ -690,7 +698,11 @@ namespace Opc.Ua.Core.Tests.Security
                     SecurityPolicies.ECC_brainpoolP256r1_ChaChaPoly,
                     SecurityPolicies.ECC_brainpoolP384r1,
                     SecurityPolicies.ECC_brainpoolP384r1_AesGcm,
-                    SecurityPolicies.ECC_brainpoolP384r1_ChaChaPoly
+                    SecurityPolicies.ECC_brainpoolP384r1_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP384r1_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_AesGcm,
+                    SecurityPolicies.ECC_ML_KEM_brainpoolP256r1_ChaChaPoly
                 }).SetName("SecurityConfigurationBuildsExpectedSupportedPolicySetForEccBrainpoolP384r1CertificateType");
         }
 

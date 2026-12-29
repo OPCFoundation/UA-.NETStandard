@@ -147,7 +147,9 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .ToArray()!;
             Assert.That(
                 policiesOfTheCertificateType,
-                Is.EqualTo(MLDsaUtils.IsSupported ? new[] { SecurityPolicies.ML_DSA_ML_KEM_AesGcm } : []));
+                Is.EqualTo(MLDsaUtils.IsSupported
+                    ? new[] { SecurityPolicies.ML_DSA_ML_KEM_AesGcm, SecurityPolicies.ML_DSA_ML_KEM_ChaChaPoly }
+                    : []));
         }
 
         [Test]
