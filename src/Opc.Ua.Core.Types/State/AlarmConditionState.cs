@@ -41,13 +41,14 @@ namespace Opc.Ua
         }
 
         /// <inheritdoc/>
-        protected override void OnAfterCreate(ISystemContext context, NodeState node, CancellationToken ct = default)
+        private protected override void BindDefaultMethods(bool created)
         {
-            base.OnAfterCreate(context, node, ct);
+            base.BindDefaultMethods(created);
 
             if (ShelvingState is { } shelvingState)
             {
-                if (shelvingState.UnshelveTime is { } unshelveTime)
+                if (shelvingState.UnshelveTime is { } unshelveTime &&
+                    (created || unshelveTime.ValueSource is StoredValueSource))
                 {
                     unshelveTime.ValueSource = VariableValueSource.Callback(
                         (ValueReadHandler)((NodeCallbackContext c, BaseVariableState n, ref Variant v) =>
@@ -57,21 +58,24 @@ namespace Opc.Ua
                 }
 
                 BindDefault(shelvingState.OneShotShelve, method => method.OnCall = BindMethod(OnOneShotShelve)); // OneShotShelve is created with ShelvingState
-                shelvingState.OneShotShelve!.OnReadExecutable = IsOneShotShelveExecutable;
-                shelvingState.OneShotShelve!.OnReadUserExecutable = IsOneShotShelveExecutable;
+                BindExecutable(shelvingState.OneShotShelve!, IsOneShotShelveExecutable);
 
                 BindDefault(shelvingState.TimedShelve, method => method.OnCall = (c, m, objectId, shelvingTime) =>
                     new ValueTask<TimedShelveMethodStateResult>(
                         OnTimedShelve(c.SystemContext, m, objectId, shelvingTime))); // TimedShelve is created with ShelvingState
-                shelvingState.TimedShelve!.OnReadExecutable = IsTimedShelveExecutable;
-                shelvingState.TimedShelve!.OnReadUserExecutable = IsTimedShelveExecutable;
+                BindExecutable(shelvingState.TimedShelve!, IsTimedShelveExecutable);
 
                 BindDefault(shelvingState.Unshelve, method => method.OnCall = BindMethod(OnUnshelve)); // Unshelve is created with ShelvingState
-                shelvingState.Unshelve!.OnReadExecutable = IsUnshelveExecutable;
-                shelvingState.Unshelve!.OnReadUserExecutable = IsUnshelveExecutable;
+                BindExecutable(shelvingState.Unshelve!, IsUnshelveExecutable);
             }
 
             WireAlarmMethods();
+
+            void BindExecutable(MethodState method, NodeAttributeEventHandler<bool> handler)
+            {
+                method.OnReadExecutable = created ? handler : method.OnReadExecutable ?? handler;
+                method.OnReadUserExecutable = created ? handler : method.OnReadUserExecutable ?? handler;
+            }
         }
 
         /// <inheritdoc/>
@@ -1261,5 +1265,9 @@ namespace Opc.Ua
         [LoggerMessage(EventId = CoreTypesEventIds.AlarmConditionState + 1, Level = LogLevel.Error,
             Message = "Unexpected error updating UnshelveTime.")]
         public static partial void UpdateUnshelveTimeError(this ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = CoreTypesEventIds.AlarmConditionState + 2, Level = LogLevel.Error,
+            Message = "An event of condition {NodeId} was rejected. It is delivered again with the next one.")]
+        public static partial void EventDeliveryFailed(this ILogger logger, Exception exception, NodeId nodeId);
     }
 }

@@ -316,7 +316,7 @@ namespace Opc.Ua.Server.Fluent
             }
             TState alarm = builder.Alarm;
             FluentNodeManagerBase manager = owner.FluentOwner!; // An attached builder has an owner.
-            if (!manager.TryReserveEvaluation(alarm))
+            if (!manager.TryReserveEvaluation(alarm, input))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState, "Alarm '{0}' is already evaluated.", alarm.BrowseName);

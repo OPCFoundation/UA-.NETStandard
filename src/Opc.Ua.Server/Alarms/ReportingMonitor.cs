@@ -23,6 +23,7 @@ namespace Opc.Ua.Server.Alarms
         where T : struct
     {
         protected ReportingMonitor(
+            ISystemContext context,
             ConditionState condition,
             BaseVariableState input,
             BaseVariableState? reference,
@@ -30,7 +31,7 @@ namespace Opc.Ua.Server.Alarms
             TimeProvider timeProvider,
             ILogger logger,
             Action<ConditionState> onRemoved)
-            : base(condition, input, reference, samplingInterval, timeProvider, logger, onRemoved)
+            : base(context, condition, input, reference, samplingInterval, timeProvider, logger, onRemoved)
         {
             m_condition = condition;
         }
@@ -42,6 +43,32 @@ namespace Opc.Ua.Server.Alarms
         /// Changes the condition, notifies its state-change sinks and leaves the event to the monitor.
         /// </summary>
         protected abstract ValueTask UpdateAsync(T change);
+
+        /// <summary>
+        /// Whether the condition does not have all changes yet.
+        /// </summary>
+        protected bool HasUnappliedChanges
+        {
+            get
+            {
+                lock (SyncRoot)
+                {
+                    return m_applying || m_changes.Count > 0;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Can be called by <see cref="UpdateAsync"/> when the condition has the change, before the sinks are
+        /// notified.
+        /// </summary>
+        protected void OnApplied()
+        {
+            lock (SyncRoot)
+            {
+                m_applying = false;
+            }
+        }
 
         /// <summary>
         /// Whether a change does the same as the last waiting one.
@@ -113,7 +140,7 @@ namespace Opc.Ua.Server.Alarms
                 // Another call may change the condition from here on. A running delivery takes these events, too.
                 if (m_condition.HasQueuedEvents)
                 {
-                    await m_condition.DeliverEventsAsync(wait: false, default).ConfigureAwait(false);
+                    await m_condition.DeliverEventsAsync(waitFor: 0, default).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -152,6 +179,7 @@ namespace Opc.Ua.Server.Alarms
                     }
                     change = first.Value;
                     m_changes.RemoveFirst();
+                    m_applying = true;
                 }
                 try
                 {
@@ -162,6 +190,7 @@ namespace Opc.Ua.Server.Alarms
                     // The sinks are notified again with the next change, and the event waits for that.
                     Logger.AlarmEvaluationFailed(ex, m_condition.NodeId);
                 }
+                OnApplied();
                 WarnIf(m_condition.HasFullEventQueue);
             }
         }
@@ -171,6 +200,9 @@ namespace Opc.Ua.Server.Alarms
 
         /// <summary>Whether a thread changes the condition.</summary>
         private bool m_updating;
+
+        /// <summary>Whether that thread took a change the condition does not have yet.</summary>
+        private bool m_applying;
 
         /// <summary>The calls that change the condition or deliver its events.</summary>
         private int m_reports;

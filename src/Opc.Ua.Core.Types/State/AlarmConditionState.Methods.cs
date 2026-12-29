@@ -279,7 +279,7 @@ namespace Opc.Ua
 
         /// <summary>
         /// Wires the Part 9 alarm methods introduced in this partial file.
-        /// Called from <see cref="OnAfterCreate"/>.
+        /// Called from <see cref="BindDefaultMethods"/>.
         /// </summary>
         private void WireAlarmMethods()
         {

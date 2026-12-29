@@ -81,7 +81,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 alarm.SetConfirmedState(context, true);
             }
-            alarm.BindAddedMethods(context);
+            alarm.BindAddedMethods();
             return builder;
         }
 
@@ -91,7 +91,9 @@ namespace Opc.Ua.Server.Fluent
         /// <remarks>
         /// The alarm is unshelved when the requested time or <paramref name="maxTimeShelved"/> is over. This is
         /// reported as one event under the conditions that apply to the Unshelve method: the alarm is enabled
-        /// and <see cref="ConditionState.AutoReportStateChanges"/> is set, which every evaluation does.
+        /// and <see cref="ConditionState.AutoReportStateChanges"/> is set, which every evaluation does. If your
+        /// code set <see cref="AlarmConditionState.OnShelve"/> or
+        /// <see cref="AlarmConditionState.OnTimedUnshelve"/> before, that handler stays and changes the state.
         /// </remarks>
         /// <typeparam name="TState">The alarm type.</typeparam>
         /// <param name="builder">The alarm.</param>
@@ -115,7 +117,8 @@ namespace Opc.Ua.Server.Fluent
             builder.Materialize(alarm.ShelvingState, c => alarm.AddShelvingState(c).ShelvingState);
             builder.Materialize(alarm.MaxTimeShelved, c => alarm.AddMaxTimeShelved(c).MaxTimeShelved).Value =
                 maxTimeShelved.TotalMilliseconds;
-            alarm.OnShelve = static (context, condition, shelving, oneShot, duration) =>
+            // An alarm of the application can handle the shelving itself.
+            alarm.OnShelve ??= static (context, condition, shelving, oneShot, duration) =>
             {
                 if (!shelving)
                 {
@@ -127,7 +130,7 @@ namespace Opc.Ua.Server.Fluent
                     ? ServiceResult.Good
                     : StatusCodes.BadConditionAlreadyShelved;
             };
-            alarm.OnTimedUnshelve = static (context, condition) =>
+            alarm.OnTimedUnshelve ??= static (context, condition) =>
             {
                 condition.EndExpiredShelving(context, new LocalizedText("en", "The shelving time expired."));
                 return ServiceResult.Good;
@@ -140,7 +143,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 alarm.SetShelvingState(context, false, false, 0);
             }
-            alarm.BindAddedMethods(context);
+            alarm.BindAddedMethods();
             return builder;
         }
 
@@ -181,7 +184,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 alarm.SetSuppressedState(context, false);
             }
-            alarm.BindAddedMethods(context);
+            alarm.BindAddedMethods();
             return builder;
         }
 
@@ -211,7 +214,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 alarm.SetOutOfServiceState(context, false);
             }
-            alarm.BindAddedMethods(context);
+            alarm.BindAddedMethods();
             return builder;
         }
 
@@ -240,7 +243,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 alarm.SetSilenceState(context, false);
             }
-            alarm.BindAddedMethods(context);
+            alarm.BindAddedMethods();
             return builder;
         }
 
@@ -264,7 +267,7 @@ namespace Opc.Ua.Server.Fluent
                 // An alarm that is active already must not lose its latch when it returns to normal.
                 alarm.SetLatchedState(context, alarm.ActiveState?.Id?.Value == true);
             }
-            alarm.BindAddedMethods(context);
+            alarm.BindAddedMethods();
             return builder;
         }
 

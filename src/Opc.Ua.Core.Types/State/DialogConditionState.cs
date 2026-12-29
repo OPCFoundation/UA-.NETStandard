@@ -10,12 +10,10 @@ namespace Opc.Ua
 {
     public partial class DialogConditionState
     {
-        /// <summary>
-        /// Called after a node is created.
-        /// </summary>
-        protected override void OnAfterCreate(ISystemContext context, NodeState node, CancellationToken ct = default)
+        /// <inheritdoc/>
+        private protected override void BindDefaultMethods(bool created)
         {
-            base.OnAfterCreate(context, node, ct);
+            base.BindDefaultMethods(created);
 
             BindDefault(Respond, method => method.OnCall = (c, m, objectId, selectedResponse) =>
                 new ValueTask<DialogResponseMethodStateResult>(

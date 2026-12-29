@@ -880,6 +880,18 @@ namespace Opc.Ua.Server
             uint attributeId,
             CancellationToken cancellationToken)
         {
+            if (attributeId == Attributes.Value &&
+                ValuePublication.TryGetValue(node, context, out DataValue published))
+            {
+                // An alarm evaluates this value: another read could return a different one.
+                return new DataValue(
+                    published.WrappedValue,
+                    published.StatusCode,
+                    published.SourceTimestamp,
+                    m_timeProvider.GetUtcNow().UtcDateTime,
+                    published.SourcePicoseconds,
+                    published.ServerPicoseconds);
+            }
             (_, DataValue value) = await node.ReadAttributeAsync(
                 context,
                 attributeId,

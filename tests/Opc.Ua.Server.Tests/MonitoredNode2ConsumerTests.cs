@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -90,6 +91,72 @@ namespace Opc.Ua.Server.Tests
 
             await consumer.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             Assert.That(consumer.IsCompleted, Is.True);
+        }
+
+        /// <summary>
+        /// A monitored item and an alarm get the same value of a source that returns another one for each read.
+        /// </summary>
+        [TestCase(AccessLevels.CurrentRead)]
+        [TestCase(AccessLevels.None)]
+        public async Task ObserverGetsTheValueOfTheMonitoredItemsAsync(byte accessLevel)
+        {
+            BaseDataVariableState node = CreateNode();
+            node.UserAccessLevel = accessLevel;
+            int reads = 0;
+            node.ValueSource = VariableValueSource.Callback(
+                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                {
+                    value = new Variant(++reads);
+                    return ServiceResult.Good;
+                }),
+                null);
+            var observer = new Observer();
+            node.AddValueObserver(observer);
+            Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
+            // An unknown session, such as a mock, gets no values.
+            item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            try
+            {
+                monitoredNode.Add(item.Object);
+                node.Value = 7;
+                await node.ClearChangeMasksAsync(observer.Context, false).ConfigureAwait(false);
+                await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                await monitoredNode.DisposeAsync().ConfigureAwait(false);
+            }
+
+            var queued = (DataValue)item.Invocations
+                .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
+            Assert.That(reads, Is.EqualTo(1));
+            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(1) }));
+            if (accessLevel == AccessLevels.CurrentRead)
+            {
+                Assert.That(queued.WrappedValue, Is.EqualTo(new Variant(1)));
+            }
+            else
+            {
+                Assert.That(queued.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
+            }
+        }
+
+        private sealed class Observer : IPublishedValueObserver
+        {
+            public ISystemContext Context { get; } = new Mock<ISystemContext>().Object;
+
+            public List<Variant> Values { get; } = [];
+
+            public object? OnValuePublishing(BaseVariableState variable, DataValue value, long order)
+            {
+                Values.Add(value.WrappedValue);
+                return null;
+            }
+
+            public void OnValuePublished(object publication, bool failed)
+            {
+            }
         }
 
         private static bool HasConsumer(MonitoredNode2 monitoredNode)

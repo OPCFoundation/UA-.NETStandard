@@ -629,6 +629,102 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// The sinks of the events and changes of a limit state run when the alarm is free, in the order of the
+        /// transitions.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task SinkOfTheLimitStateCanChangeTheAlarmOnAnotherThreadAsync(bool eventSink)
+        {
+            var alarm = new ExclusiveLimitAlarmState(null!);
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            alarm.SetEnableState(m_context, true);
+            alarm.SetLimitState(m_context, LimitAlarmStates.High);
+            alarm.ClearChangeMasks(m_context, true);
+            ExclusiveLimitStateMachineState machine = alarm.LimitState!;
+            machine.SetAreEventsMonitored(m_context, true, true);
+            int sinks = 0;
+            async ValueTask ChangeAsync()
+            {
+                sinks++;
+                await Task.Run(() => alarm.SetSeverity(m_context, EventSeverity.High)).ConfigureAwait(false);
+            }
+            if (eventSink)
+            {
+                machine.OnReportEventAsync = (_, _, _, _) => ChangeAsync();
+            }
+            else
+            {
+                machine.CurrentState!.OnStateChangedAsync = (_, _, _, _) => ChangeAsync();
+            }
+
+            var transition = Task.Run(() =>
+            {
+                ServiceResult result = machine.DoCause(m_context, new MethodState(machine), 1, default, []);
+                Assert.That(ServiceResult.IsBad(result), Is.True, "the machine has no causes");
+                machine.SetActive(m_context, false);
+            });
+            await transition.WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+
+            Assert.That(sinks, Is.Positive);
+            Assert.That(alarm.Severity!.Value, Is.EqualTo((ushort)EventSeverity.High));
+        }
+
+        /// <summary>
+        /// A sink of the limit state that fails does not keep the observers of the alarm from their notification,
+        /// and the caller gets the failure.
+        /// </summary>
+        [Test]
+        public void FailureOfASinkOfTheLimitStateReachesTheCaller()
+        {
+            var alarm = new ExclusiveLimitAlarmState(null!);
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            alarm.SetEnableState(m_context, true);
+            alarm.SetLimitState(m_context, LimitAlarmStates.High);
+            alarm.ClearChangeMasks(m_context, true);
+            int severities = 0;
+            alarm.Severity!.StateChanged += (_, _, _) => severities++;
+            bool rejected = false;
+            alarm.LimitState!.StateChanged += (_, _, _) =>
+            {
+                if (!rejected)
+                {
+                    rejected = true;
+                    throw new InvalidOperationException("rejected");
+                }
+            };
+            alarm.LimitState.Description = LocalizedText.From("changed");
+
+            Assert.That(
+                () =>
+                {
+                    using (alarm.EnterTransition(m_context))
+                    {
+                        alarm.SetSeverity(m_context, EventSeverity.High);
+                        alarm.LimitState.PublishChanges(m_context, alarm.LimitState);
+                    }
+                },
+                Throws.InvalidOperationException);
+            Assert.That(severities, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Methods that are added later are bound without another run of the life cycle of a derived class.
+        /// </summary>
+        [Test]
+        public void AddedMethodIsBoundWithoutTheLifecycle()
+        {
+            TestAlarm alarm = CreateAlarm();
+            int created = alarm.Created;
+            alarm.AddSuppress(m_context);
+
+            alarm.BindAddedMethods();
+
+            Assert.That(alarm.Suppress!.OnCall, Is.Not.Null);
+            Assert.That(alarm.Created, Is.EqualTo(created));
+        }
+
+        /// <summary>
         /// A4-4: replacing or removing a branch entry by EventId never leaves a second entry
         /// of the same branch behind.
         /// </summary>
@@ -832,6 +928,18 @@ namespace Opc.Ua.Core.Tests.Stack.State
             public TestAlarm(ITelemetryContext telemetry, NodeState parent, TimeProvider timeProvider)
                 : base(telemetry, parent, timeProvider)
             {
+            }
+
+            /// <summary>
+            /// How often the life cycle callback ran.
+            /// </summary>
+            public int Created { get; private set; }
+
+            protected override void OnAfterCreate(
+                ISystemContext context, NodeState node, CancellationToken ct = default)
+            {
+                base.OnAfterCreate(context, node, ct);
+                Created++;
             }
 
             public ServiceResult CallAcknowledge(ISystemContext context, ByteString eventId)

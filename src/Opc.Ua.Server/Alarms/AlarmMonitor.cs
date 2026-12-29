@@ -26,8 +26,9 @@ namespace Opc.Ua.Server.Alarms
             TimeProvider timeProvider,
             ILogger logger,
             Action<ConditionState> onRemoved)
-            : base(alarm, input, rule.Reference, rule.SamplingInterval, timeProvider, logger, onRemoved)
+            : base(context, alarm, input, rule.Reference, rule.SamplingInterval, timeProvider, logger, onRemoved)
         {
+            m_applied = OnApplied;
             m_alarm = alarm;
             m_rule = rule;
             m_state = AlarmConditionReporter.GetState(alarm);
@@ -67,16 +68,37 @@ namespace Opc.Ua.Server.Alarms
         /// <inheritdoc/>
         protected override void Evaluate(Sample sample)
         {
+            ReadChangedState();
             if (GetTransition(sample) is { } transition)
             {
                 Enqueue(transition);
             }
         }
 
+        /// <summary>
+        /// Continues from the state another part of the application gave the alarm. Transitions of earlier samples
+        /// that the alarm does not have yet come after it and decide.
+        /// </summary>
+        private void ReadChangedState()
+        {
+            if (HasUnappliedChanges ||
+                !m_reporter.HasChangedState(out LimitAlarmStates state) ||
+                state == m_state)
+            {
+                return;
+            }
+            if ((state == LimitAlarmStates.Inactive) != (m_state == LimitAlarmStates.Inactive))
+            {
+                // The delay that runs was for the change to the state the alarm has now.
+                m_delayStart = null;
+            }
+            m_state = state;
+        }
+
         /// <inheritdoc/>
         protected override ValueTask UpdateAsync(AlarmTransition change)
         {
-            return m_reporter.UpdateAsync(change);
+            return m_reporter.UpdateAsync(change, m_applied);
         }
 
         /// <inheritdoc/>
@@ -220,6 +242,7 @@ namespace Opc.Ua.Server.Alarms
         private readonly AlarmConditionState m_alarm;
         private readonly IAlarmRule m_rule;
         private readonly AlarmConditionReporter m_reporter;
+        private readonly Action m_applied;
         private readonly TimeSpan m_onDelay;
         private readonly TimeSpan m_offDelay;
         private readonly EventSeverity m_severity;

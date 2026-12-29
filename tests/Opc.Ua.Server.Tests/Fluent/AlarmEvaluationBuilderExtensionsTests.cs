@@ -5,8 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Alarms;
 using Opc.Ua.Server.Fluent;
@@ -872,6 +874,168 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task DelayStartsWithTheValueThatReplacedAnotherOneAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateLimits(o => o.OnDelay = TimeSpan.FromSeconds(5));
+            await manager.StartAsync();
+            manager.Input.StateChanged += (_, _, _) =>
+            {
+                if (manager.Input.WrappedValue == new Variant(50.0))
+                {
+                    clock.Advance(TimeSpan.FromSeconds(6));
+                    manager.Input.WrappedValue = new Variant(75.0);
+                }
+            };
+
+            manager.Write(manager.Input, new Variant(50.0));
+            clock.Advance(TimeSpan.FromSeconds(4));
+            Assert.That(manager.Events, Is.Empty, "the value is high for 4 seconds only");
+            clock.Advance(TimeSpan.FromSeconds(1));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [TestCase(AccessLevels.CurrentRead)]
+        [TestCase(AccessLevels.None)]
+        public async Task ValueOfTheSourceIsEvaluatedAsync(byte accessLevel)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            manager.Input.AccessLevel = accessLevel;
+            manager.Input.UserAccessLevel = accessLevel;
+            double current = 100;
+            int reads = 0;
+            manager.Input.ValueSource = VariableValueSource.Callback(
+                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                {
+                    reads++;
+                    value = new Variant(current);
+                    return ServiceResult.Good;
+                }),
+                null);
+            ExclusiveLimitAlarmState alarm = CreateLimitAlarm(manager).EvaluateLimits().Alarm;
+
+            await manager.StartAsync();
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True, "the stored value is 0");
+            Assert.That(reads, Is.EqualTo(1));
+
+            current = 10;
+            manager.Write(manager.Input, new Variant(100.0));
+            Assert.That(alarm.ActiveState.Id.Value, Is.False);
+            Assert.That(reads, Is.EqualTo(2));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task EvaluationStartsWhenAnAsynchronousSourceReturnedAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Input.ValueSource = VariableValueSource.Callback(
+                async (_, _, _) =>
+                {
+                    await release.Task.ConfigureAwait(false);
+                    return new ValueReadResult(new Variant(100.0));
+                });
+            ExclusiveLimitAlarmState alarm = CreateLimitAlarm(manager).EvaluateLimits().Alarm;
+
+            await manager.StartAsync();
+            Assert.That(manager.Events, Is.Empty);
+            release.SetResult(true);
+
+            Assert.That(() => alarm.ActiveState!.Id!.Value, Is.True.After(10_000, 10));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task MiddlewareOfTheInputIsAppliedAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            manager.Input.UseMiddleware(new ScalingMiddleware());
+            ExclusiveLimitAlarmState alarm = CreateLimitAlarm(manager).EvaluateLimits().Alarm;
+            await manager.StartAsync();
+
+            manager.Write(manager.Input, new Variant(7.5));
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True, "clients read 75");
+            var monitored = new MonitoredValue(manager.Input, null, Mock.Of<IMonitoringSink>());
+            await monitored.ReportAsync(new DataValue(new Variant(1.0)));
+
+            Assert.That(alarm.ActiveState.Id.Value, Is.False);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task ReportedValueIsEvaluatedAfterItsNotificationAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            CreateLimitAlarm(manager).EvaluateLimits();
+            await manager.StartAsync();
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var sink = new Mock<IMonitoringSink>();
+            sink.Setup(s => s.OnValueChangedAsync(
+                    It.IsAny<MonitoredValue>(), It.IsAny<DataValue>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask(release.Task));
+            var monitored = new MonitoredValue(manager.Input, null, sink.Object);
+            await monitored.ReportAsync(new DataValue(new Variant(60.0)));
+            monitored.SetMonitored(true);
+
+            Task high = monitored.ReportAsync(new DataValue(new Variant(75.0))).AsTask();
+            Task normal = monitored.ReportAsync(new DataValue(new Variant(50.0))).AsTask();
+            Assert.That(manager.Events, Is.Empty, "the monitored items do not have the value yet");
+            release.SetResult(true);
+            await Task.WhenAll(high, normal);
+
+            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task ReportedValuesCountForTheRateOfChangeAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateRateOfChange(TimeSpan.FromSeconds(1));
+            await manager.StartAsync();
+            var monitored = new MonitoredValue(manager.Input, null, Mock.Of<IMonitoringSink>());
+
+            await monitored.ReportAsync(new DataValue(new Variant(80.0)));
+            clock.Advance(TimeSpan.FromSeconds(1));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task EvaluationContinuesFromTheStateTheApplicationSetAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            ExclusiveLimitAlarmState alarm = CreateLimitAlarm(manager)
+                .EvaluateLimits(o =>
+                {
+                    o.Deadband = 2;
+                    o.OffDelay = TimeSpan.FromSeconds(5);
+                })
+                .Alarm;
+            manager.Write(manager.Input, new Variant(50.0));
+            await manager.StartAsync();
+
+            alarm.SetLimitState(manager.SystemContext, LimitAlarmStates.High);
+            manager.Write(manager.Input, new Variant(69.0));
+            clock.Advance(TimeSpan.FromSeconds(10));
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True, "69 is within the deadband of the high limit");
+
+            manager.Write(manager.Input, new Variant(50.0));
+            clock.Advance(TimeSpan.FromSeconds(4));
+            Assert.That(alarm.ActiveState.Id.Value, Is.True);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(alarm.ActiveState.Id.Value, Is.False);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
         public async Task ReferenceWrittenByAHandlerIsComparedWithTheDeliveredInputAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
@@ -1076,7 +1240,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             await manager.Builder.RegisterAuthoredNodesAsync(
                 async (node, ct) => await manager.AddressSpace.AddNodeAsync(node, ct));
             await manager.StartAsync();
-            Assert.That(manager.TryReserveEvaluation(alarm), Is.False);
+            Assert.That(manager.TryReserveEvaluation(alarm, manager.Input), Is.False);
             alarm.SetShelvingState(manager.SystemContext, true, false, 60_000);
 
             // The removal takes the children off the alarm.
@@ -1093,7 +1257,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 shelving.Value,
                 Is.EqualTo(ObjectIds.ShelvedStateMachineType_TimedShelved),
                 "the shelving timer is stopped");
-            Assert.That(manager.TryReserveEvaluation(alarm), Is.True, "the alarm can be evaluated again");
+            Assert.That(manager.TryReserveEvaluation(alarm, manager.Input), Is.True, "the alarm can be evaluated again");
             await manager.DeleteAddressSpaceAsync();
         }
 
@@ -1543,6 +1707,12 @@ namespace Opc.Ua.Server.Tests.Fluent
                 .EvaluateLimits();
 
             AssertFails(() => builder.MonitorVariable(manager.Reference), StatusCodes.BadInvalidState);
+            var copy = new BaseDataVariableState(null)
+            {
+                NodeId = manager.Input.NodeId,
+                BrowseName = manager.Input.BrowseName
+            };
+            AssertFails(() => builder.MonitorVariable(copy), StatusCodes.BadInvalidState);
             Assert.That(() => builder.MonitorVariable(manager.Input), Throws.Nothing);
             Assert.That(builder.Alarm.SourceNode!.Value, Is.EqualTo(manager.Input.NodeId));
             Assert.That(builder.Alarm.InputNode!.Value, Is.EqualTo(manager.Input.NodeId));
@@ -1607,6 +1777,20 @@ namespace Opc.Ua.Server.Tests.Fluent
                         Throws.TypeOf<ArgumentOutOfRangeException>());
                 }
             });
+        }
+
+        /// <summary>
+        /// Clients read ten times the stored value.
+        /// </summary>
+        private sealed class ScalingMiddleware : AttributeMiddleware
+        {
+            public override void OnRead(in AttributeAccess access, ref DataValue value, ref ServiceResult result)
+            {
+                if (value.WrappedValue.TryGetValue(out double stored))
+                {
+                    value = new DataValue(new Variant(stored * 10), value.StatusCode, value.SourceTimestamp);
+                }
+            }
         }
 
         private static readonly bool[] s_activeThenNormal = [true, false];

@@ -603,9 +603,10 @@ namespace Opc.Ua.Server.Fluent
                 throw new ArgumentNullException(nameof(source));
             }
 
-            if (Alarm.SourceNode!.Value != source.NodeId &&
-                FluentNodeManagerBase.TryResolveAttachedBuilder(Builder.Builder)?.FluentOwner is { } manager &&
-                manager.IsEvaluated(Alarm))
+            // Another instance with the same NodeId is another variable: the evaluation would not follow it.
+            if (FluentNodeManagerBase.TryResolveAttachedBuilder(Builder.Builder)?.FluentOwner is { } manager &&
+                manager.GetEvaluatedInput(Alarm) is { } input &&
+                !ReferenceEquals(input, source))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState,

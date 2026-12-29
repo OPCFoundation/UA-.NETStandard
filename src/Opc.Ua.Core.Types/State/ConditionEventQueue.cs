@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua
 {
@@ -47,6 +48,20 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// The number of the last event, or 0. The caller is in a transition, which queues the events.
+        /// </summary>
+        public long LastEvent
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_lastEvent;
+                }
+            }
+        }
+
+        /// <summary>
         /// Whether a new event replaces another one.
         /// </summary>
         public bool IsFull
@@ -82,11 +97,12 @@ namespace Opc.Ua
         {
             lock (m_lock)
             {
+                long first = ++m_lastEvent;
                 if (m_events.Count >= kMaxEvents)
                 {
-                    MakeRoom(ReferenceEquals(condition, m_condition));
+                    first = MakeRoom(ReferenceEquals(condition, m_condition)) ?? first;
                 }
-                m_events.AddLast(new PendingEvent(context, condition, snapshot));
+                m_events.AddLast(new PendingEvent(context, condition, snapshot) { First = first });
                 m_eventIds.Add(snapshot.ConditionEventId);
             }
         }
@@ -222,7 +238,7 @@ namespace Opc.Ua
         /// </summary>
         public void Deliver()
         {
-            if (!TryBegin(out _))
+            if (!TryBegin())
             {
                 return;
             }
@@ -245,52 +261,135 @@ namespace Opc.Ua
         /// <summary>
         /// Delivers the events. An event that a sink rejects or whose delivery is canceled stays in the queue.
         /// </summary>
-        /// <param name="wait">
-        /// Whether to wait for a delivery that is running and for the notifications the events wait for. The
-        /// delivery can end before the events of the caller or fail. An event whose notification failed waits for
-        /// the next transition, so nobody waits for it here.
+        /// <param name="waitFor">
+        /// The number of the event to wait for, or 0. The call waits for a delivery that is running and for the
+        /// notifications the event waits for, but not for later events. If a later event replaced it, that one is
+        /// waited for. An event whose notification failed waits for the next transition, so nobody waits for it here.
         /// </param>
         /// <param name="cancellationToken">Cancels the delivery.</param>
-        public async ValueTask DeliverAsync(bool wait, CancellationToken cancellationToken)
+        /// <returns>
+        /// The delivery of later events that goes on after the event to wait for, or null. It does not fail.
+        /// </returns>
+        public async ValueTask<Task?> DeliverAsync(long waitFor, CancellationToken cancellationToken)
         {
-            do
+            while (true)
             {
-                Task? progress;
-                while (!TryBegin(out progress))
+                if (TryBegin(waitFor, out Task? progress))
                 {
-                    if (!wait || progress == null)
+                    if (await DeliverUntilAsync(waitFor, cancellationToken).ConfigureAwait(false))
                     {
-                        return;
+                        return Task.Run(DeliverRestAsync, CancellationToken.None);
                     }
+                    if (waitFor == 0)
+                    {
+                        return null;
+                    }
+                }
+                else if (waitFor == 0 || progress == null)
+                {
+                    return null;
+                }
+                else
+                {
                     await progress.WaitAsync(cancellationToken).ConfigureAwait(false);
                 }
-                while (TryGetNext() is { } pending)
-                {
-                    try
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        using ConditionState.CallbackScope callback = m_condition.BeginCallback();
-                        await pending.Condition.ReportEventAsync(pending.Context, pending.Snapshot, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                        End();
-                        throw;
-                    }
-                    RemoveFirst();
-                }
             }
-            while (wait);
+        }
+
+        /// <summary>
+        /// Delivers the events that are ready.
+        /// </summary>
+        /// <param name="waitFor">The last event to deliver, or 0 for all.</param>
+        /// <param name="cancellationToken">Cancels the delivery.</param>
+        /// <returns>Whether the delivery has to go on with later events; otherwise it ended.</returns>
+        private async ValueTask<bool> DeliverUntilAsync(long waitFor, CancellationToken cancellationToken)
+        {
+            while (TryGetNext() is { } pending)
+            {
+                if (waitFor != 0 && IsDelivered(waitFor))
+                {
+                    return true;
+                }
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    using ConditionState.CallbackScope callback = m_condition.BeginCallback();
+                    await pending.Condition.ReportEventAsync(pending.Context, pending.Snapshot, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    End();
+                    throw;
+                }
+                RemoveFirst();
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Goes on with a delivery whose caller got its event. The callers of the later events left them to it.
+        /// </summary>
+        private async Task DeliverRestAsync()
+        {
+            try
+            {
+                await DeliverUntilAsync(0, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ISystemContext? context;
+                lock (m_lock)
+                {
+                    context = m_events.First?.Value.Context;
+                }
+                context?.Telemetry?.CreateLogger<ConditionState>().EventDeliveryFailed(ex, m_condition.NodeId);
+            }
+        }
+
+        /// <summary>
+        /// Whether an event left the queue, and also the one that replaced it.
+        /// </summary>
+        private bool IsDelivered(long number)
+        {
+            lock (m_lock)
+            {
+                foreach (PendingEvent pending in m_events)
+                {
+                    if (pending.First <= number)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
         }
 
         /// <summary>
         /// Begins a delivery if the first event is ready and none is running.
         /// </summary>
+        private bool TryBegin()
+        {
+            lock (m_lock)
+            {
+                if (m_delivering || !IsReady(m_events.First))
+                {
+                    return false;
+                }
+                m_delivering = true;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Begins a delivery if the first event is ready and none is running.
+        /// </summary>
+        /// <param name="waitFor">The event the caller waits for, or 0.</param>
         /// <param name="progress">
-        /// Completes when the running delivery or a notification ends; null if there is nothing to wait for.
+        /// Completes when an event was delivered, or the running delivery or a notification ends; null if there is
+        /// nothing to wait for.
         /// </param>
-        private bool TryBegin(out Task? progress)
+        private bool TryBegin(long waitFor, out Task? progress)
         {
             lock (m_lock)
             {
@@ -303,6 +402,10 @@ namespace Opc.Ua
                     {
                         return m_delivering;
                     }
+                }
+                if (waitFor == 0 || IsDelivered(waitFor))
+                {
+                    return false;
                 }
                 m_progress ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 progress = m_progress.Task;
@@ -349,6 +452,7 @@ namespace Opc.Ua
             lock (m_lock)
             {
                 Remove(m_events.First!);
+                SignalProgress();
             }
         }
 
@@ -365,25 +469,45 @@ namespace Opc.Ua
         /// Drops the superseded events of branches and, for a new event of the condition, its newest waiting one.
         /// The first event stays because its delivery may be running. The caller holds the lock.
         /// </summary>
-        private void MakeRoom(bool replaceNewest)
+        /// <returns>The first event the new one replaces, or null.</returns>
+        private long? MakeRoom(bool replaceNewest)
         {
             // Clients have to see the end of a branch, unless they do not take any events for long.
             bool keepLast = m_events.Count < 2 * kMaxEvents;
-            var seen = new HashSet<ConditionState>();
+            long? replaced = null;
+            var later = new Dictionary<ConditionState, PendingEvent>();
             LinkedListNode<PendingEvent>? node = m_events.Last;
             while (node != m_events.First)
             {
                 LinkedListNode<PendingEvent> current = node!;
                 node = current.Previous;
-                ConditionState condition = current.Value.Condition;
-                bool isLast = seen.Add(condition);
-                if (ReferenceEquals(condition, m_condition)
-                    ? isLast && replaceNewest
-                    : !isLast || (!keepLast && !m_condition.HasBranch(condition)))
+                PendingEvent pending = current.Value;
+                ConditionState condition = pending.Condition;
+                bool isLast = !later.TryGetValue(condition, out PendingEvent? next);
+                if (isLast)
+                {
+                    later.Add(condition, pending);
+                }
+                if (ReferenceEquals(condition, m_condition))
+                {
+                    if (isLast && replaceNewest)
+                    {
+                        replaced = pending.First;
+                        Remove(current);
+                    }
+                }
+                else if (!isLast)
+                {
+                    // Who waits for this event waits for the later one of the branch.
+                    next!.First = Math.Min(next.First, pending.First);
+                    Remove(current);
+                }
+                else if (!keepLast && !m_condition.HasBranch(condition))
                 {
                     Remove(current);
                 }
             }
+            return replaced;
         }
 
         private void Remove(LinkedListNode<PendingEvent> node)
@@ -406,6 +530,9 @@ namespace Opc.Ua
 
             /// <summary>The event waits for the notifications up to this one.</summary>
             public long WaitsFor { get; set; } = kInTransition;
+
+            /// <summary>The number of the event or of the first one it replaced.</summary>
+            public long First { get; set; }
         }
 
         /// <summary>The transition that queued the event did not end yet.</summary>
@@ -428,6 +555,7 @@ namespace Opc.Ua
         /// <summary>The running notifications.</summary>
         private readonly List<long> m_notifications = [];
         private long m_lastNotification;
+        private long m_lastEvent;
 
         /// <summary>The first failed notification that no other one repeats yet, or 0.</summary>
         private long m_failed;

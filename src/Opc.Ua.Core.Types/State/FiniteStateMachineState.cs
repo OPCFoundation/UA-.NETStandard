@@ -606,7 +606,9 @@ namespace Opc.Ua
                 }
                 StatusCode status = active ? StatusCodes.Good : StatusCodes.BadStateNotActive;
                 ApplyStateQuality(context, CurrentState, status);
+                PublishChanges(context, CurrentState);
                 ApplyStateQuality(context, LastTransition, status);
+                PublishChanges(context, LastTransition);
                 return ServiceResult.Good;
             });
         }
@@ -642,8 +644,8 @@ namespace Opc.Ua
                         m_stateRevision++;
                     }
                     StatusCode status = active ? StatusCodes.Good : StatusCodes.BadStateNotActive;
-                    ApplyStateQuality(context, CurrentState, status, publish: false);
-                    ApplyStateQuality(context, LastTransition, status, publish: false);
+                    ApplyStateQuality(context, CurrentState, status);
+                    ApplyStateQuality(context, LastTransition, status);
                 }
                 catch (Exception ex)
                 {
@@ -806,7 +808,7 @@ namespace Opc.Ua
         }
 
         private static void ApplyStateQuality(
-            ISystemContext context, BaseVariableState? variable, StatusCode status, bool publish = true)
+            ISystemContext context, BaseVariableState? variable, StatusCode status)
         {
             if (variable is null)
             {
@@ -822,9 +824,32 @@ namespace Opc.Ua
                     childVariable.StatusCode = status;
                 }
             }
-            if (publish)
+        }
+
+        /// <summary>
+        /// Notifies the sinks of a node of this machine and its children, after the transition if a condition
+        /// owns the machine: see <see cref="ReportTransitionEvent"/>.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="node">The changed node, or null.</param>
+        internal void PublishChanges(ISystemContext context, NodeState? node)
+        {
+            if (node != null &&
+                GetOwnerCondition()?.TryDeferDelivery(() => node.ClearChangeMasks(context, true)) != true)
             {
-                variable.ClearChangeMasks(context, true);
+                node.ClearChangeMasks(context, true);
+            }
+        }
+
+        /// <summary>
+        /// Reports an event of a synchronous transition. If a condition owns the machine, the sinks get it after
+        /// the transition: they can change the condition from another thread, which waits for its lock.
+        /// </summary>
+        private void ReportTransitionEvent(ISystemContext context, IFilterTarget e)
+        {
+            if (GetOwnerCondition()?.TryDeferDelivery(() => ReportEvent(context, e)) != true)
+            {
+                ReportEvent(context, e);
             }
         }
 
@@ -1002,7 +1027,7 @@ namespace Opc.Ua
                 }
 
                 // report any changes to state machine.
-                ClearChangeMasks(context, true);
+                PublishChanges(context, this);
             }
             catch (Exception ex)
             {
@@ -1020,7 +1045,7 @@ namespace Opc.Ua
                 {
                     AuditUpdateStateEventState e = CreateAuditEvent(context, causeMethod, causeId);
                     UpdateAuditEvent(context, causeMethod, inputArguments, causeId, e, result);
-                    ReportEvent(context, e);
+                    ReportTransitionEvent(context, e);
 
                     // only a performed transition is reported as a program transition.
                     if (m_causeId != causeId && ServiceResult.IsGood(result))
@@ -1105,9 +1130,24 @@ namespace Opc.Ua
         {
             try
             {
-                ReportEvent(
-                    context,
-                    CreateAuditProgramTransitionEvent(context, causeMethod, causeId, inputArguments, result));
+                AuditProgramTransitionEventState e = CreateAuditProgramTransitionEvent(
+                    context, causeMethod, causeId, inputArguments, result);
+                if (GetOwnerCondition()?.TryDeferDelivery(Report) != true)
+                {
+                    Report();
+                }
+
+                void Report()
+                {
+                    try
+                    {
+                        ReportEvent(context, e);
+                    }
+                    catch (Exception ex)
+                    {
+                        m_logger.ReportAuditProgramTransitionError(ex);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -1496,17 +1536,12 @@ namespace Opc.Ua
         /// <summary>
         /// Runs an operation that calls application code in the transition lock. If the machine belongs to a
         /// condition, the operation is a transition of the condition: the condition changes its machines in its own
-        /// transitions, so its lock always comes first. What the callbacks change in the condition is reported
-        /// after the operation.
+        /// transitions, so its lock always comes first. What the callbacks change in the condition and the events
+        /// and changes of the machine are reported after the operation, when both locks are free.
         /// </summary>
         private ServiceResult RunSerialized(ISystemContext context, Func<ServiceResult> operation)
         {
-            NodeState? owner = Parent;
-            while (owner is BaseInstanceState instance and not ConditionState)
-            {
-                owner = instance.Parent;
-            }
-            if (owner is not ConditionState condition)
+            if (GetOwnerCondition() is not { } condition)
             {
                 lock (m_transitionLock)
                 {
@@ -1519,6 +1554,19 @@ namespace Opc.Ua
             {
                 return operation();
             }
+        }
+
+        /// <summary>
+        /// The condition this machine is a part of, or null.
+        /// </summary>
+        private ConditionState? GetOwnerCondition()
+        {
+            NodeState? owner = Parent;
+            while (owner is BaseInstanceState instance and not ConditionState)
+            {
+                owner = instance.Parent;
+            }
+            return owner as ConditionState;
         }
 
         /// <summary>
@@ -1955,7 +2003,7 @@ namespace Opc.Ua
             // report the event.
             if (transitionEvent != null)
             {
-                ReportEvent(context, transitionEvent);
+                ReportTransitionEvent(context, transitionEvent);
             }
 
             return ServiceResult.Good;

@@ -20,9 +20,8 @@ namespace Opc.Ua.Server.Alarms
             TimeProvider timeProvider,
             ILogger logger,
             Action<ConditionState> onRemoved)
-            : base(condition, input, null, null, timeProvider, logger, onRemoved)
+            : base(context, condition, input, null, null, timeProvider, logger, onRemoved)
         {
-            m_context = context;
             m_condition = condition;
             m_update = update;
         }
@@ -36,10 +35,9 @@ namespace Opc.Ua.Server.Alarms
         /// <inheritdoc/>
         protected override ValueTask UpdateAsync(DataValue change)
         {
-            return m_condition.QueueChangeAsync(m_context, () => m_update(change), change.SourceTimestamp);
+            return m_condition.QueueChangeAsync(Context, () => m_update(change), change.SourceTimestamp);
         }
 
-        private readonly ISystemContext m_context;
         private readonly ConditionState m_condition;
         private readonly Func<DataValue, bool> m_update;
     }

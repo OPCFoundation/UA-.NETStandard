@@ -418,7 +418,11 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(await Task.WhenAny(write, Task.Delay(10_000)), Is.SameAs(write), "deadlock");
             await write;
             Assert.That(limit.ActiveState!.Id!.Value, Is.False);
-            Assert.That(delivered, Is.EqualTo(4), "each write causes one event of each alarm");
+            // The write waits for its own events, not for those of the write in the sink.
+            Assert.That(
+                () => Volatile.Read(ref delivered),
+                Is.EqualTo(4).After(10_000, 10),
+                "each write causes one event of each alarm");
         }
 
         [Test]

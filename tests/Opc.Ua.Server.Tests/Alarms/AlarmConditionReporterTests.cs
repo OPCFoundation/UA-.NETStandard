@@ -189,6 +189,64 @@ namespace Opc.Ua.Server.Tests.Alarms
         }
 
         [Test]
+        [CancelAfter(30000)]
+        public async Task CallDoesNotWaitForTheEventsOfLaterTransitionsAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { WaitForDelivery = true });
+            TaskCompletionSource<bool>[] releases =
+            [
+                new(TaskCreationOptions.RunContinuationsAsynchronously),
+                new(TaskCreationOptions.RunContinuationsAsynchronously),
+                new(TaskCreationOptions.RunContinuationsAsynchronously)
+            ];
+            int delivered = 0;
+            manager.Root.OnReportEventAsync =
+                async (_, _, _, _) => await releases[delivered++].Task.ConfigureAwait(false);
+
+            // The first call delivers, the others wait for it.
+            Task first = reporter.ApplyAsync(High).AsTask();
+            Task second = reporter.ApplyAsync(Normal).AsTask();
+            Task third = reporter.ApplyAsync(High).AsTask();
+            releases[0].SetResult(true);
+            await first;
+            Assert.That(second.IsCompleted, Is.False);
+            releases[1].SetResult(true);
+            await second;
+            Assert.That(third.IsCompleted, Is.False, "its event is not delivered");
+
+            Task disposal = reporter.DisposeAsync().AsTask();
+            Assert.That(disposal.IsCompleted, Is.False);
+            releases[2].SetResult(true);
+            await third;
+            await disposal;
+            Assert.That(delivered, Is.EqualTo(3));
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task CallWaitsForTheEventThatReplacedItsOwnAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { WaitForDelivery = true });
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Root.OnReportEventAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            var calls = new List<Task>();
+            for (int i = 0; i < 150; i++)
+            {
+                calls.Add(reporter.ApplyAsync(i % 2 == 0 ? High : Normal).AsTask());
+            }
+
+            Assert.That(calls, Has.None.Matches<Task>(call => call!.IsCompleted));
+            release.SetResult(true);
+            await Task.WhenAll(calls);
+
+            Assert.That(manager.Events[^1].EventId, Is.EqualTo(alarm.EventId!.Value));
+        }
+
+        [Test]
         public async Task UnchangedTransitionReportsNothingAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
@@ -957,13 +1015,20 @@ namespace Opc.Ua.Server.Tests.Alarms
             Assert.That(manager.ReportedStates, Is.EqualTo("trunk TTTT"));
         }
 
-        [TestCase(0)]
-        [TestCase(1001)]
-        public async Task SeverityOutOfRangeIsRejectedAsync(int severity)
+        [TestCase(0, true)]
+        [TestCase(1001, true)]
+        [TestCase(0, false)]
+        public async Task SeverityOutOfRangeIsRejectedAsync(int severity, bool requireAcknowledgement)
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext,
+                alarm,
+                new AlarmReporterOptions { RequireAcknowledgement = requireAcknowledgement });
             AlarmTransition transition = High with { Severity = (EventSeverity)severity };
+            alarm.SetAcknowledgedState(manager.SystemContext, false);
+            int notified = 0;
+            alarm.AckedState!.StateChanged += (_, _, _) => notified++;
 
             Assert.That(
                 async () => await reporter.ApplyAsync(transition), Throws.TypeOf<ArgumentOutOfRangeException>());
@@ -971,6 +1036,8 @@ namespace Opc.Ua.Server.Tests.Alarms
                 async () => await reporter.EvaluateAsync(_ => transition),
                 Throws.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+            Assert.That(alarm.AckedState.Id!.Value, Is.False, "the alarm is unchanged");
+            Assert.That(notified, Is.Zero);
             Assert.That(manager.Events, Is.Empty);
 
             await reporter.ApplyAsync(High);

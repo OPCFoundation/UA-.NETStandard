@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -17,7 +18,19 @@ namespace Opc.Ua
         protected override void OnAfterCreate(ISystemContext context, NodeState node, CancellationToken ct = default)
         {
             base.OnAfterCreate(context, node, ct);
+            BindDefaultMethods(created: true);
+        }
 
+        /// <summary>
+        /// Binds the standard methods the condition has. It is no part of the life cycle of the node: it runs again
+        /// for methods that were added later, without the initialization a derived class does in
+        /// <see cref="OnAfterCreate"/>.
+        /// </summary>
+        /// <param name="created">
+        /// Whether the condition was just created. Otherwise it keeps the handlers of the application.
+        /// </param>
+        private protected virtual void BindDefaultMethods(bool created)
+        {
             BindDefault(Enable, method => method.OnCall = BindMethod(OnEnableCalled));
 
             BindDefault(Disable, method => method.OnCall = BindMethod(OnDisableCalled));
@@ -30,10 +43,9 @@ namespace Opc.Ua
         /// <summary>
         /// Binds the methods of children that were added after the condition was created.
         /// </summary>
-        /// <param name="context">The system context.</param>
-        internal void BindAddedMethods(ISystemContext context)
+        internal void BindAddedMethods()
         {
-            OnAfterCreate(context, this);
+            BindDefaultMethods(created: false);
         }
 
         /// <summary>
@@ -817,7 +829,7 @@ namespace Opc.Ua
             {
                 if (deliver)
                 {
-                    await root.DeliverEventsAsync(wait: false, cancellationToken).ConfigureAwait(false);
+                    await root.DeliverEventsAsync(waitFor: 0, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -951,16 +963,74 @@ namespace Opc.Ua
         internal bool HasFailedNotification => m_eventQueue?.HasFailedNotification == true;
 
         /// <summary>
+        /// The number of the last captured event of the condition and its branches. The caller is in a transition.
+        /// </summary>
+        internal long LastQueuedEvent => m_eventQueue?.LastEvent ?? 0;
+
+        /// <summary>
         /// Delivers the captured events of the condition and its branches in their order.
         /// </summary>
-        /// <param name="wait">
-        /// Whether to wait for the notifications the events wait for and for a delivery that is running. A handler,
-        /// state observer or event sink of the condition does not wait: they would wait for itself.
+        /// <param name="waitFor">
+        /// The event to wait for, see <see cref="LastQueuedEvent"/>, also for the notifications it waits for and for
+        /// a delivery that is running; 0 to wait for nothing. A handler, state observer or event sink of the
+        /// condition does not wait: they would wait for itself.
         /// </param>
         /// <param name="cancellationToken">Cancels the delivery.</param>
-        internal ValueTask DeliverEventsAsync(bool wait, CancellationToken cancellationToken)
+        /// <returns>
+        /// The delivery of later events that goes on after the event to wait for, or null. It does not fail.
+        /// </returns>
+        internal ValueTask<Task?> DeliverEventsAsync(long waitFor, CancellationToken cancellationToken)
         {
-            return m_eventQueue?.DeliverAsync(wait && !IsInCallback, cancellationToken) ?? default;
+            return m_eventQueue?.DeliverAsync(IsInCallback ? 0 : waitFor, cancellationToken) ?? default;
+        }
+
+        /// <summary>
+        /// Leaves a notification or event of a state machine of the condition to the end of the transition: no
+        /// sink runs while the condition is locked.
+        /// </summary>
+        /// <param name="delivery">Notifies the sinks. One runs at a time, in the order of the transitions.</param>
+        /// <returns><c>false</c> if the caller is in no transition and delivers it itself.</returns>
+        internal bool TryDeferDelivery(Action delivery)
+        {
+            ConditionState root = GetRootCondition();
+            if (!root.m_transitionLock.IsHeldByCurrentThread)
+            {
+                return false;
+            }
+            (root.m_deliveries ??= new Queue<Action>()).Enqueue(delivery);
+            return true;
+        }
+
+        /// <summary>
+        /// Runs the deliveries that transitions left, one call at a time. The caller holds no lock.
+        /// </summary>
+        /// <returns>The first failure, or null.</returns>
+        private Exception? RunDeferredDeliveries()
+        {
+            Exception? failure = null;
+            while (true)
+            {
+                Action delivery;
+                lock (m_transitionLock)
+                {
+                    if (m_deliveries!.Count == 0)
+                    {
+                        m_delivering = false;
+                        return failure;
+                    }
+                    delivery = m_deliveries.Dequeue();
+                }
+                try
+                {
+                    using CallbackScope callback = BeginCallback();
+                    delivery();
+                }
+                catch (Exception ex)
+                {
+                    // The other sinks still get theirs.
+                    failure ??= ex;
+                }
+            }
         }
 
         /// <summary>
@@ -1034,9 +1104,15 @@ namespace Opc.Ua
         internal StateNotification LeaveTransition(out bool deliver)
         {
             deliver = false;
+            bool deliverDeferred = false;
             StateNotification notification = default;
             if (--m_transitionDepth == 0)
             {
+                if (m_deliveries is { Count: > 0 } && !m_delivering)
+                {
+                    m_delivering = deliverDeferred = true;
+                }
+
                 // A method whose handler changed something notifies and delivers after it captured its event.
                 // The last of several such methods does it, also for the transitions of other threads.
                 if (ReferenceEquals(t_handled, this))
@@ -1060,6 +1136,10 @@ namespace Opc.Ua
                 }
             }
             m_transitionLock.Exit();
+            if (deliverDeferred && RunDeferredDeliveries() is { } failure)
+            {
+                notification = notification.WithFailure(failure);
+            }
             return notification;
         }
 
@@ -1070,14 +1150,43 @@ namespace Opc.Ua
         /// <param name="queue">The events of the condition.</param>
         /// <param name="changed">The condition and branches to notify.</param>
         /// <param name="number">The number of the notification in the queue.</param>
+        /// <param name="failure">
+        /// The failure of a sink of a state machine, which the caller gets after the notification, or null.
+        /// </param>
         internal readonly struct StateNotification(
-            ConditionState root, ConditionEventQueue queue, List<ConditionState> changed, long number)
+            ConditionState root,
+            ConditionEventQueue queue,
+            List<ConditionState> changed,
+            long number,
+            Exception? failure = null)
         {
+            /// <summary>
+            /// Adds the failure of a sink that ran before.
+            /// </summary>
+            public StateNotification WithFailure(Exception exception)
+            {
+                return new StateNotification(root, queue, changed, number, exception);
+            }
+
             /// <summary>
             /// Notifies the observers.
             /// </summary>
             /// <returns>Whether the caller has to deliver events that waited for it.</returns>
             public bool Notify(ISystemContext context)
+            {
+                bool deliver = NotifyChanged(context);
+                if (failure != null)
+                {
+                    if (deliver)
+                    {
+                        queue.Deliver();
+                    }
+                    ExceptionDispatchInfo.Capture(failure).Throw();
+                }
+                return deliver;
+            }
+
+            private bool NotifyChanged(ISystemContext context)
             {
                 if (changed == null)
                 {
@@ -1106,6 +1215,20 @@ namespace Opc.Ua
             /// <param name="first">The nodes to notify before the others.</param>
             /// <returns>Whether the caller has to deliver events that waited for it.</returns>
             public async ValueTask<bool> NotifyAsync(ISystemContext context, params NodeState?[] first)
+            {
+                bool deliver = await NotifyChangedAsync(context, first).ConfigureAwait(false);
+                if (failure != null)
+                {
+                    if (deliver)
+                    {
+                        await queue.DeliverAsync(0, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    ExceptionDispatchInfo.Capture(failure).Throw();
+                }
+                return deliver;
+            }
+
+            private async ValueTask<bool> NotifyChangedAsync(ISystemContext context, NodeState?[] first)
             {
                 if (changed == null)
                 {
@@ -1183,7 +1306,7 @@ namespace Opc.Ua
         /// <summary>
         /// The lock of <see cref="EnterTransition"/>, for a short access without notifications.
         /// </summary>
-        private protected Lock TransitionLock => GetRootCondition().m_transitionLock;
+        internal Lock TransitionLock => GetRootCondition().m_transitionLock;
 
         /// <summary>
         /// Gets the clock for the times of the condition and its events.
@@ -2035,6 +2158,15 @@ namespace Opc.Ua
         /// </summary>
         private readonly Lock m_transitionLock = new();
         private int m_transitionDepth;
+
+        /// <summary>
+        /// The deliveries of the state machines of the condition for the end of the transition; created with the
+        /// first one. Protected by the transition lock.
+        /// </summary>
+        private Queue<Action>? m_deliveries;
+
+        /// <summary>Whether a thread runs <see cref="m_deliveries"/>.</summary>
+        private bool m_delivering;
 
         /// <summary>The methods that run a handler of the application, protected by the transition lock.</summary>
         private int m_handlers;

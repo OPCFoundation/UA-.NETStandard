@@ -13,20 +13,22 @@ namespace Opc.Ua.Server.Alarms
     /// Evaluates the published values of a variable for a condition.
     /// </summary>
     /// <remarks>
-    /// Each publication of a variable is captured when its monitored items read it, and evaluated after they were
-    /// notified: a client never gets an event before the value that caused it, and a later write does not hide the
-    /// captured one. A value that a synchronous change handler replaces before that is not evaluated, because no
+    /// Each published value of a variable is captured before its monitored items get it, and evaluated after they
+    /// were notified: a client never gets an event before the value that caused it, and a later write does not hide
+    /// the captured one. It is the same value, also if the variable has a value source or read middleware. A value
+    /// that a synchronous change handler replaces before that is not evaluated, because no
     /// client gets it. Later publications and expired timers wait for the notification of the earlier
     /// publications, so the samples are evaluated in their order. A timer
     /// evaluates the last published values, not one that a writer set but did not publish yet. A value whose
     /// publication failed is not evaluated, because the clients may not have it: it and the later samples that
     /// contain it are discarded once the variable was published again. One thread at a time evaluates.
     /// </remarks>
-    internal abstract class SampleMonitor : IAsyncDisposable, INodeStateChangeObserver
+    internal abstract class SampleMonitor : IAsyncDisposable, IPublishedValueObserver
     {
         /// <summary>
         /// Creates the monitor.
         /// </summary>
+        /// <param name="context">The context to read the variables with.</param>
         /// <param name="condition">The condition that depends on the variables.</param>
         /// <param name="input">The variable to evaluate.</param>
         /// <param name="reference">The variable the input is compared with, or null.</param>
@@ -37,6 +39,7 @@ namespace Opc.Ua.Server.Alarms
         /// <param name="logger">The logger.</param>
         /// <param name="onRemoved">Is called when the condition is removed from the address space.</param>
         protected SampleMonitor(
+            ISystemContext context,
             ConditionState condition,
             BaseVariableState input,
             BaseVariableState? reference,
@@ -45,6 +48,7 @@ namespace Opc.Ua.Server.Alarms
             ILogger logger,
             Action<ConditionState> onRemoved)
         {
+            Context = context;
             m_condition = condition;
             m_input = input;
             m_reference = reference;
@@ -53,6 +57,9 @@ namespace Opc.Ua.Server.Alarms
             Logger = logger;
             m_onRemoved = onRemoved;
         }
+
+        /// <inheritdoc/>
+        public ISystemContext Context { get; }
 
         /// <summary>The clock.</summary>
         protected TimeProvider TimeProvider { get; }
@@ -78,7 +85,8 @@ namespace Opc.Ua.Server.Alarms
         protected abstract void Evaluate(Sample sample);
 
         /// <summary>
-        /// Evaluates the current values and starts to follow their changes.
+        /// Evaluates the current values and starts to follow their changes. It does not wait for an asynchronous
+        /// value source.
         /// </summary>
         public virtual void Start()
         {
@@ -87,28 +95,22 @@ namespace Opc.Ua.Server.Alarms
                 m_samplingTimer = TimeProvider.CreateTimer(
                     static state => ((SampleMonitor)state!).Post(SampleKind.Input), this, interval, interval);
             }
-            m_input.AddStateChangeObserver(this);
+            m_input.AddValueObserver(this);
             if (!ReferenceEquals(m_reference, m_input))
             {
-                m_reference?.AddStateChangeObserver(this);
+                m_reference?.AddValueObserver(this);
             }
             m_condition.StateChanged += OnConditionChanged;
-            lock (SyncRoot)
-            {
-                m_publishedInput ??= Read(m_input);
-                if (m_reference != null)
-                {
-                    m_publishedReference ??= Read(m_reference);
-                }
-            }
-            Post(SampleKind.Input);
+
+            // Handles its own errors.
+            _ = ReadCurrentValuesAsync();
         }
 
         /// <inheritdoc/>
         public virtual async ValueTask DisposeAsync()
         {
-            m_input.RemoveStateChangeObserver(this);
-            m_reference?.RemoveStateChangeObserver(this);
+            m_input.RemoveValueObserver(this);
+            m_reference?.RemoveValueObserver(this);
             m_condition.StateChanged -= OnConditionChanged;
             Task idle = Task.CompletedTask;
             lock (SyncRoot)
@@ -158,7 +160,14 @@ namespace Opc.Ua.Server.Alarms
         /// </summary>
         protected void Post(SampleKind kind)
         {
-            if (Capture(kind, null) is { } sample)
+            Sample? sample;
+            bool dropped;
+            lock (SyncRoot)
+            {
+                sample = Capture(kind, null, out dropped);
+            }
+            WarnIf(dropped);
+            if (sample != null)
             {
                 SetState(sample, SampleState.Completed);
             }
@@ -184,57 +193,73 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <inheritdoc/>
-        object? INodeStateChangeObserver.OnStateChanging(NodeState node, NodeStateChangeMasks changes)
+        object? IPublishedValueObserver.OnValuePublishing(BaseVariableState variable, DataValue value, long order)
         {
-            if ((changes & NodeStateChangeMasks.Value) == 0)
-            {
-                return null;
-            }
-            return Capture(
-                !ReferenceEquals(node, m_input) ? SampleKind.Reference
-                : m_samplingTimer != null ? SampleKind.Publication
-                : SampleKind.Input,
-                node);
-        }
-
-        /// <inheritdoc/>
-        void INodeStateChangeObserver.OnStatePublishing(object change)
-        {
-            var sample = (Sample)change;
+            Sample? sample;
+            bool dropped;
             lock (SyncRoot)
             {
-                // The later samples up to the next publication of the variable have its value, too.
-                var variable = (BaseVariableState)sample.Published!; // set for a published change
-                DataValue value = Read(variable);
                 bool isInput = ReferenceEquals(variable, m_input);
-                bool isReference = ReferenceEquals(variable, m_reference);
-                bool found = false;
-                foreach (Sample captured in m_captured)
+                if (order < (isInput ? m_inputOrder : m_referenceOrder))
                 {
-                    if (ReferenceEquals(captured, sample))
-                    {
-                        found = true;
-                    }
-                    else if (!found)
-                    {
-                        continue;
-                    }
-                    else if (ReferenceEquals(captured.Published, variable))
-                    {
-                        return;
-                    }
-                    captured.Input = isInput ? value : captured.Input;
-                    captured.Reference = isReference ? value : captured.Reference;
+                    // The value of a publication that began later is evaluated already.
+                    return null;
                 }
-                m_publishedInput = isInput ? value : m_publishedInput;
-                m_publishedReference = isReference ? value : m_publishedReference;
+                if (isInput)
+                {
+                    (m_publishedInput, m_inputOrder) = (value, order);
+                }
+                if (ReferenceEquals(variable, m_reference))
+                {
+                    (m_publishedReference, m_referenceOrder) = (value, order);
+                }
+                sample = Capture(
+                    !isInput ? SampleKind.Reference
+                    : m_samplingTimer != null ? SampleKind.Publication
+                    : SampleKind.Input,
+                    variable,
+                    out dropped);
             }
+            WarnIf(dropped);
+            return sample;
         }
 
         /// <inheritdoc/>
-        void INodeStateChangeObserver.OnStateChanged(object change, bool failed)
+        void IPublishedValueObserver.OnValuePublished(object publication, bool failed)
         {
-            SetState((Sample)change, failed ? SampleState.Failed : SampleState.Completed);
+            SetState((Sample)publication, failed ? SampleState.Failed : SampleState.Completed);
+        }
+
+        /// <summary>
+        /// Reads the values at the start, unless they are published in the meantime, and evaluates them.
+        /// </summary>
+        private async Task ReadCurrentValuesAsync()
+        {
+            try
+            {
+                DataValue input = await ReadAsync(m_input).ConfigureAwait(false);
+                DataValue reference = m_reference == null ? default : await ReadAsync(m_reference).ConfigureAwait(false);
+                lock (SyncRoot)
+                {
+                    m_publishedInput ??= input;
+                    if (m_reference != null)
+                    {
+                        m_publishedReference ??= reference;
+                    }
+                }
+                Post(SampleKind.Input);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.AlarmEvaluationFailed(ex, m_condition.NodeId);
+            }
+
+            async ValueTask<DataValue> ReadAsync(BaseVariableState variable)
+            {
+                (DataValue value, _) = await variable.ReadObservedValueAsync(Context, CancellationToken.None)
+                    .ConfigureAwait(false);
+                return value;
+            }
         }
 
         /// <summary>
@@ -263,39 +288,31 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Captures the published values. The sample is evaluated once it and all earlier ones are completed.
+        /// Captures the published values. The sample is evaluated once it and all earlier ones are completed. The
+        /// caller holds the lock.
         /// </summary>
         /// <param name="kind">What causes the evaluation.</param>
         /// <param name="published">The variable that publishes its value now, or null.</param>
-        /// <returns>The sample, or null if the monitor is disposed.</returns>
-        private Sample? Capture(SampleKind kind, NodeState? published)
+        /// <param name="dropped">Whether another sample was replaced.</param>
+        /// <returns>
+        /// The sample, or null if the monitor is disposed or still reads the values at the start, which it
+        /// evaluates then.
+        /// </returns>
+        private Sample? Capture(SampleKind kind, BaseVariableState? published, out bool dropped)
         {
-            Sample sample;
-            bool dropped;
-            lock (SyncRoot)
+            dropped = false;
+            if (IsDisposed ||
+                m_publishedInput is not { } input ||
+                (m_reference != null && m_publishedReference == null))
             {
-                if (IsDisposed)
-                {
-                    return null;
-                }
-                if (ReferenceEquals(published, m_input) || m_publishedInput == null)
-                {
-                    m_publishedInput = Read(m_input);
-                }
-                if (m_reference != null &&
-                    (ReferenceEquals(published, m_reference) || m_publishedReference == null))
-                {
-                    m_publishedReference = Read(m_reference);
-                }
-                sample = new Sample(
-                    m_publishedInput.Value, m_publishedReference.GetValueOrDefault(), TimeProvider.GetTimestamp())
-                {
-                    Kind = kind,
-                    Published = published
-                };
-                dropped = Add(m_captured, sample, waits: true);
+                return null;
             }
-            WarnIf(dropped);
+            var sample = new Sample(input, m_publishedReference.GetValueOrDefault(), TimeProvider.GetTimestamp())
+            {
+                Kind = kind,
+                Published = published
+            };
+            dropped = Add(m_captured, sample, waits: true);
             return sample;
         }
 
@@ -410,13 +427,6 @@ namespace Opc.Ua.Server.Alarms
             return true;
         }
 
-        private static DataValue Read(BaseVariableState variable)
-        {
-            // Reads the three attributes in one step: a write between them would mix two samples.
-            ValueReadRequest value = variable.CreateValueReadRequest(default, default);
-            return new DataValue(value.CachedValue, value.CachedStatusCode, value.CachedTimestamp);
-        }
-
         /// <summary>
         /// Evaluates the samples, unless another thread already does.
         /// </summary>
@@ -504,12 +514,6 @@ namespace Opc.Ua.Server.Alarms
         /// </summary>
         protected sealed record class Sample(DataValue Input, DataValue Reference, long Timestamp)
         {
-            /// <summary>The input. Protected by the lock of the monitor while the sample waits.</summary>
-            public DataValue Input { get; set; } = Input;
-
-            /// <summary>The reference. Protected by the lock of the monitor while the sample waits.</summary>
-            public DataValue Reference { get; set; } = Reference;
-
             /// <summary>What caused the evaluation. Protected by the lock of the monitor while the sample waits.</summary>
             public SampleKind Kind { get; set; }
 
@@ -538,9 +542,13 @@ namespace Opc.Ua.Server.Alarms
         private readonly Action<ConditionState> m_onRemoved;
         private ITimer? m_samplingTimer;
 
-        /// <summary>The last published values, or those at the start.</summary>
+        /// <summary>The last published values, or those at the start; null until they were read.</summary>
         private DataValue? m_publishedInput;
         private DataValue? m_publishedReference;
+
+        /// <summary>The order of the last publications.</summary>
+        private long m_inputOrder;
+        private long m_referenceOrder;
 
         /// <summary>The samples that wait for the end of a notification.</summary>
         private readonly LinkedList<Sample> m_captured = new();

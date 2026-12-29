@@ -226,11 +226,20 @@ the message and whether a state must be acknowledged:
 - Severities are between 1 and 1000. The builder rejects other values, also those of an
   imported alarm. A severity property without a value is ignored.
 - Call `MonitorVariable` before the `Evaluate` method. After it, another variable is
-  rejected, because the evaluation would keep the first one.
+  rejected, also another instance with the same `NodeId`, because the evaluation would
+  keep the first one.
 - A bad, non-numeric or non-finite input updates `Quality` and keeps the state.
 - A non-exclusive alarm gets the state of each of its limits, such as `HighState`.
 - Only published values are evaluated, also by `EvaluateRateOfChange`: call
-  `ClearChangeMasks` after you set the variable.
+  `ClearChangeMasks` after you set the variable, or let its value source report the
+  value with `MonitoredValue.ReportAsync`. An evaluation does not ask a source to
+  report: one that only does it for monitored items has to do it for the alarm, too.
+- The alarm evaluates the value the monitored items get, after the value source and the
+  read middleware of the variable. The variable is read once for both. Access levels do
+  not apply to the evaluation. `ClearChangeMasks` waits for a slow value source;
+  `ClearChangeMasksAsync` does not block the thread.
+- If your code changes the state of the alarm directly, the next evaluation continues
+  from it, for example with the deadband of the limit that is active now.
 - An alarm that already has an `OnDelay` or `OffDelay`, for example from an imported
   model, keeps it unless the options set another one.
 - The evaluation starts with the node manager and ends with it. An input that is
@@ -260,7 +269,8 @@ the state.
 one event with the state `Unshelved`, as after a call of `Unshelve`. This includes a
 one-shot shelving that reaches `MaxTimeShelved`. A disabled alarm is unshelved
 without an event. Like the events of the condition methods, this one needs
-`AutoReportStateChanges`, which every `Evaluate` method sets.
+`AutoReportStateChanges`, which every `Evaluate` method sets. If you set `OnShelve` or
+`OnTimedUnshelve` before, your handler stays and has to change the state itself.
 
 ### Reporting a transition
 
@@ -307,7 +317,9 @@ the state in the meantime, the callback runs again with the new one.
 Transitions are applied and their events delivered in order. If another call is
 delivering events or notifying the state-change sinks at the moment, it also delivers
 yours, and your call returns at once. Set `WaitForDelivery` in `AlarmReporterOptions`
-when a call must not end before its own events are delivered. A call from a method
+when a call must not end before its own events are delivered. It does not wait for the
+events of later transitions. If the queue is full and a later event replaces its own, it
+waits for that one. A call from a method
 handler or a sink of the alarm never waits, because the events follow after it.
 
 The events of the condition methods and of an expired shelving take the same path.

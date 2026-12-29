@@ -254,7 +254,7 @@ namespace Opc.Ua.Server.Fluent
         /// Reserves an alarm for one evaluation, whatever builder of this manager registers it.
         /// </summary>
         /// <returns><c>false</c> if the alarm already has an evaluation.</returns>
-        internal bool TryReserveEvaluation(ConditionState alarm)
+        internal bool TryReserveEvaluation(ConditionState alarm, BaseVariableState input)
         {
             lock (m_evaluatedAlarmsLock)
             {
@@ -262,19 +262,20 @@ namespace Opc.Ua.Server.Fluent
                 {
                     return false;
                 }
-                m_evaluatedAlarms.Add(alarm, m_evaluatedAlarms);
+                m_evaluatedAlarms.Add(alarm, input);
                 return true;
             }
         }
 
         /// <summary>
-        /// Returns whether a builder of this manager registered an evaluation of an alarm.
+        /// Returns the variable an evaluation of an alarm uses, which any builder of this manager registered, or
+        /// null.
         /// </summary>
-        internal bool IsEvaluated(ConditionState alarm)
+        internal BaseVariableState? GetEvaluatedInput(ConditionState alarm)
         {
             lock (m_evaluatedAlarmsLock)
             {
-                return m_evaluatedAlarms.TryGetValue(alarm, out _);
+                return m_evaluatedAlarms.TryGetValue(alarm, out BaseVariableState? input) ? input : null;
             }
         }
 
@@ -1863,9 +1864,9 @@ namespace Opc.Ua.Server.Fluent
         private readonly Lock m_evaluatedAlarmsLock = new();
 
         /// <summary>
-        /// The alarms with an evaluation. Holds no reference to an alarm that was deleted.
+        /// The alarms with an evaluation and its input. Holds no reference to an alarm that was deleted.
         /// </summary>
-        private readonly ConditionalWeakTable<ConditionState, object> m_evaluatedAlarms = new();
+        private readonly ConditionalWeakTable<ConditionState, BaseVariableState> m_evaluatedAlarms = new();
         private readonly Lock m_attachedBuildersLock = new();
         private readonly List<NodeManagerBuilder> m_attachedBuilders = [];
         private NodeManagerBuilder? m_activationBuilder;

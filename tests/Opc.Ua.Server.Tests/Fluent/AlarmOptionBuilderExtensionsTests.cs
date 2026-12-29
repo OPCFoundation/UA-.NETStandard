@@ -59,6 +59,41 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task ShelvingKeepsTheHandlersOfTheApplicationAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            IAlarmBuilder<ExclusiveLimitAlarmState> builder = CreateAlarm(manager);
+            AlarmConditionState alarm = builder.Alarm;
+            alarm.OnShelve = static (_, _, _, _, _) => StatusCodes.BadUserAccessDenied;
+            AlarmConditionTimedUnshelveEventHandler timed = static (_, _) => ServiceResult.Good;
+            alarm.OnTimedUnshelve = timed;
+
+            builder.WithShelving(TimeSpan.FromHours(1));
+
+            Assert.That(alarm.OnTimedUnshelve, Is.SameAs(timed));
+            Assert.That(
+                await CallAsync(manager, alarm, alarm.ShelvingState!.OneShotShelve),
+                Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
+            Assert.That(alarm.SuppressedOrShelved?.Value ?? false, Is.False);
+        }
+
+        [Test]
+        public void OptionsKeepTheHandlersOfTheShelvingMethods()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            IAlarmBuilder<ExclusiveLimitAlarmState> builder =
+                CreateAlarm(manager).WithShelving(TimeSpan.FromHours(1));
+            MethodState shelve = builder.Alarm.ShelvingState!.OneShotShelve!;
+            NodeAttributeEventHandler<bool> handler =
+                static (ISystemContext _, NodeState _, ref bool _) => ServiceResult.Good;
+            shelve.OnReadExecutable = handler;
+
+            builder.WithSuppression();
+
+            Assert.That(shelve.OnReadExecutable, Is.SameAs(handler));
+        }
+
+        [Test]
         public async Task ShelvingMethodsWorkAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());

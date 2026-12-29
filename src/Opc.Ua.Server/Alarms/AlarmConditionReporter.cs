@@ -127,18 +127,32 @@ namespace Opc.Ua.Server.Alarms
             }
             cancellationToken.ThrowIfCancellationRequested();
             BeginCall();
+            Task? laterEvents = null;
             try
             {
-                bool caused = await EvaluateCoreAsync(evaluate, cancellationToken).ConfigureAwait(false);
-                if (caused || Alarm.HasQueuedEvents)
+                long caused = await EvaluateCoreAsync(evaluate, null, cancellationToken).ConfigureAwait(false);
+                if (caused != 0 || Alarm.HasQueuedEvents)
                 {
-                    await Alarm.DeliverEventsAsync(caused && m_options.WaitForDelivery, cancellationToken)
-                        .ConfigureAwait(false);
+                    laterEvents = await Alarm.DeliverEventsAsync(
+                        m_options.WaitForDelivery ? caused : 0, cancellationToken).ConfigureAwait(false);
                 }
             }
             finally
             {
-                EndCall();
+                if (laterEvents == null)
+                {
+                    EndCall();
+                }
+                else
+                {
+                    // The disposal waits for the events that other calls left to this one.
+                    _ = laterEvents.ContinueWith(
+                        static (_, state) => ((AlarmConditionReporter)state!).EndCall(),
+                        this,
+                        CancellationToken.None,
+                        TaskContinuationOptions.None,
+                        TaskScheduler.Default);
+                }
             }
         }
 
@@ -147,16 +161,30 @@ namespace Opc.Ua.Server.Alarms
         /// <see cref="ConditionState.DeliverEventsAsync"/>.
         /// </summary>
         /// <param name="transition">The new state.</param>
-        internal async ValueTask UpdateAsync(AlarmTransition transition)
+        /// <param name="applied">Is called when the alarm has the state, before its sinks are notified.</param>
+        internal async ValueTask UpdateAsync(AlarmTransition transition, Action applied)
         {
             BeginCall();
             try
             {
-                await EvaluateCoreAsync(_ => transition, CancellationToken.None).ConfigureAwait(false);
+                await EvaluateCoreAsync(_ => transition, applied, CancellationToken.None).ConfigureAwait(false);
             }
             finally
             {
                 EndCall();
+            }
+        }
+
+        /// <summary>
+        /// Whether something else changed the state of the alarm since the last transition.
+        /// </summary>
+        /// <param name="state">The state the alarm shows now.</param>
+        internal bool HasChangedState(out LimitAlarmStates state)
+        {
+            lock (Alarm.TransitionLock)
+            {
+                state = GetState(Alarm);
+                return state != m_shownState && !m_updatePending;
             }
         }
 
@@ -212,19 +240,26 @@ namespace Opc.Ua.Server.Alarms
         /// <summary>
         /// Evaluates and updates the alarm and notifies its state-change sinks.
         /// </summary>
-        /// <returns>Whether events were queued.</returns>
-        private async ValueTask<bool> EvaluateCoreAsync(
+        /// <param name="evaluate">Returns the new state for the current one.</param>
+        /// <param name="onApplied">Is called when the alarm has the new state, or null.</param>
+        /// <param name="cancellationToken">Cancels before the evaluation.</param>
+        /// <returns>The number of the last event that was queued, or 0.</returns>
+        private async ValueTask<long> EvaluateCoreAsync(
             Func<LimitAlarmStates, AlarmTransition> evaluate,
+            Action? onApplied,
             CancellationToken cancellationToken)
         {
-            bool caused = false;
+            long caused = 0;
             await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!m_updatePending)
                 {
-                    await ReadAlarmAsync().ConfigureAwait(false);
+                    lock (Alarm.TransitionLock)
+                    {
+                        ReadState();
+                    }
                 }
                 bool applied;
                 do
@@ -238,7 +273,12 @@ namespace Opc.Ua.Server.Alarms
                             "The severity of an alarm must be between 1 and 1000.");
                     }
                     transition = transition with { State = Normalize(transition.State) };
-                    await Apply(transition, out applied, out caused).NotifyAsync(m_context).ConfigureAwait(false);
+                    ConditionState.StateNotification notification = Apply(transition, out applied, out caused);
+                    if (applied)
+                    {
+                        onApplied?.Invoke();
+                    }
+                    await notification.NotifyAsync(m_context).ConfigureAwait(false);
                 }
                 while (!applied);
             }
@@ -250,37 +290,25 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Continues from the state the alarm has: it can be restored, or the application can have changed it
-        /// since the last evaluation.
+        /// Acknowledges a new alarm if nobody has to: it never was active. A restored one, which has the EventId of
+        /// its last event, can wait for its acknowledgement. The caller holds the transition lock.
         /// </summary>
-        private async ValueTask ReadAlarmAsync()
+        private void AcknowledgeNewAlarm()
         {
-            Alarm.EnterTransition(m_context);
-            try
+            if (!m_evaluated &&
+                !m_options.RequireAcknowledgement &&
+                m_state == LimitAlarmStates.Inactive &&
+                Alarm.EventId!.Value.IsEmpty &&
+                (!Alarm.AckedState!.Id!.Value || (Alarm.SupportsConfirm() && !Alarm.ConfirmedState!.Id!.Value)))
             {
-                ReadState();
-
-                // Nobody has to acknowledge a new alarm that never was active. A restored one, which has the
-                // EventId of its last event, can wait for its acknowledgement.
-                if (!m_evaluated &&
-                    !m_options.RequireAcknowledgement &&
-                    m_state == LimitAlarmStates.Inactive &&
-                    Alarm.EventId!.Value.IsEmpty &&
-                    (!Alarm.AckedState!.Id!.Value || (Alarm.SupportsConfirm() && !Alarm.ConfirmedState!.Id!.Value)))
-                {
-                    SetAcknowledgement(true);
-                }
+                SetAcknowledgement(true);
+                Alarm.NotifyStateChange(m_context);
             }
-            catch
-            {
-                Alarm.LeaveTransition(out _).Fail();
-                throw;
-            }
-            await Alarm.LeaveTransition(out _).NotifyAsync(m_context).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Reads what a transition is compared with. The caller holds the transition lock.
+        /// Reads what a transition is compared with: the alarm can be restored, or the application can have changed
+        /// it since the last evaluation. The caller holds the transition lock.
         /// </summary>
         private void ReadState()
         {
@@ -371,13 +399,13 @@ namespace Opc.Ua.Server.Alarms
         /// <param name="applied">
         /// Whether the alarm still had the state the transition was evaluated for. Otherwise it is unchanged.
         /// </param>
-        /// <param name="caused">Whether events were queued.</param>
+        /// <param name="caused">The number of the last event that was queued, or 0.</param>
         /// <returns>The notification of the state-change sinks; the events wait for it.</returns>
         private ConditionState.StateNotification Apply(
-            in AlarmTransition transition, out bool applied, out bool caused)
+            in AlarmTransition transition, out bool applied, out long caused)
         {
             applied = true;
-            caused = false;
+            caused = 0;
             Alarm.EnterTransition(m_context);
             try
             {
@@ -389,13 +417,14 @@ namespace Opc.Ua.Server.Alarms
                 }
                 if (applied)
                 {
+                    AcknowledgeNewAlarm();
                     if (m_updatePending || HasChanged(transition))
                     {
                         // An application callback that failed leaves a partly updated alarm: the next evaluation
                         // completes it.
                         bool repeated = m_updatePending;
                         m_updatePending = true;
-                        caused = UpdateAlarm(transition, repeated);
+                        caused = UpdateAlarm(transition, repeated) ? Alarm.LastQueuedEvent : 0;
                         m_updatePending = false;
                         Alarm.NotifyStateChange(m_context);
                     }

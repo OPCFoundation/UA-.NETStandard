@@ -9,12 +9,10 @@ namespace Opc.Ua
 {
     public partial class AcknowledgeableConditionState
     {
-        /// <summary>
-        /// Called after a node is created.
-        /// </summary>
-        protected override void OnAfterCreate(ISystemContext context, NodeState node, CancellationToken ct = default)
+        /// <inheritdoc/>
+        private protected override void BindDefaultMethods(bool created)
         {
-            base.OnAfterCreate(context, node, ct);
+            base.BindDefaultMethods(created);
 
             BindDefault(Acknowledge, method => method.OnCall = (c, m, objectId, eventId, comment) =>
                 new ValueTask<AddCommentMethodStateResult>(
