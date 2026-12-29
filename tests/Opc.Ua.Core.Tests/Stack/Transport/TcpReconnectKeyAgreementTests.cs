@@ -647,8 +647,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         private static Certificate CreatePaddedCertificate(string subject, int paddingSize)
         {
-            using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            var request = new CertificateRequest(subject, ecdsa, HashAlgorithmName.SHA256);
+            // an RSA key: the policy check of the channel applies to every certificate
+            // of the chain, and these are appended to the chain of an RSA policy.
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest(
+                subject, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(
                 new X509Extension(new Oid("1.3.6.1.4.1.311.99999.1"), new byte[paddingSize], false));
             X509Certificate2 x509 = request.CreateSelfSigned(

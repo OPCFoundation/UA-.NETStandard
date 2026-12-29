@@ -1966,10 +1966,13 @@ namespace Opc.Ua.Bindings
         /// <remarks>
         /// OPC 10000-4 §6.1.3 (Security Policy Check) and OPC 10000-6 §6.1:
         /// MinAsymmetricKeyLength and MaxAsymmetricKeyLength apply to every
-        /// certificate of the chain, issuers included, and the leaf has to
-        /// carry a key of the policy's family. A curve policy also accepts a
-        /// leaf on the larger curve of the same family (a P-384 certificate
-        /// on ECC_nistP256), which the spec allows. The failure is
+        /// certificate of the chain, and every certificate of the chain, the
+        /// issuers included, has to carry a key the policy allows. A curve
+        /// policy also accepts the larger curve of the same family (a P-384
+        /// certificate on ECC_nistP256), and a ML-DSA policy a stronger
+        /// parameter set, which the spec allows. Only the certificates the
+        /// peer sent are seen here; the certificate validator applies the
+        /// same rule to the issuers it finds in the stores. The failure is
         /// Bad_CertificatePolicyCheckFailed, reported to the peer as
         /// Bad_SecurityChecksFailed.
         /// </remarks>
@@ -2003,16 +2006,14 @@ namespace Opc.Ua.Bindings
                     case CertificateKeyFamily.RSA:
                         if (algorithm != CertificateKeyAlgorithm.RSA)
                         {
-                            if (leaf)
-                            {
-                                throw ServiceResultException.Create(
-                                    StatusCodes.BadCertificatePolicyCheckFailed,
-                                    "The sender certificate has no RSA key as security policy {0} requires.",
-                                    policy.Name);
-                            }
-
-                            // the key length window is defined for RSA keys only.
-                            break;
+                            // an issuer of another algorithm is not allowed either: the
+                            // policy names one signature algorithm for the whole chain.
+                            throw ServiceResultException.Create(
+                                StatusCodes.BadCertificatePolicyCheckFailed,
+                                "The {0} certificate '{1}' has no RSA key as security policy {2} requires.",
+                                leaf ? "sender" : "issuer",
+                                certificate.Subject,
+                                policy.Name);
                         }
 
                         int keySize = CryptoUtils.GetRsaPublicKeySize(certificate);
@@ -2030,25 +2031,34 @@ namespace Opc.Ua.Bindings
                         }
                         break;
                     case CertificateKeyFamily.ECC:
-                        if (leaf && !IsCurveAllowed(policy.CertificateKeyAlgorithm, algorithm))
+                        // the issuers too: the curve of the policy or the larger
+                        // curve of the same family.
+                        if (!IsCurveAllowed(policy.CertificateKeyAlgorithm, algorithm))
                         {
                             throw ServiceResultException.Create(
                                 StatusCodes.BadCertificatePolicyCheckFailed,
-                                "The sender certificate key ({0}) is not allowed by security policy {1}.",
+                                "The key ({0}) of the {1} certificate '{2}' is not allowed by security policy {3}.",
                                 algorithm,
+                                leaf ? "sender" : "issuer",
+                                certificate.Subject,
                                 policy.Name);
                         }
                         break;
                     case CertificateKeyFamily.MLDSA:
                         // the certificate type does not name the parameter set of the key:
                         // it has to be the one of the policy or a stronger one.
-                        if (leaf && !CryptoUtils.IsMLDsaKeyAllowed(policy.CertificateKeyAlgorithm, algorithm))
+                        // The issuers too: a certificate issued by an RSA or ECDSA
+                        // CA, or by a weaker ML-DSA CA, is not authenticated with
+                        // the algorithm of the policy.
+                        if (!CryptoUtils.IsMLDsaKeyAllowed(policy.CertificateKeyAlgorithm, algorithm))
                         {
                             throw ServiceResultException.Create(
                                 StatusCodes.BadCertificatePolicyCheckFailed,
-                                "The sender certificate key ({0}) is not allowed by security policy {1}, " +
-                                "which requires at least {2}.",
+                                "The key ({0}) of the {1} certificate '{2}' is not allowed by security policy {3}, " +
+                                "which requires at least {4}.",
                                 algorithm,
+                                leaf ? "sender" : "issuer",
+                                certificate.Subject,
                                 policy.Name,
                                 policy.CertificateKeyAlgorithm);
                         }

@@ -270,6 +270,14 @@ namespace Opc.Ua
 
         private bool m_rejectSHA1SignedCertificates;
 
+        private static string DescribeKey(Certificate certificate)
+        {
+            CertificateKeyAlgorithm algorithm = CryptoUtils.GetCertificateKeyAlgorithm(certificate);
+            return algorithm == CertificateKeyAlgorithm.None
+                ? certificate.GetKeyAlgorithm()
+                : algorithm.ToString();
+        }
+
         /// <summary>
         /// if certificates with unknown revocation status should be rejected.
         /// </summary>
@@ -1280,6 +1288,40 @@ namespace Opc.Ua
                             null,
                             sresult);
                     }
+                }
+
+                // Every SecurityPolicy names one asymmetric signature algorithm for
+                // the whole chain, so each issuer has to have a key of the same
+                // algorithm as the certificate it signed, or a stronger key of the
+                // same kind. Checked on the path built from the stores: the peer
+                // may send the leaf alone. The key length checks below happen to
+                // reject an RSA certificate of an ECDSA CA and the reverse; nothing
+                // else stops a trusted RSA or ECDSA CA, or a weaker ML-DSA CA, from
+                // vouching for a ML-DSA certificate. A certificate validated for
+                // signing (a user identity token, an onboarding ticket) is not bound
+                // to a SecurityPolicy and keeps its issuer-independent checks.
+                Certificate subject = certificate;
+                foreach (CertificateIssuerReference issuer in
+                    options?.ValidateForSigning == true ? [] : issuers)
+                {
+                    if (!CryptoUtils.IsIssuerKeyAllowed(subject, issuer.Certificate))
+                    {
+                        sresult = new ServiceResult(
+                            null,
+                            StatusCodes.BadCertificatePolicyCheckFailed,
+                            LocalizedText.From(Utils.Format(
+                                "The key of the issuer '{0}' ({1}) is not of the same algorithm as, " +
+                                "or is weaker than, the key of the certificate '{2}' ({3}) it issued.",
+                                issuer.Certificate.Subject,
+                                DescribeKey(issuer.Certificate),
+                                subject.Subject,
+                                DescribeKey(subject))),
+                            null,
+                            sresult);
+                        break;
+                    }
+
+                    subject = issuer.Certificate;
                 }
 
                 // check if minimum requirements are met

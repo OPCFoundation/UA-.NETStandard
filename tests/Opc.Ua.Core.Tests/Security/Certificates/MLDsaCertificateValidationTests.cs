@@ -519,6 +519,78 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             Assert.That(result.IsValid, Is.True, result.StatusCode.ToString());
         }
 
+        /// <summary>
+        /// A CA with a stronger parameter set may issue the certificate; a CA
+        /// with a weaker one may not, although its signature verifies.
+        /// </summary>
+        [TestCase(MLDsaParameterSet.MLDsa87, true)]
+        [TestCase(MLDsaParameterSet.MLDsa44, false)]
+        public async Task IssuerHasToHaveAtLeastTheParameterSetOfTheCertificateAsync(
+            MLDsaParameterSet issuerParameterSet,
+            bool expected)
+        {
+            using Certificate root = s_factory
+                .CreateCertificate("CN=ML-DSA Other Root CA, O=OPC Foundation")
+                .SetNotBefore(DateTime.UtcNow.AddDays(-1))
+                .SetLifeTime(24)
+                .SetCAConstraint(0)
+                .SetMLDsaParameterSet(issuerParameterSet)
+                .CreateForMLDsa();
+            using Certificate leaf = CreateApplication("CN=ML-DSA Client Of Other Root, O=OPC Foundation", root);
+            Assert.That(CryptoUtils.GetCertificateKeyAlgorithm(leaf), Is.EqualTo(CertificateKeyAlgorithm.MLDsa65));
+
+            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            await AddAsync(manager.TrustedStore, root, s_issuer.RevokeCertificates(root, null!, null!))
+                .ConfigureAwait(false);
+            CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
+
+            CertificateValidationResult result = await ValidateAsync(validator, leaf).ConfigureAwait(false);
+            Assert.That(result.IsValid, Is.EqualTo(expected), result.StatusCode.ToString());
+            if (!expected)
+            {
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificatePolicyCheckFailed));
+            }
+        }
+
+#if NET10_0_OR_GREATER
+#pragma warning disable SYSLIB5006
+        /// <summary>
+        /// A ML-DSA certificate issued by a trusted ECDSA CA is not authenticated
+        /// with a quantum-resistant algorithm: whoever can forge the signature of
+        /// the CA can create it. The certificate builder of the stack refuses to
+        /// issue such a certificate, a CA outside the stack does not.
+        /// </summary>
+        [Test]
+        public async Task CertificateIssuedByATrustedEcdsaCaIsRejectedAsync()
+        {
+            using Certificate ca = s_factory
+                .CreateCertificate("CN=ECDSA Root CA, O=OPC Foundation")
+                .SetNotBefore(DateTime.UtcNow.AddDays(-1))
+                .SetLifeTime(24)
+                .SetCAConstraint(0)
+                .SetECCurve(ECCurve.NamedCurves.nistP384)
+                .CreateForECDsa();
+
+            using MLDsa key = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
+            var request = new CertificateRequest(
+                new X500DistinguishedName("CN=ML-DSA Client Of ECDSA CA, O=OPC Foundation"),
+                PublicKey.CreateFromSubjectPublicKeyInfo(key.ExportSubjectPublicKeyInfo(), out _),
+                HashAlgorithmName.SHA384);
+            using Certificate leaf = IssuerKeyAlgorithmTests.IssueWithPlatform(request, ca);
+            Assert.That(CryptoUtils.GetCertificateKeyAlgorithm(leaf), Is.EqualTo(CertificateKeyAlgorithm.MLDsa65));
+
+            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            await AddAsync(manager.TrustedStore, ca, s_issuer.RevokeCertificates(ca, null!, null!))
+                .ConfigureAwait(false);
+            CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
+
+            CertificateValidationResult result = await ValidateAsync(validator, leaf).ConfigureAwait(false);
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificatePolicyCheckFailed));
+        }
+#pragma warning restore SYSLIB5006
+#endif
+
         private static async Task<CertificateValidationResult> ValidateAsync(
             CertificateManager validator,
             Certificate certificate,

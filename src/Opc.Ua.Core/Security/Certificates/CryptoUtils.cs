@@ -138,6 +138,54 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether a certificate with the key <paramref name="issuer"/> may issue
+        /// a certificate with the key <paramref name="subject"/>.
+        /// </summary>
+        /// <remarks>
+        /// Every SecurityPolicy of OPC 10000-7 names one asymmetric signature
+        /// algorithm for the whole chain, so an issuer has to have a key of the
+        /// same algorithm as the certificate it signs. The only variation is a
+        /// stronger key of the same kind: the larger curve of the same family
+        /// (nistP256 under nistP384, but not under brainpoolP256r1) or a ML-DSA
+        /// parameter set of a higher category. A chain that mixes algorithms is
+        /// only as strong as its weakest signature: a ML-DSA certificate issued
+        /// by an RSA or ECDSA CA is not authenticated with a quantum-resistant
+        /// algorithm.
+        /// </remarks>
+        internal static bool IsIssuerKeyAllowed(Certificate subject, Certificate issuer)
+        {
+            CertificateKeyAlgorithm subjectKey = GetCertificateKeyAlgorithm(subject);
+            CertificateKeyAlgorithm issuerKey = GetCertificateKeyAlgorithm(issuer);
+
+            switch (subjectKey)
+            {
+                case CertificateKeyAlgorithm.RSA:
+                    return issuerKey == CertificateKeyAlgorithm.RSA;
+                case CertificateKeyAlgorithm.NistP256:
+                    return issuerKey is CertificateKeyAlgorithm.NistP256 or CertificateKeyAlgorithm.NistP384;
+                case CertificateKeyAlgorithm.NistP384:
+                    return issuerKey == CertificateKeyAlgorithm.NistP384;
+                case CertificateKeyAlgorithm.BrainpoolP256r1:
+                    return issuerKey is CertificateKeyAlgorithm.BrainpoolP256r1 or
+                        CertificateKeyAlgorithm.BrainpoolP384r1;
+                case CertificateKeyAlgorithm.BrainpoolP384r1:
+                    return issuerKey == CertificateKeyAlgorithm.BrainpoolP384r1;
+                case CertificateKeyAlgorithm.MLDsa44:
+                case CertificateKeyAlgorithm.MLDsa65:
+                case CertificateKeyAlgorithm.MLDsa87:
+                    return IsMLDsaKeyAllowed(subjectKey, issuerKey);
+                default:
+                    // a key that is not classified (an Edwards curve, for example):
+                    // the issuer has to be unclassified too and of the same kind.
+                    return issuerKey == subjectKey &&
+                        string.Equals(
+                            subject.GetKeyAlgorithm(),
+                            issuer.GetKeyAlgorithm(),
+                            StringComparison.Ordinal);
+            }
+        }
+
+        /// <summary>
         /// Returns the NodeId for the certificate type for the specified certificate.
         /// </summary>
         public static NodeId GetEccCertificateTypeId(Certificate certificate)
