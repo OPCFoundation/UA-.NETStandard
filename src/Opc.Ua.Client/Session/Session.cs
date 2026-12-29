@@ -1940,17 +1940,23 @@ namespace Opc.Ua.Client
 
                 try
                 {
+                    // A cancelled open must not wait for a Server that no longer answers,
+                    // also when it is cancelled while this waits already.
+                    using var closeTimeout = new CancellationTokenSource();
+                    using CancellationTokenRegistration cancelled = ct.Register(
+                        static state => ((CancellationTokenSource)state!).CancelAfter(s_cancelledOpenCloseTimeout),
+                        closeTimeout);
                     if (IsServerSessionRetained)
                     {
                         // The fence blocks the regular close, but this attempt created the
                         // server session, which is not the retained one.
-                        await CloseLateServerSessionAsync(serviceClient, sessionId, sessionCookie)
-                            .ConfigureAwait(false);
+                        await CloseLateServerSessionAsync(
+                            serviceClient, sessionId, sessionCookie, closeTimeout.Token).ConfigureAwait(false);
                     }
                     else
                     {
-                        await serviceClient.CloseSessionAsync(null, false, CancellationToken.None)
-                            .ConfigureAwait(false);
+                        await serviceClient.CloseSessionAsync(
+                            null, false, closeTimeout.Token).ConfigureAwait(false);
                     }
                 }
                 catch (Exception e)
@@ -3923,6 +3929,12 @@ namespace Opc.Ua.Client
             bool resetReconnect = false;
             bool publishingPaused = false;
             bool reused = false;
+
+            // A channel recovery that is still activating this session on the Server being
+            // left would refuse the switch or change the session while it runs.
+            using IDisposable? abandonedRecovery = expectedPeerUri == null
+                ? null
+                : await AbandonChannelRecoveryAsync(oldManagedLease, ct).ConfigureAwait(false);
             await m_reconnectLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -3992,6 +4004,7 @@ namespace Opc.Ua.Client
                         Reconnecting = false;
                         resetReconnect = false;
                         m_reconnectLock.Release();
+                        abandonedRecovery?.Dispose();
                         await ReconnectManagedChannelAsync(manager, oldManagedLease, budget, ct, connection)
                             .ConfigureAwait(false);
                         return;
@@ -4282,6 +4295,9 @@ namespace Opc.Ua.Client
 
                 if (recreateSubscriptions && (!networkRecovery || !reused))
                 {
+                    // The time limit of an earlier recovery that was replaced before it
+                    // restored the subscriptions does not apply to this one.
+                    Volatile.Write(ref m_deferredRecoveryDeadline, null);
                     m_pendingSubscriptionRecovery = new PendingSubscriptionRecovery(previousSessionId, reused);
                     if (recoveryClient == null)
                     {
@@ -4290,6 +4306,7 @@ namespace Opc.Ua.Client
                 }
 
                 managedLeaseActivated = true;
+                CompleteChannelSwitch(endsAbandonment: abandonedRecovery != null);
                 if (newManagedLease != null &&
                     oldManagedLease != null &&
                     !ReferenceEquals(oldManagedLease, newManagedLease) &&
@@ -4315,6 +4332,8 @@ namespace Opc.Ua.Client
                     if (oldManagedLease != null &&
                         !ReferenceEquals(oldManagedLease, newManagedLease))
                     {
+                        // Its callbacks were turned away while the new lease was bound.
+                        Volatile.Write(ref m_channelReactivationSkipped, true);
                         m_managedChannel = oldManagedLease;
                         InitializeChannel(oldManagedLease);
                     }
@@ -4335,7 +4354,8 @@ namespace Opc.Ua.Client
                     // The client no longer holds the previous session, so it is closed now.
                     await RetireServerSessionAsync(
                         retired,
-                        disposeChannel: !ReferenceEquals(retired.Channel, m_managedChannel)).ConfigureAwait(false);
+                        disposeChannel: !ReferenceEquals(retired.Channel, m_managedChannel),
+                        ct).ConfigureAwait(false);
                 }
                 throw;
             }
@@ -4367,7 +4387,7 @@ namespace Opc.Ua.Client
 
             if (retired != null)
             {
-                await RetireAfterSubscriptionRecoveryAsync(retired).ConfigureAwait(false);
+                await RetireAfterSubscriptionRecoveryAsync(retired, ct).ConfigureAwait(false);
             }
 
             if (reused)
@@ -4512,7 +4532,7 @@ namespace Opc.Ua.Client
 
             if (recovered)
             {
-                await RetirePendingServerSessionAsync().ConfigureAwait(false);
+                await RetirePendingServerSessionAsync(ct).ConfigureAwait(false);
             }
         }
 
@@ -5194,6 +5214,7 @@ namespace Opc.Ua.Client
                         manager.OnSessionReactivated();
                         manager.RecordReactivatedValueRefresh();
                     }
+                    Volatile.Write(ref m_channelReactivationSkipped, false);
                     Reconnecting = false;
                     resetReconnect = false;
                     m_reconnectLock.Release();
@@ -8192,6 +8213,7 @@ namespace Opc.Ua.Client
         /// teardown continues without blocking.
         /// </summary>
         private static readonly TimeSpan s_keepAliveStopTimeout = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan s_cancelledOpenCloseTimeout = TimeSpan.FromSeconds(1);
 
         private sealed class RecoveryDiscoveryClient(ITransportChannel channel, ITelemetryContext telemetry)
             : DiscoveryClient(channel, telemetry)
