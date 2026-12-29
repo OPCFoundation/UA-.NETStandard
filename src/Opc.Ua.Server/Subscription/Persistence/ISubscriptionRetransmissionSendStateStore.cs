@@ -63,4 +63,30 @@ namespace Opc.Ua.Server
             uint firstUnsentSequenceNumber,
             IReadOnlyDictionary<uint, ArrayOf<int>>? optionalNotificationIndices);
     }
+
+    /// <summary>
+    /// Commits notification changes and their first-delivery state as one recoverable update.
+    /// A replica must see either the previous commit or the complete new commit.
+    /// </summary>
+    public interface ISubscriptionRetransmissionCommitStore :
+        ISubscriptionRetransmissionDeltaStore, ISubscriptionRetransmissionOmissionStore
+    {
+        /// <summary>
+        /// Applies removals before additions, then publishes the new sequence and eligibility
+        /// metadata together with those payloads. An unchanged payload need not be rewritten.
+        /// </summary>
+        /// <param name="subscriptionId">The subscription identifier.</param>
+        /// <param name="nextSequenceNumber">The next sequence number to assign.</param>
+        /// <param name="addedMessages">New or replacement notification messages.</param>
+        /// <param name="removedSequenceNumbers">Sequence numbers removed before additions.</param>
+        /// <param name="firstUnsentSequenceNumber">The oldest unsent message, or zero if none.</param>
+        /// <param name="optionalNotificationIndices">All remaining eligible positions, or null if none.</param>
+        void CommitRetransmissionState(
+            uint subscriptionId,
+            uint nextSequenceNumber,
+            ArrayOf<NotificationMessage> addedMessages,
+            ArrayOf<uint> removedSequenceNumbers,
+            uint firstUnsentSequenceNumber,
+            IReadOnlyDictionary<uint, ArrayOf<int>>? optionalNotificationIndices);
+    }
 }

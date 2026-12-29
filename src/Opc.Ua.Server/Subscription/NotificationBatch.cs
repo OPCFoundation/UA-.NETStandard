@@ -148,19 +148,27 @@ namespace Opc.Ua.Server
                     hasMoreValuesToPublish = native.PublishBatch(
                         context, m_dataChanges, m_dataChangeDiagnostics, notificationLimit, this);
                 }
-                else
+                else if (monitoredItem is IOptionalDataChangeMonitoredItem { AttributeId: Attributes.Value } custom)
                 {
                     int previousCount = m_dataChanges.Count;
-                    bool optional = MonitoredItemFastPath.CanOmitValue(monitoredItem);
-                    hasMoreValuesToPublish = monitoredItem.Publish(
-                        context, m_dataChanges, m_dataChangeDiagnostics, m_events, notificationLimit, m_logger);
-                    if (optional)
+                    hasMoreValuesToPublish = custom.PublishWithOmissionPolicy(
+                        context, m_dataChanges, m_dataChangeDiagnostics, notificationLimit, m_logger,
+                        out ArrayOf<bool> optionalValues);
+                    if (optionalValues.Count == m_dataChanges.Count - previousCount)
                     {
-                        for (int i = previousCount; i < m_dataChanges.Count; i++)
+                        for (int i = 0; i < optionalValues.Count; i++)
                         {
-                            MarkOptional(i);
+                            if (optionalValues[i])
+                            {
+                                MarkOptional(previousCount + i);
+                            }
                         }
                     }
+                }
+                else
+                {
+                    hasMoreValuesToPublish = monitoredItem.Publish(
+                        context, m_dataChanges, m_dataChangeDiagnostics, m_events, notificationLimit, m_logger);
                 }
 
                 // if item has more values to publish leave it at the front of the list

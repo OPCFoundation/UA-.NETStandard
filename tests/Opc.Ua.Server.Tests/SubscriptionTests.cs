@@ -3794,13 +3794,59 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A custom sampled item opts into omission through its variable, without diagnostics.
+        /// Only an explicit per-sample opt-in permits omission, even for an optional current source.
         /// </summary>
-        [Test]
-        public async Task PublishOmitsOptionalValueFromCustomSampledItemAsync()
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task PublishOmitsOptionalValueFromCustomSampledItemAsync(bool reportsPolicy)
         {
-            var reduced = await PublishCustomSampleAsync(512, null, omitted: true).ConfigureAwait(false);
-            Assert.That(reduced.Total, Is.LessThanOrEqualTo(512));
+            var result = await PublishCustomSampleAsync(512, null, reportsPolicy, reportsPolicy).ConfigureAwait(false);
+            Assert.That(result.Total <= 512, Is.EqualTo(reportsPolicy));
+        }
+
+        /// <summary>
+        /// Old-source and final samples remain required even when their neighbor can be dropped.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PublishHonorsOnlyAlignedCustomSamplePoliciesAsync(bool wrongLength)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            var item = new Mock<IOptionalDataChangeMonitoredItem>();
+            item.SetupGet(i => i.Id).Returns(1);
+            item.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
+            item.SetupGet(i => i.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
+            item.SetupGet(i => i.AttributeId).Returns(Attributes.Value);
+            item.SetupGet(i => i.ManagerHandle).Returns(OptionalValueHandle(1));
+            item.SetupGet(i => i.IsReadyToPublish).Returns(true);
+            DataValue[] samples = [LargeSample(clock, 1), LargeSample(clock, 2), LargeSample(clock, 3)];
+            item.Setup(i => i.PublishWithOmissionPolicy(
+                    It.IsAny<OperationContext>(), It.IsAny<Queue<MonitoredItemNotification>>(),
+                    It.IsAny<Queue<DiagnosticInfo>>(), It.IsAny<uint>(),
+                    It.IsAny<Microsoft.Extensions.Logging.ILogger>(),
+                    out It.Ref<ArrayOf<bool>>.IsAny))
+                .Returns(new PublishWithPolicy((
+                    OperationContext _, Queue<MonitoredItemNotification> values, Queue<DiagnosticInfo> diagnostics,
+                    uint _, Microsoft.Extensions.Logging.ILogger _, out ArrayOf<bool> optional) =>
+                {
+                    foreach (DataValue sample in samples)
+                    {
+                        values.Enqueue(new MonitoredItemNotification { ClientHandle = 1, Value = sample });
+                        diagnostics.Enqueue(null!);
+                    }
+                    optional = wrongLength ? [true] : [false, true, false];
+                    return false;
+                }));
+            await RegisterMonitoredItemsAsync(subscription, item.Object).ConfigureAwait(false);
+            AdvancePublishTimer(subscription, clock);
+            using OperationContext context = BudgetContext(9000);
+            NotificationMessage message = subscription.Publish(context, out _, out _)!;
+            DataChangeNotification changes = GetChanges(message, 3);
+            AssertSample(changes.MonitoredItems[0], 1, samples[0], omitted: false);
+            AssertSample(changes.MonitoredItems[1], 1, samples[1], omitted: !wrongLength);
+            AssertSample(changes.MonitoredItems[2], 1, samples[2], omitted: false);
         }
 
         /// <summary>
@@ -4056,14 +4102,33 @@ namespace Opc.Ua.Server.Tests
             return EncodeNotification(message).Length + sizeof(uint); // One available sequence number.
         }
 
+        private delegate bool PublishWithPolicy(
+            OperationContext context, Queue<MonitoredItemNotification> values, Queue<DiagnosticInfo> diagnostics,
+            uint limit, Microsoft.Extensions.Logging.ILogger logger, out ArrayOf<bool> optional);
+
         private async Task<(int WithoutStrings, int Total)> PublishCustomSampleAsync(
-            int budget, string? symbol, bool omitted)
+            int budget, string? symbol, bool omitted, bool reportsPolicy = true)
         {
             var clock = new FakeTimeProvider();
             using var queueFactory = ConfigureBudgetQueues();
             using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
             DataValue sample = LargeSample(clock, 7);
             var item = new Mock<ISampledDataChangeMonitoredItem>().WithDataChangeFacet();
+            if (reportsPolicy)
+            {
+                item.As<IOptionalDataChangeMonitoredItem>().Setup(i => i.PublishWithOmissionPolicy(
+                        It.IsAny<OperationContext>(), It.IsAny<Queue<MonitoredItemNotification>>(),
+                        It.IsAny<Queue<DiagnosticInfo>>(), It.IsAny<uint>(),
+                        It.IsAny<Microsoft.Extensions.Logging.ILogger>(), out It.Ref<ArrayOf<bool>>.IsAny))
+                    .Returns(new PublishWithPolicy((
+                        OperationContext ctx, Queue<MonitoredItemNotification> values,
+                        Queue<DiagnosticInfo> diagnostics,
+                        uint limit, Microsoft.Extensions.Logging.ILogger logger, out ArrayOf<bool> optional) =>
+                    {
+                        optional = [true];
+                        return item.Object.Publish(ctx, values, diagnostics, limit, logger);
+                    }));
+            }
             item.SetupGet(i => i.Id).Returns(1);
             item.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             item.SetupGet(i => i.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);

@@ -19,18 +19,6 @@ namespace Opc.Ua.Server
     internal static class MonitoredItemFastPath
     {
         /// <summary>
-        /// Custom implementations expose their source through the sampled data change interface.
-        /// </summary>
-        public static bool CanOmitValue(IMonitoredItem item)
-        {
-            return (item as ISampledDataChangeMonitoredItem ?? item.DataChangeItem) is
-            {
-                AttributeId: Attributes.Value,
-                ManagerHandle.Node: BaseVariableState { OmitValueOnResponseOverflow: true }
-            };
-        }
-
-        /// <summary>
         /// Returns the server's own data change item behind <paramref name="item"/>.
         /// </summary>
         public static bool TryGetNative(

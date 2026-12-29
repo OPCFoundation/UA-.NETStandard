@@ -126,6 +126,59 @@ namespace Opc.Ua
         /// and cannot be replaced after the upgrade.
         /// </summary>
         internal IUserIdentity? WssBearerIdentity { get; init; }
+
+        /// <summary>
+        /// The locales received with the request, most preferred first: those of the
+        /// SessionlessInvoke envelope (OPC 10000-4 §6.3.2), the Accept-Language header
+        /// (OPC 10000-6 §7.4.2) or the LocaleIds of an OpenAPI message (G.3). They are
+        /// untrusted input and apply to requests without a Session; the locales of a Session
+        /// are those of ActivateSession.
+        /// </summary>
+        internal ArrayOf<string?> LocaleIds
+        {
+            get => m_localeIds;
+            init => m_localeIds = value;
+        }
+
+        /// <summary>
+        /// The user name and password the transport received with the request, the Basic
+        /// scheme of the Authorization header (OPC 10000-6 §7.4.2). They are not checked yet
+        /// and apply to requests without a Session.
+        /// </summary>
+        internal UserNameIdentityTokenHandler? BasicCredentials { get; init; }
+
+        /// <summary>
+        /// The urisVersion of the SessionlessInvoke envelope that carried the request
+        /// (OPC 10000-4 §6.3.2), 0 when the envelope listed the URIs instead, or <c>null</c>
+        /// for a request that was sent without an envelope. It is untrusted input.
+        /// </summary>
+        /// <remarks>
+        /// Kept here and not in the <see cref="RequestLifetime"/>, which every request
+        /// allocates: only a request in an envelope gets a context of its own.
+        /// </remarks>
+        internal uint? SessionlessInvokeUrisVersion { get; private set; }
+
+        /// <summary>
+        /// Returns the context of one request of a channel that carries many.
+        /// </summary>
+        /// <param name="localeIds">The locales the request names, or none to keep those of
+        /// this context.</param>
+        /// <param name="sessionlessInvokeUrisVersion">The
+        /// <see cref="SessionlessInvokeUrisVersion"/> of the request.</param>
+        internal SecureChannelContext ForRequest(
+            ArrayOf<string?> localeIds,
+            uint? sessionlessInvokeUrisVersion = null)
+        {
+            var context = (SecureChannelContext)MemberwiseClone();
+            if (localeIds.Count > 0)
+            {
+                context.m_localeIds = localeIds;
+            }
+            context.SessionlessInvokeUrisVersion = sessionlessInvokeUrisVersion;
+            return context;
+        }
+
+        private ArrayOf<string?> m_localeIds;
     }
 
     /// <summary>

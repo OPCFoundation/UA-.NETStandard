@@ -249,7 +249,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     new StringReader(xml),
                     CoreUtils.DefaultXmlReaderSettings()),
                 context);
-            decoder.InheritDecodingState([0, 3], null, 0);
+            decoder.InheritDecodingState([0, 3], null, 0, new DecoderRecoveries());
             decoder.PushNamespace(kNs);
 
             NodeId value = decoder.ReadNodeId("NodeId");

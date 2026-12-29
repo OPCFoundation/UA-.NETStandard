@@ -20,6 +20,100 @@ namespace Opc.Ua.Server.Tests
     public class SentMessageQueueTests
     {
         /// <summary>
+        /// A bad hint is not a reason to discard the original payload or block a newer message.
+        /// </summary>
+        [TestCase("missing")]
+        [TestCase("negative")]
+        [TestCase("pastEnd")]
+        [TestCase("duplicate")]
+        [TestCase("unordered")]
+        [TestCase("badCandidate")]
+        [TestCase("badRequired")]
+        public void UnusableOmissionHintsDoNotBlockLaterPublish(string scenario)
+        {
+            var large = new DataValue(Variant.From(ByteString.From(new byte[4096])));
+            var invalid = new DataValue(Variant.From(new ExtensionObject(new ExpandedNodeId(1u), "{}")));
+            DataValue first = scenario == "badCandidate" ? invalid : large;
+            DataValue second = scenario == "badRequired" ? invalid : new DataValue(42);
+            NotificationMessage original = CreateMessage(1);
+            if (scenario != "missing")
+            {
+                original.NotificationData = [new ExtensionObject(new DataChangeNotification
+                {
+                    MonitoredItems =
+                    [
+                        new MonitoredItemNotification { ClientHandle = 1, Value = first },
+                        new MonitoredItemNotification { ClientHandle = 2, Value = second }
+                    ]
+                })];
+            }
+            ArrayOf<int> indices = scenario switch
+            {
+                "negative" => [-1],
+                "pastEnd" => [0, 2],
+                "duplicate" => [0, 0],
+                "unordered" => [1, 0],
+                _ => [0]
+            };
+            var queue = SentMessageQueue.CreateRestored(
+                () => 1, 2, null, Mock.Of<ILogger>(), [original, CreateMessage(2)], 3, 0,
+                new Dictionary<uint, ArrayOf<int>> { [1] = indices });
+            var server = new Mock<IServerContext>();
+            server.SetupGet(s => s.MessageContext)
+                .Returns(ServiceMessageContext.Create(NUnitTelemetryContext.Create()));
+            using var context = new OperationContext(Mock.Of<ISession>(), DiagnosticsMasks.None);
+            context.Execution.StartResponseBudget(256);
+            var budget = new NotificationBudget(context, server.Object);
+            NotificationMessage? selected = queue.TryDequeueQueued([], false, out bool more, out var lease, budget);
+            try
+            {
+                Assert.That(more, Is.True);
+                Assert.That(selected!.IsEqual(original), Is.True);
+                Assert.That(lease!.OptionalIndices, Is.Null);
+                Assert.That(queue.FindForRepublish(1)!.IsEqual(original), Is.True);
+                NotificationMessage? next = queue.TryDequeueQueued([], false, out more, out var nextLease, budget);
+                nextLease?.Release();
+                Assert.That(next!.SequenceNumber, Is.EqualTo(2u));
+                Assert.That(more, Is.False);
+            }
+            finally
+            {
+                lease?.Release();
+                queue.Clear();
+            }
+        }
+
+        /// <summary>
+        /// The queue submits the payloads and the post-selection boundary in one operation
+        /// before the selected message becomes visible to Republish.
+        /// </summary>
+        [Test]
+        public void CommitStoreReceivesPayloadAndSendBoundaryTogether()
+        {
+            var store = new Mock<ISubscriptionRetransmissionCommitStore>(MockBehavior.Strict);
+            var queue = new SentMessageQueue(() => 41, 2, store.Object, Mock.Of<ILogger>());
+            var first = CreateMessage(queue.AssignSequenceNumber());
+            var second = CreateMessage(queue.AssignSequenceNumber());
+            store.Setup(s => s.CommitRetransmissionState(
+                    41, 3, It.Is<ArrayOf<NotificationMessage>>(messages =>
+                        messages.Count == 2 && messages[0].SequenceNumber == 1 && messages[1].SequenceNumber == 2),
+                    It.Is<ArrayOf<uint>>(removed => removed.Count == 0), 2, null))
+                .Callback(() => Assert.That(queue.FindForRepublish(1), Is.Null));
+            store.Setup(s => s.CommitRetransmissionState(
+                    41, 3, It.Is<ArrayOf<NotificationMessage>>(messages => messages.Count == 0),
+                    It.Is<ArrayOf<uint>>(removed => removed.Count == 0), 0, null))
+                .Callback(() => Assert.That(queue.FindForRepublish(2), Is.Null));
+            queue.Enqueue([first, second], [], out _, out _, out NotificationMessageLease firstLease);
+            firstLease.Release();
+            Assert.That(queue.FindForRepublish(1), Is.Not.Null);
+            queue.TryDequeueQueued([], false, out _, out NotificationMessageLease? secondLease);
+            secondLease!.Release();
+            Assert.That(queue.FindForRepublish(2), Is.Not.Null);
+            store.VerifyAll();
+            queue.Clear();
+        }
+
+        /// <summary>
         /// Verifies that restoration preserves sequence state and dequeues an independent copy of the queued message.
         /// </summary>
         [Test]

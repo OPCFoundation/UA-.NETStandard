@@ -28,8 +28,7 @@ namespace Opc.Ua.Redundancy.Server
     /// </remarks>
     public sealed class SharedKeyValueSubscriptionStore :
         ISubscriptionStore,
-        ISubscriptionRetransmissionDeltaStore,
-        ISubscriptionRetransmissionOmissionStore,
+        ISubscriptionRetransmissionCommitStore,
         IContinuationPointStore,
         IAsyncDisposable
     {
@@ -214,69 +213,98 @@ namespace Opc.Ua.Redundancy.Server
             CancellationToken cancellationToken = default)
         {
             string stateKey = RetransmissionStateKeyFor(subscriptionId);
-            (bool found, ByteString value) = await m_store
-                .TryGetAsync(stateKey, cancellationToken)
-                .ConfigureAwait(false);
-            if (!found ||
-                !m_protector.TryUnprotect(
-                    RecordProtectionContext.Create("subscription-retransmission-state", stateKey),
-                    value, out ByteString payload))
+            RetransmissionBase? initial;
+            lock (m_retransmissionLock)
             {
-                return null;
+                m_retransmissionBases.TryGetValue(subscriptionId, out initial);
             }
 
-            using var decoder = new BinaryDecoder(payload.ToArray(), m_context);
-            int version = decoder.ReadInt32(null);
-            if (version is not RetransmissionStateFormatVersion and not LegacyRetransmissionStateFormatVersion)
+            while (true)
             {
-                return null;
-            }
-
-            var state = new SubscriptionRetransmissionState
-            {
-                NextSequenceNumber = decoder.ReadUInt32(null)
-            };
-            NamespaceTable? namespaceUris = null;
-            StringTable? serverUris = null;
-            if (version == RetransmissionStateFormatVersion)
-            {
-                namespaceUris = CreateNamespaceTable(decoder.ReadStringArray(null));
-                serverUris = CreateStringTable(decoder.ReadStringArray(null));
-
-                // Optional trailing field: records written before it existed end here, and
-                // readers that predate it ignore it.
-                if (decoder.Position < payload.Length)
+                cancellationToken.ThrowIfCancellationRequested();
+                (bool found, ByteString value) = await m_store.TryGetAsync(stateKey, cancellationToken)
+                    .ConfigureAwait(false);
+                RetransmissionManifest? manifest = found ? DecodeRetransmissionState(stateKey, value) : null;
+                if (found && manifest == null)
                 {
-                    state.FirstUnsentSequenceNumber = decoder.ReadUInt32(null);
+                    return null;
                 }
-                if (decoder.Position < payload.Length)
+
+                if (manifest != null)
                 {
-                    int count = decoder.ReadInt32(null);
-                    var indices = new Dictionary<uint, ArrayOf<int>>();
-                    for (int ii = 0; ii < count; ii++)
+                    bool complete = await ReadRetransmissionMessagesAsync(subscriptionId, manifest, cancellationToken)
+                        .ConfigureAwait(false);
+                    // A writer may have retired a captured version, or migrated the legacy
+                    // prefix during its scan. Never return the remaining subset.
+                    if (!complete || manifest.Legacy)
                     {
-                        indices.Add(decoder.ReadUInt32(null), decoder.ReadInt32Array(null));
+                        (_, ByteString current) = await m_store.TryGetAsync(stateKey, cancellationToken)
+                            .ConfigureAwait(false);
+                        if (current != value)
+                        {
+                            continue;
+                        }
+                        if (!complete)
+                        {
+                            return null;
+                        }
                     }
-                    state.OptionalNotificationIndices = indices;
+                }
+
+                lock (m_retransmissionLock)
+                {
+                    // A promoted replica must commit against the state it actually restored.
+                    // Do not roll back a local commit that completed during this read.
+                    m_retransmissionBases.TryGetValue(subscriptionId, out RetransmissionBase? current);
+                    if (current == initial && (current == null || current.Record != value))
+                    {
+                        m_retransmissionBases[subscriptionId] = new RetransmissionBase(value);
+                    }
+                }
+                return manifest?.State;
+            }
+        }
+
+        private async ValueTask<bool> ReadRetransmissionMessagesAsync(
+            uint subscriptionId,
+            RetransmissionManifest manifest,
+            CancellationToken cancellationToken)
+        {
+            var messages = new List<NotificationMessage>(manifest.Versions.Count);
+            if (manifest.Legacy)
+            {
+                await foreach (KeyValuePair<string, ByteString> pair in m_store
+                    .ScanAsync(RetransmissionMessagePrefixFor(subscriptionId), cancellationToken)
+                    .ConfigureAwait(false))
+                {
+                    NotificationMessage? message = ReadMessage(pair.Key, pair.Value);
+                    if (message != null &&
+                        pair.Key == RetransmissionMessageKeyFor(subscriptionId, message.SequenceNumber))
+                    {
+                        manifest.Versions.Add(message.SequenceNumber, Guid.Empty);
+                        messages.Add(message);
+                    }
                 }
             }
-
-            var messages = new List<NotificationMessage>();
-            await foreach (KeyValuePair<string, ByteString> pair in m_store
-                .ScanAsync(RetransmissionMessagePrefixFor(subscriptionId), cancellationToken)
-                .ConfigureAwait(false))
+            else
             {
-                if (m_protector.TryUnprotect(
-                    RecordProtectionContext.Create("subscription-retransmission-message", pair.Key),
-                    pair.Value, out ByteString messagePayload))
+                foreach (KeyValuePair<uint, Guid> entry in manifest.Versions)
                 {
-                    NotificationMessage message = DecodeNotificationMessage(messagePayload, namespaceUris, serverUris);
+                    string key = RetransmissionMessageKeyFor(subscriptionId, entry.Key, entry.Value);
+                    (bool found, ByteString value) = await m_store.TryGetAsync(key, cancellationToken)
+                        .ConfigureAwait(false);
+                    NotificationMessage? message = found ? ReadMessage(key, value) : null;
+                    if (message == null || message.SequenceNumber != entry.Key)
+                    {
+                        return false;
+                    }
                     messages.Add(message);
                 }
             }
+
             // oldest first: sequence numbers roll over (Part 4 7.38), so order them by their
             // distance below the next sequence number rather than by value.
-            uint nextSequenceNumber = state.NextSequenceNumber;
+            uint nextSequenceNumber = manifest.State.NextSequenceNumber;
             if (nextSequenceNumber != 0)
             {
                 messages.Sort((left, right) =>
@@ -287,8 +315,17 @@ namespace Opc.Ua.Redundancy.Server
             {
                 messages.Sort(static (left, right) => left.SequenceNumber.CompareTo(right.SequenceNumber));
             }
-            state.SentMessages = [.. messages];
-            return state;
+            manifest.State.SentMessages = [.. messages];
+            return true;
+
+            NotificationMessage? ReadMessage(string key, ByteString record)
+            {
+                return m_protector.TryUnprotect(
+                    RecordProtectionContext.Create("subscription-retransmission-message", key),
+                    record, out ByteString payload)
+                    ? DecodeNotificationMessage(payload, manifest.NamespaceUris, manifest.ServerUris)
+                    : null;
+            }
         }
 
         /// <inheritdoc/>
@@ -299,28 +336,11 @@ namespace Opc.Ua.Redundancy.Server
         {
             lock (m_retransmissionLock)
             {
-                PendingRetransmissionState state = GetPendingState(subscriptionId);
-                state.NextSequenceNumber = nextSequenceNumber;
-                state.StateDirty = true;
-
-                var liveSequences = new HashSet<uint>();
-                foreach (NotificationMessage message in sentMessages)
-                {
-                    liveSequences.Add(message.SequenceNumber);
-                    state.KnownMessages.Add(message.SequenceNumber);
-                    state.PendingMessages[message.SequenceNumber] = message;
-                    state.PendingDeletes.Remove(message.SequenceNumber);
-                }
-
-                foreach (uint known in state.KnownMessages.ToArray())
-                {
-                    if (!liveSequences.Contains(known))
-                    {
-                        state.KnownMessages.Remove(known);
-                        state.PendingMessages.Remove(known);
-                        state.PendingDeletes.Add(known);
-                    }
-                }
+                RetransmissionBatch batch = GetPendingState(subscriptionId);
+                batch.ReplaceAll = true;
+                batch.Messages.Clear();
+                batch.Deletes.Clear();
+                batch.ApplyDelta(nextSequenceNumber, sentMessages, []);
             }
 
             SignalDrain();
@@ -335,23 +355,26 @@ namespace Opc.Ua.Redundancy.Server
         {
             lock (m_retransmissionLock)
             {
-                PendingRetransmissionState state = GetPendingState(subscriptionId);
-                state.NextSequenceNumber = nextSequenceNumber;
-                state.StateDirty = true;
+                GetPendingState(subscriptionId).ApplyDelta(nextSequenceNumber, addedMessages, removedSequenceNumbers);
+            }
 
-                foreach (uint sequenceNumber in removedSequenceNumbers)
-                {
-                    state.KnownMessages.Remove(sequenceNumber);
-                    state.PendingMessages.Remove(sequenceNumber);
-                    state.PendingDeletes.Add(sequenceNumber);
-                }
+            SignalDrain();
+        }
 
-                foreach (NotificationMessage message in addedMessages)
-                {
-                    state.KnownMessages.Add(message.SequenceNumber);
-                    state.PendingMessages[message.SequenceNumber] = message;
-                    state.PendingDeletes.Remove(message.SequenceNumber);
-                }
+        /// <inheritdoc/>
+        public void CommitRetransmissionState(
+            uint subscriptionId,
+            uint nextSequenceNumber,
+            ArrayOf<NotificationMessage> addedMessages,
+            ArrayOf<uint> removedSequenceNumbers,
+            uint firstUnsentSequenceNumber,
+            IReadOnlyDictionary<uint, ArrayOf<int>>? optionalNotificationIndices)
+        {
+            lock (m_retransmissionLock)
+            {
+                RetransmissionBatch batch = GetPendingState(subscriptionId);
+                batch.ApplyDelta(nextSequenceNumber, addedMessages, removedSequenceNumbers);
+                batch.SendState = new SendState(firstUnsentSequenceNumber, optionalNotificationIndices);
             }
 
             SignalDrain();
@@ -373,18 +396,8 @@ namespace Opc.Ua.Redundancy.Server
             uint firstUnsentSequenceNumber,
             IReadOnlyDictionary<uint, ArrayOf<int>>? optionalNotificationIndices)
         {
-            lock (m_retransmissionLock)
-            {
-                // The state record carries both values; a pending state created here (for
-                // example after a restore on a fresh replica) must not persist Next = 0.
-                PendingRetransmissionState state = GetPendingState(subscriptionId);
-                state.NextSequenceNumber = nextSequenceNumber;
-                state.FirstUnsentSequenceNumber = firstUnsentSequenceNumber;
-                state.OptionalNotificationIndices = optionalNotificationIndices;
-                state.StateDirty = true;
-            }
-
-            SignalDrain();
+            CommitRetransmissionState(
+                subscriptionId, nextSequenceNumber, [], [], firstUnsentSequenceNumber, optionalNotificationIndices);
         }
 
         /// <summary>
@@ -415,11 +428,11 @@ namespace Opc.Ua.Redundancy.Server
             m_drainCts.Dispose();
         }
 
-        private PendingRetransmissionState GetPendingState(uint subscriptionId)
+        private RetransmissionBatch GetPendingState(uint subscriptionId)
         {
-            if (!m_pendingRetransmission.TryGetValue(subscriptionId, out PendingRetransmissionState? state))
+            if (!m_pendingRetransmission.TryGetValue(subscriptionId, out RetransmissionBatch? state))
             {
-                state = new PendingRetransmissionState();
+                state = new RetransmissionBatch(subscriptionId);
                 m_pendingRetransmission[subscriptionId] = state;
             }
             return state;
@@ -430,10 +443,9 @@ namespace Opc.Ua.Redundancy.Server
         {
             lock (m_retransmissionLock)
             {
-                PendingRetransmissionState state = GetPendingState(subscriptionId);
-                state.KnownMessages.Remove(sequenceNumber);
-                state.PendingMessages.Remove(sequenceNumber);
-                state.PendingDeletes.Add(sequenceNumber);
+                RetransmissionBatch batch = GetPendingState(subscriptionId);
+                batch.Messages.Remove(sequenceNumber);
+                batch.Deletes.Add(sequenceNumber);
             }
 
             SignalDrain();
@@ -541,14 +553,12 @@ namespace Opc.Ua.Redundancy.Server
         {
             lock (m_retransmissionLock)
             {
-                PendingRetransmissionState state = GetPendingState(subscriptionId);
-                state.ClearRequested = true;
-                state.StateDirty = false;
-                state.FirstUnsentSequenceNumber = 0;
-                state.OptionalNotificationIndices = null;
-                state.KnownMessages.Clear();
-                state.PendingMessages.Clear();
-                state.PendingDeletes.Clear();
+                m_pendingRetransmission[subscriptionId] = new RetransmissionBatch(subscriptionId)
+                {
+                    ClearRequested = true,
+                    ReplaceAll = true,
+                    SendState = new SendState(0, null)
+                };
             }
 
             SignalDrain();
@@ -589,59 +599,9 @@ namespace Opc.Ua.Redundancy.Server
             List<RetransmissionBatch> batches = TakePendingBatches();
             for (int ii = 0; ii < batches.Count; ii++)
             {
-                RetransmissionBatch batch = batches[ii];
                 try
                 {
-                    if (batch.ClearRequested)
-                    {
-                        await m_store.DeleteAsync(
-                                RetransmissionStateKeyFor(batch.SubscriptionId),
-                                cancellationToken)
-                            .ConfigureAwait(false);
-                        await foreach (KeyValuePair<string, ByteString> pair in m_store
-                            .ScanAsync(RetransmissionMessagePrefixFor(batch.SubscriptionId), cancellationToken)
-                            .ConfigureAwait(false))
-                        {
-                            await m_store.DeleteAsync(pair.Key, cancellationToken).ConfigureAwait(false);
-                        }
-                    }
-
-                    var operations = new List<Task>(batch.Messages.Length + batch.Deletes.Length);
-                    foreach (NotificationMessage message in batch.Messages)
-                    {
-                        string key = RetransmissionMessageKeyFor(
-                            batch.SubscriptionId,
-                            message.SequenceNumber);
-                        operations.Add(m_store.SetAsync(
-                                key,
-                                m_protector.Protect(
-                                    RecordProtectionContext.Create("subscription-retransmission-message", key),
-                                    EncodeNotificationMessage(message)),
-                                cancellationToken)
-                            .AsTask());
-                    }
-
-                    foreach (uint sequenceNumber in batch.Deletes)
-                    {
-                        operations.Add(m_store.DeleteAsync(
-                                RetransmissionMessageKeyFor(batch.SubscriptionId, sequenceNumber),
-                                cancellationToken)
-                            .AsTask());
-                    }
-                    await RunBatchOperationsAsync(operations).ConfigureAwait(false);
-
-                    // A replica must not see a sequence as sent until its replacement payload is visible.
-                    if (batch.StateDirty)
-                    {
-                        string key = RetransmissionStateKeyFor(batch.SubscriptionId);
-                        await m_store.SetAsync(
-                                key,
-                                m_protector.Protect(
-                                    RecordProtectionContext.Create("subscription-retransmission-state", key),
-                                    EncodeRetransmissionState(batch)),
-                                cancellationToken)
-                            .ConfigureAwait(false);
-                    }
+                    await CommitBatchAsync(batches[ii], cancellationToken).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -687,47 +647,237 @@ namespace Opc.Ua.Redundancy.Server
         {
             lock (m_retransmissionLock)
             {
-                var batches = new List<RetransmissionBatch>(m_pendingRetransmission.Count);
-                var completedClears = new List<uint>();
-                foreach (KeyValuePair<uint, PendingRetransmissionState> entry in m_pendingRetransmission)
-                {
-                    uint subscriptionId = entry.Key;
-                    PendingRetransmissionState state = entry.Value;
-                    if (!state.ClearRequested &&
-                        !state.StateDirty &&
-                        state.PendingMessages.Count == 0 &&
-                        state.PendingDeletes.Count == 0)
-                    {
-                        continue;
-                    }
-
-                    batches.Add(new RetransmissionBatch(
-                        subscriptionId,
-                        state.NextSequenceNumber,
-                        state.FirstUnsentSequenceNumber,
-                        state.OptionalNotificationIndices,
-                        state.StateDirty,
-                        [.. state.PendingMessages.Values],
-                        [.. state.PendingDeletes],
-                        state.ClearRequested));
-                    if (state.ClearRequested &&
-                        !state.StateDirty &&
-                        state.PendingMessages.Count == 0)
-                    {
-                        completedClears.Add(subscriptionId);
-                    }
-                    state.ClearRequested = false;
-                    state.StateDirty = false;
-                    state.PendingMessages.Clear();
-                    state.PendingDeletes.Clear();
-                }
-
-                foreach (uint subscriptionId in completedClears)
-                {
-                    m_pendingRetransmission.Remove(subscriptionId);
-                }
-
+                List<RetransmissionBatch> batches = [.. m_pendingRetransmission.Values];
+                m_pendingRetransmission.Clear();
                 return batches;
+            }
+        }
+
+        private async ValueTask CommitBatchAsync(RetransmissionBatch batch, CancellationToken cancellationToken)
+        {
+            uint id = batch.SubscriptionId;
+            string stateKey = RetransmissionStateKeyFor(id);
+            RetransmissionBase basis = await GetRetransmissionBaseAsync(id, stateKey, cancellationToken)
+                .ConfigureAwait(false);
+            ByteString expected = basis.Record;
+            if (expected.IsNull && !batch.NextSequenceNumber.HasValue)
+            {
+                // An acknowledgement alone must not create a state with Next = 0.
+                lock (m_retransmissionLock)
+                {
+                    if (m_retransmissionBases.TryGetValue(id, out RetransmissionBase? current) && current == basis)
+                    {
+                        m_retransmissionBases.Remove(id);
+                    }
+                }
+                return;
+            }
+
+            RetransmissionManifest? previous = expected.IsNull ? null : DecodeRetransmissionState(stateKey, expected);
+            if (!expected.IsNull && previous == null)
+            {
+                m_logger?.FailedToMirrorSubscriptionRetransmissionState(
+                    new ServiceResultException(StatusCodes.BadDecodingError, "Invalid retransmission manifest."));
+                return;
+            }
+
+            if (previous != null && (previous.Legacy || (!batch.ReplaceAll && !HasCompatibleTables(previous))))
+            {
+                // Rewrite legacy payloads once, or remap indices when a promoted replica
+                // uses different namespace/server tables. Normal deltas read no payloads.
+                if (!await ReadRetransmissionMessagesAsync(id, previous, cancellationToken).ConfigureAwait(false))
+                {
+                    m_logger?.FailedToMirrorSubscriptionRetransmissionState(
+                        new ServiceResultException(StatusCodes.BadDecodingError, "Incomplete retransmission state."));
+                    return;
+                }
+                if (!batch.ReplaceAll)
+                {
+                    foreach (NotificationMessage message in previous.State.SentMessages)
+                    {
+                        if (!batch.Deletes.Contains(message.SequenceNumber))
+                        {
+                            batch.Messages.TryAdd(message.SequenceNumber, message);
+                        }
+                    }
+                }
+            }
+
+            var generation = Guid.NewGuid();
+            Dictionary<uint, Guid> versions = previous?.Versions ?? [];
+            List<string> retired = ApplyVersions(batch, generation, versions);
+
+            // The protected state is the only commit point. Stage changes under fresh
+            // keys, including replacements that reuse a retained sequence number.
+            ByteString replacement = default;
+            var staged = new List<string>(batch.Messages.Count);
+            var operations = new List<Task>(batch.Messages.Count);
+            foreach (NotificationMessage message in batch.Messages.Values)
+            {
+                string key = RetransmissionMessageKeyFor(id, message.SequenceNumber, generation);
+                staged.Add(key);
+                operations.Add(StageMessageAsync(key, message, cancellationToken));
+            }
+            try
+            {
+                await RunBatchOperationsAsync(operations).ConfigureAwait(false);
+                if (!batch.ClearRequested || batch.NextSequenceNumber.HasValue)
+                {
+                    uint next = batch.NextSequenceNumber ?? previous!.State.NextSequenceNumber;
+                    SendState send = batch.SendState ?? new SendState(
+                        previous?.State.FirstUnsentSequenceNumber ?? 0, previous?.State.OptionalNotificationIndices);
+                    replacement = m_protector.Protect(
+                        RecordProtectionContext.Create("subscription-retransmission-state", stateKey),
+                        EncodeRetransmissionState(generation, next, send, versions));
+                }
+            }
+            catch
+            {
+                await DeleteVersionsAsync(staged, cancellationToken).ConfigureAwait(false);
+                throw;
+            }
+
+            bool committed;
+            try
+            {
+                committed = await m_store.CompareAndSwapAsync(stateKey, expected, replacement, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (NotSupportedException ex)
+            {
+                // Retrying cannot add atomic publication to an eventual-only backend.
+                await DeleteVersionsAsync(staged, cancellationToken).ConfigureAwait(false);
+                m_logger?.FailedToMirrorSubscriptionRetransmissionState(ex);
+                return;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A lost reply need not mean a failed commit. Never delete versions
+                // whose publication is uncertain or retry against a newer writer's state.
+                (_, ByteString current) = await m_store.TryGetAsync(stateKey, cancellationToken).ConfigureAwait(false);
+                if (current != replacement)
+                {
+                    if (current != expected)
+                    {
+                        m_logger?.FailedToMirrorSubscriptionRetransmissionState(ex);
+                        return;
+                    }
+                    // Reclaim these only once a retry has won against the same base.
+                    (basis.Unconfirmed ??= []).AddRange(staged);
+                    throw;
+                }
+                committed = true;
+            }
+            if (!committed)
+            {
+                await DeleteVersionsAsync(staged, cancellationToken).ConfigureAwait(false);
+                m_logger?.FailedToMirrorSubscriptionRetransmissionState(
+                    new ServiceResultException(StatusCodes.BadInvalidState, "The retransmission state changed."));
+                return;
+            }
+
+            lock (m_retransmissionLock)
+            {
+                if (replacement.IsNull)
+                {
+                    m_retransmissionBases.Remove(id);
+                }
+                else
+                {
+                    m_retransmissionBases[id] = new RetransmissionBase(replacement);
+                }
+            }
+            if (basis.Unconfirmed != null)
+            {
+                retired.AddRange(basis.Unconfirmed);
+            }
+            await DeleteVersionsAsync(retired, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static List<string> ApplyVersions(
+            RetransmissionBatch batch,
+            Guid generation,
+            Dictionary<uint, Guid> versions)
+        {
+            var retired = new List<string>();
+            if (batch.ReplaceAll)
+            {
+                foreach (KeyValuePair<uint, Guid> entry in versions)
+                {
+                    retired.Add(RetransmissionMessageKeyFor(batch.SubscriptionId, entry.Key, entry.Value));
+                }
+                versions.Clear();
+            }
+            foreach (uint sequenceNumber in batch.Deletes)
+            {
+                if (versions.TryGetValue(sequenceNumber, out Guid previous))
+                {
+                    retired.Add(RetransmissionMessageKeyFor(batch.SubscriptionId, sequenceNumber, previous));
+                    versions.Remove(sequenceNumber);
+                }
+            }
+            foreach (uint sequenceNumber in batch.Messages.Keys)
+            {
+                if (versions.TryGetValue(sequenceNumber, out Guid previous))
+                {
+                    retired.Add(RetransmissionMessageKeyFor(batch.SubscriptionId, sequenceNumber, previous));
+                }
+                versions[sequenceNumber] = generation;
+            }
+            return retired;
+        }
+
+        private async ValueTask<RetransmissionBase> GetRetransmissionBaseAsync(
+            uint subscriptionId,
+            string stateKey,
+            CancellationToken cancellationToken)
+        {
+            lock (m_retransmissionLock)
+            {
+                if (m_retransmissionBases.TryGetValue(subscriptionId, out RetransmissionBase? expected))
+                {
+                    return expected;
+                }
+            }
+
+            (_, ByteString value) = await m_store.TryGetAsync(stateKey, cancellationToken).ConfigureAwait(false);
+            lock (m_retransmissionLock)
+            {
+                if (!m_retransmissionBases.TryGetValue(subscriptionId, out RetransmissionBase? expected))
+                {
+                    expected = new RetransmissionBase(value);
+                    m_retransmissionBases.Add(subscriptionId, expected);
+                }
+                return expected;
+            }
+        }
+
+        private async Task StageMessageAsync(
+            string key,
+            NotificationMessage message,
+            CancellationToken cancellationToken)
+        {
+            await m_store.SetAsync(
+                key,
+                m_protector.Protect(
+                    RecordProtectionContext.Create("subscription-retransmission-message", key),
+                    EncodeNotificationMessage(message)),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        private async ValueTask DeleteVersionsAsync(List<string> keys, CancellationToken cancellationToken)
+        {
+            foreach (string key in keys)
+            {
+                try
+                {
+                    await m_store.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // Unreferenced keys are harmless. Never replay a committed batch on cleanup failure.
+                    m_logger?.FailedToMirrorSubscriptionRetransmissionState(ex);
+                }
             }
         }
 
@@ -735,31 +885,29 @@ namespace Opc.Ua.Redundancy.Server
         {
             lock (m_retransmissionLock)
             {
-                PendingRetransmissionState state = GetPendingState(batch.SubscriptionId);
-                state.ClearRequested |= batch.ClearRequested;
-
-                // A state change stored while the batch was in flight is newer; keep it.
-                if (!state.StateDirty)
+                RetransmissionBatch newer = GetPendingState(batch.SubscriptionId);
+                if (!newer.ClearRequested)
                 {
-                    state.NextSequenceNumber = batch.NextSequenceNumber;
-                    state.FirstUnsentSequenceNumber = batch.FirstUnsentSequenceNumber;
-                    state.OptionalNotificationIndices = batch.OptionalNotificationIndices;
-                }
-                state.StateDirty |= batch.StateDirty;
-                foreach (NotificationMessage message in batch.Messages)
-                {
-                    // Keep a newer acknowledgement or projected payload queued during the failed write.
-                    if (!state.PendingDeletes.Contains(message.SequenceNumber) &&
-                        !state.PendingMessages.ContainsKey(message.SequenceNumber))
+                    newer.NextSequenceNumber ??= batch.NextSequenceNumber;
+                    newer.SendState ??= batch.SendState;
+                    newer.ClearRequested = batch.ClearRequested;
+                    if (!newer.ReplaceAll)
                     {
-                        state.PendingMessages[message.SequenceNumber] = message;
-                    }
-                }
-                foreach (uint sequenceNumber in batch.Deletes)
-                {
-                    if (!state.PendingMessages.ContainsKey(sequenceNumber))
-                    {
-                        state.PendingDeletes.Add(sequenceNumber);
+                        newer.ReplaceAll = batch.ReplaceAll;
+                        foreach (NotificationMessage message in batch.Messages.Values)
+                        {
+                            if (!newer.Deletes.Contains(message.SequenceNumber))
+                            {
+                                newer.Messages.TryAdd(message.SequenceNumber, message);
+                            }
+                        }
+                        foreach (uint sequenceNumber in batch.Deletes)
+                        {
+                            if (!newer.Messages.ContainsKey(sequenceNumber))
+                            {
+                                newer.Deletes.Add(sequenceNumber);
+                            }
+                        }
                     }
                 }
             }
@@ -872,6 +1020,17 @@ namespace Opc.Ua.Redundancy.Server
         {
             return RetransmissionMessagePrefixFor(subscriptionId) +
                 sequenceNumber.ToString("D10", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static string RetransmissionMessageKeyFor(uint subscriptionId, uint sequenceNumber, Guid generation)
+        {
+            // Staged keys must be outside the prefix scanned by a legacy reader.
+            return generation == Guid.Empty
+                ? RetransmissionMessageKeyFor(subscriptionId, sequenceNumber)
+                : RetransmissionPrefix +
+                    subscriptionId.ToString("D", System.Globalization.CultureInfo.InvariantCulture) +
+                    "/payload/" + generation.ToString("N", System.Globalization.CultureInfo.InvariantCulture) +
+                    "/" + sequenceNumber.ToString("D10", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -1111,22 +1270,113 @@ namespace Opc.Ua.Redundancy.Server
             return buffer is null ? ByteString.Empty : ByteString.From(buffer);
         }
 
-        private ByteString EncodeRetransmissionState(RetransmissionBatch batch)
+        private bool HasCompatibleTables(RetransmissionManifest manifest)
+        {
+            return m_context.NamespaceUris.ToArrayOf().Span.StartsWith(manifest.NamespaceUris!.ToArrayOf().Span) &&
+                m_context.ServerUris.ToArrayOf().Span.StartsWith(manifest.ServerUris!.ToArrayOf().Span);
+        }
+
+        private RetransmissionManifest? DecodeRetransmissionState(string stateKey, ByteString value)
+        {
+            if (!m_protector.TryUnprotect(
+                RecordProtectionContext.Create("subscription-retransmission-state", stateKey),
+                value, out ByteString payload))
+            {
+                return null;
+            }
+
+            using var decoder = new BinaryDecoder(payload.ToArray(), m_context);
+            int version = decoder.ReadInt32(null);
+            if (version is < LegacyRetransmissionStateFormatVersion or > RetransmissionStateFormatVersion)
+            {
+                return null;
+            }
+
+            var manifest = new RetransmissionManifest { Legacy = version < RetransmissionStateFormatVersion };
+            SubscriptionRetransmissionState state = manifest.State;
+            state.NextSequenceNumber = decoder.ReadUInt32(null);
+            if (version == LegacyRetransmissionStateFormatVersion)
+            {
+                return manifest;
+            }
+
+            manifest.NamespaceUris = CreateNamespaceTable(decoder.ReadStringArray(null));
+            manifest.ServerUris = CreateStringTable(decoder.ReadStringArray(null));
+            // Both trailing fields were optional in version 2.
+            if (!manifest.Legacy || decoder.Position < payload.Length)
+            {
+                state.FirstUnsentSequenceNumber = decoder.ReadUInt32(null);
+            }
+            if (!manifest.Legacy || decoder.Position < payload.Length)
+            {
+                int count = decoder.ReadInt32(null);
+                if (count < 0)
+                {
+                    return null;
+                }
+                if (count > 0)
+                {
+                    var indices = new Dictionary<uint, ArrayOf<int>>();
+                    for (int ii = 0; ii < count; ii++)
+                    {
+                        indices.Add(decoder.ReadUInt32(null), decoder.ReadInt32Array(null));
+                    }
+                    state.OptionalNotificationIndices = indices;
+                }
+            }
+
+            if (!manifest.Legacy)
+            {
+                _ = decoder.ReadGuid(null); // Unique commit identity, even for a send-state-only change.
+                int count = decoder.ReadInt32(null);
+                if (count < 0)
+                {
+                    return null;
+                }
+                for (int ii = 0; ii < count; ii++)
+                {
+                    uint sequenceNumber = decoder.ReadUInt32(null);
+                    Guid generation = decoder.ReadGuid(null);
+                    if (generation == Guid.Empty || !manifest.Versions.TryAdd(sequenceNumber, generation))
+                    {
+                        return null;
+                    }
+                }
+                if (decoder.Position != payload.Length)
+                {
+                    return null;
+                }
+            }
+            return manifest;
+        }
+
+        private ByteString EncodeRetransmissionState(
+            Guid generation,
+            uint nextSequenceNumber,
+            SendState sendState,
+            Dictionary<uint, Guid> versions)
         {
             using var encoder = new BinaryEncoder(m_context);
             encoder.WriteInt32(null, RetransmissionStateFormatVersion);
-            encoder.WriteUInt32(null, batch.NextSequenceNumber);
+            encoder.WriteUInt32(null, nextSequenceNumber);
             encoder.WriteStringArray(null, m_context.NamespaceUris.ToArrayOf());
             encoder.WriteStringArray(null, m_context.ServerUris.ToArrayOf());
-            encoder.WriteUInt32(null, batch.FirstUnsentSequenceNumber);
-            if (batch.OptionalNotificationIndices is { Count: > 0 } indices)
+            encoder.WriteUInt32(null, sendState.FirstUnsentSequenceNumber);
+            encoder.WriteInt32(null, sendState.OptionalNotificationIndices?.Count ?? 0);
+            if (sendState.OptionalNotificationIndices is { Count: > 0 } indices)
             {
-                encoder.WriteInt32(null, indices.Count);
                 foreach (KeyValuePair<uint, ArrayOf<int>> entry in indices)
                 {
                     encoder.WriteUInt32(null, entry.Key);
                     encoder.WriteInt32Array(null, entry.Value);
                 }
+            }
+            encoder.WriteGuid(null, generation);
+            encoder.WriteInt32(null, versions.Count);
+            foreach (KeyValuePair<uint, Guid> entry in versions)
+            {
+                encoder.WriteUInt32(null, entry.Key);
+                encoder.WriteGuid(null, entry.Value);
             }
             byte[]? buffer = encoder.CloseAndReturnBuffer();
             return buffer is null ? ByteString.Empty : ByteString.From(buffer);
@@ -1585,7 +1835,7 @@ namespace Opc.Ua.Redundancy.Server
         /// </summary>
         private const int BrowseContinuationPointKind = 0;
         private const int LegacyRetransmissionStateFormatVersion = 1;
-        private const int RetransmissionStateFormatVersion = 2;
+        private const int RetransmissionStateFormatVersion = 3;
         private const int NotificationMessageFormatVersion = 2;
         private const int FilterKindNone = 0;
         private const int FilterKindDataChange = 1;
@@ -1608,7 +1858,8 @@ namespace Opc.Ua.Redundancy.Server
         private readonly Task m_drainTask;
         private readonly Lock m_retransmissionLock = new();
         private readonly Lock m_continuationPointLock = new();
-        private readonly Dictionary<uint, PendingRetransmissionState> m_pendingRetransmission = [];
+        private readonly Dictionary<uint, RetransmissionBatch> m_pendingRetransmission = [];
+        private readonly Dictionary<uint, RetransmissionBase> m_retransmissionBases = [];
         private readonly Dictionary<string, ContinuationPointEnvelope> m_pendingContinuationPointStores = [];
         private readonly HashSet<string> m_pendingContinuationPointDeletes = [];
 
@@ -1705,49 +1956,64 @@ namespace Opc.Ua.Redundancy.Server
             private readonly Dictionary<uint, StoredSubscription> m_subscriptions = [];
         }
 
-        private sealed class PendingRetransmissionState
+        private sealed class RetransmissionBase(ByteString record)
         {
-            /// <summary>
-            /// Gets or sets the next sequence number to assign when retransmitting notification messages.
-            /// </summary>
-            public uint NextSequenceNumber { get; set; }
+            public ByteString Record { get; } = record;
 
-            /// <summary>
-            /// Gets or sets the oldest retained sequence number not yet returned by a Publish response (0 = none).
-            /// </summary>
-            public uint FirstUnsentSequenceNumber { get; set; }
-
-            /// <summary>
-            /// Optional value indices for the unsent messages at this send boundary.
-            /// </summary>
-            public IReadOnlyDictionary<uint, ArrayOf<int>>? OptionalNotificationIndices { get; set; }
-
-            /// <summary>
-            /// Gets or sets a value indicating whether the retransmission queue should be cleared.
-            /// </summary>
-            public bool ClearRequested { get; set; }
-
-            /// <summary>
-            /// Gets or sets a value indicating whether the retransmission state has unsaved changes to mirror.
-            /// </summary>
-            public bool StateDirty { get; set; }
-
-            public HashSet<uint> KnownMessages { get; } = [];
-
-            public Dictionary<uint, NotificationMessage> PendingMessages { get; } = [];
-
-            public HashSet<uint> PendingDeletes { get; } = [];
+            public List<string>? Unconfirmed { get; set; }
         }
 
-        private readonly record struct RetransmissionBatch(
-            uint SubscriptionId,
-            uint NextSequenceNumber,
+        private sealed class RetransmissionManifest
+        {
+            public SubscriptionRetransmissionState State { get; } = new();
+
+            public Dictionary<uint, Guid> Versions { get; } = [];
+
+            public bool Legacy { get; init; }
+
+            public NamespaceTable? NamespaceUris { get; set; }
+
+            public StringTable? ServerUris { get; set; }
+        }
+
+        private readonly record struct SendState(
             uint FirstUnsentSequenceNumber,
-            IReadOnlyDictionary<uint, ArrayOf<int>>? OptionalNotificationIndices,
-            bool StateDirty,
-            NotificationMessage[] Messages,
-            uint[] Deletes,
-            bool ClearRequested);
+            IReadOnlyDictionary<uint, ArrayOf<int>>? OptionalNotificationIndices);
+
+        private sealed class RetransmissionBatch(uint subscriptionId)
+        {
+            public uint SubscriptionId { get; } = subscriptionId;
+
+            public uint? NextSequenceNumber { get; set; }
+
+            public SendState? SendState { get; set; }
+
+            public bool ClearRequested { get; set; }
+
+            public bool ReplaceAll { get; set; }
+
+            public Dictionary<uint, NotificationMessage> Messages { get; } = [];
+
+            public HashSet<uint> Deletes { get; } = [];
+
+            public void ApplyDelta(
+                uint nextSequenceNumber,
+                ArrayOf<NotificationMessage> addedMessages,
+                ArrayOf<uint> removedSequenceNumbers)
+            {
+                NextSequenceNumber = nextSequenceNumber;
+                foreach (uint sequenceNumber in removedSequenceNumbers)
+                {
+                    Messages.Remove(sequenceNumber);
+                    Deletes.Add(sequenceNumber);
+                }
+                foreach (NotificationMessage message in addedMessages)
+                {
+                    Messages[message.SequenceNumber] = message;
+                    Deletes.Remove(message.SequenceNumber);
+                }
+            }
+        }
 
         private readonly record struct ContinuationPointBatch(
             ContinuationPointEnvelope[] Stores,

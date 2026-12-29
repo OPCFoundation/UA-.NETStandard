@@ -373,7 +373,7 @@ namespace Opc.Ua.Server
         /// The locales to use for the operation.
         /// </summary>
         /// <value>The preferred locales.</value>
-        public ArrayOf<string> PreferredLocales { get; }
+        public ArrayOf<string> PreferredLocales { get; internal init; }
 
         /// <summary>
         /// The diagnostics mask specified with the request.

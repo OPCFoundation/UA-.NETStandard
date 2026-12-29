@@ -1551,13 +1551,11 @@ namespace Opc.Ua.Server
         /// Selects the translation of a localized text value that the session
         /// prefers (OPC 10000-4 5.4). The value stored in the node is not changed.
         /// </summary>
-        private DataValue TranslateValue(OperationContext context, DataValue value)
+        internal static DataValue TranslateValue(IServerInternal server, OperationContext context, in DataValue value)
         {
-            ResourceManager? resourceManager = Server.ResourceManager;
             ArrayOf<string> preferredLocales = context.PreferredLocales;
-            if (resourceManager == null ||
-                preferredLocales.Count == 0 ||
-                !ResourceManager.CanTranslateValue(value.WrappedValue))
+            if (preferredLocales.Count == 0 || !ResourceManager.CanTranslateValue(value.WrappedValue) ||
+                server.ResourceManager is not { } resourceManager)
             {
                 return value;
             }
@@ -2062,7 +2060,12 @@ namespace Opc.Ua.Server
 
                     // select the translations the session prefers (Part 4 5.4) for the
                     // DisplayName, Description, InverseName and localized text values.
-                    value = values[ii] = TranslateValue(context, value);
+                    // Native optional reads selected their locale before retention. A custom
+                    // manager using SetResult still needs translation and measurement here.
+                    if (inlineCosts == null || inlineCosts[ii] is 0 or long.MaxValue)
+                    {
+                        value = values[ii] = TranslateValue(Server, context, value);
+                    }
 
                     // apply the timestamp filters.
                     if (timestampsToReturn is not TimestampsToReturn.Server and not TimestampsToReturn.Both)
@@ -2188,8 +2191,7 @@ namespace Opc.Ua.Server
                         }
                         else if (inlineCosts[i] > 0)
                         {
-                            long cost = inlineCosts[i] == long.MaxValue ||
-                                ResourceManager.CanTranslateValue(values[i].WrappedValue)
+                            long cost = inlineCosts[i] == long.MaxValue
                                 ? ResponseSizeEstimator.InlineCost(values[i], Server.MessageContext, remaining)
                                 : inlineCosts[i];
                             var candidate = new ResponseSizeEstimator.InlineValue(i, values[i], cost);

@@ -291,8 +291,9 @@ canonical URI string before claiming a facet):
 - **Async server NodeManagers** — TAP-based `AsyncCustomNodeManager` is the
   base for custom NodeManagers. See [Async Server Support](AsyncServerSupport.md).
 - **Session-less invocation** (Part 4 §6.3) - opt-in invocation of the permitted
-  service sets through the existing identity/authorization pipeline; this does
-  not enable session-less subscriptions. See [Session-less invocation](SessionlessInvocation.md).
+  service sets through the existing identity/authorization pipeline, with or
+  without the SessionlessInvoke envelope of §6.3.2; this does not enable
+  session-less subscriptions. See [Session-less invocation](SessionlessInvocation.md).
 - **Final-value publication before node removal** - a node manager can await
   inclusion of final values in server Publish responses before retiring dynamic
   nodes. This is an SDK lifecycle facility, not a separately certified profile
@@ -473,7 +474,7 @@ The stack implements the following transport profiles:
   - Surfaced via `Profiles.HttpsOpenApiTransport`
 
 - **[WSS OpenAPI](https://profiles.opcfoundation.org/profile/2339)** (`opc.wss://` and `wss://`) - OPC UA OpenAPI Mapping over secure WebSockets (Part 6 §7.5.2, sub-protocol `opcua+openapi` / `opcua+openapi+<accesstoken>`) — official OPC Foundation profile/2339, URI `http://opcfoundation.org/UA-Profile/Transport/wss-uajson-openapi`
-  - Same on-wire `{TypeId, Body}` OPC UA JSON envelope as `opcua+uajson`, multiplexed over WebSocket text frames; distinguished by the negotiated sub-protocol and the advertised TransportProfileUri
+  - Multiplexed over WebSocket text frames, either in the `{ServiceId, LocaleIds, Body}` envelope of Part 6 §G.3 or as the JSON messages of `opcua+uajson`; the server answers in the form of the request (see [WebSocket messages](WebApi.md#websocket-messages))
   - Bearer-token variant negotiates the access token in the sub-protocol name (no `Authorization` header — required for browser fetch compatibility); the server extracts the token from the sub-protocol name and feeds it through the standard `ISessionlessIdentityProvider` pipeline
   - Server-side discovery emission: the WSS factories emit this sub-profile as a discovery-only twin alongside each `SecurityMode.None` WSS binary endpoint, mirroring the HTTPS OpenAPI emission.
   - Client surface: `src/Opc.Ua.Client/WebApi/WebApiWssTransportChannel.cs`; fluent shortcut `ManagedSessionBuilder.UseWssOpenApiEndpoint(url)`; DI registration via `services.AddWebApiTransportChannel()` (registers both HTTPS and WSS WebApi channel factories).
