@@ -1345,8 +1345,10 @@ namespace Opc.Ua.SourceGeneration
         private static readonly int[] s_cellDimensions = [1, 2];
         private static readonly int[] s_emptyDimensions = [0, 0];
         private static readonly uint[] s_unknownTwoDimensions = [0, 0];
+
         private static readonly string[] s_imgMatrices =
             ["Pixels", "Cells", "Perms", "Names", "Objects", "Values"];
+
         private Assembly m_assembly;
         private string m_generated = null!;
         private ServiceMessageContext m_context;

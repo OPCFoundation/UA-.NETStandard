@@ -566,7 +566,6 @@ namespace Opc.Ua.Bindings
                     "HttpsListener",
                     m_quotas.MaxBufferSize,
                     m_telemetry));
-
         }
 
         /// <inheritdoc/>

@@ -209,8 +209,10 @@ namespace FdoOnboarding
 
         /// <summary>The loopback web application.</summary>
         private readonly WebApplication m_application;
+
         /// <summary>Serializes processing and handoff before the next request can enter the role.</summary>
         private readonly SemaphoreSlim m_gate = new(1, 1);
+
         /// <summary>The active role, if the demo is currently running an exchange.</summary>
         private Phase? m_phase;
     }

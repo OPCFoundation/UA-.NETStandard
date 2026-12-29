@@ -1389,7 +1389,8 @@ internal sealed class ConnectionService : IConnectionWorkspace
         }
         return ConnectionProfile.Create(
             endpoint,
-            selected ?? throw new ServiceResultException(
+            selected ??
+            throw new ServiceResultException(
                 StatusCodes.BadIdentityTokenRejected,
                 "The selected endpoint does not advertise this identity policy."),
             engine,
@@ -1522,6 +1523,7 @@ internal sealed class ConnectionService : IConnectionWorkspace
     private readonly bool m_ownsDefaults;
     private readonly ConnectionIdentityTracker m_identities = new();
     private readonly SemaphoreSlim m_operations = new(1, 1);
+
     private void ThrowIfListenerStopping()
     {
         if (m_listenerStopping)

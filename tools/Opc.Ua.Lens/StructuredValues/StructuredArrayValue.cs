@@ -180,7 +180,8 @@ internal sealed class StructuredArrayValue
             {
                 throw new ServiceResultException(StatusCodes.BadOutOfRange, "Matrix dimensions cannot be negative.");
             }
-            if (!declaredDimensions.IsEmpty && declaredDimensions[i] != 0 &&
+            if (!declaredDimensions.IsEmpty &&
+                declaredDimensions[i] != 0 &&
                 (uint)dimension > declaredDimensions[i])
             {
                 throw new ServiceResultException(

@@ -8,8 +8,8 @@ using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
-using Moq;
 using Microsoft.Extensions.Time.Testing;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Bindings;
 
@@ -460,7 +460,6 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 {
                     Assert.That(admission.TryAcquire(null, out _), Is.False);
                 }
-
             }
             finally
             {
@@ -760,6 +759,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 get => Volatile.Read(ref m_allow);
                 set => Volatile.Write(ref m_allow, value);
             }
+
+
             public int Calls => Volatile.Read(ref m_calls);
             public bool Disposed { get; private set; }
             public EndPoint? LastEndpoint { get; private set; }

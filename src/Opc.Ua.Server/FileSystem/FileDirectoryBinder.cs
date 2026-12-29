@@ -495,7 +495,8 @@ namespace Opc.Ua.Server.FileSystem
                 string identity = FileSystemDirectoryOperations.GetPathIdentity(Provider, providerPath);
                 lock (m_lock)
                 {
-                    return !m_disposed && m_disposal == null &&
+                    return !m_disposed &&
+                        m_disposal == null &&
                         m_handles.TryGetValue(identity, out FileHandle? handle) ? handle : null;
                 }
             }
@@ -663,7 +664,8 @@ namespace Opc.Ua.Server.FileSystem
                 // subscribing or unsubscribing: the callback itself needs m_lock to snapshot the handles.
                 lock (m_sessionLifecycleLock)
                 {
-                    if (!m_disposed && m_sessions == null &&
+                    if (!m_disposed &&
+                        m_sessions == null &&
                         m_context is ServerSystemContext { Server.SessionManager: { } sessions })
                     {
                         m_sessions = sessions;

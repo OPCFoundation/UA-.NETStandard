@@ -2250,8 +2250,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             private readonly Channel<Channel<NodeStateChange>> m_watches =
                 Channel.CreateUnbounded<Channel<NodeStateChange>>();
+
             private Channel<NodeStateChange> m_changes =
                 Channel.CreateUnbounded<NodeStateChange>();
+
             private int m_subscriptions;
         }
 

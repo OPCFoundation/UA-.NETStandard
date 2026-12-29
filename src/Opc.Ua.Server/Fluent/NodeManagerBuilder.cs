@@ -961,7 +961,8 @@ namespace Opc.Ua.Server.Fluent
             return m_monitoredItemsCreated?.Invoke(
                 context,
                 monitoredItems,
-                cancellationToken) ?? default;
+                cancellationToken) ??
+                default;
         }
 
         /// <inheritdoc/>
@@ -973,7 +974,8 @@ namespace Opc.Ua.Server.Fluent
             return m_monitoredItemsDeleted?.Invoke(
                 context,
                 monitoredItems,
-                cancellationToken) ?? default;
+                cancellationToken) ??
+                default;
         }
 
         /// <inheritdoc/>
@@ -1540,7 +1542,8 @@ namespace Opc.Ua.Server.Fluent
                     m_nodeAdded.ContainsKey(node.NodeId) ||
                     m_nodeRemoved.ContainsKey(node.NodeId));
 
-            bool configured = m_configuredNodes.Contains(node) || keyedConfiguration ||
+            bool configured = m_configuredNodes.Contains(node) ||
+                keyedConfiguration ||
                 node.Middleware.Count != 0;
             if (!configured && node is BaseVariableState variable)
             {
@@ -1607,7 +1610,6 @@ namespace Opc.Ua.Server.Fluent
                 ReferenceEquals(importedParent, parent);
         }
 
-
         /// <summary>
         /// Gets whether a node the manager owns today occupies a generated slot
         /// which an imported node is going to take over.
@@ -1622,10 +1624,10 @@ namespace Opc.Ua.Server.Fluent
                         candidate.NodeId,
                         out NodeState? imported) &&
                     !ReferenceEquals(candidate, imported)) ||
-                m_nodeSetImporter.TryGetTypedReplacement(
-                    candidate,
-                    node => !IsImportedNode(node),
-                    out _));
+                    m_nodeSetImporter.TryGetTypedReplacement(
+                        candidate,
+                        node => !IsImportedNode(node),
+                        out _));
         }
 
         private bool IsImportedNode(NodeState node)
@@ -1736,8 +1738,10 @@ namespace Opc.Ua.Server.Fluent
         private bool m_monitoredSourceLifecycleRegistered;
         private MonitoredItemsBatchHandler? m_monitoredItemsCreated;
         private MonitoredItemsBatchHandler? m_monitoredItemsDeleted;
+
         private readonly HashSet<NodeState> m_configuredNodes = new(
             NodeStateReferenceComparer.Instance);
+
         private INodeSetImportFactoryProvider? m_importFactoryProvider;
         private NodeSetImporter? m_nodeSetImporter;
         private bool m_importsCompleted;

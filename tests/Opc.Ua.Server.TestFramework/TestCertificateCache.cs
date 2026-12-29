@@ -242,7 +242,6 @@ namespace Opc.Ua.Server.TestFramework
                     security.ApplicationCertificates.Count);
             }
 
-
             /// <summary>
             /// Seeds the own store with the cached certificates unless it already
             /// holds a certificate of this subject; returns whether it seeded.

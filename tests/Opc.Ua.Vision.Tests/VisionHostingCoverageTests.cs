@@ -100,8 +100,9 @@ namespace Opc.Ua.Vision.Tests
                 .Callback<NodeStateCollection, ISystemContext>((nodes, context) =>
                 {
                     int diIndex = context.NamespaceUris.GetIndex(Di.Namespaces.OpcUaDi);
-                    bool hasDeviceSet = diIndex >= 0 && nodes.Any(node =>
-                        node.NodeId == new NodeId(Di.Objects.DeviceSet, (ushort)diIndex));
+                    bool hasDeviceSet = diIndex >= 0 &&
+                        nodes.Any(node =>
+                            node.NodeId == new NodeId(Di.Objects.DeviceSet, (ushort)diIndex));
                     Assert.That(nodes.Any(node => node.SymbolicName == "NeutralProvider"), Is.EqualTo(hasDeviceSet));
                 });
             services.AddSingleton(family.Object);

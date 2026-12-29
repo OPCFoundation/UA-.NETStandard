@@ -140,7 +140,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                 {
                     SimpleAttributeOperand existing = filter.SelectClauses[candidate];
                     if (existing.TypeDefinitionId == operand.TypeDefinitionId &&
-                        existing.AttributeId == operand.AttributeId && existing.IndexRange == operand.IndexRange &&
+                        existing.AttributeId == operand.AttributeId &&
+                        existing.IndexRange == operand.IndexRange &&
                         existing.BrowsePath.Span.SequenceEqual(operand.BrowsePath.Span))
                     {
                         match = candidate;

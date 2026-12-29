@@ -142,8 +142,10 @@ namespace Opc.Ua.Types.Tests.Schema
 
             // Strip any existing UTF-8 BOM so that the manually-prepended BOM
             // is the only one and StripPreamble removes exactly it.
-            byte[] xmlOnly = serialized.Length >= 3
-                && serialized[0] == 0xEF && serialized[1] == 0xBB && serialized[2] == 0xBF
+            byte[] xmlOnly = serialized.Length >= 3 &&
+                serialized[0] == 0xEF &&
+                serialized[1] == 0xBB &&
+                serialized[2] == 0xBF
                 ? serialized.Skip(3).ToArray()
                 : serialized;
             byte[] withBom = [0xEF, 0xBB, 0xBF, .. xmlOnly];

@@ -671,5 +671,4 @@ namespace Opc.Ua
             global::System.Exception? exception,
             [SensitiveText] string? message);
     }
-
 }

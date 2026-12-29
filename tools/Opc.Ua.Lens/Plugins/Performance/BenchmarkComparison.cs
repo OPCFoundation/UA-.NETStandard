@@ -133,6 +133,7 @@ internal sealed record BenchmarkDistributionRow(
     public string SelectedCountText => SelectedCount?.ToString("N0", CultureInfo.InvariantCulture) ?? "Missing";
     public string BaselinePercentText => FormatPercent(BaselinePercent);
     public string SelectedPercentText => FormatPercent(SelectedPercent);
+
     public string DeltaText => PercentagePointDelta?.ToString("+0.###;-0.###;0", CultureInfo.InvariantCulture)
         ?? "n/a";
 
@@ -207,7 +208,8 @@ internal sealed class BenchmarkComparison
     public BenchmarkEvidenceStatus Compatibility { get; }
 
     public bool IsComparable => Compatibility == BenchmarkEvidenceStatus.Match &&
-        Baseline.Completion == BenchmarkCompletion.Completed && Selected.Completion == BenchmarkCompletion.Completed;
+        Baseline.Completion == BenchmarkCompletion.Completed &&
+        Selected.Completion == BenchmarkCompletion.Completed;
 
     public string Summary => Compatibility switch
     {

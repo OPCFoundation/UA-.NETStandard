@@ -391,6 +391,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                     registration.Slot), CancellationToken.None).ConfigureAwait(false);
             }
         }
+
         [Test]
         public async Task PreparedRuntimeNodeSetRemainsHiddenUntilCommitAsync()
         {

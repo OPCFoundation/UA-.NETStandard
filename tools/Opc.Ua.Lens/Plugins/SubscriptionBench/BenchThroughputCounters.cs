@@ -83,8 +83,8 @@ internal sealed class BenchThroughputCounters
         double avg10 = AverageOver(prev, 10);
         double avg30 = AverageOver(prev, 30);
         double avg60 = AverageOver(prev, 60);
-        double seconds = (Stopwatch.GetTimestamp() - Interlocked.Read(ref m_runStartTicks))
-            / (double)Stopwatch.Frequency;
+        double seconds = (Stopwatch.GetTimestamp() - Interlocked.Read(ref m_runStartTicks)) /
+            (double)Stopwatch.Frequency;
         return new Sample(seconds, last1, avg10, avg30, avg60, TotalValues, TotalErrors);
     }
 

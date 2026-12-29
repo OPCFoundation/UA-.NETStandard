@@ -1969,6 +1969,7 @@ namespace Opc.Ua.WotCon.Server
         private readonly ushort m_modelNs;
         private readonly Strategy m_strategy;
         private readonly XRegistryProjectionEngine m_engine;
+
         private readonly ConditionalWeakTable<WotRegistrySnapshot, Lazy<ImmutableDictionary<string, ByteString>>>
             m_membershipDigests = new();
     }

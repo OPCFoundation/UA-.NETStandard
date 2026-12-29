@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.Client.Subscriptions;
+using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.GranulateDrying.Client;
 using Opc.Ua.GranulateDrying.Server;
 using Opc.Ua.PlasticsRubber;
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
-using Moq;
-using Opc.Ua.Client.Subscriptions;
-using Opc.Ua.Client.Subscriptions.Streaming;
 using MonitoringOptions = Opc.Ua.Client.Subscriptions.MonitoredItems.MonitoredItemOptions;
 
 namespace Opc.Ua.GranulateDrying.Tests
@@ -105,7 +105,8 @@ namespace Opc.Ua.GranulateDrying.Tests
                 DryingAuthority.Value(GranulateDryingTarget.Maintenance(1), "Status",
                     Variant.From(MaintenanceStatusEnumeration.DUE), 33),
                 DryingAuthority.Value(GranulateDryingTarget.Maintenance(1), "RemainingInterval", Variant.From(0.0), 33))
-                with { Timestamp = DryingAuthority.Time(33) }).ConfigureAwait(false);
+                with
+            { Timestamp = DryingAuthority.Time(33) }).ConfigureAwait(false);
             ArrayOf<Variant> fields = await subscription.NextAsync().ConfigureAwait(false);
             NodeId abstractType = ExpandedNodeId.ToNodeId(ObjectTypeIds.MaintenanceAlarmType, observer.NamespaceUris);
             var alarm = registry.DecodeAs(abstractType, fields.ToArray()!) as MaintenanceAlarmTypeRecord;
@@ -193,7 +194,9 @@ namespace Opc.Ua.GranulateDrying.Tests
                         new RequestHeader { TimeoutHint = 15000 }, [], timeout.Token).ConfigureAwait(false);
                     foreach (ExtensionObject body in response.NotificationMessage.NotificationData)
                     {
-                        if (body.TryGetValue(out EventNotificationList? events) && events != null &&
+
+                        if (body.TryGetValue(out EventNotificationList? events) &&
+                            events != null &&
                             events.Events.Count != 0)
                         {
                             return events.Events[0].EventFields;

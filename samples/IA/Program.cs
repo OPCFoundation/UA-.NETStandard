@@ -120,7 +120,8 @@ namespace IndustrialAutomationSample
                                 stack.StacklightModeVariable().ObserveAsync(cancellationToken: ct)
                                     .GetAsyncEnumerator(ct);
                             await using var changesLifetime = changes.ConfigureAwait(false);
-                            if (!await changes.MoveNextAsync().ConfigureAwait(false) || !changes.Current.HasValue ||
+                            if (!await changes.MoveNextAsync().ConfigureAwait(false) ||
+                                !changes.Current.HasValue ||
                                 changes.Current.Value != light.Value)
                             {
                                 throw new ServiceResultException(
@@ -176,10 +177,14 @@ namespace IndustrialAutomationSample
                                 .ConfigureAwait(false);
                             ClientRead<string> certificate = await target.CertificateUriVariable().ReadAsync(ct)
                                 .ConfigureAwait(false);
-                            if (!lastValidation.HasValue || lastValidation.Value.IsNull ||
-                                !nextValidation.HasValue || nextValidation.Value.IsNull ||
-                                !quality.HasValue || quality.Value != 100 ||
-                                !certificate.HasValue || string.IsNullOrWhiteSpace(certificate.Value))
+                            if (!lastValidation.HasValue ||
+                                lastValidation.Value.IsNull ||
+                                !nextValidation.HasValue ||
+                                nextValidation.Value.IsNull ||
+                                !quality.HasValue ||
+                                quality.Value != 100 ||
+                                !certificate.HasValue ||
+                                string.IsNullOrWhiteSpace(certificate.Value))
                             {
                                 throw new ServiceResultException(
                                     StatusCodes.BadUnexpectedError, "Calibration monitoring metadata is incomplete.");

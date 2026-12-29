@@ -82,12 +82,21 @@ internal sealed partial class ModelInspectorPlugin : ObservableObject, IPlugin, 
     public bool CanRead => CanConfigure && m_backend.IsBound && !string.IsNullOrWhiteSpace(Target);
     public bool CanPreviewSchema => CanConfigure && m_backend.IsBound && m_inspection?.Definition is not null;
     public bool CanExportSchema => CanConfigure && m_backend.IsBound && m_schema?.Available == true;
-    public bool CanEdit => CanConfigure && m_backend.IsBound && m_inspection?.NodeClass == NodeClass.Variable &&
-        (ReadState is ModelReadState.Available or ModelReadState.Unavailable) && m_valueEditable;
+
+    public bool CanEdit => CanConfigure &&
+        m_backend.IsBound &&
+        m_inspection?.NodeClass == NodeClass.Variable &&
+        (ReadState is ModelReadState.Available or ModelReadState.Unavailable) &&
+        m_valueEditable;
+
     public bool CanEditDraft => CanEdit && EditingEnabled;
     public bool CanWrite => CanEdit && EditingEnabled && ConfirmWrite && m_inspection?.CanWrite == true;
-    public bool CanCall => CanConfigure && m_backend.IsBound && m_browser is not null &&
+
+    public bool CanCall => CanConfigure &&
+        m_backend.IsBound &&
+        m_browser is not null &&
         m_inspection is { NodeClass: NodeClass.Method, CanCall: true };
+
     public bool IsStructuredValue => m_inspection is { NodeClass: NodeClass.Variable } &&
         (m_inspection.Definition is StructureDefinition or EnumDefinition ||
             StructuredArrayValue.RequiresEditor(m_inspection.ValueRank, m_inspection.Value.WrappedValue));
@@ -185,8 +194,8 @@ internal sealed partial class ModelInspectorPlugin : ObservableObject, IPlugin, 
                 break;
             }
         }
-        Status = "Configuration restored read-only. Select Read; "
-            + "values, armed writes and live handles were not restored.";
+        Status = "Configuration restored read-only. Select Read; " +
+            "values, armed writes and live handles were not restored.";
     }
 
     /// <summary>
@@ -433,9 +442,9 @@ internal sealed partial class ModelInspectorPlugin : ObservableObject, IPlugin, 
             m_inspection = inspection;
             bool requiresDefinition = inspection.NodeClass != NodeClass.Method &&
                 (inspection.NodeClass != NodeClass.Variable ||
-                 (inspection.Value.WrappedValue.TypeInfo.BuiltInType is
-                    BuiltInType.Null or BuiltInType.ExtensionObject &&
-                  TypeInfo.GetBuiltInType(inspection.DataType) is BuiltInType.Null or BuiltInType.ExtensionObject));
+                    (inspection.Value.WrappedValue.TypeInfo.BuiltInType is
+                        BuiltInType.Null or BuiltInType.ExtensionObject &&
+                        TypeInfo.GetBuiltInType(inspection.DataType) is BuiltInType.Null or BuiltInType.ExtensionObject));
             ReadState = inspection.Definition is null && requiresDefinition
                 ? ModelReadState.Unavailable
                 : ModelReadState.Available;
@@ -446,8 +455,9 @@ internal sealed partial class ModelInspectorPlugin : ObservableObject, IPlugin, 
                     ? "Use Call… for the existing validated argument dialog."
                     : string.Empty;
             m_valueEditable = inspection.NodeClass == NodeClass.Variable &&
-                (inspection.Definition is not null || inspection.Value.WrappedValue.TypeInfo.BuiltInType is
-                    not (BuiltInType.Null or BuiltInType.ExtensionObject) ||
+                (inspection.Definition is not null ||
+                    inspection.Value.WrappedValue.TypeInfo.BuiltInType is
+                        not (BuiltInType.Null or BuiltInType.ExtensionObject) ||
                     TypeInfo.GetBuiltInType(inspection.DataType) is
                         not (BuiltInType.Null or BuiltInType.ExtensionObject));
             EditorStatus = "Read-only. Enable editing to prepare an isolated local value.";
@@ -655,34 +665,49 @@ internal sealed partial class ModelInspectorPlugin : ObservableObject, IPlugin, 
 
     [ObservableProperty]
     private string m_title;
+
     [ObservableProperty]
     private bool m_isRenaming;
+
     [ObservableProperty]
     private string m_target = string.Empty;
+
     [ObservableProperty]
     private string m_targetName = string.Empty;
+
     [ObservableProperty]
     private string m_status = "Choose a target and select Read. Models starts read-only.";
+
     [ObservableProperty]
     private string m_definitionPreview = string.Empty;
+
     [ObservableProperty]
     private string m_valuePreview = string.Empty;
+
     [ObservableProperty]
     private string m_schemaPreview = string.Empty;
+
     [ObservableProperty]
     private string m_schemaStatus = "Select Preview schema after an explicit metadata read.";
+
     [ObservableProperty]
     private string m_editorStatus = "No value read.";
+
     [ObservableProperty]
     private ModelReadState m_readState;
+
     [ObservableProperty]
     private bool m_isOffline = true;
+
     [ObservableProperty]
     private bool m_isBusy;
+
     [ObservableProperty]
     private bool m_editingEnabled;
+
     [ObservableProperty]
     private bool m_confirmWrite;
+
     [ObservableProperty]
     private ModelSchemaChoice m_selectedSchemaFormat = new(UaSchemaFormat.JsonCompact, "JSON — compact");
 

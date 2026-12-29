@@ -169,5 +169,4 @@ namespace Opc.Ua.PubSub.Groups
             string reader,
             TimeSpan timeout);
     }
-
 }

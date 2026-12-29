@@ -37,6 +37,7 @@ namespace Opc.Ua.Recycling
     {
         /// <summary>Material handling or size reduction is jammed.</summary>
         Jam,
+
         /// <summary>Pelletizing strands are broken.</summary>
         StrandBreak
     }
@@ -236,25 +237,42 @@ namespace Opc.Ua.Recycling
         /// </summary>
         public void Validate()
         {
-            if (SchemaVersion != 2 || string.IsNullOrWhiteSpace(Scenario) || Scenario.Length > 64 ||
-                Seed == 0 || TickSeconds is < 1 or > 3600 || PlannedSourceBatches is < 0 or > 100_000 ||
-                !SourceBatch.IsNonnegative || SourceBatch.Dry <= 0 || SourceBatch.Total > 1_000_000_000 ||
-                SourceColorVariationMilligrams < 0 || SourceColorVariationMilligrams > SourceBatch.NaturalPolymer ||
-                PackageMilligrams is < 1 or > 1_000_000_000 || WashWaterPermille is < 0 or > 1000 ||
-                ColorLimitPpm is < 0 or > 1_000_000 || MoistureLimitPpm is < 0 or > 1_000_000 ||
-                ElectricalSupplyWatts is < 0 or > 10_000_000 || ThermalSupplyWatts is < 0 or > 10_000_000 ||
-                MaxActiveParcels is < 1 or > 4096 || MaxHistory is < 1 or > 100_000 ||
-                MaxCommands is < 1 or > 100_000 || MaxQueuedCommands is < 1 or > 1024 ||
-                MaxStepCount is < 1 or > 100 || LeaseSeconds is < 2 or > 3600 ||
-                !double.IsFinite(HotWashPh) || HotWashPh is < 0 or > 14 ||
-                SourceZones.Count is < 1 or > 32 || EquipmentFaults.Count > 128)
+            if (SchemaVersion != 2 ||
+                string.IsNullOrWhiteSpace(Scenario) ||
+                Scenario.Length > 64 ||
+                Seed == 0 ||
+                TickSeconds is < 1 or > 3600 ||
+                PlannedSourceBatches is < 0 or > 100_000 ||
+                !SourceBatch.IsNonnegative ||
+                SourceBatch.Dry <= 0 ||
+                SourceBatch.Total > 1_000_000_000 ||
+                SourceColorVariationMilligrams < 0 ||
+                SourceColorVariationMilligrams > SourceBatch.NaturalPolymer ||
+                PackageMilligrams is < 1 or > 1_000_000_000 ||
+                WashWaterPermille is < 0 or > 1000 ||
+                ColorLimitPpm is < 0 or > 1_000_000 ||
+                MoistureLimitPpm is < 0 or > 1_000_000 ||
+                ElectricalSupplyWatts is < 0 or > 10_000_000 ||
+                ThermalSupplyWatts is < 0 or > 10_000_000 ||
+                MaxActiveParcels is < 1 or > 4096 ||
+                MaxHistory is < 1 or > 100_000 ||
+                MaxCommands is < 1 or > 100_000 ||
+                MaxQueuedCommands is < 1 or > 1024 ||
+                MaxStepCount is < 1 or > 100 ||
+                LeaseSeconds is < 2 or > 3600 ||
+                !double.IsFinite(HotWashPh) ||
+                HotWashPh is < 0 or > 14 ||
+                SourceZones.Count is < 1 or > 32 ||
+                EquipmentFaults.Count > 128)
             {
                 throw new ArgumentException("Invalid recycling configuration quantities, schema or bounds.");
             }
             var zones = new HashSet<string>(StringComparer.Ordinal);
             foreach (string zone in SourceZones)
             {
-                if (string.IsNullOrWhiteSpace(zone) || zone.Length > 64 || !zones.Add(zone) ||
+                if (string.IsNullOrWhiteSpace(zone) ||
+                    zone.Length > 64 ||
+                    !zones.Add(zone) ||
                     !zone.All(static character => char.IsAsciiLetterOrDigit(character) || character == '-'))
                 {
                     throw new ArgumentException("Source zones must be unique, bounded generic identifiers.");
@@ -269,8 +287,10 @@ namespace Opc.Ua.Recycling
             for (int i = 0; i < Stages.Count; i++)
             {
                 StageRecipe stage = Stages[i];
-                if (stage.Name != expected[i].Name || stage.Process != expected[i].Process ||
-                    stage.Form != expected[i].Form || stage.ResidenceTicks is < 1 or > 120 ||
+                if (stage.Name != expected[i].Name ||
+                    stage.Process != expected[i].Process ||
+                    stage.Form != expected[i].Form ||
+                    stage.ResidenceTicks is < 1 or > 120 ||
                     stage.CapacityMilligrams is < 1 or > 10_000_000_000 ||
                     stage.ThroughputMilligrams is < 1 or > 1_000_000_000 ||
                     stage.ThroughputMilligrams > stage.CapacityMilligrams ||
@@ -288,7 +308,8 @@ namespace Opc.Ua.Recycling
             long previousEnd = 0;
             foreach (ScenarioWindow window in Windows)
             {
-                if (window.StartTick < previousEnd || window.EndTick <= window.StartTick ||
+                if (window.StartTick < previousEnd ||
+                    window.EndTick <= window.StartTick ||
                     window.SorterRecoveryPermille is < 0 or > 1000 ||
                     window.ElectricalSupplyPermille is < 0 or > 1000 ||
                     window.ThermalSupplyPermille is < 0 or > 1000)
@@ -309,7 +330,9 @@ namespace Opc.Ua.Recycling
                     _ => false
                 };
                 var key = (window.Stage, window.Kind);
-                if (!supported || window.StartTick < 1 || window.StartTick < previousStart ||
+                if (!supported ||
+                    window.StartTick < 1 ||
+                    window.StartTick < previousStart ||
                     window.EndTick <= window.StartTick ||
                     (faultEnds.TryGetValue(key, out long end) && window.StartTick <= end))
                 {

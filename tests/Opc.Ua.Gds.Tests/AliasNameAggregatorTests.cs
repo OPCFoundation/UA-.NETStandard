@@ -34,8 +34,10 @@ namespace Opc.Ua.Gds.Tests
         private static readonly string[] s_machines = ["Machines"];
         private static readonly string[] s_sourceBAliases = ["Shared", "B_Machine"];
         private static readonly string[] s_tagAlias = ["A_Tag"];
+
         private static readonly string[] s_allAliases =
             ["Shared", "A_Tag", "A_Pump", "A_Machine", "A_Topic", "B_Machine"];
+
         private static readonly string[] s_tagVariableAliases = ["A_Tag", "A_Pump"];
 
         private static (AliasNameAggregator Aggregator, StringTable ServerUris, TypeTable TypeTree) Create(

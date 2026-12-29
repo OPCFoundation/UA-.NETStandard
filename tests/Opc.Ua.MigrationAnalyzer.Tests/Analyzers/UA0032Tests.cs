@@ -341,7 +341,8 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
                     NodeId CurrentParent => new NodeId((uint)m_index++);
                     BaseInstanceState NextInstance { get { m_index++; return null; } }
                 """;
-            string source = Manager(members + $$"""
+            string source = Manager(members +
+                $$"""
 
                     async Task M(NodeId parent, BaseInstanceState instance)
                     {
@@ -351,7 +352,8 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
             string arguments =
                 $"options: new AddNodeOptions {{ ParentId = {parent}, NodeIds = NodeIdAssignment.Assign }}, " +
                 $"node: {instance}";
-            string expected = Manager(members + $$"""
+            string expected = Manager(members +
+                $$"""
 
                     async Task M(NodeId parent, BaseInstanceState instance)
                     {
@@ -369,14 +371,16 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
                     private NodeId m_p;
                     private BaseInstanceState m_i;
                 """;
-            string source = Manager(members + """
+            string source = Manager(members +
+                """
 
                     async Task M()
                     {
                         await AddNodeAsync(SystemContext, this.m_p, m_i);
                     }
                 """);
-            string expected = Manager(members + """
+            string expected = Manager(members +
+                """
 
                     async Task M()
                     {

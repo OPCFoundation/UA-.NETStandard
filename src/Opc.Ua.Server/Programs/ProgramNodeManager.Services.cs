@@ -42,7 +42,8 @@ namespace Opc.Ua.Server.Programs
             {
                 return (new ServiceResult(StatusCodes.BadReferenceNotAllowed), NodeId.Null);
             }
-            if (item.ParentNodeId.ServerIndex != 0 || item.TypeDefinition.ServerIndex != 0 ||
+            if (item.ParentNodeId.ServerIndex != 0 ||
+                item.TypeDefinition.ServerIndex != 0 ||
                 item.RequestedNewNodeId.ServerIndex != 0)
             {
                 return (new ServiceResult(StatusCodes.BadNodeIdInvalid), NodeId.Null);
@@ -58,7 +59,8 @@ namespace Opc.Ua.Server.Programs
             const uint allowedAttributes = (uint)(NodeAttributesMask.DisplayName | NodeAttributesMask.Description);
             if (!item.NodeAttributes.IsNull &&
                 (!item.NodeAttributes.TryGetValue(out attributes) ||
-                    attributes is null || (attributes.SpecifiedAttributes & ~allowedAttributes) != 0))
+                    attributes is null ||
+                    (attributes.SpecifiedAttributes & ~allowedAttributes) != 0))
             {
                 return (new ServiceResult(StatusCodes.BadNodeAttributesInvalid), NodeId.Null);
             }
@@ -208,10 +210,13 @@ namespace Opc.Ua.Server.Programs
             }
             if (definition.CreationAdapter is null &&
                 (create.InputArguments?.Value is not { Count: 2 } inputs ||
-                inputs[0].DataType != DataTypeIds.NodeId || inputs[0].ValueRank != ValueRanks.Scalar ||
-                inputs[1].DataType != DataTypeIds.QualifiedName || inputs[1].ValueRank != ValueRanks.Scalar ||
-                create.OutputArguments?.Value is not { Count: 1 } outputs ||
-                outputs[0].DataType != DataTypeIds.NodeId || outputs[0].ValueRank != ValueRanks.Scalar))
+                    inputs[0].DataType != DataTypeIds.NodeId ||
+                    inputs[0].ValueRank != ValueRanks.Scalar ||
+                    inputs[1].DataType != DataTypeIds.QualifiedName ||
+                    inputs[1].ValueRank != ValueRanks.Scalar ||
+                    create.OutputArguments?.Value is not { Count: 1 } outputs ||
+                    outputs[0].DataType != DataTypeIds.NodeId ||
+                    outputs[0].ValueRank != ValueRanks.Scalar))
             {
                 throw new ArgumentException(
                     "The Program Create method must declare ParentId, BrowseName and InvocationId.");
@@ -281,7 +286,8 @@ namespace Opc.Ua.Server.Programs
                 ProgramCreationRequest request;
                 if (adapter is null)
                 {
-                    if (inputs.Count != 2 || !inputs[0].TryGetValue(out NodeId parentId) ||
+                    if (inputs.Count != 2 ||
+                        !inputs[0].TryGetValue(out NodeId parentId) ||
                         !inputs[1].TryGetValue(out QualifiedName browseName))
                     {
                         return new MethodInvocationResult(new ServiceResult(StatusCodes.BadInvalidArgument));

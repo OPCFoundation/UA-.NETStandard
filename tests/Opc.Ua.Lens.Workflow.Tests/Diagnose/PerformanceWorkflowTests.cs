@@ -22,7 +22,6 @@ namespace UaLens.Tests.Diagnose;
 [NonParallelizable]
 public sealed partial class PerformanceWorkflowTests
 {
-
     [TestCase(0, 59, "59 s")]
     [TestCase(0, 60, "1 min")]
     [TestCase(1, 59, "59 min")]

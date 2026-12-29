@@ -155,8 +155,10 @@ namespace OnboardingDevice
             {
                 throw new ArgumentNullException(nameof(credentials));
             }
-            if (binding.ApplicationId.IsNull || m_applicationId.IsNull ||
-                binding.ApplicationId != m_applicationId || binding.AttemptId == Guid.Empty)
+            if (binding.ApplicationId.IsNull ||
+                m_applicationId.IsNull ||
+                binding.ApplicationId != m_applicationId ||
+                binding.AttemptId == Guid.Empty)
             {
                 throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
             }

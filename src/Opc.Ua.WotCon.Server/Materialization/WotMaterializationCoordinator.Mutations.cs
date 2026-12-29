@@ -225,7 +225,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             .BeginAsync(callerContext, cancellationToken)
                             .ConfigureAwait(false);
                         await using var sourceLifetime = publication.ConfigureAwait(false);
-                        if (!ReferenceEquals(mutation.Previous, registryPublication.Current) || !publication.IsCurrent ||
+                        if (!ReferenceEquals(mutation.Previous, registryPublication.Current) ||
+                            !publication.IsCurrent ||
                             !IsCurrentCapture(capture))
                         {
                             continue;

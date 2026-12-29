@@ -244,7 +244,8 @@ namespace Opc.Ua.Client.FileSystem
                 FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result))
             {
                 if (result.OutputArguments.Count >= 2 &&
-                    result.OutputArguments[0].TryGetValue(out NodeId id) && !id.IsNull &&
+                    result.OutputArguments[0].TryGetValue(out NodeId id) &&
+                    !id.IsNull &&
                     result.OutputArguments[1].TryGetValue(out uint handle))
                 {
                     await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(

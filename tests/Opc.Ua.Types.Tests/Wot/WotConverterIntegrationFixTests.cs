@@ -159,8 +159,9 @@ namespace Opc.Ua.Types.Tests.Wot
             target[member] = JsonNode.Parse(json);
 
             AssertArchiveConflict(
-                source, root, "/links/" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                conflictSuffix);
+                source, root, "/links/" +
+                    index.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                    conflictSuffix);
         }
 
         /// <summary>
@@ -851,6 +852,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static readonly string[] s_componentDeclarationIds =
             ["nsu=urn:test:integration;i=1100", "nsu=urn:test:integration;i=1101"];
+
         private static readonly string[] s_componentTypeIds = ["ns=1;i=1000", "ns=2;i=2000"];
     }
 }

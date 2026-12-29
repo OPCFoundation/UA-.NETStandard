@@ -35,12 +35,13 @@ namespace Opc.Ua.ECM.Server
                 IUserIdentity? identity = RoleAuthorizationGate.GetUserIdentity(caller);
                 authorized = identity != null &&
                     (identity.GrantedRoleIds.Contains(Opc.Ua.ObjectIds.WellKnownRole_Operator) ||
-                    identity.GrantedRoleIds.Contains(Opc.Ua.ObjectIds.WellKnownRole_Engineer) ||
-                    identity.GrantedRoleIds.Contains(Opc.Ua.ObjectIds.WellKnownRole_Supervisor));
+                        identity.GrantedRoleIds.Contains(Opc.Ua.ObjectIds.WellKnownRole_Engineer) ||
+                        identity.GrantedRoleIds.Contains(Opc.Ua.ObjectIds.WellKnownRole_Supervisor));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            return authorized && (exclusiveAccess == null ||
-                exclusiveAccess is ILockOwnershipService ownership && ownership.IsLockOwner(caller, resource));
+            return authorized &&
+                (exclusiveAccess == null ||
+                    exclusiveAccess is ILockOwnershipService ownership && ownership.IsLockOwner(caller, resource));
         }
     }
 }

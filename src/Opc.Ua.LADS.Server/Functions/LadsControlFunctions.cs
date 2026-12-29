@@ -1009,10 +1009,11 @@ namespace Opc.Ua.LADS.Server
         /// </summary>
         private LadsStateMachine<LadsRunningStateValue> RequireRunningStateMachine()
         {
-            return m_running ?? throw ServiceResultException.Create(
-                StatusCodes.BadNotSupported,
-                "Running operations are not configured for the function '{0}'.",
-                Path);
+            return m_running ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNotSupported,
+                    "Running operations are not configured for the function '{0}'.",
+                    Path);
         }
 
         /// <summary>
@@ -1037,6 +1038,7 @@ namespace Opc.Ua.LADS.Server
         /// <summary>Writable named parameters configured before the function is published.</summary>
         private readonly Dictionary<string, (BaseVariableState Node, Range? Range)> m_writableParameters =
             new(StringComparer.Ordinal);
+
         private readonly LadsStateMachine<LadsRunningStateValue>? m_running;
         private readonly Lock m_runningLock = new();
         private readonly SemaphoreSlim m_runningGate = new(1, 1);
@@ -1263,7 +1265,7 @@ namespace Opc.Ua.LADS.Server
             var composed = (AnalogControlFunctionWithComposedTargetValueState)m_node;
             BaseDataVariableState<double> variable =
                 Runtime.FindChild<BaseDataVariableState<double>>(composed.TargetValueSet!, name) ??
-                    throw ServiceResultException.Create(StatusCodes.BadNotFound, "No target value '{0}'.", name);
+                throw ServiceResultException.Create(StatusCodes.BadNotFound, "No target value '{0}'.", name);
             return variable.Value;
         }
 

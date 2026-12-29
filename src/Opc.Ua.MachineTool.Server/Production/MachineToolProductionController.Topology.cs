@@ -28,8 +28,9 @@ namespace Opc.Ua.MachineTool.Server
                     TrackList(plan);
                     Add(batch, State, plan, () => State.ProductionPlan = plan, () => State.ProductionPlan = null);
                 }
-                if (m_observation != null && OrderChanged(
-                    m_observation.Production.Jobs, snapshot.Production.Jobs, static job => Key(job)))
+                if (m_observation != null &&
+                    OrderChanged(
+                        m_observation.Production.Jobs, snapshot.Production.Jobs, static job => Key(job)))
                 {
                     batch.ChangedLists.Add(plan);
                 }
@@ -142,8 +143,9 @@ namespace Opc.Ua.MachineTool.Server
         private void StagePrograms(ProductionBatch batch, JobNodes current, JobNodes? prior)
         {
             BaseObjectState parent = current.State.ProductionPrograms!;
-            if (prior != null && OrderChanged(prior.Observation.Programs, current.Observation.Programs,
-                static program => Key(program)))
+            if (prior != null &&
+                OrderChanged(prior.Observation.Programs, current.Observation.Programs,
+                    static program => Key(program)))
             {
                 batch.ChangedLists.Add(parent);
             }
@@ -400,8 +402,11 @@ namespace Opc.Ua.MachineTool.Server
         {
             TState node = created.State;
             NodeId expected = ExpandedNodeId.ToNodeId(type, m_context.Context.NamespaceUris);
-            if (!ReferenceEquals(node.Parent, parent) || node.BrowseName != InstanceName(name) || node.NodeId.IsNull ||
-                m_context.Manager.FindPredefinedNode(node.NodeId) != null || m_owned.ContainsKey(node.NodeId) ||
+            if (!ReferenceEquals(node.Parent, parent) ||
+                node.BrowseName != InstanceName(name) ||
+                node.NodeId.IsNull ||
+                m_context.Manager.FindPredefinedNode(node.NodeId) != null ||
+                m_owned.ContainsKey(node.NodeId) ||
                 !m_context.Context.TypeTable.IsTypeOf(node.TypeDefinitionId, expected))
             {
                 bool resourceAlreadyOwned = false;
@@ -707,7 +712,7 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private BaseVariableState Child(NodeState parent, string name) =>
             parent.FindChild(m_context.Context, ModelName(name)) as BaseVariableState ??
-                throw Invalid($"The generated node is missing {name}.");
+            throw Invalid($"The generated node is missing {name}.");
 
         /// <summary>
         /// Qualifies a declaration browse name using the loaded MachineTool namespace.
@@ -725,7 +730,9 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private void ValidateNodeTree(NodeState node, HashSet<NodeState> nodes, HashSet<NodeId> identifiers)
         {
-            if (!nodes.Add(node) || node.NodeId.IsNull || !identifiers.Add(node.NodeId) ||
+            if (!nodes.Add(node) ||
+                node.NodeId.IsNull ||
+                !identifiers.Add(node.NodeId) ||
                 m_context.Manager.FindPredefinedNode(node.NodeId) != null)
             {
                 throw Invalid("A production factory returned a duplicate or registered node identity.");

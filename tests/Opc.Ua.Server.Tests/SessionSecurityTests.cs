@@ -24,6 +24,7 @@ namespace Opc.Ua.Server.Tests
     {
         private const string AnonymousPolicyId = "anonymous";
         private const string UserNamePolicyId = "username";
+
         private static readonly ICertificateFactory s_certificateFactory =
             DefaultCertificateFactory.Instance;
 

@@ -202,7 +202,9 @@ namespace Opc.Ua.ECM.Client
                 ReferenceDescription child = children[ii];
                 NodeId id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
                 NodeId actual = ExpandedNodeId.ToNodeId(child.TypeDefinition, session.NamespaceUris);
-                if (!id.IsNull && !actual.IsNull && seen.Add(id) &&
+                if (!id.IsNull &&
+                    !actual.IsNull &&
+                    seen.Add(id) &&
                     await session.NodeCache.IsTypeOfAsync(actual, expected, cancellationToken).ConfigureAwait(false))
                 {
                     NodeId powerOff = await FindPowerOffAsync(session, id, cancellationToken).ConfigureAwait(false);

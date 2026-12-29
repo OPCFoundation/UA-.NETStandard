@@ -276,7 +276,8 @@ namespace Opc.Ua.MachineTool.Tests
             {
                 BaseInstanceState? root = m_fixture.Context.MachinesFolder.FindChild(m_fixture.Context.Context,
                     new QualifiedName(name, m_fixture.Context.InstanceNamespaceIndex));
-                if (armed && root != null &&
+                if (armed &&
+                    root != null &&
                     ReferenceEquals(m_fixture.Context.Manager.FindPredefinedNode(root.NodeId), root))
                 {
                     armed = false;

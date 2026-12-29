@@ -99,7 +99,8 @@ namespace Opc.Ua.Client.FileSystem
                 catch (Exception ex) when (
                     FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result))
                 {
-                    if (ex is MethodOutputException || result.OutputArguments.Count == 0 ||
+                    if (ex is MethodOutputException ||
+                        result.OutputArguments.Count == 0 ||
                         !result.OutputArguments[0].TryGetValue(out m_completionStateMachine))
                     {
                         m_commitError = ExceptionDispatchInfo.Capture(ex);

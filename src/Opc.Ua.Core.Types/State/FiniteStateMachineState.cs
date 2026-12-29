@@ -1322,7 +1322,8 @@ namespace Opc.Ua
                         {
                             result = prepared.After?.Invoke(
                                 context, this, prepared.TransitionId, prepared.CauseId,
-                                prepared.InputArguments, prepared.OutputArguments) ?? ServiceResult.Good;
+                                prepared.InputArguments, prepared.OutputArguments) ??
+                                ServiceResult.Good;
                         }
                     }
                     catch (Exception ex)
@@ -1415,7 +1416,8 @@ namespace Opc.Ua
                     lock (machine.m_transitionLock)
                     {
                         if (machine.m_asyncTransitionActive ||
-                            machine.m_synchronousAdmissions != 0 || machine.m_dispatchingCompletions)
+                            machine.m_synchronousAdmissions != 0 ||
+                            machine.m_dispatchingCompletions)
                         {
                             // Waiting here can deadlock an already-admitted child's callback against its parent.
                             throw new ServiceResultException(StatusCodes.BadInvalidState);
@@ -1867,7 +1869,8 @@ namespace Opc.Ua
             }
             ServiceResult result = nativeAsync
                 ? before?.Invoke(
-                    context, this, transitionId, causeId, inputArguments, outputArguments) ?? ServiceResult.Good
+                    context, this, transitionId, causeId, inputArguments, outputArguments) ??
+                    ServiceResult.Good
                 : InvokeCallback(
                     before, context, this, transitionId, causeId, inputArguments, outputArguments);
 
@@ -1893,7 +1896,8 @@ namespace Opc.Ua
             bool suppressEvents)
         {
             if (!ReferenceEquals(prepared.Machine, this) ||
-                m_stateRevision != prepared.Revision || GetCurrentStateId() != prepared.FromState)
+                m_stateRevision != prepared.Revision ||
+                GetCurrentStateId() != prepared.FromState)
             {
                 return StatusCodes.BadInvalidState;
             }

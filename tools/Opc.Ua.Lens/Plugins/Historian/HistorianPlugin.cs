@@ -49,26 +49,32 @@ internal enum HistorianUpdateOp
     /// UpdateDataDetails, PerformUpdateType.Insert.
     /// </summary>
     Insert,
+
     /// <summary>
     /// UpdateDataDetails, PerformUpdateType.Update (insert-or-replace).
     /// </summary>
     InsertReplace,
+
     /// <summary>
     /// UpdateDataDetails, PerformUpdateType.Replace.
     /// </summary>
     Replace,
+
     /// <summary>
     /// DeleteRawModifiedDetails with StartTime == EndTime == timestamp.
     /// </summary>
     Remove,
+
     /// <summary>
     /// DeleteRawModifiedDetails over a range, IsDeleteModified=false.
     /// </summary>
     DeleteRaw,
+
     /// <summary>
     /// DeleteRawModifiedDetails over a range, IsDeleteModified=true.
     /// </summary>
     DeleteModified,
+
     /// <summary>
     /// DeleteAtTimeDetails with a list of timestamps.
     /// </summary>
@@ -336,9 +342,12 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         SelectedUpdateOp is HistorianUpdateOp.Insert
             or HistorianUpdateOp.InsertReplace
             or HistorianUpdateOp.Replace;
+
     public bool IsRemoveOp => SelectedUpdateOp == HistorianUpdateOp.Remove;
+
     public bool IsRangeOp =>
         SelectedUpdateOp is HistorianUpdateOp.DeleteRaw or HistorianUpdateOp.DeleteModified;
+
     public bool IsDeleteAtTimeOp => SelectedUpdateOp == HistorianUpdateOp.DeleteAtTime;
 
     [ObservableProperty]
@@ -502,9 +511,9 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         // Smart default: when the address-space tree is visible AND a
         // suitable Variable is already selected (Historizing=true),
         // use it directly instead of opening the picker.
-        if (m_host.Workspace.IsAddressSpaceVisible
-            && m_host.Workspace.SelectedNode is { NodeClass: NodeClass.Variable } sel
-            && await IsHistorizingAsync(session, sel.NodeId, CancellationToken.None).ConfigureAwait(true))
+        if (m_host.Workspace.IsAddressSpaceVisible &&
+            m_host.Workspace.SelectedNode is { NodeClass: NodeClass.Variable } sel &&
+            await IsHistorizingAsync(session, sel.NodeId, CancellationToken.None).ConfigureAwait(true))
         {
             TargetNodeId = sel.NodeId;
             TargetDisplayName = sel.Text;
@@ -676,9 +685,9 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
     }
 
     private bool CanRead() =>
-        !IsReading
-        && HasTarget
-        && m_host.Connection.CurrentSession is not null;
+        !IsReading &&
+        HasTarget &&
+        m_host.Connection.CurrentSession is not null;
 
     [RelayCommand(CanExecute = nameof(CanRead))]
     private Task ReadAsync() => m_readTask = ReadCoreAsync();

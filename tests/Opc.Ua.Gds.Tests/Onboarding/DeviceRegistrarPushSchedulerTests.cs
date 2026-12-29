@@ -1988,6 +1988,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// The registrar URIs accepted and processed by the queue-capacity test.
         /// </summary>
         private static readonly string[] s_expectedAcceptedApplicationUris = ["urn:first", "urn:second"];
+
         /// <summary>
         /// The registrar URIs processed when the first handler invocation fails.
         /// </summary>

@@ -732,12 +732,14 @@ namespace Opc.Ua.PubSub.Schema
         private const string JsonNetworkMessageTypeMetaData = "ua-metadata";
 
         private static readonly string[] s_dataSetMessageRequired = ["MessageType", "Payload"];
+
         // Part 14 §7.2.5.5.2 Table 188: every ua-metadata field is mandatory.
         private static readonly string[] s_metaDataMessageRequired =
         [
             "MessageId", "MessageType", "PublisherId", "DataSetWriterId", "WriterGroupName",
             "DataSetWriterName", "Timestamp", "MetaData"
         ];
+
         private static readonly string[] s_networkMessageRequired = ["MessageType", "Messages"];
 
         private readonly ISchemaProvider? m_schemaProvider;

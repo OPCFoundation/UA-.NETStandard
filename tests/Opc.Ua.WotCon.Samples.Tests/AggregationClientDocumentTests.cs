@@ -4,8 +4,8 @@
 using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
-using NUnit.Framework;
 using AggregationClient;
+using NUnit.Framework;
 
 namespace Opc.Ua.WotCon.Samples.Tests
 {

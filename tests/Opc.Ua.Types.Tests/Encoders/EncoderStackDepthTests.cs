@@ -56,7 +56,9 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         private static readonly Codec[] s_decoderCodecs =
             [Codec.Binary, Codec.Json, Codec.Xml, Codec.XmlParser];
+
         private static readonly Codec[] s_encoderCodecs = [Codec.Binary, Codec.Json, Codec.Xml];
+
         private static readonly Shape[] s_shapes =
         [
             Shape.VariantArray,
@@ -280,7 +282,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             // The JsonDecoder serialized the DOM of the body, which is
             // quadratic in the depth: 300000 levels took more than a minute.
             string input = "{\"Value\":{\"UaTypeId\":\"i=88901\",\"UaEncoding\":2,\"UaBody\":\"" +
-                CreateHolderXml(20000) + "\"}}";
+                CreateHolderXml(20000) +
+                "\"}}";
 
             ServiceMessageContext context = CreateContext(null);
             context.MaxStringLength = 0;
@@ -375,7 +378,8 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             // no nesting level is taken, the Holder element is depth 0.
             string input = "{\"Value\":{\"UaTypeId\":\"i=88901\",\"UaEncoding\":2,\"UaBody\":\"" +
-                CreateHolderXml(DefaultEncodingLimits.MaxEncodingNestingLevels + beyond) + "\"}}";
+                CreateHolderXml(DefaultEncodingLimits.MaxEncodingNestingLevels + beyond) +
+                "\"}}";
 
             ServiceResultException sre = RunOnThread(
                 kOneMegabyte,
@@ -401,9 +405,11 @@ namespace Opc.Ua.Types.Tests.Encoders
             // the extension object and the variant take one nesting level each,
             // a separate UaBody takes none.
             string body = "\"Value\":{\"UaType\":16,\"Value\":\"" +
-                CreateNestedXml(DefaultEncodingLimits.MaxEncodingNestingLevels - 1 + beyond) + "\"}";
+                CreateNestedXml(DefaultEncodingLimits.MaxEncodingNestingLevels - 1 + beyond) +
+                "\"}";
             string input = "{\"Value\":{\"UaTypeId\":\"i=88901\"," +
-                (separateBody ? "\"UaBody\":{" + body + "}" : body) + "}}";
+                (separateBody ? "\"UaBody\":{" + body + "}" : body) +
+                "}}";
             var options = new JsonDecoderOptions { ParseStrict = false };
             Holder? holder = null;
 
@@ -531,15 +537,20 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext context = CreateContext(null);
             string fieldNamespace = TypeInfo.GetXmlName(new Holder(), context)!.Namespace;
             string xml = prolog +
-                "<Holder xmlns=\"urn:h\u00F6lder\"><Value xmlns=\"" + fieldNamespace + "\">" +
-                "<Value xmlns=\"" + Namespaces.OpcUaXsd + "\"><Int32>42</Int32></Value>" +
+                "<Holder xmlns=\"urn:h\u00F6lder\"><Value xmlns=\"" +
+                fieldNamespace +
+                "\">" +
+                "<Value xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\"><Int32>42</Int32></Value>" +
                 "</Value></Holder>";
 
             Holder? holder;
             if (json)
             {
                 string input = "{\"Value\":{\"UaTypeId\":\"i=88901\",\"UaEncoding\":2,\"UaBody\":" +
-                    System.Text.Json.JsonSerializer.Serialize(xml) + "}}";
+                    System.Text.Json.JsonSerializer.Serialize(xml) +
+                    "}}";
                 using var decoder = new JsonDecoder(input, context);
                 holder = decoder.ReadEncodeableAsExtensionObject<Holder>("Value");
             }
@@ -865,6 +876,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             }
             return decoder.ReadVariant("Value");
         }
+
         /// <summary>
         /// A structure with a Variant field.
         /// </summary>

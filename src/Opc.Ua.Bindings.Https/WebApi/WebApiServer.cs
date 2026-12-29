@@ -258,7 +258,8 @@ namespace Opc.Ua.Bindings
                 };
             }
 
-            if (m_listenerBound && defaultEndpoint == null &&
+            if (m_listenerBound &&
+                defaultEndpoint == null &&
                 request is not GetEndpointsRequest and not FindServersRequest and not FindServersOnNetworkRequest)
             {
                 return new ServiceFault
@@ -300,7 +301,6 @@ namespace Opc.Ua.Bindings
                     .ProcessRequestAsync(secureChannelContext, request, ct)
                     .ConfigureAwait(false);
             }
-
             catch (ServiceResultException sre)
             {
                 return new ServiceFault

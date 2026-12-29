@@ -1097,7 +1097,8 @@ namespace Opc.Ua.Server.Tests
             // the parked stage also holds the Publish requests every Session may keep
             ResourceIsolationStagePlan parked = plan.GetStage(ResourceIsolationStage.ParkedRequest);
             ServerConfiguration server = configuration.ServerConfiguration;
-            long parkedShared = 150 + (server.MaxSessionCount * server.MaxPublishRequestCount) +
+            long parkedShared = 150 +
+                (server.MaxSessionCount * server.MaxPublishRequestCount) +
                 server.MaxSubscriptionCount;
             Assert.That(parked.SharedCapacity, Is.EqualTo(parkedShared));
             Assert.That(parked.Capacity, Is.EqualTo(parkedShared + floors));

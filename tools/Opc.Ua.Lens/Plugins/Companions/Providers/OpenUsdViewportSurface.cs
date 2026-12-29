@@ -22,22 +22,27 @@ namespace UaLens.Plugins.Companions.Providers
         /// Gets the embeddable visual surface.
         /// </summary>
         Control View { get; }
+
         /// <summary>
         /// Gets the sink authoring into the retained stage.
         /// </summary>
         IUsdSink Sink { get; }
+
         /// <summary>
         /// Gets the currently selected camera.
         /// </summary>
         string CameraPath { get; }
+
         /// <summary>
         /// Gets actual presentation status.
         /// </summary>
         string Status { get; }
+
         /// <summary>
         /// Gets renderer and native allocation evidence.
         /// </summary>
         UsdViewportStatistics Statistics { get; }
+
         /// <summary>
         /// Reports renderer failures to the document owner.
         /// </summary>
@@ -48,14 +53,17 @@ namespace UaLens.Plugins.Companions.Providers
         /// </summary>
         Task StartAsync(
             string stagePath, string stageIdentifier, string? cameraPath, CancellationToken cancellationToken);
+
         /// <summary>
         /// Awaits a real rendered frame.
         /// </summary>
         Task<UsdViewportStatistics> WaitForFirstFrameAsync(CancellationToken cancellationToken);
+
         /// <summary>
         /// Selects a camera from the retained stage.
         /// </summary>
         ValueTask SetCameraAsync(string? path, CancellationToken cancellationToken);
+
         /// <summary>
         /// Selects a prim at physical frame coordinates.
         /// </summary>
@@ -77,16 +85,22 @@ namespace UaLens.Plugins.Companions.Providers
 
         /// <inheritdoc/>
         public Control View => m_viewport.Surface;
+
         /// <inheritdoc/>
         public IUsdSink Sink => m_viewport.Sink;
+
         /// <inheritdoc/>
         public string CameraPath => m_viewport.CameraPath;
+
         /// <inheritdoc/>
         public string Status => m_viewport.Status;
+
         /// <inheritdoc/>
         public string StageIdentifier => m_viewport.StageIdentifier;
+
         /// <inheritdoc/>
         public SceneCameraCaptureBackend Backend => m_viewport.Backend;
+
         /// <inheritdoc/>
         public UsdViewportStatistics Statistics => m_viewport.Statistics;
 

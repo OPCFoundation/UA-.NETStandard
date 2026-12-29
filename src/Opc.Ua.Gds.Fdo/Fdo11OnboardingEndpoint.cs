@@ -20,10 +20,17 @@ namespace Opc.Ua.Gds.Fdo
         {
             ArgumentNullException.ThrowIfNull(address);
             ArgumentNullException.ThrowIfNull(ipAddress);
-            if (!address.IsAbsoluteUri || address.AbsolutePath != "/" || address.UserInfo.Length != 0 ||
-                address.Query.Length != 0 || address.Fragment.Length != 0 || address.Port == 0 ||
-                (address.Scheme != Uri.UriSchemeHttps && (address.Scheme != Uri.UriSchemeHttp ||
-                    !address.IsLoopback || !IPAddress.IsLoopback(ipAddress) || privateTrust != null)) ||
+            if (!address.IsAbsoluteUri ||
+                address.AbsolutePath != "/" ||
+                address.UserInfo.Length != 0 ||
+                address.Query.Length != 0 ||
+                address.Fragment.Length != 0 ||
+                address.Port == 0 ||
+                (address.Scheme != Uri.UriSchemeHttps &&
+                    (address.Scheme != Uri.UriSchemeHttp ||
+                        !address.IsLoopback ||
+                    !IPAddress.IsLoopback(ipAddress) ||
+                    privateTrust != null)) ||
                 (address.HostNameType != UriHostNameType.Dns &&
                     (!IPAddress.TryParse(address.IdnHost, out IPAddress? literal) || !literal.Equals(ipAddress))))
             {

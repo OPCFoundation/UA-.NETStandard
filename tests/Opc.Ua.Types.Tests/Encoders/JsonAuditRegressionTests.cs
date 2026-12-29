@@ -412,7 +412,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             // JSON decoder let it escape instead of reporting BadDecodingError.
             ServiceMessageContext context = CreateContext();
             string json =
-                "{\"Samples\":{\"Dimensions\":" + dimensions +
+                "{\"Samples\":{\"Dimensions\":" +
+                dimensions +
                 ",\"Array\":[{\"Value\":1},{\"Value\":2}]}}";
             using var decoder = new JsonDecoder(json, context);
 
@@ -580,7 +581,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             context.MaxEncodingNestingLevels = 4;
             using var decoder = new JsonDecoder(
                 "{\"Inner\":{\"UaTypeId\":\"i=99021\",\"UaEncoding\":1,\"UaBody\":\"" +
-                base64 + "\"}}",
+                base64 +
+                "\"}}",
                 context);
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(

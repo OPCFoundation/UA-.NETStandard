@@ -47,7 +47,10 @@ double? pauseTime = null;
 if (pause != null)
 {
     if (!double.TryParse(pause, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) ||
-        double.IsNaN(parsed) || double.IsInfinity(parsed) || parsed < 0)
+
+        double.IsNaN(parsed) ||
+        double.IsInfinity(parsed) ||
+        parsed < 0)
     {
         throw new ArgumentException("--pause-ms requires a finite nonnegative millisecond value.");
     }
@@ -135,7 +138,7 @@ try
             {
                 var reading = await client.AcCurrentPe.ReadAsync(ct).ConfigureAwait(false);
                 Console.WriteLine(
-                    $"E0 AcCurrentPe={ (reading.HasValue ? reading.Value.ToString() : "<no value>") }, " +
+                    $"E0 AcCurrentPe={(reading.HasValue ? reading.Value.ToString() : "<no value>")}, " +
                     $"quality={reading.DataValue.StatusCode}, source={reading.DataValue.SourceTimestamp:O}");
             }
             NodeId activePowerId = await client.AcActivePowerTotal.ResolveAsync(ct).ConfigureAwait(false);

@@ -142,7 +142,8 @@ namespace Opc.Ua.GranulateDrying.Tests
             EndpointDescription endpoint = await CoreClientUtils.SelectEndpointAsync(
                 m_clientFixture!.Config, m_endpoint, useSecurity: true, discoverTimeout: 15000, Telemetry)
                 .ConfigureAwait(false)
-                    ?? throw new InvalidOperationException("The test server has no secure endpoint.");
+
+                ?? throw new InvalidOperationException("The test server has no secure endpoint.");
             ManagedSession session = await new ManagedSessionBuilder(m_clientFixture.Config, Telemetry)
                 .UseEndpoint(new ConfiguredEndpoint(null, endpoint,
                     EndpointConfiguration.Create(m_clientFixture.Config)))
@@ -412,7 +413,8 @@ namespace Opc.Ua.GranulateDrying.Tests
         /// Gets or sets the externally controlled request outcome.
         /// </summary>
         internal Func<GranulateDryingCommand, CancellationToken,
-            ValueTask<GranulateDryingResult>>? Execute { get; set; }
+            ValueTask<GranulateDryingResult>>? Execute
+        { get; set; }
 
         /// <summary>
         /// Gets the last request observed at the public provider seam.

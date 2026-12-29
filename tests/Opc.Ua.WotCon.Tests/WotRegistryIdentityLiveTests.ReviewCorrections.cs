@@ -641,6 +641,7 @@ namespace Opc.Ua.WotCon.Tests
         {
             public readonly TaskCompletionSource<bool> Completed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public Ua.Server.ISession? Owner;
             public StatusCode Status;
             public NodeId Version;

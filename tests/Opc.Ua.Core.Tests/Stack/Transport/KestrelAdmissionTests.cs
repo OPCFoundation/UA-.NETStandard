@@ -901,6 +901,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await AssertAbortedAsync(idle).ConfigureAwait(false);
             await idleRun.ConfigureAwait(false);
         }
+
         /// <summary>
         /// Only a channel behind an admission lease that holds shared capacity
         /// is reclaimed for shared capacity; an outbound reverse connection has
@@ -1011,6 +1012,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 tcp.Stop();
             }
         }
+
         /// <summary>
         /// A request stays in flight until its response is complete, not only
         /// until the application pipeline returns, so that its connection is
@@ -1166,6 +1168,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             public KestrelTcpTransportListener Listener { get; }
             public KestrelTcpConnectionHandler Handler { get; }
+
             public ConcurrentDictionary<uint, (TcpListenerChannel Channel, TaskCompletionSource<bool> Done)> Channels
                 { get; } = new();
 
@@ -1237,8 +1240,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             }
 
             private readonly CancellationTokenSource m_closed = new();
+
             private readonly TaskCompletionSource<bool> m_abortCompleted =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly Pipe m_input = new();
             private readonly Pipe m_output = new();
             private int m_aborting;

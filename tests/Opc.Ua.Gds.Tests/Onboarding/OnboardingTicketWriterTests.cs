@@ -488,8 +488,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using JsonDocument document = JsonDocument.Parse(original);
             string payload = document.RootElement.GetProperty("payload").GetString()!;
             string signature = document.RootElement.GetProperty("signatures")[0].GetRawText();
-            string input = "{\"payload\":\"" + payload + "\",\"signatures\":[" +
-                string.Join(",", Enumerable.Repeat(signature, count)) + "]}";
+            string input = "{\"payload\":\"" +
+                payload +
+                "\",\"signatures\":[" +
+                string.Join(",", Enumerable.Repeat(signature, count)) +
+                "]}";
             var provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             var trust = new Mock<IOnboardingTicketTrustProvider>();
@@ -590,7 +593,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             const string prefix = "\"padding\":\"";
             const string suffix = "\",";
             int paddingLength = OnboardingTicketWriter.MaximumEncodedLength -
-                original.Length - prefix.Length - suffix.Length;
+                original.Length -
+                prefix.Length -
+                suffix.Length;
             string padded = original.Insert(1, prefix + new string('x', paddingLength) + suffix);
             Assert.That(padded, Has.Length.EqualTo(OnboardingTicketWriter.MaximumEncodedLength));
             var trust = new Mock<IOnboardingTicketTrustProvider>();

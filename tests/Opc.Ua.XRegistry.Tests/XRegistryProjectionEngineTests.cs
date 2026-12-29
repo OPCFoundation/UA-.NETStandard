@@ -3573,8 +3573,10 @@ namespace Opc.Ua.XRegistry.Tests
             IXRegistryProjectionContextualDelete
         {
             public List<(string GroupId, long? Epoch, ISystemContext? Context)> GroupDeletes { get; } = [];
+
             public List<(string ResourceId, string VersionId, bool Logical, long? Epoch, ISystemContext? Context)>
-                EntityDeletes { get; } = [];
+                EntityDeletes
+            { get; } = [];
 
             public override ValueTask<ServiceResult> DeleteGroupAsync(
                 string groupId,
@@ -3833,6 +3835,7 @@ namespace Opc.Ua.XRegistry.Tests
         {
             private readonly TaskCompletionSource<bool> m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 

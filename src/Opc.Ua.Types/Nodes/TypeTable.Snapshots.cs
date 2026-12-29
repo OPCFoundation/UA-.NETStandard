@@ -423,6 +423,7 @@ namespace Opc.Ua
 
         /// <summary>The serving revision from which this private graph was copied.</summary>
         private long m_captureRevision;
+
         private long m_revision
         {
             get => m_storage.Revision;

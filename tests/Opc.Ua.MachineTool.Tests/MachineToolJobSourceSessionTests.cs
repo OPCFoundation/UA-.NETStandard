@@ -9,13 +9,13 @@ using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.ISA95.Server.Providers;
-using Opc.Ua.MachineTool.Client;
-using Opc.Ua.MachineTool.Server;
 using Opc.Ua.Machinery.Jobs;
 using Opc.Ua.Machinery.Server.Builders;
+using Opc.Ua.MachineTool.Client;
+using Opc.Ua.MachineTool.Server;
 using Opc.Ua.Tests;
-using V2 = Opc.Ua.ISA95.JobControl.V2;
 using static Opc.Ua.MachineTool.Tests.MachineToolJobSourceTests;
+using V2 = Opc.Ua.ISA95.JobControl.V2;
 
 namespace Opc.Ua.MachineTool.Tests
 {
@@ -243,7 +243,9 @@ namespace Opc.Ua.MachineTool.Tests
                 .WithProvider(source)
                 .WithProduction(new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.DynamicProductionPlan |
+
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.DynamicProductionPlan |
                         (parts ? MachineToolFeatures.ProductionParts : MachineToolFeatures.None)
                 })
                 .WithIdentification(identity =>

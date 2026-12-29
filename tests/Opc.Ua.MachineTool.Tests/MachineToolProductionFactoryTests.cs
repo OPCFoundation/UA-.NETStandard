@@ -223,7 +223,8 @@ namespace Opc.Ua.MachineTool.Tests
                 .WithProvider(provider)
                 .WithProduction(new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
                         MachineToolFeatures.ProductionStatistics,
                     CreateJobAsync = (context, parent, name, _) =>
                     {

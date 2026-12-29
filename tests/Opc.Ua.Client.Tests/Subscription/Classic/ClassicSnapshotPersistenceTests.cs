@@ -553,6 +553,7 @@ namespace Opc.Ua.Client.Tests
             public override bool CanSeek => !forwardOnly && inner.CanSeek;
             public override bool CanWrite => false;
             public override long Length => CanSeek ? inner.Length : throw new NotSupportedException();
+
             public override long Position
             {
                 get => CanSeek ? inner.Position : throw new NotSupportedException();

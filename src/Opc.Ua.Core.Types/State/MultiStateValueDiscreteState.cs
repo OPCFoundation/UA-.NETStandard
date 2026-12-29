@@ -293,7 +293,8 @@ namespace Opc.Ua
             text = LocalizedText.Null;
             dictionaryEntries = ArrayOf<NodeId>.Null;
             resolved = false;
-            if (!value.TypeInfo.IsScalar || !TryGetIntegerValue(value, out long number) ||
+            if (!value.TypeInfo.IsScalar ||
+                !TryGetIntegerValue(value, out long number) ||
                 !TryGetEnumValues(context, out ArrayOf<EnumValueType> values))
             {
                 return ServiceResult.Good;

@@ -249,8 +249,11 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             CyclicJobConfiguration old = SeedOldCyclicConfiguration(node, false);
             var provider = new Mock<ICyclicJobConfigurationProvider>(MockBehavior.Strict);
             await using var binding = new CyclicJobInformationBinding(node, m_context, provider.Object, AllowAccess());
-            CyclicJobConfiguration input = ConfigurationRequest(2) with { JobName = name!,
-                ExpectedCycleTime = duration };
+            CyclicJobConfiguration input = ConfigurationRequest(2) with
+            {
+                JobName = name!,
+                ExpectedCycleTime = duration
+            };
 
             SetCyclicJobDataMethodStateResult result = await InvokeCyclicConfigurationAsync(node, input)
                 .ConfigureAwait(false);

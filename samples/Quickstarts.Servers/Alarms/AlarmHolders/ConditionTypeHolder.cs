@@ -348,5 +348,4 @@ namespace Alarms
             Message = "Alarm ConditionName = {ConditionName}")]
         public static partial void AlarmConditionName(this ILogger logger, string conditionName);
     }
-
 }

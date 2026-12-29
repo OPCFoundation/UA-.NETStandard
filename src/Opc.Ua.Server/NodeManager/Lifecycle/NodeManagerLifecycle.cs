@@ -286,7 +286,6 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void Dispose()
         {
-
             // Signal only: Dispose is synchronous. A drain already running
             // finishes retiring the generations it captured.
             m_reclaimer.Dispose();
@@ -299,7 +298,6 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void BeginStartup()
         {
-
             m_writer.BeginStartup(() =>
             {
                 lock (m_registrationLock)
@@ -1839,6 +1837,7 @@ namespace Opc.Ua.Server
                 new(MonitoredItemReferenceComparer.Instance);
 
             private readonly List<IMonitoredItem> m_failedItems = [];
+
             private readonly HashSet<IMonitoredItem> m_markedDeletedItems =
                 new(MonitoredItemReferenceComparer.Instance);
 
@@ -2073,7 +2072,8 @@ namespace Opc.Ua.Server
                         }
                         if (change.Factory is { } slotFactory)
                         {
-                            if (current is not null && slotFactory is INodeManagerHandoffFactory &&
+                            if (current is not null &&
+                                slotFactory is INodeManagerHandoffFactory &&
                                 (handoff is null || !ReferenceEquals(current.Registration, handoff.Predecessor)))
                             {
                                 throw new NotSupportedException(
@@ -2441,7 +2441,8 @@ namespace Opc.Ua.Server
             Dictionary<NodeManagerGeneration, ConformanceUnitsManager.NodeManagerContribution>? stagedConformance)
         {
             ArrayOf<INodeManagerReadImage> readImages = batch.ReadImages;
-            if (batch.Entries.Count != 0 && stagedConformance is not null &&
+            if (batch.Entries.Count != 0 &&
+                stagedConformance is not null &&
                 batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
                 batch.Server.TryGetServerNodeManager() is ServerNodeManager serverNodeManager &&
                 batch.RoutingRevision.TryGetGeneration(serverNodeManager, out NodeManagerGeneration? serverNodeManagerOwner))
@@ -2835,7 +2836,8 @@ namespace Opc.Ua.Server
                         : "Core publication did not start. ";
                     throw new InvalidOperationException(
                         "The durable NodeManager decision succeeded, but publication did not complete. " +
-                        phase + "Candidate cleanup is deferred until server shutdown; " +
+                        phase +
+                        "Candidate cleanup is deferred until server shutdown; " +
                         "restart the server to recover.",
                         failure);
                 }
@@ -4296,9 +4298,13 @@ namespace Opc.Ua.Server
                 lock (m_state)
                 {
                     if (m_requiresHandoff &&
-                        (handoff is null || m_payload is null || !ReferenceEquals(handoff, m_payload.Handoff) ||
-                            m_commitCompletion is not null || decideAsync is not null ||
-                            publishCommittedState is not null || readiness is not null))
+                        (handoff is null ||
+                            m_payload is null ||
+                            !ReferenceEquals(handoff, m_payload.Handoff) ||
+                            m_commitCompletion is not null ||
+                            decideAsync is not null ||
+                            publishCommittedState is not null ||
+                            readiness is not null))
                     {
                         throw new NotSupportedException("Only the owning server worker may commit this handoff.");
                     }
@@ -4376,7 +4382,8 @@ namespace Opc.Ua.Server
                         // decision is the same retryable conflict as a stale routing view. Exceptions from the
                         // decision callback itself pass through unchanged.
                         executionFailure = failure is OptimisticPublicationConflictException &&
-                            !payload.DecisionStarted && !payload.IsCommitted
+                            !payload.DecisionStarted &&
+                            !payload.IsCommitted
                                 ? new NodeManagerLifecycleConflictException(failure.Message, failure)
                                 : failure;
                     }

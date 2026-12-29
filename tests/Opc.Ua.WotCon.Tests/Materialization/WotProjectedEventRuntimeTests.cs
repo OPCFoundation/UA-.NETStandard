@@ -63,8 +63,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             using var service = new AliasServiceHarness(h.Nodes);
             await service.Owner.AddressSpace.AddNodeAsync(h.Nodes.Root).ConfigureAwait(false);
             ConditionState condition = h.Conditions.Nodes["a"];
-            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action))
-                as MethodState ?? throw new InvalidOperationException("The alias must be present.");
+            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action)) as
+                MethodState ??
+                throw new InvalidOperationException("The alias must be present.");
 
             CallMethodResult result = await service.CallAsync(condition.NodeId, alias.NodeId, [])
                 .ConfigureAwait(false);
@@ -96,8 +97,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             using var service = new AliasServiceHarness(h.Nodes);
             await service.Owner.AddressSpace.AddNodeAsync(h.Nodes.Root).ConfigureAwait(false);
             ConditionState condition = h.Conditions.Nodes["a"];
-            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action))
-                as MethodState ?? throw new InvalidOperationException("The alias must be present.");
+            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action)) as
+                MethodState ??
+                throw new InvalidOperationException("The alias must be present.");
 
             CallMethodResult result = await service.CallAsync(condition.NodeId, alias.NodeId, [])
                 .ConfigureAwait(false);
@@ -139,8 +141,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             using var service = new AliasServiceHarness(h.Nodes);
             await service.Owner.AddressSpace.AddNodeAsync(h.Nodes.Root).ConfigureAwait(false);
             ConditionState condition = h.Conditions.Nodes["a"];
-            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From("Enable"))
-                as MethodState ?? throw new InvalidOperationException("The alias must be present.");
+            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From("Enable")) as
+                MethodState ??
+                throw new InvalidOperationException("The alias must be present.");
             switch (mutation)
             {
                 case "receiverRole":
@@ -226,8 +229,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(await pending.WaitAsync(s_timeout).ConfigureAwait(false), Is.True);
             ByteString localEvent = events.Current.EventId!.Value;
             ConditionState condition = h.Conditions.Nodes["a"];
-            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action))
-                as MethodState ?? throw new InvalidOperationException("The alias must be present.");
+            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action)) as
+                MethodState ??
+                throw new InvalidOperationException("The alias must be present.");
             using var service = new AliasServiceHarness(h.Nodes);
             await service.Owner.AddressSpace.AddNodeAsync(h.Nodes.Root).ConfigureAwait(false);
             h.Nodes.Root.RolePermissions =
@@ -321,7 +325,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             BaseEventState afterAcknowledge = events.Current;
             Assert.That(Read(afterAcknowledge, "AckedState", "Id").TryGetValue(out bool acked) && acked, Is.True);
             Assert.That(Read(afterAcknowledge, "ConfirmedState", "Id")
-                .TryGetValue(out bool confirmed) && !confirmed, Is.True);
+                .TryGetValue(out bool confirmed) &&
+                !confirmed, Is.True);
 
             ConditionState condition = h.Conditions.Nodes["a"];
             MethodState? confirm = condition.FindMethod(

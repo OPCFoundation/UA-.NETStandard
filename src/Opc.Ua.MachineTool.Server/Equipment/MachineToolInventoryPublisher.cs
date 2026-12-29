@@ -92,7 +92,9 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     await stage(batch, operationToken).ConfigureAwait(false);
                     operationToken.ThrowIfCancellationRequested();
-                    if (!batch.Initializing && batch.ReportChanges && batch.Root != null &&
+                    if (!batch.Initializing &&
+                        batch.ReportChanges &&
+                        batch.Root != null &&
                         (batch.Additions.Count != 0 || batch.Removals.Count != 0 || batch.OrderChanged))
                     {
                         PropertyState<string> version = batch.Root.GetNodeVersionProperty() ??
@@ -151,8 +153,12 @@ namespace Opc.Ua.MachineTool.Server
                 Context.Manager.FindPredefinedNode(node.NodeId) != null ||
                 batch.Additions.Exists(addition => addition.Node.NodeId == node.NodeId);
             BaseInstanceState? named = parent.FindChild(Context.Context, name);
-            if (knownNode || knownResource || node.NodeId.IsNull || !ReferenceEquals(node.Parent, parent) ||
-                node.BrowseName != name || expectedType.IsNull ||
+            if (knownNode ||
+                knownResource ||
+                node.NodeId.IsNull ||
+                !ReferenceEquals(node.Parent, parent) ||
+                node.BrowseName != name ||
+                expectedType.IsNull ||
                 (named != null && !ReferenceEquals(named, node)) ||
                 !Context.Context.TypeTable.IsTypeOf(node.TypeDefinitionId, expectedType) ||
                 Context.Manager.FindPredefinedNode(node.TypeDefinitionId) is not BaseObjectTypeState type ||
@@ -381,7 +387,9 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private void ValidateTree(NodeState node, HashSet<NodeState> nodes, HashSet<NodeId> ids)
         {
-            if (!nodes.Add(node) || node.NodeId.IsNull || !ids.Add(node.NodeId) ||
+            if (!nodes.Add(node) ||
+                node.NodeId.IsNull ||
+                !ids.Add(node.NodeId) ||
                 Context.Manager.FindPredefinedNode(node.NodeId) != null)
             {
                 throw Invalid("The inventory factory returned a duplicate or already registered descendant.");
@@ -452,7 +460,9 @@ namespace Opc.Ua.MachineTool.Server
                     await ReleaseNodeAsync(batch.Removals[batch.RemovalsCompleted]).ConfigureAwait(false);
                     batch.RemovalsCompleted++;
                 }
-                if (!batch.Initializing && batch.ReportChanges && batch.Root != null &&
+                if (!batch.Initializing &&
+                    batch.ReportChanges &&
+                    batch.Root != null &&
                     (batch.Additions.Count != 0 || batch.Removals.Count != 0 || batch.OrderChanged))
                 {
                     await PublishModelChangeAsync(batch).ConfigureAwait(false);

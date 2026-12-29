@@ -18,14 +18,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private static T RequireLifecycleValue<T>([NotNull] T? value)
             where T : class
         {
-            return value ?? throw new AssertionException(
-                $"The lifecycle operation did not provide the required {typeof(T).Name}.");
+            return value ??
+                throw new AssertionException(
+                    $"The lifecycle operation did not provide the required {typeof(T).Name}.");
         }
 
         private static EventFieldList RequireLifecycleEvent(EventFieldList? value)
         {
-            return value ?? throw new AssertionException(
-                "The lifecycle operation did not provide the required EventFieldList.");
+            return value ??
+                throw new AssertionException(
+                    "The lifecycle operation did not provide the required EventFieldList.");
         }
 
         private static void AssertLifecycleValue<T>([NotNull] T? value)

@@ -352,7 +352,8 @@ internal sealed class HistoryReader
                     [new HistoryReadValueId { NodeId = nodeId, ContinuationPoint = continuationPoint }],
                     cancellationToken).ConfigureAwait(false);
                 bool good = response.ResponseHeader is not null &&
-                    StatusCode.IsGood(response.ResponseHeader.ServiceResult) && response.Results.Count == 1 &&
+                    StatusCode.IsGood(response.ResponseHeader.ServiceResult) &&
+                    response.Results.Count == 1 &&
                     StatusCode.IsGood(response.Results[0].StatusCode);
                 if (good)
                 {
@@ -360,7 +361,8 @@ internal sealed class HistoryReader
                 }
                 foreach (HistoryReadResult result in response.Results)
                 {
-                    if (!result.ContinuationPoint.IsNull && result.ContinuationPoint.Length != 0 &&
+                    if (!result.ContinuationPoint.IsNull &&
+                        result.ContinuationPoint.Length != 0 &&
                         !outstanding.Contains(result.ContinuationPoint))
                     {
                         outstanding.Add(result.ContinuationPoint);

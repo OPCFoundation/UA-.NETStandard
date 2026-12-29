@@ -649,7 +649,8 @@ namespace Opc.Ua.Bindings
                         return false;
                     }
                     // connections waiting for their delayed close still hold a socket.
-                    channelCount = m_channels.Count + m_pendingAccepts +
+                    channelCount = m_channels.Count +
+                        m_pendingAccepts +
                         (m_quotas?.TransportErrorDelay?.PendingCloses ?? 0);
                     if (m_maxChannelCount <= 0 || channelCount < m_maxChannelCount)
                     {
@@ -717,7 +718,8 @@ namespace Opc.Ua.Bindings
                 .OrderBy(channel => channel.HoldsPartialMessage)
                 .ThenByDescending(channel => channel.ElapsedSinceLastActiveTime))
             {
-                if (attempted.Contains(candidate) || candidate.UsedBySession ||
+                if (attempted.Contains(candidate) ||
+                    candidate.UsedBySession ||
                     (sharedCapacityOnly && !UaScConnectionAdmission.Lease.CanRelieveSharedCapacity(candidate.Transport)))
                 {
                     continue;

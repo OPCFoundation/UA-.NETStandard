@@ -742,7 +742,8 @@ namespace Opc.Ua.ECM.IntegrationTests
             private static bool IsStatistic(string name)
             {
                 return name.Contains("Energy", StringComparison.Ordinal) ||
-                    name == BrowseNames.DcElectricalCharge || name == BrowseNames.DcRelativeCharge;
+                    name == BrowseNames.DcElectricalCharge ||
+                    name == BrowseNames.DcRelativeCharge;
             }
 
             /// <summary>The StartTime before the first reset.</summary>
@@ -754,6 +755,7 @@ namespace Opc.Ua.ECM.IntegrationTests
             /// <summary>The current readings.</summary>
             private EcmMeasurementReading[] m_readings;
         }
+
         /// <summary>
         /// Advances provider time without timing-dependent physical transitions.
         /// </summary>

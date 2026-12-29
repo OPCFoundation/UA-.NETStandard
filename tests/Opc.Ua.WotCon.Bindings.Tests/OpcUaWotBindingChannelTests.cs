@@ -347,7 +347,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             WotCompiledForm form = PrepareReceiverCallForm(
                 m_session.ConfiguredEndpoint.Description.EndpointUrl ??
-                    throw new InvalidOperationException("The connected fixture must identify its selected endpoint."),
+                throw new InvalidOperationException("The connected fixture must identify its selected endpoint."),
                 MethodsObjectNodeId,
                 explicitReceiver: null);
 
@@ -368,7 +368,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             WotCompiledForm form = PrepareReceiverCallForm(
                 m_session.ConfiguredEndpoint.Description.EndpointUrl ??
-                    throw new InvalidOperationException("The connected fixture must identify its selected endpoint."),
+                throw new InvalidOperationException("The connected fixture must identify its selected endpoint."),
                 ServerObjectNodeId,
                 explicitReceiver: MethodsObjectNodeId);
 

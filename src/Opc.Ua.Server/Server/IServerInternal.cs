@@ -67,7 +67,6 @@ namespace Opc.Ua.Server
         /// <value>The node manager.</value>
         IMasterNodeManager NodeManager { get; }
 
-
         /// <summary>
         /// The server node manager: the single owner of namespace 0, which hosts the server
         /// diagnostics, capabilities, configuration and namespace metadata.

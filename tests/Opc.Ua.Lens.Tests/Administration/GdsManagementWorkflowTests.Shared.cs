@@ -16,7 +16,6 @@ namespace UaLens.Tests.Administration;
 
 public sealed partial class GdsManagementWorkflowTests
 {
-
     private static RegisteredApp Press()
     {
         return RegisteredApp.FromRecord(new ApplicationRecordDataType

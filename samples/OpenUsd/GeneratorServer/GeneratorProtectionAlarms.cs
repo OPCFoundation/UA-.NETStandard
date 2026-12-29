@@ -123,7 +123,7 @@ namespace Generators
                 "LowOilPressureAlarm" => set.LubricationSystem?.OilPressure?.NodeId ?? NodeId.Null,
                 "HighCoolantTemperatureAlarm" => set.Engine?.CoolantTemperature?.NodeId ?? NodeId.Null,
                 "OverspeedAlarm" => set.Engine?.Speed?.NodeId ?? NodeId.Null,
-                _ => set.Alternator?.LoadPercent?.NodeId ?? NodeId.Null,
+                _ => set.Alternator?.LoadPercent?.NodeId ?? NodeId.Null
             };
             if (!input.IsNull)
             {
@@ -279,7 +279,7 @@ namespace Generators
             new ProtectionDefinition("OverloadAlarm",
                 GeneratorProtectionFunctionEnum.Overload,
                 "Alternator", IsShutdown: false, Severity: 600,
-                s => s.LoadFraction > GeneratorDatasheet.TripPoints.OverloadFraction),
+                s => s.LoadFraction > GeneratorDatasheet.TripPoints.OverloadFraction)
         };
 
         /// <summary>

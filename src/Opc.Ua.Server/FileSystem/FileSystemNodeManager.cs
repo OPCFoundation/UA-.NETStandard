@@ -343,7 +343,6 @@ namespace Opc.Ua.Server.FileSystem
             set => m_storageQuota.MaxTotalEntries = value;
         }
 
-
         private readonly FileStorageQuota m_storageQuota;
         private readonly FileOpenQuota m_openQuota = new();
 

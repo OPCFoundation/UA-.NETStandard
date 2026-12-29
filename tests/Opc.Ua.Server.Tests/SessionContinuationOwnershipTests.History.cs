@@ -587,8 +587,8 @@ namespace Opc.Ua.Server.Tests
             holder.BindHistoryGeneration(
                 first.ContinuationPoint,
                 s_historyGenerations.GetOrCreate(Mock.Of<IAsyncNodeManager>()));
-            using HistorianContinuationState captured = holder.RestoreHistory(first.ContinuationPoint)
-                as HistorianContinuationState ??
+            using HistorianContinuationState captured = holder.RestoreHistory(first.ContinuationPoint) as
+                HistorianContinuationState ??
                 throw new AssertionException("The first page did not retain its original history state.");
             holder.SaveHistory(captured);
             Assert.That(captured.Provider, Is.SameAs(legacy.Object));

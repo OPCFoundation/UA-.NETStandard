@@ -358,6 +358,7 @@ namespace Opc.Ua.Gds.Tests
                 .ConfigureAwait(false);
             Assert.That(results, Is.Empty);
         }
+
         [Test]
         public async Task AppDirFindApplicationsAfterMultipleRegistrationsAsync()
         {
@@ -2665,11 +2666,13 @@ namespace Opc.Ua.Gds.Tests
         private static readonly string[] s_stringValues2 = ["DA"];
         private static readonly string[] s_stringValues3 = ["DA", "HDA"];
         private static readonly string[] s_stringValues4 = ["opc.tcp://localhost:4841/Updated038"];
+
         private static readonly string[] s_stringValues5 =
         [
             "opc.tcp://localhost:4840/Dir068a",
-            "opc.tcp://localhost:4841/Dir068b",
+            "opc.tcp://localhost:4841/Dir068b"
         ];
+
         private static readonly string[] s_stringValues6 = ["DA", "HDA", "AC", "FD"];
         private static readonly string[] s_stringValues7 = ["HDA"];
     }

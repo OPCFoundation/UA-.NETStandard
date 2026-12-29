@@ -4,8 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Server.Scene
 {
@@ -220,7 +220,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 // string.Create(IFormatProvider, ...) is .NET 6+; concatenation with an
                 // invariant-culture index keeps the Server compiling on net48
                 // while staying culture-independent.
-                string name = arc.ArcKind.ToString() + "_" +
+
+                string name = arc.ArcKind.ToString() +
+                    "_" +
                     index.ToString(CultureInfo.InvariantCulture);
                 index++;
                 UsdCompositionArcState node = context.CreateInstanceOfUsdCompositionArcType(
@@ -661,8 +663,10 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             {
                 return true;
             }
-            if (value.TryGetText(out string text) && double.TryParse(
-                text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+
+            if (value.TryGetText(out string text) &&
+                double.TryParse(
+                    text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
             {
                 result = parsed;
                 return true;
@@ -711,6 +715,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
     {
         private readonly Dictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>> _samplesByNode =
             new Dictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>>();
+
+
         private readonly Dictionary<UsdAttributeState, IReadOnlyList<string>> _connectionsByNode =
             new Dictionary<UsdAttributeState, IReadOnlyList<string>>();
 

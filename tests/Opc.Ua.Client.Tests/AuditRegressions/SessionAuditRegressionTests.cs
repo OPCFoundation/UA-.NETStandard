@@ -409,6 +409,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
 
             private readonly TaskCompletionSource<bool> m_firstFailureGate = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_connectCount;
 
             public Task<Opc.Ua.Client.ManagedSession> ConnectReverseAsync(

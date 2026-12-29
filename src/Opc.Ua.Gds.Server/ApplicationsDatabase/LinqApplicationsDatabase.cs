@@ -33,6 +33,7 @@ namespace Opc.Ua.Gds.Server.Database.Linq
         public int ApplicationType { get; set; }
         public string? ProductUri { get; set; }
         public string? ServerCapabilities { get; set; }
+
         // Settable for the JSON serializer: a get-only property is skipped on
         // deserialization, which lost the certificates on every reload.
         [JsonInclude]

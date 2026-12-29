@@ -177,12 +177,14 @@ namespace Opc.Ua.Server.Programs
             {
                 return ServiceResult.Good;
             }
-            bool creator = !sessionId.IsNull && !m_diagnostics.CreateSessionId.IsNull &&
+            bool creator = !sessionId.IsNull &&
+                !m_diagnostics.CreateSessionId.IsNull &&
                 sessionId == m_diagnostics.CreateSessionId;
             // The administrator path is the server's DiagnosticsRead decision; a context
             // without an operation context never reaches here as a remote caller.
-            bool securityAdmin = identity != null && ServiceResult.IsGood(
-                RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.DiagnosticsRead));
+            bool securityAdmin = identity != null &&
+                ServiceResult.IsGood(
+                    RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.DiagnosticsRead));
             return confidential && (creator || securityAdmin)
                 ? ServiceResult.Good
                 : new ServiceResult(StatusCodes.BadUserAccessDenied);
@@ -366,7 +368,8 @@ namespace Opc.Ua.Server.Programs
         {
             foreach (ProgramResultValue result in results)
             {
-                if (result.Path.Count == 0 || Node.FinalResultData is null ||
+                if (result.Path.Count == 0 ||
+                    Node.FinalResultData is null ||
                     Node.FinalResultData.FindChild(m_context, result.Path, 0) is not BaseVariableState variable)
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeIdUnknown,

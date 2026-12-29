@@ -112,10 +112,15 @@ namespace Opc.Ua.PlasticsRubber.Server
         internal void Validate()
         {
             if ((Features & ~ProductionDatasetFeatures.All) != 0 ||
-                MaximumFileBytes <= 0 || MaximumTransfers <= 0 || MaximumDatasetCount <= 0 ||
-                MaximumComponents <= 0 || MaximumStringLength <= 0 ||
-                TransferTimeout < TimeSpan.FromMilliseconds(1) || TransferTimeout > TimeSpan.FromDays(1) ||
-                OperationTimeout < TimeSpan.FromMilliseconds(1) || OperationTimeout > TimeSpan.FromDays(1))
+                MaximumFileBytes <= 0 ||
+                MaximumTransfers <= 0 ||
+                MaximumDatasetCount <= 0 ||
+                MaximumComponents <= 0 ||
+                MaximumStringLength <= 0 ||
+                TransferTimeout < TimeSpan.FromMilliseconds(1) ||
+                TransferTimeout > TimeSpan.FromDays(1) ||
+                OperationTimeout < TimeSpan.FromMilliseconds(1) ||
+                OperationTimeout > TimeSpan.FromDays(1))
             {
                 throw new ArgumentOutOfRangeException(nameof(ProductionDatasetOptions));
             }

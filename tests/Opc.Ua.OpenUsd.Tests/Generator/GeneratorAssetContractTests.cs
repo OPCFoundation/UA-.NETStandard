@@ -114,7 +114,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 "Radiator", "Fan", "Core", "LoadGauge", "TempGauge", "Needle",
                 "Exhaust", "Stack", "FuelTank", "Surface", "AlarmRing",
                 "OverheatHalo", "OilHalo", "RunLamp", "ControlPanel", "Engine",
-                "Alternator", "Skid",
+                "Alternator", "Skid"
             })
             {
                 Assert.That(

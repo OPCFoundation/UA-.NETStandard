@@ -8,11 +8,11 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
 using Moq;
 using NUnit.Framework;
-using ISession = Opc.Ua.Client.ISession;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.MonitoredItems;
 using Opc.Ua.CranesHoists.Client;
 using Opc.Ua.Tests;
+using ISession = Opc.Ua.Client.ISession;
 
 namespace Opc.Ua.CranesHoists.Tests
 {

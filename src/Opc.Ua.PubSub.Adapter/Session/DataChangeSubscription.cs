@@ -309,5 +309,4 @@ namespace Opc.Ua.PubSub.Adapter.Session
             Message = "DataChangeSubscription: subscription dispose failed.")]
         public static partial void SubscriptionDisposeFailed(this ILogger logger, Exception exception);
     }
-
 }

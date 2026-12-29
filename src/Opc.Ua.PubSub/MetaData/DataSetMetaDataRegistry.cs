@@ -815,5 +815,4 @@ namespace Opc.Ua.PubSub.MetaData
             int count,
             TimeSpan idleTimeout);
     }
-
 }

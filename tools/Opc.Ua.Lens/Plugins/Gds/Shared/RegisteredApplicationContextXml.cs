@@ -76,8 +76,8 @@ internal static class RegisteredApplicationContextXml
         }
 
         NodeId appId;
-        if (string.IsNullOrWhiteSpace(dto.ApplicationId)
-            || !NodeId.TryParse(dto.ApplicationId, out appId))
+        if (string.IsNullOrWhiteSpace(dto.ApplicationId) ||
+            !NodeId.TryParse(dto.ApplicationId, out appId))
         {
             appId = NodeId.Null;
         }
@@ -86,8 +86,8 @@ internal static class RegisteredApplicationContextXml
         if (!string.IsNullOrWhiteSpace(dto.PushEndpointUrl))
         {
             MessageSecurityMode mode = MessageSecurityMode.SignAndEncrypt;
-            if (!string.IsNullOrEmpty(dto.PushEndpointSecurityMode)
-                && Enum.TryParse(dto.PushEndpointSecurityMode, ignoreCase: true, out MessageSecurityMode parsed))
+            if (!string.IsNullOrEmpty(dto.PushEndpointSecurityMode) &&
+                Enum.TryParse(dto.PushEndpointSecurityMode, ignoreCase: true, out MessageSecurityMode parsed))
             {
                 mode = parsed;
             }
@@ -203,8 +203,8 @@ internal static class RegisteredApplicationContextXml
         }
 
         XElement? root = doc.Root;
-        if (root is null
-            || !string.Equals(root.Name.LocalName, "RegisteredApplicationContext", StringComparison.Ordinal))
+        if (root is null ||
+            !string.Equals(root.Name.LocalName, "RegisteredApplicationContext", StringComparison.Ordinal))
         {
             throw new InvalidDataException(
                 $"File '{path}' is not a RegisteredApplicationContext document.");

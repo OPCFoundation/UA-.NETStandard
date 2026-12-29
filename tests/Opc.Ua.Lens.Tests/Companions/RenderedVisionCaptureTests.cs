@@ -242,6 +242,7 @@ namespace UaLens.Tests.Companions
             public bool Available { get; set; } = true;
             public SceneCameraCaptureBackend Backend => Available ? s_backend : SceneCameraCaptureBackend.None;
             public int Captures { get; private set; }
+
             public Func<CancellationToken, ValueTask<RetainedSceneFrame>> Capture { get; set; } =
                 static _ => ValueTask.FromResult(new RetainedSceneFrame(2, 1, Pixels, 1, 1, 4));
 
@@ -254,6 +255,7 @@ namespace UaLens.Tests.Companions
             }
 
             public static readonly ByteString Pixels = ByteString.From([1, 2, 3, 255, 4, 5, 6, 255]);
+
             private static readonly SceneCameraCaptureBackend s_backend =
                 new() { Name = "Retained test", IsAvailable = true };
         }

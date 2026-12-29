@@ -61,7 +61,6 @@ namespace Opc.Ua.LADS
                 }
             }
 
-
             var ordered = new List<NodeState>(pending.Count);
             var marks = new byte[pending.Count];
             for (int index = 0; index < pending.Count; index++)

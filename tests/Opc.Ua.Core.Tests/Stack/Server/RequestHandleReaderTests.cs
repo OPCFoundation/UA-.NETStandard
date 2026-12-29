@@ -39,7 +39,10 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         [Test]
         public void ResponseHandleHonorsTheConfiguredJsonDepth()
         {
-            string json = "{\"Results\":" + new string('[', 65) + "0" + new string(']', 65) +
+            string json = "{\"Results\":" +
+                new string('[', 65) +
+                "0" +
+                new string(']', 65) +
                 ",\"ResponseHeader\":{\"RequestHandle\":4711}}";
             byte[] message = Encoding.UTF8.GetBytes(json);
             ServiceMessageContext context = CreateContext(0);
@@ -131,7 +134,6 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             using var shortHandle = new MemoryStream(message.AsSpan(0, 34).ToArray());
             Assert.That(RequestHandleReader.FromBinary(shortHandle), Is.Zero);
         }
-
 
         [TestCase(0)]
         [TestCase(3)]
@@ -320,7 +322,9 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         [TestCase(200, 100, false)]
         public void OpenApiEnvelopeIsRecognizedBehindANestedBody(int depth, int limit, bool expected)
         {
-            string json = "{\"Body\":{\"Value\":" + new string('[', depth) + new string(']', depth) +
+            string json = "{\"Body\":{\"Value\":" +
+                new string('[', depth) +
+                new string(']', depth) +
                 "},\"ServiceId\":\"i=629\"}";
             ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
             context.MaxEncodingNestingLevels = limit;

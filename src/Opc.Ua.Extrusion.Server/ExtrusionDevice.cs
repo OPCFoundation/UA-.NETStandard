@@ -84,8 +84,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <typeparam name="TNode">The expected generated node type.</typeparam>
         public TNode Find<TNode>(string path) where TNode : BaseInstanceState
         {
-            return m_binding.Find(path) as TNode ?? throw ServiceResultException.Create(
-                StatusCodes.BadTypeMismatch, "Feature '{0}' has a different generated type.", path);
+            return m_binding.Find(path) as TNode ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadTypeMismatch, "Feature '{0}' has a different generated type.", path);
         }
 
         /// <summary>
@@ -589,8 +590,9 @@ namespace Opc.Ua.Extrusion.Server
                 var seen = new HashSet<NodeId>();
                 foreach (ExtrusionValue update in snapshot.Values)
                 {
-                    if (!seen.Add(update.NodeId) || !m_variables.TryGetValue(update.NodeId,
-                        out BaseVariableState? variable))
+                    if (!seen.Add(update.NodeId) ||
+                        !m_variables.TryGetValue(update.NodeId,
+                            out BaseVariableState? variable))
                     {
                         throw ServiceResultException.Create(
                             StatusCodes.BadNodeIdInvalid, "A snapshot contains an unknown or repeated variable.");
@@ -613,8 +615,9 @@ namespace Opc.Ua.Extrusion.Server
                             qualityTimestamp = update.Value.SourceTimestamp;
                         }
                     }
-                    if (m_hasRevision && snapshot.Revision == m_revision
-                        && !m_values[update.NodeId].Equals(update.Value))
+                    if (m_hasRevision &&
+                        snapshot.Revision == m_revision &&
+                        !m_values[update.NodeId].Equals(update.Value))
                     {
                         throw ServiceResultException.Create(
                             StatusCodes.BadInvalidState,

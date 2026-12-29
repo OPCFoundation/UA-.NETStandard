@@ -299,7 +299,8 @@ namespace Opc.Ua.Client.Programs
             for (int i = 0; i < filter.SelectClauses.Count; i++)
             {
                 ArrayOf<QualifiedName> path = filter.SelectClauses[i].BrowsePath;
-                if (path.Count == (child is null ? 1 : 2) && path[0] == QualifiedName.From(name) &&
+                if (path.Count == (child is null ? 1 : 2) &&
+                    path[0] == QualifiedName.From(name) &&
                     (child is null || path[1] == QualifiedName.From(child)))
                 {
                     return values[i];

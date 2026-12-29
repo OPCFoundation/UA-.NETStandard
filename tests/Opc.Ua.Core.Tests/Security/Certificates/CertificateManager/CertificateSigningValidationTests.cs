@@ -297,8 +297,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
 
         private static readonly DateTime s_notBefore =
             new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private static readonly DateTime s_notAfter =
             new(2090, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private ITelemetryContext m_telemetry = null!;
     }
 }

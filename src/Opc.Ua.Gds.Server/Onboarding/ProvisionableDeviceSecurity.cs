@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.IO;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -761,8 +761,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 Checkpoint installed = await LoadAsync(ct).ConfigureAwait(false);
                 if (installed.Stage != ProvisionableDeviceSecurityStage.Installed ||
-                    installed.PullAttemptId != attemptId || !installed.StoreApplied ||
-                    installed.Peer != expected.Peer || installed.Credentials == null ||
+
+                    installed.PullAttemptId != attemptId ||
+                    !installed.StoreApplied ||
+                    installed.Peer != expected.Peer ||
+                    installed.Credentials == null ||
                     !SameCredentials(installed.Credentials, expected.Credentials!))
                 {
                     throw new ServiceResultException(
@@ -800,8 +803,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
                         IProvisionableDevicePullInstallationJournal? journal = null;
                         if (checkpoint.PullAttemptId != Guid.Empty)
                         {
-                            journal = m_pullJournal ?? throw new ServiceResultException(
-                                StatusCodes.BadNotSupported, "No pull installation journal is registered.");
+
+                            journal = m_pullJournal ??
+                                throw new ServiceResultException(
+                                    StatusCodes.BadNotSupported, "No pull installation journal is registered.");
                             if (checkpoint.Stage == ProvisionableDeviceSecurityStage.Installing)
                             {
                                 await journal.RequireReceivedAsync(
@@ -911,7 +916,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 {
                     Checkpoint checkpoint = await LoadAsync(cancellationToken).ConfigureAwait(false);
                     if (!ReferenceEquals(epoch, m_applicationEpoch) ||
-                        checkpoint.Stage != ProvisionableDeviceSecurityStage.Installed || m_stateRequiresRecovery)
+
+                        checkpoint.Stage != ProvisionableDeviceSecurityStage.Installed ||
+                        m_stateRequiresRecovery)
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadInvalidState, "The application's device deployment is not installed.");
@@ -1089,7 +1096,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
             ProvisionableDeviceCredentials left,
             ProvisionableDeviceCredentials right)
         {
-            return left.TrustList != null && right.TrustList != null &&
+
+            return left.TrustList != null &&
+                right.TrustList != null &&
                 left.Certificate == right.Certificate &&
                 left.IssuerCertificates.Span.SequenceEqual(right.IssuerCertificates.Span) &&
                 left.TrustList.SpecifiedLists == right.TrustList.SpecifiedLists &&
@@ -1372,7 +1381,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     throw new InvalidDataException("The device security checkpoint version or application is invalid.");
                 }
                 int stageCode = decoder.ReadInt32(null);
-                if (stageCode < 0 || stageCode > (int)ProvisionableDeviceSecurityStage.Configuring ||
+
+                if (stageCode < 0 ||
+                    stageCode > (int)ProvisionableDeviceSecurityStage.Configuring ||
                     (version == 1 && stageCode == (int)ProvisionableDeviceSecurityStage.Configuring))
                 {
                     throw new InvalidDataException("The device security checkpoint stage is invalid.");
@@ -1408,7 +1419,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     }
                     pullAttemptId = version >= 4 ? decoder.ReadGuid(null) : Guid.Empty;
                     if (pullAttemptId != Guid.Empty &&
-                        stage == ProvisionableDeviceSecurityStage.Installed && !storeApplied)
+
+                        stage == ProvisionableDeviceSecurityStage.Installed &&
+                        !storeApplied)
                     {
                         throw new InvalidDataException("Installed pull security must have verified applied stores.");
                     }

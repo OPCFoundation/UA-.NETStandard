@@ -137,7 +137,9 @@ public sealed class HistoryUpdaterTests
             });
         var annotation = new Annotation
         {
-            UserName = "engineer α", Message = "校正後\n42°C", AnnotationTime = s_time.AddDays(1)
+            UserName = "engineer α",
+            Message = "校正後\n42°C",
+            AnnotationTime = s_time.AddDays(1)
         };
 
         HistoryUpdateOutcome outcome = await new HistoryUpdater(driver.Session.Object)

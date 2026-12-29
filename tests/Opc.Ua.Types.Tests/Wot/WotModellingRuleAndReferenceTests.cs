@@ -760,7 +760,11 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"ua\":\"http://opcfoundation.org/UA/\"}]," +
                 "\"@type\":\"uav:object\",\"title\":\"Pump01\"," +
                 "\"uav:browseName\":\"nsu=urn:opcua:wot:synthesized;Pump\"," +
-                "\"links\":[{\"rel\":\"" + rel + "\",\"href\":\"" + ParentNodeId + "\"}]}";
+                "\"links\":[{\"rel\":\"" +
+                rel +
+                "\",\"href\":\"" +
+                ParentNodeId +
+                "\"}]}";
 
             using WotDocument document = WotDocument.Parse(WotTestData.Utf8(json));
             var resolver = new StubParentResolver();
@@ -786,7 +790,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:id\":\"nsu=http://example.com/demo/pump;i=1001\"," +
                 "\"properties\":{\"speed\":{\"@type\":\"uav:variableType\"," +
                 "\"uav:browseName\":\"nsu=http://example.com/demo/pump;Speed\"," +
-                "\"type\":\"number\",\"uav:modellingRule\":\"" + rule + "\"}}}";
+                "\"type\":\"number\",\"uav:modellingRule\":\"" +
+                rule +
+                "\"}}}";
         }
 
         private static string ThingModelWithLink(string rel, string? extra)
@@ -799,8 +805,13 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"title\":\"PumpType\"," +
                 "\"uav:browseName\":\"nsu=http://example.com/demo/pump;PumpType\"," +
                 "\"uav:id\":\"nsu=http://example.com/demo/pump;i=1001\"," +
-                "\"links\":[{\"rel\":\"" + rel + "\",\"href\":\"" + LinkTarget + "\"" +
-                (extra is null ? string.Empty : "," + extra) + "}]}";
+                "\"links\":[{\"rel\":\"" +
+                rel +
+                "\",\"href\":\"" +
+                LinkTarget +
+                "\"" +
+                (extra is null ? string.Empty : "," + extra) +
+                "}]}";
         }
 
         private static UANodeSet NodeSetWithModellingRule(string ruleNodeId)

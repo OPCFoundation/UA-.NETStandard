@@ -392,7 +392,8 @@ namespace Opc.Ua.PlasticsRubber.Client
             {
                 throw new ServiceResultException(result.StatusCode);
             }
-            if (result.Targets.Count != 1 || result.Targets[0].RemainingPathIndex != uint.MaxValue ||
+            if (result.Targets.Count != 1 ||
+                result.Targets[0].RemainingPathIndex != uint.MaxValue ||
                 result.Targets[0].TargetId.ServerIndex != 0)
             {
                 throw new ServiceResultException(StatusCodes.BadBrowseNameInvalid);

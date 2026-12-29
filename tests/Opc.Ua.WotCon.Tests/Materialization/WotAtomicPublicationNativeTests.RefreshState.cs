@@ -330,7 +330,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         {
                             if (item.Value.StatusCode == StatusCodes.Good &&
                                 (item.ClientHandle != 1 ||
-                                 item.Value.WrappedValue.TryGetValue(out uint generation) && generation == 1))
+                                    item.Value.WrappedValue.TryGetValue(out uint generation) && generation == 1))
                             {
                                 values[item.ClientHandle] = item.Value;
                             }

@@ -1489,7 +1489,8 @@ namespace Opc.Ua.Server
                             server.OperationLimits.MaxNodesPerHistoryReadData);
 
                         // every node is answered with one value per requested time, whatever is stored
-                        if (request.historyReadDetails.TryGetValue(out ReadAtTimeDetails? atTime) && atTime != null &&
+                        if (request.historyReadDetails.TryGetValue(out ReadAtTimeDetails? atTime) &&
+                            atTime != null &&
                             (long)atTime.ReqTimes.Count * request.nodesToRead.Count >
                                 HistorianDispatcher.kMaxAtTimeRequestedValues)
                         {
@@ -1506,7 +1507,7 @@ namespace Opc.Ua.Server
                         request.nodesToRead.Count,
                         (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0,
                         request.historyReadDetails.TryGetValue(out ReadRawModifiedDetails? rawModified) &&
-                            rawModified is { IsReadModified: true });
+                        rawModified is { IsReadModified: true });
                     if (responseBudget < 0)
                     {
                         context.Execution.StartExhaustedResponseBudget();
@@ -2544,7 +2545,8 @@ namespace Opc.Ua.Server
             if (requestType == RequestType.ActivateSession && context.Session == null)
             {
                 context.Execution.ActivationTargetSessionId = serverInternal.SessionManager
-                    .GetSession(requestHeader.AuthenticationToken)?.Id ?? default;
+                    .GetSession(requestHeader.AuthenticationToken)?.Id ??
+                    default;
             }
 
             // Hand the validated request over to its execution scope. The context owns the scope

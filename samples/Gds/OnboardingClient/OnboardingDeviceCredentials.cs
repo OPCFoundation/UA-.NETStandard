@@ -124,7 +124,8 @@ namespace OnboardingClientSample
                 throw new ArgumentNullException(nameof(profile));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (applicationId.IsNull || profile.CertificateGroupId.IsNull ||
+            if (applicationId.IsNull ||
+                profile.CertificateGroupId.IsNull ||
                 profile.CertificateTypeId != ObjectTypeIds.RsaSha256ApplicationCertificateType ||
                 (!m_applicationId.IsNull && (m_applicationId != applicationId || m_profile != profile)))
             {
@@ -144,7 +145,8 @@ namespace OnboardingClientSample
         private ByteString CreateSigningRequest(NodeId applicationId, PullDcaCertificateProfile profile)
         {
             using CertificateEntry entry = m_manager.AcquireApplicationCertificateByType(
-                profile.CertificateTypeId) ?? throw new ServiceResultException(StatusCodes.BadConfigurationError);
+                profile.CertificateTypeId) ??
+                throw new ServiceResultException(StatusCodes.BadConfigurationError);
             if (!entry.Certificate.HasPrivateKey)
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
@@ -168,8 +170,10 @@ namespace OnboardingClientSample
             cancellationToken.ThrowIfCancellationRequested();
             if (m_journal == null)
             {
-                if (applicationId != m_applicationId || profile != m_profile ||
-                    signingRequest != m_signingRequest || m_signingCertificate.IsEmpty)
+                if (applicationId != m_applicationId ||
+                    profile != m_profile ||
+                    signingRequest != m_signingRequest ||
+                    m_signingCertificate.IsEmpty)
                 {
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
                 }
@@ -180,7 +184,8 @@ namespace OnboardingClientSample
             {
                 JournalEntry entry = await ReadEntryAsync(journal, cancellationToken).ConfigureAwait(false) ??
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
-                if (entry.ApplicationId != applicationId || entry.Profile != profile ||
+                if (entry.ApplicationId != applicationId ||
+                    entry.Profile != profile ||
                     entry.SigningRequest != signingRequest)
                 {
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
@@ -228,7 +233,8 @@ namespace OnboardingClientSample
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidState, "Journaled requests are restored from the signing journal.");
             }
-            if (applicationId.IsNull || profile.CertificateGroupId.IsNull ||
+            if (applicationId.IsNull ||
+                profile.CertificateGroupId.IsNull ||
                 profile.CertificateTypeId != ObjectTypeIds.RsaSha256ApplicationCertificateType ||
                 (!m_applicationId.IsNull && (m_applicationId != applicationId || m_profile != profile)))
             {
@@ -240,7 +246,8 @@ namespace OnboardingClientSample
                 throw new ServiceResultException(StatusCodes.BadCertificateUriInvalid);
             }
             using CertificateEntry key = m_manager.AcquireApplicationCertificateByType(
-                profile.CertificateTypeId) ?? throw new ServiceResultException(StatusCodes.BadConfigurationError);
+                profile.CertificateTypeId) ??
+                throw new ServiceResultException(StatusCodes.BadConfigurationError);
             if (!key.Certificate.HasPrivateKey)
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
@@ -305,7 +312,8 @@ namespace OnboardingClientSample
                 throw new ArgumentNullException(nameof(credentials));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (applicationId.IsNull || profile.CertificateGroupId.IsNull ||
+            if (applicationId.IsNull ||
+                profile.CertificateGroupId.IsNull ||
                 profile.CertificateTypeId != ObjectTypeIds.RsaSha256ApplicationCertificateType ||
                 (!m_applicationId.IsNull && (m_applicationId != applicationId || m_profile != profile)))
             {
@@ -498,14 +506,16 @@ namespace OnboardingClientSample
         {
             using CertificateEntry? identity = m_manager.AcquireApplicationCertificateByType(
                 ObjectTypeIds.RsaSha256ApplicationCertificateType);
-            if (identity == null || !identity.Certificate.HasPrivateKey ||
+            if (identity == null ||
+                !identity.Certificate.HasPrivateKey ||
                 !identity.Certificate.RawData.AsSpan().SequenceEqual(credentials.Certificate.Span))
             {
                 return false;
             }
             using Certificate? persisted = await FindPersistedPullIdentityAsync(identity.Certificate, cancellationToken)
                 .ConfigureAwait(false);
-            if (persisted == null || !persisted.HasPrivateKey ||
+            if (persisted == null ||
+                !persisted.HasPrivateKey ||
                 !persisted.RawData.AsSpan().SequenceEqual(credentials.Certificate.Span))
             {
                 return false;
@@ -538,7 +548,8 @@ namespace OnboardingClientSample
             CertificateIdentifier current = GetIdentifier();
             using Certificate? persisted = await FindPersistedPullIdentityAsync(issued, cancellationToken)
                 .ConfigureAwait(false);
-            if (persisted == null || !persisted.HasPrivateKey ||
+            if (persisted == null ||
+                !persisted.HasPrivateKey ||
                 !persisted.RawData.AsSpan().SequenceEqual(credentials.Certificate.Span))
             {
                 return false;
@@ -900,7 +911,8 @@ namespace OnboardingClientSample
                     throw new ServiceResultException(
                         StatusCodes.BadInvalidState, "The journaled key is already bound to a request.");
                 }
-                if (entry.ApplicationId != applicationId || entry.Profile != profile ||
+                if (entry.ApplicationId != applicationId ||
+                    entry.Profile != profile ||
                     !entry.SigningRequest.Span.SequenceEqual(signingRequest.Span))
                 {
                     throw new ServiceResultException(
@@ -946,8 +958,11 @@ namespace OnboardingClientSample
             {
                 JournalEntry entry = await ReadEntryAsync(journal, cancellationToken).ConfigureAwait(false) ??
                     throw new ServiceResultException(StatusCodes.BadInvalidState, "No signing request is journaled.");
-                if (entry.State != OnboardingSigningRequestState.Started || entry.Registrar != registrar ||
-                    entry.ApplicationId != applicationId || entry.RequestId != requestId || entry.Profile != profile)
+                if (entry.State != OnboardingSigningRequestState.Started ||
+                    entry.Registrar != registrar ||
+                    entry.ApplicationId != applicationId ||
+                    entry.RequestId != requestId ||
+                    entry.Profile != profile)
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadSecurityChecksFailed,
@@ -984,10 +999,12 @@ namespace OnboardingClientSample
                         StatusCodes.BadInvalidState, "A journaled signing request exists; resume or discard it.");
                 }
                 using CertificateEntry identity = m_manager.AcquireApplicationCertificateByType(
-                    profile.CertificateTypeId) ?? throw new ServiceResultException(StatusCodes.BadConfigurationError);
+                    profile.CertificateTypeId) ??
+                    throw new ServiceResultException(StatusCodes.BadConfigurationError);
                 using Certificate key = CertificateBuilder.Create(identity.Certificate.SubjectName)
                     .AddExtension(new X509SubjectAltNameExtension(
-                        m_configuration.ApplicationUri ?? throw new ServiceResultException(
+                        m_configuration.ApplicationUri ??
+                        throw new ServiceResultException(
                             StatusCodes.BadConfigurationError, "The DCA application URI is missing."),
                         X509Utils.GetDomainsFromCertificate(identity.Certificate).ToArray() ?? []))
                     .SetLifeTime(kSigningKeyLifeTimeMonths)
@@ -1014,7 +1031,8 @@ namespace OnboardingClientSample
                         using Certificate? persisted = await store.LoadPrivateKeyAsync(
                             key.Thumbprint, null, null, profile.CertificateTypeId, password, cancellationToken)
                             .ConfigureAwait(false);
-                        if (persisted == null || !persisted.HasPrivateKey ||
+                        if (persisted == null ||
+                            !persisted.HasPrivateKey ||
                             !persisted.RawData.AsSpan().SequenceEqual(key.RawData))
                         {
                             throw new ServiceResultException(
@@ -1131,7 +1149,8 @@ namespace OnboardingClientSample
                 identifier.StoreType, m_telemetry, m_storeProviders.ToArray());
             store.Open(identifier.StorePath, noPrivateKeys: false);
             char[] password = m_configuration.SecurityConfiguration.CertificatePasswordProvider?
-                .GetPassword(identifier) ?? [];
+                .GetPassword(identifier) ??
+                [];
             try
             {
                 if (!verifyPersistence)
@@ -1149,7 +1168,8 @@ namespace OnboardingClientSample
                     using Certificate? persisted = await store.LoadPrivateKeyAsync(
                         combined.Thumbprint, null, null, ObjectTypeIds.RsaSha256ApplicationCertificateType, password,
                         cancellationToken).ConfigureAwait(false);
-                    if (persisted == null || !persisted.HasPrivateKey ||
+                    if (persisted == null ||
+                        !persisted.HasPrivateKey ||
                         !persisted.RawData.AsSpan().SequenceEqual(combined.RawData) ||
                         (verifyPersistedKey
                             ? !X509Utils.VerifyKeyPair(combined, persisted)
@@ -1316,8 +1336,12 @@ namespace OnboardingClientSample
             }
             RSAParameters pa = a.ExportParameters(false);
             RSAParameters pb = b.ExportParameters(false);
-            return pa.Modulus != null && pb.Modulus != null && pa.Exponent != null && pb.Exponent != null &&
-                pa.Modulus.AsSpan().SequenceEqual(pb.Modulus) && pa.Exponent.AsSpan().SequenceEqual(pb.Exponent);
+            return pa.Modulus != null &&
+                pb.Modulus != null &&
+                pa.Exponent != null &&
+                pb.Exponent != null &&
+                pa.Modulus.AsSpan().SequenceEqual(pb.Modulus) &&
+                pa.Exponent.AsSpan().SequenceEqual(pb.Exponent);
         }
 
         /// <summary>
@@ -1342,7 +1366,8 @@ namespace OnboardingClientSample
             {
                 Array.Clear(password, 0, password.Length);
             }
-            if (retained == null || !retained.HasPrivateKey ||
+            if (retained == null ||
+                !retained.HasPrivateKey ||
                 !retained.RawData.AsSpan().SequenceEqual(entry.SigningCertificate.Span))
             {
                 retained?.Dispose();
@@ -1366,8 +1391,9 @@ namespace OnboardingClientSample
             {
                 using CertificateCollection found = await store.FindByThumbprintAsync(
                     key.Thumbprint, cancellationToken).ConfigureAwait(false);
-                if (found.Count > 0 && !await store.DeleteAsync(key.Thumbprint, cancellationToken)
-                    .ConfigureAwait(false))
+                if (found.Count > 0 &&
+                    !await store.DeleteAsync(key.Thumbprint, cancellationToken)
+                        .ConfigureAwait(false))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadInvalidState, "The retained request key could not be deleted.");
@@ -1413,8 +1439,9 @@ namespace OnboardingClientSample
         /// </summary>
         private SigningJournal EnterJournal()
         {
-            SigningJournal journal = m_journal ?? throw new ServiceResultException(
-                StatusCodes.BadConfigurationError, "No signing journal is configured for request recovery.");
+            SigningJournal journal = m_journal ??
+                throw new ServiceResultException(
+                    StatusCodes.BadConfigurationError, "No signing journal is configured for request recovery.");
             if (Interlocked.CompareExchange(ref m_journalBusy, 1, 0) != 0)
             {
                 throw new ServiceResultException(
@@ -1746,16 +1773,23 @@ namespace OnboardingClientSample
                 {
                     throw new InvalidDataException("The signing journal contains trailing content.");
                 }
-                bool bound = registrar != null && !registrar.RegistrarId.IsNull &&
-                    !registrar.CertificateDirectoryId.IsNull && !requestId.IsNull;
+                bool bound = registrar != null &&
+                    !registrar.RegistrarId.IsNull &&
+                    !registrar.CertificateDirectoryId.IsNull &&
+                    !requestId.IsNull;
                 bool consistent = state switch
                 {
                     OnboardingSigningRequestState.Prepared => registrar == null && requestId.IsNull,
                     OnboardingSigningRequestState.Started or OnboardingSigningRequestState.Installed => bound,
                     _ => false
                 };
-                if (!consistent || applicationUri.Length == 0 || certificate.IsEmpty || csr.IsEmpty ||
-                    applicationId.IsNull || group.IsNull || type.IsNull)
+                if (!consistent ||
+                    applicationUri.Length == 0 ||
+                    certificate.IsEmpty ||
+                    csr.IsEmpty ||
+                    applicationId.IsNull ||
+                    group.IsNull ||
+                    type.IsNull)
                 {
                     throw new InvalidDataException("The signing journal entry is inconsistent.");
                 }
@@ -1778,8 +1812,9 @@ namespace OnboardingClientSample
                 string? uri = null;
                 if (!id.IsNull && id.NamespaceIndex > 0)
                 {
-                    uri = m_namespaces.GetString(id.NamespaceIndex) ?? throw new ServiceResultException(
-                        StatusCodes.BadConfigurationError, "An identifier's namespace is not in the session table.");
+                    uri = m_namespaces.GetString(id.NamespaceIndex) ??
+                        throw new ServiceResultException(
+                            StatusCodes.BadConfigurationError, "An identifier's namespace is not in the session table.");
                 }
                 encoder.WriteString(null, uri);
                 encoder.WriteNodeId(null, uri == null ? id : id.WithNamespaceIndex(0));

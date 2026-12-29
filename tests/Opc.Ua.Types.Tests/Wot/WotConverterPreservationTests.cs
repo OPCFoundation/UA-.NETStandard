@@ -585,8 +585,12 @@ namespace Opc.Ua.Types.Tests.Wot
             string json =
                 "{\"@type\":\"tm:ThingModel\",\"title\":\"T\",\"uav:nodeSet\":{" +
                 "\"@type\":\"uav:nodeSet\"" +
-                ",\"contentType\":\"" + contentType + "\"" +
-                ",\"encoding\":\"" + encoding + "\"" +
+                ",\"contentType\":\"" +
+                contentType +
+                "\"" +
+                ",\"encoding\":\"" +
+                encoding +
+                "\"" +
                 (!omitData ? ",\"data\":\"" + (dataOverride ?? base64) + "\"" : string.Empty) +
                 (!omitSha256 ? ",\"sha256\":\"" + (sha256Override ?? hashHex) + "\"" : string.Empty) +
                 "}}";

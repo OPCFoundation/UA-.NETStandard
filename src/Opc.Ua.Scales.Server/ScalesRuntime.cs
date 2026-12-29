@@ -614,8 +614,9 @@ namespace Opc.Ua.Scales.Server
                     throw;
                 }
 
-                bool inMachinesFolder = m_options.OrganizeIntoMachinesFolder && Manager.TryOrganizeUnder(
-                    ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, SystemContext.NamespaceUris), node);
+                bool inMachinesFolder = m_options.OrganizeIntoMachinesFolder &&
+                    Manager.TryOrganizeUnder(
+                        ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, SystemContext.NamespaceUris), node);
                 if (m_options.OrganizeIntoMachinesFolder && !inMachinesFolder)
                 {
                     m_scalesLogger.MachinesFolderUnavailable(node.BrowseName.Name);
@@ -716,13 +717,14 @@ namespace Opc.Ua.Scales.Server
             {
                 throw new ArgumentException("A browse name is required.", nameof(browseName));
             }
-            NodeState effective = parent ?? Manager.FindPredefinedNode(NodeId.Create(
-                Di.Objects.DeviceSet,
-                DiNodeManager.DiNamespaceUri,
-                SystemContext.NamespaceUris))
-                ?? throw ServiceResultException.Create(
-                    StatusCodes.BadConfigurationError,
-                    "The Device Integration DeviceSet is not available.");
+            NodeState effective = parent ??
+                Manager.FindPredefinedNode(NodeId.Create(
+                    Di.Objects.DeviceSet,
+                    DiNodeManager.DiNamespaceUri,
+                    SystemContext.NamespaceUris))
+                    ?? throw ServiceResultException.Create(
+                        StatusCodes.BadConfigurationError,
+                        "The Device Integration DeviceSet is not available.");
 
             // Fails early, before the node is built; PublishAsync checks again.
             ThrowIfDuplicate(effective, browseName);

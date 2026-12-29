@@ -51,7 +51,9 @@ internal static class ModelInspectorStateCodec
             return string.Empty;
         }
         if (text.Length > MaximumIdentifierLength ||
-            !ExpandedNodeId.TryParse(text.Trim(), out ExpandedNodeId id) || id.IsNull || id.ServerIndex != 0)
+            !ExpandedNodeId.TryParse(text.Trim(), out ExpandedNodeId id) ||
+            id.IsNull ||
+            id.ServerIndex != 0)
         {
             throw new JsonException("Use a bounded local OPC UA identifier, not a remote server index.");
         }
@@ -92,8 +94,11 @@ internal static class ModelInspectorStateCodec
         {
             throw new JsonException($"Unsupported Models configuration version {state.Version}.");
         }
-        if (string.IsNullOrWhiteSpace(state.Title) || state.Title.Length > 256 ||
-            state.TargetName is null || state.TargetName.Length > 256 || state.Target is null)
+        if (string.IsNullOrWhiteSpace(state.Title) ||
+            state.Title.Length > 256 ||
+            state.TargetName is null ||
+            state.TargetName.Length > 256 ||
+            state.Target is null)
         {
             throw new JsonException("Models requires a bounded title, target and display name.");
         }

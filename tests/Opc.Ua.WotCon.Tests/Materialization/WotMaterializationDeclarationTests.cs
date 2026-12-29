@@ -317,7 +317,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             return Model(
                 "\"Speed\":{\"type\":\"number\",\"uav:mapToType\":\"i=11\"," +
-                "\"uav:externalSchema\":\"" + SchemaReference + "\"}");
+                "\"uav:externalSchema\":\"" +
+                SchemaReference +
+                "\"}");
         }
 
         private static byte[] Model(string properties)
@@ -327,13 +329,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"TankType\",\"uav:browseName\":\"pump:TankType\"," +
-                "\"uav:id\":\"" + TypeId + "\"," +
+                "\"uav:id\":\"" +
+                TypeId +
+                "\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
-                "\"properties\":{" + properties + "}}");
+                "\"properties\":{" +
+                properties +
+                "}}");
         }
 
         private static byte[] Instance(string properties, string extraRootTerms = "")
@@ -343,14 +351,18 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"Thing\",\"uav:object\",\"pump:TankType\"]," +
                 "\"title\":\"Tank\",\"uav:browseName\":\"pump:Tank\"," +
                 "\"uav:id\":\"nsu=urn:test:pump;i=5001\"," +
                 extraRootTerms +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
-                "\"properties\":{" + properties + "}}");
+                "\"properties\":{" +
+                properties +
+                "}}");
         }
 
         /// <summary>

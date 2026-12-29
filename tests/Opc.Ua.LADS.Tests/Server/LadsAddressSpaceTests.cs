@@ -372,8 +372,9 @@ namespace Opc.Ua.LADS.Tests.Server
             ];
             foreach (LadsCoverStateValue observed in states)
             {
-                if (!lockable && observed is LadsCoverStateValue.Locking or
-                    LadsCoverStateValue.Locked or LadsCoverStateValue.Unlocking)
+                if (!lockable &&
+                    observed is LadsCoverStateValue.Locking or
+                        LadsCoverStateValue.Locked or LadsCoverStateValue.Unlocking)
                 {
                     LadsCoverStateValue previous = cover.State;
                     await LadsAssert.ThrowsStatusAsync(

@@ -5,8 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Generators;
-using GeneratorModel = Opc.Ua.Generators;
 using NUnit.Framework;
+using GeneratorModel = Opc.Ua.Generators;
 
 namespace Opc.Ua.OpenUsd.Tests.Generator
 {
@@ -310,7 +310,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 GeneratorRunState.Loaded,
                 GeneratorRunState.Running,
                 GeneratorRunState.Paralleled,
-                GeneratorRunState.EmergencyStopped,
+                GeneratorRunState.EmergencyStopped
             ];
 
             Assert.Multiple(() =>
@@ -353,7 +353,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 GeneratorRunState.Ready,
                 GeneratorRunState.Starting,
                 GeneratorRunState.Warmup,
-                GeneratorRunState.Running,
+                GeneratorRunState.Running
             }));
         }
 

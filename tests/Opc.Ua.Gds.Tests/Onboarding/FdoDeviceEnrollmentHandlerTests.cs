@@ -277,12 +277,16 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 [typeof(Guid), typeof(ReadOnlyMemory<byte>), typeof(ReadOnlyMemory<byte>),
                     typeof(ReadOnlyMemory<byte>), typeof(FdoCaCertificates), typeof(bool),
                     typeof(FdoCsrAttributes), typeof(bool)],
-                modifiers: null) ?? throw new InvalidOperationException("FDO evidence constructor not found.");
+                modifiers: null) ??
+            throw new InvalidOperationException("FDO evidence constructor not found.");
+
         private static readonly Guid s_runId = new("11111111-2222-3333-4444-555555555555");
         private static readonly Guid s_otherRunId = new("22222222-2222-3333-4444-555555555555");
         private static readonly ReadOnlyMemory<byte> s_deviceGuid = new byte[16];
+
         private static readonly ReadOnlyMemory<byte> s_otherDeviceGuid =
             new byte[16] { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
         private static readonly ReadOnlyMemory<byte> s_csr = new byte[] { 1, 2 };
         private static readonly ReadOnlyMemory<byte> s_leaf = new byte[] { 3, 4 };
         private static readonly ReadOnlyMemory<byte> s_otherEvidence = new byte[] { 5, 6 };

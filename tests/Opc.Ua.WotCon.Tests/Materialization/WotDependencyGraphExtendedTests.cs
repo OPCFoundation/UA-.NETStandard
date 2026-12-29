@@ -503,7 +503,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "\"id\":\"urn:td\"," +
                 "\"title\":\"td\"," +
                 "\"links\":[{\"rel\":\"tm:extends\",\"href\":\"urn:a\"}," +
-                           "{\"rel\":\"tm:extends\",\"href\":\"urn:b\"}]}");
+                "{\"rel\":\"tm:extends\",\"href\":\"urn:b\"}]}");
 
             SnapshotFixture fixture = await SnapshotWithContentAsync(
                 (WoTDocumentKindEnum.ThingModel, "base", tmBase),

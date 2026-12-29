@@ -329,6 +329,7 @@ namespace UaLens.Tests.Companions
             public int Disposals { get; private set; }
             public bool Available { get; init; } = true;
             public Exception? ProbeFailure { get; init; }
+
             public Func<CancellationToken, ValueTask<CompositionFrameRenderResult>> Render { get; init; } =
                 static _ => ValueTask.FromResult(new CompositionFrameRenderResult(
                     CompositionFrameRenderStatus.Presented, true, CompositionFrameSynchronization.Automatic));
@@ -388,8 +389,10 @@ namespace UaLens.Tests.Companions
         private sealed class TestFrame(ViewportDimensions size, long id) : ICompositionPresentationFrame
         {
             public long AllocationId => id;
+
             public CompositionExternalImage Image { get; } =
                 new("test", size, CompositionExternalImageFormat.R8G8B8A8UNorm, 0, 0, true);
+
             public IReadOnlyList<CompositionExternalSemaphore> Semaphores => [];
 
             public ValueTask<ICompositionExternalHandleLease> LeaseImageHandleAsync(

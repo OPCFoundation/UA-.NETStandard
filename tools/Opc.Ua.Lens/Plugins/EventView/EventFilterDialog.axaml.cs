@@ -265,9 +265,9 @@ internal sealed partial class EventFilterDialog : Window
                 }
             };
             BrowseResponse br = await session.BrowseAsync(null, null, 0, browse, ct).ConfigureAwait(false);
-            if (br.Results.Count == 0
-                || StatusCode.IsBad(br.Results[0].StatusCode)
-                || br.Results[0].References.Count == 0)
+            if (br.Results.Count == 0 ||
+                StatusCode.IsBad(br.Results[0].StatusCode) ||
+                br.Results[0].References.Count == 0)
             {
                 break;
             }

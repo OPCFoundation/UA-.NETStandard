@@ -306,8 +306,8 @@ namespace Opc.Ua.Server.UserDatabase
                         serverIndex),
                     "string" => new ExpandedNodeId(
                         identifierValue.GetString() ??
-                            throw new JsonException(
-                                "The legacy ExpandedNodeId identifier is invalid."),
+                        throw new JsonException(
+                            "The legacy ExpandedNodeId identifier is invalid."),
                         namespaceIndex,
                         namespaceUri,
                         serverIndex),
@@ -362,5 +362,4 @@ namespace Opc.Ua.Server.UserDatabase
             this ILogger logger,
             [FilePath] string? fileName);
     }
-
 }

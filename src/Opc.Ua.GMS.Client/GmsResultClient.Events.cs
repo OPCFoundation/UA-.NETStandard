@@ -72,7 +72,8 @@ namespace Opc.Ua.GMS.Client
             int standardCount = IntermediateResultEventTypeRecord.Decoder.GetStandardFields(Session.NamespaceUris).Length;
             RequireCount(fields.Count, standardCount + characteristics.Count * s_characteristicPaths.Length);
             m_limits.Measure(Variant.From(fields), Session.MessageContext);
-            if (!fields[1].TryGetValue(out NodeId eventType) || eventType.IsNull ||
+            if (!fields[1].TryGetValue(out NodeId eventType) ||
+                eventType.IsNull ||
                 !await Session.NodeCache.IsTypeOfAsync(eventType,
                     NodeId.Create(ObjectTypes.IntermediateResultEventType, GmsModel.NamespaceUri, Session.NamespaceUris),
                     cancellationToken).ConfigureAwait(false))

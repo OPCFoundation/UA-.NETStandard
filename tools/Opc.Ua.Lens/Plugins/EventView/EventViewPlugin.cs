@@ -330,8 +330,8 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         // selected in the address-space tree, accept it directly without
         // popping a picker.
         NodeViewModel? node = m_host.Workspace.SelectedNode;
-        bool valid = node is not null
-            && node.NodeClass is NodeClass.Object or NodeClass.View;
+        bool valid = node is not null &&
+            node.NodeClass is NodeClass.Object or NodeClass.View;
         if (valid)
         {
             byte? notifier = await m_host.Browser
@@ -549,9 +549,9 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
             BrowseResponse br = await session
                 .BrowseAsync(null, null, 1, browse, CancellationToken.None)
                 .ConfigureAwait(false);
-            return br.Results.Count > 0
-                && !StatusCode.IsBad(br.Results[0].StatusCode)
-                && br.Results[0].References.Count > 0;
+            return br.Results.Count > 0 &&
+                !StatusCode.IsBad(br.Results[0].StatusCode) &&
+                br.Results[0].References.Count > 0;
         }
         catch
         {

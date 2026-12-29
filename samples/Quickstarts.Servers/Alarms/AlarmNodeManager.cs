@@ -479,7 +479,6 @@ namespace Alarms
                 startMethod = null;
                 startBranchMethod = null;
                 endMethod = null;
-
             }
             catch (Exception e)
             {
@@ -1407,5 +1406,4 @@ namespace Alarms
             Message = "Alarms: Stopped simulation")]
         public static partial void StoppedSimulation(this ILogger logger);
     }
-
 }

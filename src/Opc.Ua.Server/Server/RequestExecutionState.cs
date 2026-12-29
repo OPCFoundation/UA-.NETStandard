@@ -150,8 +150,8 @@ namespace Opc.Ua.Server
         internal bool RoutingPinMatchesSnapshot =>
             Volatile.Read(ref m_callbackRequest)?.Execution.RoutingPinMatchesSnapshot ??
             (m_routingSnapshot is { } snapshot &&
-             HasRoutingPin &&
-             ReferenceEquals(Volatile.Read(ref m_routingEpoch), snapshot.Epoch));
+                HasRoutingPin &&
+                ReferenceEquals(Volatile.Read(ref m_routingEpoch), snapshot.Epoch));
 
         /// <summary>
         /// The id of the Session an ActivateSession request is activating, or null.
@@ -757,7 +757,7 @@ namespace Opc.Ua.Server
 
                 if (Volatile.Read(ref m_routingPinState) == kRoutingPinActive &&
                     (Volatile.Read(ref m_cold) is not { } listedCold ||
-                     Volatile.Read(ref listedCold.SystemContextCache) is null))
+                        Volatile.Read(ref listedCold.SystemContextCache) is null))
                 {
                     return GetListedSystemContext(owner, template);
                 }

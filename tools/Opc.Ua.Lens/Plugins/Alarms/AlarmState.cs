@@ -176,7 +176,8 @@ internal sealed class AlarmState
         m_receivedEvents++;
         bool inRefresh = IsRefreshActive &&
             m_partitions.TryGetValue(partitionId, out RefreshPartition? partition) &&
-            partition.Started && !partition.Ended;
+            partition.Started &&
+            !partition.Ended;
         long seenCycle = inRefresh ? m_refreshCycle : 0;
         if (m_conditions.TryGetValue(condition.Key, out Entry? existing))
         {
@@ -185,8 +186,11 @@ internal sealed class AlarmState
                 existing.SeenCycle = seenCycle;
             }
             AlarmCondition previous = existing.Row.Condition;
-            bool older = inRefresh && existing.Generation == m_observationGeneration &&
-                condition.Time.HasValue && previous.Time.HasValue && condition.Time < previous.Time;
+            bool older = inRefresh &&
+                existing.Generation == m_observationGeneration &&
+                condition.Time.HasValue &&
+                previous.Time.HasValue &&
+                condition.Time < previous.Time;
             if (condition.EventId == previous.EventId || older)
             {
                 existing.Row = existing.Row with { IsStale = false, PartitionId = partitionId };
@@ -255,8 +259,10 @@ internal sealed class AlarmState
 
     private void EndPartition(uint partitionId, DateTimeOffset now)
     {
-        if (!IsRefreshActive || !m_partitions.TryGetValue(partitionId, out RefreshPartition? partition) ||
-            !partition.Started || partition.Ended)
+        if (!IsRefreshActive ||
+            !m_partitions.TryGetValue(partitionId, out RefreshPartition? partition) ||
+            !partition.Started ||
+            partition.Ended)
         {
             Invalidate(now, "RefreshEnd without a matching RefreshStart; previous branches were preserved.");
             return;

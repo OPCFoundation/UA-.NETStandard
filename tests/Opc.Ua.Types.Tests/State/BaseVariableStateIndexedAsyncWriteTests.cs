@@ -33,7 +33,8 @@ namespace Opc.Ua.Types.Tests.State
                 Assert.That(incoming.Count, Is.EqualTo(1));
                 Assert.That(incoming[0], Is.EqualTo(9));
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(new ServiceResult(status)));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
             ArrayOf<int> replacement = [9];
             SystemContext context = CreateContext();
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
@@ -74,7 +75,8 @@ namespace Opc.Ua.Types.Tests.State
             {
                 writes++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(new ServiceResult(status)));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
             ArrayOf<int> replacement = [9];
             SystemContext context = CreateContext();
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
@@ -109,7 +111,8 @@ namespace Opc.Ua.Types.Tests.State
             variable.Timestamp = timestamp;
             variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 new ValueTask<AttributeWriteResult>(
-                    new AttributeWriteResult(new ServiceResult(StatusCodes.BadNotWritable)))) { SupportsIndexRangeWrites = true };
+                    new AttributeWriteResult(new ServiceResult(StatusCodes.BadNotWritable))))
+            { SupportsIndexRangeWrites = true };
             ArrayOf<int> replacement = [9];
             SystemContext context = CreateContext();
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
@@ -144,7 +147,8 @@ namespace Opc.Ua.Types.Tests.State
             {
                 Assert.Fail("The handler must not receive a slice with an invalid type or rank.");
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
             ArrayOf<string> strings = ["invalid"];
             Variant replacement = scalar ? new Variant(9) : new Variant(strings);
 
@@ -177,7 +181,8 @@ namespace Opc.Ua.Types.Tests.State
             {
                 Assert.Fail("The handler must not run when write access is denied.");
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
             ArrayOf<int> replacement = [9];
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -208,7 +213,8 @@ namespace Opc.Ua.Types.Tests.State
             {
                 Assert.Fail("The handler must not run when metadata cannot be written.");
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
             ArrayOf<int> replacement = [9];
             var timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 0);
             var value = new DataValue(

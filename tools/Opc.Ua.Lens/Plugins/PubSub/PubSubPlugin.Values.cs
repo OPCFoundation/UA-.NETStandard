@@ -88,7 +88,8 @@ namespace UaLens.Plugins.PubSub
             }
             selected.SetSample(selected.ToConfiguration() with
             {
-                SampleValue = string.Empty, SampleSchema = string.Empty
+                SampleValue = string.Empty,
+                SampleSchema = string.Empty
             });
             ClearAuthorizations();
         }

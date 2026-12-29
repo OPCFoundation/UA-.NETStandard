@@ -554,12 +554,13 @@ public sealed class MainViewModelLifecycleTests
                 NullLogger.Instance, dispatcher, operations.SynchronizeConnectionAsync);
             return new MainViewModel(
                 Context.Telemetry, Context.Connection, workspace, new CommandRegistry(), operations, dispatcher,
-                startResource ?? (_ =>
-                {
-                    ResourceRequests++;
-                    return Task.FromException<ResourceMonitorHost>(
-                        new InvalidOperationException("Unexpected monitor."));
-                }), new Mock<ICapabilityService>().Object);
+                startResource ??
+                (_ =>
+                    {
+                        ResourceRequests++;
+                        return Task.FromException<ResourceMonitorHost>(
+                            new InvalidOperationException("Unexpected monitor."));
+                    }), new Mock<ICapabilityService>().Object);
         }
 
         public Task ConnectAsync() => Context.Connection.ConnectAsync(Profile);
@@ -570,6 +571,7 @@ public sealed class MainViewModelLifecycleTests
     {
         private readonly int m_number;
         private readonly List<string> m_order;
+
         public LifecycleSession(int number, List<string> order)
         {
             m_number = number;
@@ -586,11 +588,13 @@ public sealed class MainViewModelLifecycleTests
         public ConnectionSessionState State { get; private set; } = new(ConnectionPhase.Connected);
         public int DisposeCount { get; private set; }
         public event Action<IConnectionSession, ConnectionSessionState>? StateChanged;
+
         public void Transition(ConnectionPhase phase)
         {
             State = new ConnectionSessionState(phase);
             StateChanged?.Invoke(this, State);
         }
+
         public ValueTask DisposeAsync()
         {
             DisposeCount++;
@@ -622,13 +626,16 @@ public sealed class MainViewModelLifecycleTests
         public void OnDeactivated() { }
         public IReadOnlyList<MenuItem> ContributeMenuItems() => [];
         public Task OnConnectionStateChangedAsync(CancellationToken cancellationToken) => Changed(cancellationToken);
+
         public JsonElement CaptureState()
         {
             Captures++;
             return State;
         }
+
         public Task RestoreStateAsync(JsonElement state, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("Existing lifecycle documents are not factory-created.");
+
         public ValueTask DisposeAsync()
         {
             DisposeCount++;
@@ -680,23 +687,26 @@ public sealed class MainViewModelLifecycleTests
 
     private static readonly string[] s_disconnectDeliversEveryDocumentBeforeSessionDestructionAndRepExpected =
     [
-        "first release started",
+        "first release started"
     ];
+
     private static readonly string[] s_disconnectDeliversEveryDocumentBeforeSessionDestructionAndRepExpected2 =
     [
         "first release started",
         "first release finished",
         "second released",
-        "session 1 disposed",
+        "session 1 disposed"
     ];
+
     private static readonly string[] s_sessionSnapshotCapturesExistingDocumentOrderAndSelectionWithoExpected =
     [
         "Boiler history",
-        "Pressure history",
+        "Pressure history"
     ];
+
     private static readonly int[] s_sessionSnapshotCapturesExistingDocumentOrderAndSelectionWithoExpected2 =
     [
         17,
-        29,
+        29
     ];
 }

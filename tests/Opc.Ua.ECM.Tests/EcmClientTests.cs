@@ -169,8 +169,10 @@ namespace Opc.Ua.ECM.Tests
                 Assert.That(result, Is.EqualTo(status));
             }
             session.Verify(value => value.WriteAsync(null,
-                It.Is<ArrayOf<WriteValue>>(items => items.Count == 1 && items[0].NodeId == pause &&
-                    items[0].AttributeId == Attributes.Value && items[0].Value.WrappedValue == new Variant(12000d)),
+                It.Is<ArrayOf<WriteValue>>(items => items.Count == 1 &&
+                    items[0].NodeId == pause &&
+                    items[0].AttributeId == Attributes.Value &&
+                    items[0].Value.WrappedValue == new Variant(12000d)),
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
@@ -271,7 +273,8 @@ namespace Opc.Ua.ECM.Tests
             Assert.That(result.DataValue.SourceTimestamp, Is.EqualTo(source));
             Assert.That(result.DataValue.ServerTimestamp, Is.EqualTo(server));
             session.Verify(value => value.ReadAsync(null, 0, TimestampsToReturn.Both,
-                It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 && items[0].NodeId == status &&
+                It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
+                    items[0].NodeId == status &&
                     items[0].AttributeId == Attributes.Value), It.IsAny<CancellationToken>()), Times.Once);
         }
 
@@ -296,8 +299,10 @@ namespace Opc.Ua.ECM.Tests
             Assert.That(result.TimeMinLengthOfStay, Is.EqualTo(4000));
             session.Verify(value => value.CallAsync(null,
                 It.Is<ArrayOf<CallMethodRequest>>(calls =>
-                    calls.Count == 1 && calls[0].ObjectId == new NodeId("standby", 2) &&
-                    calls[0].InputArguments.Count == 1 && calls[0].InputArguments[0] == new Variant(12000d)),
+                    calls.Count == 1 &&
+                    calls[0].ObjectId == new NodeId("standby", 2) &&
+                    calls[0].InputArguments.Count == 1 &&
+                    calls[0].InputArguments[0] == new Variant(12000d)),
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 

@@ -818,7 +818,7 @@ namespace Opc.Ua.SourceGeneration
             EmitPassThroughGenericMethod(writer,
                 "global::Opc.Ua.Server.Fluent.INodeBuilder<TState>", "Add",
                 "global::System.Func<global::Opc.Ua.NodeState?, TState> factory," +
-                    " global::Opc.Ua.NodeId parentId = default",
+                " global::Opc.Ua.NodeId parentId = default",
                 "factory, parentId");
             EmitPassThroughGenericMethod(writer,
                 "global::Opc.Ua.Server.Fluent.INodeBuilder<TState>", "AddRoot",
@@ -839,12 +839,12 @@ namespace Opc.Ua.SourceGeneration
             EmitPassThroughMethod(writer,
                 "global::Opc.Ua.Server.Fluent.INodeBuilder<global::Opc.Ua.BaseObjectState>", "AddObject",
                 "string browseName, global::Opc.Ua.NodeId parentId = default," +
-                    " global::Opc.Ua.NodeId typeDefinitionId = default",
+                " global::Opc.Ua.NodeId typeDefinitionId = default",
                 "browseName, parentId, typeDefinitionId");
             EmitPassThroughMethod(writer,
                 "global::Opc.Ua.Server.Fluent.INodeBuilder<global::Opc.Ua.BaseObjectState>", "AddObject",
                 "global::Opc.Ua.QualifiedName browseName, global::Opc.Ua.NodeId parentId = default," +
-                    " global::Opc.Ua.NodeId typeDefinitionId = default",
+                " global::Opc.Ua.NodeId typeDefinitionId = default",
                 "browseName, parentId, typeDefinitionId");
             EmitPassThroughGenericMethod(writer,
                 "global::Opc.Ua.Server.Fluent.IVariableBuilder<TValue>", "AddVariable",

@@ -338,7 +338,8 @@ internal sealed class SessionStructuredValueService : IStructuredValueService, I
                 ? builtIn.BuiltInType
                 : TypeInfo.GetBuiltInType(dataTypeId);
             if (type is IEncodeableType or IEnumeratedType ||
-                declared == BuiltInType.Null || declared != value.TypeInfo.BuiltInType)
+                declared == BuiltInType.Null ||
+                declared != value.TypeInfo.BuiltInType)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadTypeMismatch, "The OptionSet value does not match its declared unsigned width.");
@@ -433,7 +434,8 @@ internal sealed class SessionStructuredValueService : IStructuredValueService, I
 
         public bool Matches(ISession session)
         {
-            return session.Connected && SessionId == session.SessionId &&
+            return session.Connected &&
+                SessionId == session.SessionId &&
                 ReferenceEquals(MessageContext, session.MessageContext) &&
                 ReferenceEquals(NamespaceUris, session.NamespaceUris) &&
                 string.Equals(m_serverUri, session.Endpoint.Server.ApplicationUri, StringComparison.Ordinal) &&

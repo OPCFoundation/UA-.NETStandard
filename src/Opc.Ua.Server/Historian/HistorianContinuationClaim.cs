@@ -38,7 +38,8 @@ namespace Opc.Ua.Server.Historian
         /// Gets the claimed state while the claim remains active.
         /// </summary>
         public HistorianContinuationState State =>
-            m_state ?? throw new ObjectDisposedException(
+            m_state ??
+            throw new ObjectDisposedException(
                 nameof(HistorianContinuationClaim));
 
         /// <summary>

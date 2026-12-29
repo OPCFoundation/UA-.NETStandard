@@ -380,6 +380,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             }
 
             private readonly WotProjectionEventPublisher m_native = new();
+
             private readonly Channel<ProjectionObservation> m_observations =
                 Channel.CreateBounded<ProjectionObservation>(16);
         }

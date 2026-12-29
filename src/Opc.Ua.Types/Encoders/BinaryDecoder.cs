@@ -896,6 +896,7 @@ namespace Opc.Ua
 
         [ThreadStatic]
         private static BinaryDecoder? t_messageDecoder;
+
         private AuthenticationTokenCache? m_tokenCache;
         private int m_tokenPosition;
         private uint m_rentedArraysNestingLevel;
@@ -2200,7 +2201,9 @@ namespace Opc.Ua
         public ArrayOf<DataValue> ReadDataValueArray(string? fieldName)
         {
             return Context is ServiceMessageContext { BatchBinaryCaptures: true } &&
-                m_hasBuffer && m_captureBlockLimit == 0 && fieldName == "Results"
+                m_hasBuffer &&
+                m_captureBlockLimit == 0 &&
+                fieldName == "Results"
                 ? ReadCapturedResults()
                 : ReadArray<DataValue, DataValueElementReader>(default);
         }
@@ -4244,8 +4247,9 @@ namespace Opc.Ua
             }
 
             // A sessionless request must translate its indexes before the service sees the body.
-            if (!m_undefinedIndexesAreUnknown && ExtensionObjectCaptureBase.TrySelectPolicy(
-                this, extension.TypeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
+            if (!m_undefinedIndexesAreUnknown &&
+                ExtensionObjectCaptureBase.TrySelectPolicy(
+                    this, extension.TypeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
                 CheckNestingLevel(m_nestingLevel);
                 if (encoding == (byte)ExtensionObjectEncoding.Binary)
@@ -4488,6 +4492,7 @@ namespace Opc.Ua
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
+
             public override long Position
             {
                 get => m_position;

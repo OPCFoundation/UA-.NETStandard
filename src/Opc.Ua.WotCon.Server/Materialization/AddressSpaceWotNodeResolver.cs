@@ -246,8 +246,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 foreach (WotTypeDeclaration declaration in read.Declarations)
                 {
-                    string key = declaration.NamespaceUri + "\u0000" + declaration.BrowseName +
-                        "\u0000" + ((int)declaration.Kind).ToString(
+                    string key = declaration.NamespaceUri +
+                        "\u0000" +
+                        declaration.BrowseName +
+                        "\u0000" +
+                        ((int)declaration.Kind).ToString(
                             System.Globalization.CultureInfo.InvariantCulture);
                     if (!byName.ContainsKey(key))
                     {
@@ -822,8 +825,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         return (
                             values,
                             $"the Server answered the " +
-                                $"{Opc.Ua.Attributes.GetBrowseName(attributes[ii])} Attribute " +
-                                $"with {values[ii].StatusCode}.");
+                            $"{Opc.Ua.Attributes.GetBrowseName(attributes[ii])} Attribute " +
+                            $"with {values[ii].StatusCode}.");
                     }
                 }
                 return (values, null);

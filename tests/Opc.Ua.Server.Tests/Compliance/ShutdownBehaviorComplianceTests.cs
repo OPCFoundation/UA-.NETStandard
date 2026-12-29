@@ -35,7 +35,6 @@ namespace Opc.Ua.Server.Tests.Compliance
     [SetUICulture("en-us")]
     public class ShutdownBehaviorComplianceTests
     {
-
         /// <summary>
         /// ShutdownDelay in seconds. It is long enough that a stop which
         /// waits out the whole countdown is clearly slower than
@@ -469,8 +468,10 @@ namespace Opc.Ua.Server.Tests.Compliance
         {
             private readonly TaskCompletionSource<bool> m_shutdown =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_countdown =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly List<uint> m_secondsTillShutdown = [];
 
             public StatusWatch(Client.Subscription subscription)

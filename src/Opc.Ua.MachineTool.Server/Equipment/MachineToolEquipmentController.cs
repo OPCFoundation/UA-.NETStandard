@@ -105,8 +105,9 @@ namespace Opc.Ua.MachineTool.Server
             {
                 return;
             }
-            ToolListState list = State.Tools ?? m_context.Context.CreateInstanceOfToolListType(
-                State, ModelName(BrowseNames.Tools));
+            ToolListState list = State.Tools ??
+                m_context.Context.CreateInstanceOfToolListType(
+                    State, ModelName(BrowseNames.Tools));
             batch.Root = list;
             batch.ReportChanges = Has(MachineToolFeatures.DynamicTools);
             if (State.Tools == null)
@@ -131,7 +132,8 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     m_publisher.Remove(batch, previous.State);
                 }
-                else if (!next.ContainsKey(key) && previous.Parent is MultiToolState multi &&
+                else if (!next.ContainsKey(key) &&
+                    previous.Parent is MultiToolState multi &&
                     next.ContainsKey(multi.BrowseName.Name!))
                 {
                     m_publisher.Remove(batch, previous.State);
@@ -415,8 +417,9 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     throw Invalid("A tool-life optional member has no matching provider sample.");
                 }
-                if (!value.Value.WrappedValue.IsNull && !m_context.Context.TypeTable.IsTypeOf(
-                    new NodeId((uint)value.Value.WrappedValue.TypeInfo.BuiltInType), life.DataType))
+                if (!value.Value.WrappedValue.IsNull &&
+                    !m_context.Context.TypeTable.IsTypeOf(
+                        new NodeId((uint)value.Value.WrappedValue.TypeInfo.BuiltInType), life.DataType))
                 {
                     throw Invalid("The numeric representation does not match the derived tool-life declaration.");
                 }
@@ -493,7 +496,7 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private BaseVariableState Child(NodeState parent, string name) =>
             parent.FindChild(m_context.Context, ModelName(name)) as BaseVariableState ??
-                throw Invalid($"A generated equipment node has no mandatory {name}.");
+            throw Invalid($"A generated equipment node has no mandatory {name}.");
 
         /// <summary>
         /// Qualifies a standard MachineTool browse name.

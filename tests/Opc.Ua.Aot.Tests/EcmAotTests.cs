@@ -501,6 +501,7 @@ namespace Opc.Ua.Aot.Tests
                     acquired);
             }
         }
+
         /// <summary>
         /// Advances simulated transitions without wall-clock timing.
         /// </summary>

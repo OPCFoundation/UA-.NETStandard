@@ -394,7 +394,8 @@ namespace AggregationClient
                     {
                         WriteForms(writer, member.Value, options, ref substituted);
                     }
-                    else if (documentRoot && member.Name is "properties" or "actions" or "events" &&
+                    else if (documentRoot &&
+                        member.Name is "properties" or "actions" or "events" &&
                         member.Value.ValueKind == JsonValueKind.Object)
                     {
                         writer.WriteStartObject();

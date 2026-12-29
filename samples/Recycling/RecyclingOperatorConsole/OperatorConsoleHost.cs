@@ -139,9 +139,10 @@ public static class OperatorConsoleHost
             }
             if (!context.Request.Path.StartsWithSegments("/api", StringComparison.Ordinal))
             {
-                if (HttpMethods.IsGet(context.Request.Method) && context.Request.Path.Value is
-                    "/" or "/index.html" or "/styles/site.css" or "/scripts/app.js" or "/scripts/api.js" or
-                    "/scripts/format.js" or "/scripts/render.js" or "/assets/symbols.svg")
+                if (HttpMethods.IsGet(context.Request.Method) &&
+                    context.Request.Path.Value is
+                        "/" or "/index.html" or "/styles/site.css" or "/scripts/app.js" or "/scripts/api.js" or
+                        "/scripts/format.js" or "/scripts/render.js" or "/assets/symbols.svg")
                 {
                     await next(context).ConfigureAwait(false);
                 }
@@ -221,7 +222,8 @@ public static class OperatorConsoleHost
                 .ConfigureAwait(false))
             {
                 await context.Response.WriteAsync("event: state\ndata: " +
-                    JsonSerializer.Serialize(state, ConsoleJsonContext.Default.ConsoleState) + "\n\n",
+                    JsonSerializer.Serialize(state, ConsoleJsonContext.Default.ConsoleState) +
+                    "\n\n",
                     streamStop.Token).ConfigureAwait(false);
                 await context.Response.Body.FlushAsync(streamStop.Token).ConfigureAwait(false);
             }
@@ -312,8 +314,10 @@ public static class OperatorConsoleHost
         }
         string filter = context.Request.Query["disposition"].FirstOrDefault() ?? "All";
         HoldDisposition disposition = default;
-        if (filter != "All" && (!Enum.TryParse(filter, false, out disposition) ||
-            !Enum.IsDefined(disposition) || disposition.ToString() != filter))
+        if (filter != "All" &&
+            (!Enum.TryParse(filter, false, out disposition) ||
+                !Enum.IsDefined(disposition) ||
+            disposition.ToString() != filter))
         {
             return Failure(400, "Disposition must be All, Held, Released or Rejected.");
         }
@@ -391,9 +395,14 @@ public static class OperatorConsoleHost
         {
             return Failure(400, "Invalid command JSON.");
         }
-        if (request == null || request.RequestId == null || request.RunId == null ||
-            request.ExpectedRevision == null || request.Kind == null || request.Process == null ||
-            request.HoldId == null || request.Disposition == null)
+        if (request == null ||
+            request.RequestId == null ||
+            request.RunId == null ||
+            request.ExpectedRevision == null ||
+            request.Kind == null ||
+            request.Process == null ||
+            request.HoldId == null ||
+            request.Disposition == null)
         {
             return Failure(400, "Command fields must not be null.");
         }
@@ -412,11 +421,17 @@ public static class OperatorConsoleHost
         snapshot = feed.Snapshot;
         after = 0;
         limit = 50;
-        return feed.State.Available && snapshot != null && context.Request.Query["runId"] == snapshot.RunId &&
-            (context.Request.Query["after"].Count == 0 || long.TryParse(context.Request.Query["after"],
-                NumberStyles.None, CultureInfo.InvariantCulture, out after)) &&
-            (context.Request.Query["limit"].Count == 0 || int.TryParse(context.Request.Query["limit"],
-                NumberStyles.None, CultureInfo.InvariantCulture, out limit)) && after >= 0 && limit is >= 1 and <= 100;
+        return feed.State.Available &&
+            snapshot != null &&
+            context.Request.Query["runId"] == snapshot.RunId &&
+            (context.Request.Query["after"].Count == 0 ||
+                long.TryParse(context.Request.Query["after"],
+                    NumberStyles.None, CultureInfo.InvariantCulture, out after)) &&
+            (context.Request.Query["limit"].Count == 0 ||
+                int.TryParse(context.Request.Query["limit"],
+                    NumberStyles.None, CultureInfo.InvariantCulture, out limit)) &&
+            after >= 0 &&
+            limit is >= 1 and <= 100;
     }
 
     /// <summary>

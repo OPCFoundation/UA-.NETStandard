@@ -329,7 +329,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
 #endif
             }
             using RSA? rsa = certificate.GetRSAPublicKey();
-            return rsa != null && rsa.KeySize >= 2048 &&
+            return rsa != null &&
+                rsa.KeySize >= 2048 &&
                 rsa.VerifyData(input, signature, hash, algorithm.StartsWith("PS", StringComparison.Ordinal)
                     ? RSASignaturePadding.Pss
                     : RSASignaturePadding.Pkcs1);

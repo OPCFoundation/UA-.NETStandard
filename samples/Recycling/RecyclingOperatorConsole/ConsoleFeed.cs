@@ -119,7 +119,8 @@ internal sealed class ConsoleFeed(
                 DataValue line = await session.ReadValueAsync(new NodeId(
                     Model.Variables.Coordinator_LineId, model), stoppingToken).ConfigureAwait(false);
                 if (!StatusCode.IsGood(line.StatusCode) ||
-                    !line.WrappedValue.TryGetValue(out string lineId) || lineId != options.LineId)
+                    !line.WrappedValue.TryGetValue(out string lineId) ||
+                    lineId != options.LineId)
                 {
                     throw new InvalidDataException("Coordinator line identity does not match the configured line.");
                 }
@@ -178,7 +179,8 @@ internal sealed class ConsoleFeed(
                     }
                     bool hasNext = await next.ConfigureAwait(false);
                     if (hasNext &&
-                        notifications.Current.IsAvailable && StatusCode.IsGood(notifications.Current.StatusCode))
+                        notifications.Current.IsAvailable &&
+                        StatusCode.IsGood(notifications.Current.StatusCode))
                     {
                         health.ConfirmObservation();
                     }
@@ -258,17 +260,20 @@ internal sealed class ConsoleFeed(
                 return;
             }
             CommittedSnapshot snapshot = notification.Snapshot;
-            if (snapshot.RunId.Length == 0 || snapshot.ConfigurationId.Length == 0 ||
+            if (snapshot.RunId.Length == 0 ||
+                snapshot.ConfigurationId.Length == 0 ||
                 snapshot.Stages.Count == 0)
             {
                 throw new InvalidDataException("Coordinator returned an incomplete line snapshot.");
             }
-            if (m_snapshot is { } previous && previous.RunId == snapshot.RunId &&
+            if (m_snapshot is { } previous &&
+                previous.RunId == snapshot.RunId &&
                 previous.Revision > snapshot.Revision)
             {
                 return;
             }
-            if (m_snapshot is { } current && current.RunId == snapshot.RunId &&
+            if (m_snapshot is { } current &&
+                current.RunId == snapshot.RunId &&
                 current.ConfigurationId != snapshot.ConfigurationId)
             {
                 m_gap = true;
@@ -290,7 +295,8 @@ internal sealed class ConsoleFeed(
             SummaryDto summary = Summarize(snapshot);
             if (newRun || m_snapshot?.Tick != snapshot.Tick)
             {
-                bool gap = m_gap || (newRun && m_snapshot != null) ||
+                bool gap = m_gap ||
+                    (newRun && m_snapshot != null) ||
                     (!newRun && snapshot.Tick != m_snapshot!.Tick + 1);
                 m_trends.Enqueue(new TrendDto(snapshot.RunId, Text(snapshot.Tick), Text(snapshot.LogicalSeconds),
                     now, gap, summary.WipMg!, summary.PackagedMg!,
@@ -323,7 +329,8 @@ internal sealed class ConsoleFeed(
             .FirstOrDefault(item => item.Process == process);
         StageSnapshot[] stages = snapshot.Stages.Span.ToArray().Where(stage => stage.Process == process).ToArray();
         bool initialized = participant?.Initialized == true &&
-            participant.LeaseExpiresUtc > m_timeProvider.GetUtcNow().UtcDateTime && stages.Length > 0 &&
+            participant.LeaseExpiresUtc > m_timeProvider.GetUtcNow().UtcDateTime &&
+            stages.Length > 0 &&
             stages.All(static stage => stage.State != EquipmentState.Unavailable);
         return new ProcessDto(process.ToString(), initialized,
             participant?.LeaseExpiresUtc, options.ProcessEndpoints.ContainsKey(process.ToString()),
@@ -502,14 +509,19 @@ internal sealed class ConsoleFeed(
 
         /// <summary>The subscription diagnostics for this owned session.</summary>
         private readonly Opc.Ua.Client.Subscriptions.ISubscriptionManager? m_subscriptions;
+
         /// <summary>Publish failures already present before this feed attached.</summary>
         private int m_initialPublishFailures;
+
         /// <summary>Monotonic time for a persistent delivery failure, never the source timestamp.</summary>
         private long? m_publishFailureSince;
+
         /// <summary>The injected monotonic liveness clock.</summary>
         private readonly TimeProvider m_clock;
+
         /// <summary>The connection whose transport events are observed.</summary>
         private readonly ManagedSession m_session;
+
         /// <summary>The first transport failure for this connection.</summary>
         private readonly TaskCompletionSource<StatusCode> m_failure =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -517,20 +529,28 @@ internal sealed class ConsoleFeed(
 
     /// <summary>Protects bounded projection updates.</summary>
     private readonly System.Threading.Lock m_gate = new();
+
     /// <summary>At most sixteen latest-state channels.</summary>
     private readonly HashSet<Channel<ConsoleState>> m_consumers = [];
+
     /// <summary>At most 360 logical-time observations.</summary>
     private readonly Queue<TrendDto> m_trends = [];
+
     /// <summary>Last authoritative immutable coordinator image.</summary>
     private CommittedSnapshot? m_snapshot;
+
     /// <summary>One shared compact projection.</summary>
     private ConsoleState? m_state;
+
     /// <summary>Single owned current coordinator wrapper.</summary>
     private RecyclingCoordinatorClient? m_client;
+
     /// <summary>Bounded workstation receipts.</summary>
     private CommandResult[] m_commands = [];
+
     /// <summary>Whether continuity was interrupted since the last material tick.</summary>
     private bool m_gap;
+
     /// <summary>Injectable wall clock; material time remains coordinator-owned.</summary>
     private readonly TimeProvider m_timeProvider = timeProvider ?? TimeProvider.System;
 }

@@ -15,8 +15,8 @@ using Opc.Ua;
 using Opc.Ua.Client;
 using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
-using Di = Opc.Ua.Di;
 using static UaLens.Tests.Companions.IndustrialCompanionTestSession;
+using Di = Opc.Ua.Di;
 
 namespace UaLens.Tests.Companions;
 

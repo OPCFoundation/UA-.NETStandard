@@ -2033,8 +2033,9 @@ namespace Opc.Ua.Gds.Server
                 {
                     return StatusCodes.BadCertificateUseNotAllowed;
                 }
-                if ((status & (X509ChainStatusFlags.RevocationStatusUnknown |
-                    X509ChainStatusFlags.OfflineRevocation)) != 0)
+                if ((status &
+                    (X509ChainStatusFlags.RevocationStatusUnknown |
+                        X509ChainStatusFlags.OfflineRevocation)) != 0)
                 {
                     return StatusCodes.BadCertificateRevocationUnknown;
                 }
@@ -2042,8 +2043,9 @@ namespace Opc.Ua.Gds.Server
                 {
                     return StatusCodes.BadCertificateChainIncomplete;
                 }
-                if ((status & (X509ChainStatusFlags.ExplicitDistrust |
-                    X509ChainStatusFlags.UntrustedRoot)) != 0)
+                if ((status &
+                    (X509ChainStatusFlags.ExplicitDistrust |
+                        X509ChainStatusFlags.UntrustedRoot)) != 0)
                 {
                     return StatusCodes.BadCertificateUntrusted;
                 }
@@ -3852,7 +3854,8 @@ namespace Opc.Ua.Gds.Server
                     application.ApplicationUri,
                     applicationUri,
                     StringComparison.Ordinal))
-                .ToArray() ?? [];
+                .ToArray() ??
+                [];
             if (matches.Length == 0)
             {
                 throw new ServiceResultException(
@@ -4059,7 +4062,6 @@ namespace Opc.Ua.Gds.Server
         /// built-in handlers return <c>Bad_NotSupported</c>.
         /// </summary>
         public IAccessTokenProvider? AccessTokenProvider { get; set; }
-
     }
 
     internal static partial class ApplicationsNodeManagerLog

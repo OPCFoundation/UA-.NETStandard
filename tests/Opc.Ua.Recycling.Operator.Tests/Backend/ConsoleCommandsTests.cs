@@ -257,7 +257,10 @@ public sealed class ConsoleCommandsTests
         var feed = new Mock<IOperatorPlantFeed>();
         feed.SetupGet(item => item.Snapshot).Returns(new CommittedSnapshot
         {
-            RunId = "run", Revision = 7, Tick = 4, Lifecycle = RunLifecycle.Paused
+            RunId = "run",
+            Revision = 7,
+            Tick = 4,
+            Lifecycle = RunLifecycle.Paused
         });
         feed.SetupGet(item => item.State).Returns(new ConsoleState(
             "Connected", string.Empty, true, DateTime.UtcNow, DateTime.UtcNow, "Good", "line", "run", "test", "hash",

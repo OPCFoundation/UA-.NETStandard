@@ -14,7 +14,6 @@ namespace UaLens.Tests.Desktop;
 
 public sealed partial class ScottPlotPumpTests
 {
-
     private static IScottPlotPump Create(string kind)
     {
         return kind switch

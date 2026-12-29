@@ -200,7 +200,8 @@ namespace Opc.Ua.AMB.Server.Assets
                 HistorianNodeCapabilities capabilities = await provider.GetCapabilitiesAsync(
                     health.NodeId, cancellationToken).ConfigureAwait(false);
                 if (provider is not IHistorianDataProvider data ||
-                    !capabilities.ReadRawData || !capabilities.InsertData ||
+                    !capabilities.ReadRawData ||
+                    !capabilities.InsertData ||
                     !await provider.IsHistorizingAsync(health.NodeId, cancellationToken).ConfigureAwait(false))
                 {
                     throw ConfigurationError(
@@ -329,7 +330,8 @@ namespace Opc.Ua.AMB.Server.Assets
             HistorianNodeCapabilities eventCapabilities = await provider.GetCapabilitiesAsync(
                 m_handle.NodeId, cancellationToken).ConfigureAwait(false);
             if (provider is not IHistorianEventProvider ||
-                !eventCapabilities.ReadEventHistory || !eventCapabilities.InsertEvent ||
+                !eventCapabilities.ReadEventHistory ||
+                !eventCapabilities.InsertEvent ||
                 !await provider.IsHistorizingAsync(m_handle.NodeId, cancellationToken).ConfigureAwait(false))
             {
                 throw ConfigurationError("Asset event history requires provisioned event read and capture support.");
@@ -626,8 +628,9 @@ namespace Opc.Ua.AMB.Server.Assets
         private async ValueTask RemoveAddedMetadataAsync(
             NodeState parent, BaseInstanceState? child, NodeId referenceType)
         {
-            if (child != null && ReferenceEquals(
-                parent.FindChild(m_handle.Context, child.BrowseName), child))
+            if (child != null &&
+                ReferenceEquals(
+                    parent.FindChild(m_handle.Context, child.BrowseName), child))
             {
                 var nodes = new List<BaseInstanceState> { child };
                 for (int i = 0; i < nodes.Count; i++)

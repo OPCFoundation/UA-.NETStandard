@@ -291,7 +291,6 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                                     Assert.That(id, Is.EqualTo(guid));
                                     return ValueTask.FromResult(handler);
                                 }, ownerToken), token)), deviceCancellation.Token);
-
                 }
                 finally
                 {

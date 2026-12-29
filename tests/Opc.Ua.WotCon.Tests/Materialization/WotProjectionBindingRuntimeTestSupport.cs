@@ -849,8 +849,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 new WotBindingIdentity("test", "1.0", "urn:test"),
                 WotAffordanceKind.Property,
                 affordanceName,
-                "/properties/" + affordanceName + "/forms/" +
-                    formIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "/properties/" +
+                affordanceName +
+                "/forms/" +
+                formIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 operation,
                 opToken,
                 new WotEndpointDescriptor("test", null, -1, "test://x"),

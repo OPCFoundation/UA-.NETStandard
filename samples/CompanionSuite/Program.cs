@@ -101,8 +101,10 @@ namespace CompanionSuite
                 server.EndpointUrls.Add(url);
             }).AddMachinery(machinery =>
             {
-                machinery.Parts = MachineryParts.BuildingBlocks | MachineryParts.Jobs |
-                    MachineryParts.Result | MachineryParts.ProcessValues;
+                machinery.Parts = MachineryParts.BuildingBlocks |
+                    MachineryParts.Jobs |
+                    MachineryParts.Result |
+                    MachineryParts.ProcessValues;
                 machinery.InstanceNamespaceUri = Workcell.InstanceUri;
             }).AddMachineToolToMachinery(machine => machine.Parts = MachineToolParts.All)
                 .AddGmsToMachinery().AddCranesHoistsToMachinery().AddVisionToMachinery()
@@ -179,7 +181,8 @@ namespace CompanionSuite
             }
             if (failures.Count != 0)
             {
-                if (failures.Count == 1 && failures[0] is OperationCanceledException &&
+                if (failures.Count == 1 &&
+                    failures[0] is OperationCanceledException &&
                     cancellationToken.IsCancellationRequested)
                 {
                     throw new OperationCanceledException(cancellationToken);

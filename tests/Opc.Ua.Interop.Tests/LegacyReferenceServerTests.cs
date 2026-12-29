@@ -32,6 +32,7 @@ namespace Opc.Ua.Interop.Tests
     public class LegacyReferenceServerTests
     {
         private static readonly TimeSpan s_startTimeout = TimeSpan.FromMinutes(2);
+
         private static readonly string[] s_complexTypeNames =
             ["ScalarStructureDataType", "VectorUnion", "VectorWithOptionalFields"];
 

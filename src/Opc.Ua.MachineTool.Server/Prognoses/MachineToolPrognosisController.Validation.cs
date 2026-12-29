@@ -66,7 +66,8 @@ namespace Opc.Ua.MachineTool.Server
             {
                 throw Invalid("The prognosis inventory exceeds its configured bound.");
             }
-            if (Observation != null && !Has(MachineToolFeatures.DynamicPrognoses) &&
+            if (Observation != null &&
+                !Has(MachineToolFeatures.DynamicPrognoses) &&
                 !SameOrder(Observation.Prognoses!.Entries, supplied.Entries))
             {
                 throw Invalid("A static prognosis inventory cannot add, remove or reorder forecast slots.");
@@ -113,7 +114,8 @@ namespace Opc.Ua.MachineTool.Server
                 throw Invalid("PredictedTime must retain an actual UtcTime value.");
             }
             if (value.PredictedTime.WrappedValue.TryGetValue(out DateTimeUtc prediction) &&
-                prediction == default && !StatusCode.IsBad(value.PredictedTime.StatusCode))
+                prediction == default &&
+                !StatusCode.IsBad(value.PredictedTime.StatusCode))
             {
                 throw Invalid("A usable forecast requires a provider-reported prediction, not an unspecified date.");
             }
@@ -127,10 +129,12 @@ namespace Opc.Ua.MachineTool.Server
             bool utility = value.Kind == MachineToolPrognosisKind.UtilityChange;
             Localized(value.Activity, activity);
             Localized(value.Location, location);
-            if ((!activity && !value.Activity.IsNull) || (!location && !value.Location.IsNull) ||
+            if ((!activity && !value.Activity.IsNull) ||
+                (!location && !value.Location.IsNull) ||
                 (!part && (value.PartName != null || value.PartIdentifier != null)) ||
                 (!tool && (value.ToolName != null || value.ToolIdentifier != null)) ||
-                (!job && value.SourceIdentifier != null) || (!utility && value.UtilityName != null))
+                (!job && value.SourceIdentifier != null) ||
+                (!utility && value.UtilityName != null))
             {
                 throw Invalid("The observation supplies a component not declared by its selected prognosis type.");
             }
@@ -143,8 +147,9 @@ namespace Opc.Ua.MachineTool.Server
             if (value.Kind == MachineToolPrognosisKind.Companion)
             {
                 NodeId type = ExpectedType(value);
-                if (type.IsNull || !m_context.Context.TypeTable.IsTypeOf(type,
-                    ExpandedNodeId.ToNodeId(ObjectTypeIds.PrognosisType, m_context.Context.NamespaceUris)))
+                if (type.IsNull ||
+                    !m_context.Context.TypeTable.IsTypeOf(type,
+                        ExpandedNodeId.ToNodeId(ObjectTypeIds.PrognosisType, m_context.Context.NamespaceUris)))
                 {
                     throw Invalid("The companion forecast must name its actual loaded PrognosisType subtype.");
                 }
@@ -176,7 +181,9 @@ namespace Opc.Ua.MachineTool.Server
             Text(target.JobKey, false);
             Text(target.PartSetKey, false);
             Text(target.PartKey, false);
-            bool keys = target.ToolKey != null || target.JobKey != null || target.PartSetKey != null ||
+            bool keys = target.ToolKey != null ||
+                target.JobKey != null ||
+                target.PartSetKey != null ||
                 target.PartKey != null;
             if (!target.NodeId.IsNull)
             {
@@ -186,12 +193,22 @@ namespace Opc.Ua.MachineTool.Server
                 }
                 return;
             }
-            if (!keys || (tool && (target.ToolKey == null || target.JobKey != null ||
-                target.PartSetKey != null || target.PartKey != null)) ||
-                (job && (target.JobKey == null || target.ToolKey != null ||
-                    target.PartSetKey != null || target.PartKey != null)) ||
-                (part && (target.JobKey == null || target.PartSetKey == null ||
-                    target.PartKey == null || target.ToolKey != null)))
+            if (!keys ||
+                (tool &&
+                (target.ToolKey == null ||
+                target.JobKey != null ||
+                    target.PartSetKey != null ||
+                target.PartKey != null)) ||
+                (job &&
+                    (target.JobKey == null ||
+                    target.ToolKey != null ||
+                        target.PartSetKey != null ||
+                    target.PartKey != null)) ||
+                (part &&
+                    (target.JobKey == null ||
+                    target.PartSetKey == null ||
+                        target.PartKey == null ||
+                    target.ToolKey != null)))
             {
                 throw Invalid("The affected-entity key does not identify the kind required by this forecast.");
             }
@@ -316,10 +333,10 @@ namespace Opc.Ua.MachineTool.Server
                         }
                         else
                         {
-                            var setState = state?.PartSets?.FindChild(m_context.Context, InstanceName(set.Key))
-                                as ProductionPartSetState;
-                            partState = setState?.PartsPerRun?.FindChild(m_context.Context, InstanceName(part.Key))
-                                as ProductionPartState;
+                            var setState = state?.PartSets?.FindChild(m_context.Context, InstanceName(set.Key)) as
+                                ProductionPartSetState;
+                            partState = setState?.PartsPerRun?.FindChild(m_context.Context, InstanceName(part.Key)) as
+                                ProductionPartState;
                         }
                         Add(new Entity(EntityKind.Part, partState, part.Key, jobKey, set.Key,
                             part.Identifier, part.Name));
@@ -381,7 +398,8 @@ namespace Opc.Ua.MachineTool.Server
             {
                 EntityKind.Tool => entity.Key == target.ToolKey,
                 EntityKind.Job => entity.Key == target.JobKey,
-                _ => entity.Key == target.PartKey && entity.JobKey == target.JobKey &&
+                _ => entity.Key == target.PartKey &&
+                    entity.JobKey == target.JobKey &&
                     entity.PartSetKey == target.PartSetKey
             };
         }

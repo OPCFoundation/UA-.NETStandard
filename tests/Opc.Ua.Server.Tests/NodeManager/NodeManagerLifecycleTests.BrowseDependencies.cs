@@ -1111,6 +1111,5 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             private bool m_returned;
         }
-
     }
 }

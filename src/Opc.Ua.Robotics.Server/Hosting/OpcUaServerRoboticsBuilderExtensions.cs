@@ -123,7 +123,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </typeparam>
         public static IOpcUaServerBuilder ConfigureRobotics<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-            TConfigurator>(
+        TConfigurator>(
                 this IOpcUaServerBuilder builder)
             where TConfigurator : class, IRoboticsConfigurator
         {
@@ -214,7 +214,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public static IOpcUaServerBuilder ConfigureRoboticsFor<
             TNodeManager,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-            TConfigurator>(
+        TConfigurator>(
                 this IOpcUaServerBuilder builder)
             where TNodeManager : DiNodeManager
             where TConfigurator : class, IRoboticsConfigurator
@@ -377,6 +377,5 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TNodeManager">The DI owner type.</typeparam>
         private sealed class RoboticsPipelineMarker<TNodeManager>
             where TNodeManager : DiNodeManager;
-
     }
 }

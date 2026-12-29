@@ -377,18 +377,22 @@ namespace Opc.Ua.Client.Tests.FileSystem
 
             public int CloseAndCommitCount { get; private set; }
             public int CloseCount { get; private set; }
+
             /// <summary>
             /// Gets or sets the method ID whose completed response triggers a local delivery failure.
             /// </summary>
             public uint? FailDeliveryFor { get; set; }
+
             /// <summary>
             /// Gets or sets the method result status preserved in the delivery exception.
             /// </summary>
             public StatusCode FailedDeliveryStatus { get; set; } = StatusCodes.Good;
+
             /// <summary>
             /// Gets or sets the result returned when cleanup closes a temporary file.
             /// </summary>
             public StatusCode CloseStatus { get; set; } = StatusCodes.Good;
+
             /// <summary>
             /// Gets or sets whether CloseAndCommit omits its completion ID.
             /// </summary>

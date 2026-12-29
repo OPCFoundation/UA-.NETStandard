@@ -79,8 +79,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     break;
                 case "combined":
                     harness.Metadata.DefaultAccessRestrictions.Value = (ushort)(
-                        AccessRestrictionType.EncryptionRequired | AccessRestrictionType.SigningRequired |
-                        AccessRestrictionType.SessionRequired | AccessRestrictionType.ApplyRestrictionsToBrowse);
+                        AccessRestrictionType.EncryptionRequired |
+                        AccessRestrictionType.SigningRequired |
+                        AccessRestrictionType.SessionRequired |
+                        AccessRestrictionType.ApplyRestrictionsToBrowse);
                     mode = MessageSecurityMode.SignAndEncrypt;
                     break;
             }

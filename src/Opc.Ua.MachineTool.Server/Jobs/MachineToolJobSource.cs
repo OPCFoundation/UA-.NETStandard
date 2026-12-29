@@ -121,7 +121,8 @@ namespace Opc.Ua.MachineTool.Server
                 ThrowIfDisposed();
                 RequireCapacity(ChangeKind.None);
                 if (m_monitoring.Operation.PartsProducedInLifetime is ulong previous &&
-                    monitoring.Operation.PartsProducedInLifetime is ulong current && current < previous)
+                    monitoring.Operation.PartsProducedInLifetime is ulong current &&
+                    current < previous)
                 {
                     throw Invalid("The lifetime part count cannot decrease.");
                 }
@@ -158,14 +159,16 @@ namespace Opc.Ua.MachineTool.Server
                 ThrowIfDisposed();
                 RequireCapacity(ChangeKind.None);
                 MachineToolProductionJob job = GetLegacyJob(jobOrderId);
-                if (job.PartSets.Count != 1 || job.Phase is not (
-                    MachineToolProductionPhase.Running or MachineToolProductionPhase.Interrupted))
+                if (job.PartSets.Count != 1 ||
+                    job.Phase is not (
+                        MachineToolProductionPhase.Running or MachineToolProductionPhase.Interrupted))
                 {
                     throw Invalid("Part observations require a declared part set and an executing job.");
                 }
                 MachineToolProductionPartSet set = job.PartSets[0];
                 if (counts.Completed < set.PartsCompletedPerRun ||
-                    counts.Completed > set.PartsPlannedPerRun || counts.Good > counts.Completed ||
+                    counts.Completed > set.PartsPlannedPerRun ||
+                    counts.Good > counts.Completed ||
                     counts.Good < job.PartsGood - job.PartsGoodBeforeCurrentRun)
                 {
                     throw Invalid("Current-run part counts must be monotonic and within their declared plan.");
@@ -455,7 +458,8 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private static void RequireCompletedRun(MachineToolProductionJob job)
         {
-            if (job.Phase != MachineToolProductionPhase.Running || job.RunsCompleted >= job.RunsPlanned ||
+            if (job.Phase != MachineToolProductionPhase.Running ||
+                job.RunsCompleted >= job.RunsPlanned ||
                 (job.PartSets.Count != 0 &&
                     job.PartSets[0].PartsCompletedPerRun != job.PartSets[0].PartsPlannedPerRun))
             {

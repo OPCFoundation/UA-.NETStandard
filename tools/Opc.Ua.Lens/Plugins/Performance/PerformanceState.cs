@@ -133,7 +133,9 @@ internal static class PerformanceState
         {
             throw new FormatException("The saved workload mode is invalid.");
         }
-        if (!double.IsFinite(dto.TargetRate) || dto.TargetRate < 0 || dto.TargetRate > MaxRate ||
+        if (!double.IsFinite(dto.TargetRate) ||
+            dto.TargetRate < 0 ||
+            dto.TargetRate > MaxRate ||
             (!dto.UnboundedBurst && dto.TargetRate < 1))
         {
             throw new FormatException("The saved target rate is out of range.");
@@ -198,8 +200,10 @@ internal static class PerformanceState
         {
             throw new FormatException("The saved method target has no parent object.");
         }
-        if (t.ValueRank < ValueRanks.ScalarOrOneDimension || t.InputArguments is null ||
-            t.InputArguments.Count > BenchmarkConfiguration.MaxInputArguments || t.DisplayName is null)
+        if (t.ValueRank < ValueRanks.ScalarOrOneDimension ||
+            t.InputArguments is null ||
+            t.InputArguments.Count > BenchmarkConfiguration.MaxInputArguments ||
+            t.DisplayName is null)
         {
             throw new FormatException("The saved target rank, signature or display name is invalid.");
         }
@@ -210,7 +214,8 @@ internal static class PerformanceState
             for (int i = 0; i < arguments.Length; i++)
             {
                 PerformanceArgumentDto a = t.InputArguments[i];
-                if (a is null || !Enum.IsDefined((BuiltInType)a.BuiltInType) ||
+                if (a is null ||
+                    !Enum.IsDefined((BuiltInType)a.BuiltInType) ||
                     a.ValueRank < ValueRanks.ScalarOrOneDimension)
                 {
                     throw new FormatException("A saved target argument has an invalid built-in type.");

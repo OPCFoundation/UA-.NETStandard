@@ -2054,8 +2054,10 @@ namespace Opc.Ua.Server.Tests.Historian
 
             private readonly TaskCompletionSource<bool> m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly ConcurrentQueue<string> m_events = new();
         }
 

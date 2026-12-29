@@ -319,6 +319,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             public byte[] ClientChannelCertificate => channel.ClientChannelCertificate;
             public byte[] ServerChannelCertificate => channel.ServerChannelCertificate;
             public IServiceMessageContext MessageContext => channel.MessageContext;
+
             public int OperationTimeout
             {
                 get => channel.OperationTimeout;
@@ -368,8 +369,10 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             CancellationToken CancellationToken);
 
         private readonly TimeProvider m_timeProvider;
+
         private readonly Channel<RequestOperation> m_operations = System.Threading.Channels.Channel
             .CreateUnbounded<RequestOperation>();
+
         private EndpointDescription m_description = new();
         private EndpointConfiguration m_endpointConfiguration = new();
         private int m_operationTimeout;

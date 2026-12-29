@@ -241,7 +241,8 @@ namespace Opc.Ua.Tools.Tests
                     report[0].ActualValue = -99;
                     ArrayOf<WMTPOutputDataType> repeated = DecodeRecords(Success(
                         await CallAsync("wmtp_report_records", Records(dataset, query)).ConfigureAwait(false)));
-                    Assert.That(repeated[0].ActualValue, Is.EqualTo(indices[0] + 0.5 +
+                    Assert.That(repeated[0].ActualValue, Is.EqualTo(indices[0] +
+                        0.5 +
                         (dataset == "work" ? 0 : 100)));
                 }
                 Assert.That(await CountAsync(dataset).ConfigureAwait(false), Is.EqualTo(3));

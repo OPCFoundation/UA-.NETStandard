@@ -133,6 +133,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         }
 
         private readonly Lock m_lock = new();
+
         private readonly List<(
             bool Changed,
             TimeSpan MinimumDueTime,

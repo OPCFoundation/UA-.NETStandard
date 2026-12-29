@@ -292,8 +292,9 @@ internal static class GdsCertRequestHelper
         }
         // Allow leading whitespace before the marker.
         int i = 0;
-        while (i < bytes.Length && (bytes[i] == ' ' || bytes[i] == '\t' ||
-                                     bytes[i] == '\r' || bytes[i] == '\n'))
+        while (i < bytes.Length &&
+            (bytes[i] == ' ' || bytes[i] == '\t' ||
+                bytes[i] == '\r' || bytes[i] == '\n'))
         {
             i++;
         }
@@ -301,9 +302,16 @@ internal static class GdsCertRequestHelper
         {
             return false;
         }
-        return bytes[i] == '-' && bytes[i + 1] == '-' && bytes[i + 2] == '-' &&
-               bytes[i + 3] == '-' && bytes[i + 4] == '-' && bytes[i + 5] == 'B' &&
-               bytes[i + 6] == 'E' && bytes[i + 7] == 'G' && bytes[i + 8] == 'I' &&
-               bytes[i + 9] == 'N' && bytes[i + 10] == ' ';
+        return bytes[i] == '-' &&
+            bytes[i + 1] == '-' &&
+            bytes[i + 2] == '-' &&
+            bytes[i + 3] == '-' &&
+            bytes[i + 4] == '-' &&
+            bytes[i + 5] == 'B' &&
+            bytes[i + 6] == 'E' &&
+            bytes[i + 7] == 'G' &&
+            bytes[i + 8] == 'I' &&
+            bytes[i + 9] == 'N' &&
+            bytes[i + 10] == ' ';
     }
 }

@@ -122,6 +122,5 @@ namespace Opc.Ua.Types.Tests.Wot
                     "A clause listed twice hides one of the two lists.");
             });
         }
-
     }
 }

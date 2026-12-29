@@ -2456,6 +2456,7 @@ namespace Opc.Ua.Server
                 _ => null
             };
         }
+
         private readonly Lock m_lock = new();
 
         /// <summary>

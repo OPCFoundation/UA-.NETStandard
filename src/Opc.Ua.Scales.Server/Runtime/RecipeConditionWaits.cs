@@ -149,11 +149,16 @@ namespace Opc.Ua.Scales.Server.Runtime
             DateTime timestamp = (DateTime)value.SourceTimestamp;
             DateTime now = m_conditionClock.GetUtcNow().UtcDateTime;
             bool ordered = !source.HasObservation || timestamp > source.Timestamp;
-            bool gap = hasGap || !ordered || (source.HasObservation &&
-                timestamp - source.Timestamp > m_maximumSourceAge);
+            bool gap = hasGap ||
+                !ordered ||
+                (source.HasObservation &&
+                    timestamp - source.Timestamp > m_maximumSourceAge);
             source.Value = value.WrappedValue;
-            source.Good = ordered && StatusCode.IsGood(value.StatusCode) && !value.StatusCode.Overflow &&
-                timestamp != DateTime.MinValue && timestamp <= now &&
+            source.Good = ordered &&
+                StatusCode.IsGood(value.StatusCode) &&
+                !value.StatusCode.Overflow &&
+                timestamp != DateTime.MinValue &&
+                timestamp <= now &&
                 now - timestamp <= m_maximumSourceAge &&
                 value.WrappedValue.TypeInfo.ValueRank == ValueRanks.Scalar &&
                 value.WrappedValue.TypeInfo.BuiltInType == source.DataType;
@@ -526,7 +531,8 @@ namespace Opc.Ua.Scales.Server.Runtime
                     {
                         if (source.Value.TryGetValue(out bool current))
                         {
-                            satisfied = wait.HasPrevious && current != wait.Previous &&
+                            satisfied = wait.HasPrevious &&
+                                current != wait.Previous &&
                                 (wait.Mode == 0 ? current : !current);
                             wait.Previous = current;
                             wait.HasPrevious = true;
@@ -697,7 +703,9 @@ namespace Opc.Ua.Scales.Server.Runtime
             wait.Source = source;
             wait.Sequence = source.Sequence - 1;
             double timeout = condition.Timeout?.Value ?? 0;
-            if (double.IsNaN(timeout) || double.IsInfinity(timeout) || timeout < 0 ||
+            if (double.IsNaN(timeout) ||
+                double.IsInfinity(timeout) ||
+                timeout < 0 ||
                 timeout >= TimeSpan.MaxValue.TotalMilliseconds)
             {
                 RequireConditionIntervention(element, wait, "Condition timeout is invalid.");
@@ -711,16 +719,18 @@ namespace Opc.Ua.Scales.Server.Runtime
                     : Variant.Null;
                 wait.Mode = (int)(analog.ConditionMode?.Value ?? (EqualityAndRelationalOperator)(-1));
                 BaseVariableState? units = analog.TargetThresholdValue?.FindChild(
-                    m_owner.Services.Context, new QualifiedName(Ua.BrowseNames.EngineeringUnits))
-                    as BaseVariableState;
+                    m_owner.Services.Context, new QualifiedName(Ua.BrowseNames.EngineeringUnits)) as
+                    BaseVariableState;
                 EUInformation? targetUnits = units != null &&
                     units.WrappedValue.TryGetStructure<EUInformation>(out EUInformation? engineeringUnits)
                     ? engineeringUnits
                     : null;
                 bool unitsMatch = source.UnitId == targetUnits?.UnitId &&
                     source.UnitNamespace == targetUnits?.NamespaceUri;
-                if (wait.Mode is < 0 or > 5 || !NumericCompatible(source.DataType, wait.Target.TypeInfo.BuiltInType) ||
-                    !IsFiniteNumeric(wait.Target) || !unitsMatch)
+                if (wait.Mode is < 0 or > 5 ||
+                    !NumericCompatible(source.DataType, wait.Target.TypeInfo.BuiltInType) ||
+                    !IsFiniteNumeric(wait.Target) ||
+                    !unitsMatch)
                 {
                     RequireConditionIntervention(
                         element,
@@ -734,8 +744,10 @@ namespace Opc.Ua.Scales.Server.Runtime
                 wait.Target = edge.TargetThresholdValue is { } edgeTarget ? edgeTarget.WrappedValue : Variant.Null;
                 wait.IsEdge = true;
                 wait.Mode = (int)(edge.ConditionMode?.Value ?? (EdgeOperator)(-1));
-                if (source.DataType != BuiltInType.Boolean || wait.Mode is < 0 or > 1 ||
-                    !wait.Target.TryGetValue(out bool target) || target != (wait.Mode == 0))
+                if (source.DataType != BuiltInType.Boolean ||
+                    wait.Mode is < 0 or > 1 ||
+                    !wait.Target.TryGetValue(out bool target) ||
+                    target != (wait.Mode == 0))
                 {
                     RequireConditionIntervention(element, wait, "Condition edge target or operator is invalid.");
                     return;

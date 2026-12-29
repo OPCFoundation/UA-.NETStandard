@@ -878,7 +878,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                     ValueReadResult read = await harness.ReadMembershipDigestAsync(resources[i])
                         .ConfigureAwait(false);
-                    if (ServiceResult.IsGood(read.Result) && read.Value.TryGetValue(out ByteString digest) &&
+                    if (ServiceResult.IsGood(read.Result) &&
+                        read.Value.TryGetValue(out ByteString digest) &&
                         digest == expected[i])
                     {
                         matched++;
@@ -2210,7 +2211,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     foreach (string resource in new[] { "child", "left", "right" })
                     {
                         string json = "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\"," +
-                            "\"id\":\"urn:c2:resource:" + resource + "\",\"title\":\"" + resource + "\"}";
+                            "\"id\":\"urn:c2:resource:" +
+                            resource +
+                            "\",\"title\":\"" +
+                            resource +
+                            "\"}";
                         WotRegistryMutationResult created = await m_registry.UpsertResourceAsync(
                             new WotUpsertResourceRequest
                             {

@@ -142,7 +142,8 @@ namespace Opc.Ua.GranulateDrying.Tests
         {
             Session.Setup(session => session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token))
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token))
                 .Returns(new ValueTask<ReadResponse>(new ReadResponse
                 {
                     ResponseHeader = new ResponseHeader(),
@@ -150,14 +151,16 @@ namespace Opc.Ua.GranulateDrying.Tests
                 }));
             m_verify.Add(() => Session.Verify(session => session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token), Times.Once));
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token), Times.Once));
         }
 
         internal void ExpectWrite(NodeId node, Action<Variant> check, params StatusCode[] results)
         {
             Session.Setup(session => session.WriteAsync(null,
                 It.Is<ArrayOf<WriteValue>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token))
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token))
                 .Returns((RequestHeader _, ArrayOf<WriteValue> items, CancellationToken _) =>
                 {
                     check(items[0].Value.WrappedValue);
@@ -169,7 +172,8 @@ namespace Opc.Ua.GranulateDrying.Tests
                 });
             m_verify.Add(() => Session.Verify(session => session.WriteAsync(null,
                 It.Is<ArrayOf<WriteValue>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token), Times.Once));
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token), Times.Once));
         }
 
         internal NodeId Type(ExpandedNodeId type) => ExpandedNodeId.ToNodeId(type, Context.NamespaceUris);
@@ -286,7 +290,8 @@ namespace Opc.Ua.GranulateDrying.Tests
         }
 
         private static bool Matches(ArrayOf<BrowsePath> paths, NodeId owner, QualifiedName[] names) =>
-            paths.Count == 1 && paths[0].StartingNode == owner &&
+            paths.Count == 1 &&
+            paths[0].StartingNode == owner &&
             paths[0].RelativePath.Elements.ToArray()!.Select(element => element.TargetName).SequenceEqual(names);
 
         private readonly List<Action> m_verify = [];

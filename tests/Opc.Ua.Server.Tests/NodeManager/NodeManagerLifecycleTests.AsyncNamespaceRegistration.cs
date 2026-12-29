@@ -199,7 +199,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool stillRegistered =
                 ((IDynamicNodeManagerBatchHost)master).RoutingRevision.NamespaceManagers.TryGetValue(
                     namespaceIndex,
-                    out var managers) && managers.Contains(manager);
+                    out var managers) &&
+                managers.Contains(manager);
             Assert.That(stillRegistered, Is.EqualTo(!unregister));
             if (!unregister)
             {

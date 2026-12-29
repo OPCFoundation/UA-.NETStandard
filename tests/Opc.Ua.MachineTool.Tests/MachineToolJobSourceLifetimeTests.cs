@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.ISA95.Server.Providers;
 using Opc.Ua.MachineTool.Server;
-using V2 = Opc.Ua.ISA95.JobControl.V2;
 using static Opc.Ua.MachineTool.Tests.MachineToolJobSourceTests;
+using V2 = Opc.Ua.ISA95.JobControl.V2;
 
 namespace Opc.Ua.MachineTool.Tests
 {

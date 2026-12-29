@@ -271,8 +271,8 @@ namespace Opc.Ua.Scales.Client
             {
                 PackMLCommand.Abort or PackMLCommand.Clear => [root],
                 PackMLCommand.Stop => [root, machine],
-                PackMLCommand.Reset => await ReadPackMLStateAsync(owner, cancellationToken).ConfigureAwait(false)
-                    == PackMLStateNumbers.Complete
+                PackMLCommand.Reset => await ReadPackMLStateAsync(owner, cancellationToken).ConfigureAwait(false) ==
+                    PackMLStateNumbers.Complete
                         ? [root, machine, execute]
                         : [root, machine],
                 _ => [root, machine, execute]

@@ -213,7 +213,8 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             CancellationToken cancellationToken)
         {
             string options =
-                "new global::Opc.Ua.Server.AddNodeOptions { ParentId = " + args[1] +
+                "new global::Opc.Ua.Server.AddNodeOptions { ParentId = " +
+                args[1] +
                 ", NodeIds = global::Opc.Ua.Server.NodeIdAssignment.Assign }";
 
             // the parent moves into the options after the node: name the arguments to keep

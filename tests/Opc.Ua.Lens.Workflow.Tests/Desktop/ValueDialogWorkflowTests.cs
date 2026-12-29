@@ -859,6 +859,6 @@ public sealed class ValueDialogWorkflowTests
     private static readonly string[] s_callAcceptCommitsTypedArgumentsAndDisplaysOutputsExpected =
     [
         "Gain",
-        "Cells",
+        "Cells"
     ];
 }

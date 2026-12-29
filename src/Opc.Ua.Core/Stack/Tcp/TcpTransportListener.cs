@@ -1602,7 +1602,8 @@ namespace Opc.Ua.Bindings
                         return null;
                     }
                     // connections waiting for their delayed close still hold a socket.
-                    channelCount = channels.Count + m_pendingAccepts +
+                    channelCount = channels.Count +
+                        m_pendingAccepts +
                         (m_quotas.TransportErrorDelay?.PendingCloses ?? 0);
                     if (MaxChannelCount <= 0 || channelCount < MaxChannelCount)
                     {
@@ -1666,7 +1667,8 @@ namespace Opc.Ua.Bindings
                 .OrderBy(channel => channel.HoldsPartialMessage)
                 .ThenByDescending(channel => channel.ElapsedSinceLastActiveTime))
             {
-                if (attempted.Contains(candidate) || candidate.UsedBySession ||
+                if (attempted.Contains(candidate) ||
+                    candidate.UsedBySession ||
                     (sharedCapacityOnly && !UaScConnectionAdmission.Lease.CanRelieveSharedCapacity(candidate.Transport)))
                 {
                     continue;
@@ -2217,6 +2219,7 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private static readonly ObjectPool<PendingRequest> s_pendingRequests =
             new(static () => new PendingRequest(), int.MaxValue);
+
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
         private readonly TimeProvider m_timeProvider;

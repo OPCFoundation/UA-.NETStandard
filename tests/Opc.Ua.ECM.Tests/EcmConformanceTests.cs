@@ -521,7 +521,8 @@ namespace Opc.Ua.ECM.Tests
             };
             var provider = new ConformanceMeasurementProvider(snapshot);
             ISystemContext context = manager.SystemContext;
-            string measurementName = "Meter" + string.Join(string.Empty, profileNames) +
+            string measurementName = "Meter" +
+                string.Join(string.Empty, profileNames) +
                 Interlocked.Increment(ref s_measurementInstanceId);
             EnergyMeasurementState point = context.CreateInstanceOfEnergyMeasurementType(
                 browseName: new QualifiedName(measurementName, manager.InstanceNamespaceIndex));

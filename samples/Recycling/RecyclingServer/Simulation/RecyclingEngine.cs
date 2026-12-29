@@ -82,14 +82,19 @@ namespace Opc.Ua.Recycling
         public void ValidateSnapshot(CommittedSnapshot snapshot)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
-            if (snapshot.SchemaVersion != 2 || string.IsNullOrWhiteSpace(snapshot.RunId) ||
+            if (snapshot.SchemaVersion != 2 ||
+                string.IsNullOrWhiteSpace(snapshot.RunId) ||
                 snapshot.Scenario != m_configuration.Scenario ||
-                snapshot.Revision < 0 || snapshot.Tick < 0 ||
+                snapshot.Revision < 0 ||
+                snapshot.Tick < 0 ||
                 snapshot.LogicalSeconds != checked(snapshot.Tick * m_configuration.TickSeconds) ||
                 snapshot.Stages.Count != m_configuration.Stages.Count ||
-                snapshot.SourceBatches < 0 || snapshot.SourceBatches > m_configuration.PlannedSourceBatches ||
-                snapshot.RandomState == 0 || snapshot.NextId <= 0 ||
-                !snapshot.SourceMass.IsNonnegative || !Enum.IsDefined(snapshot.Lifecycle))
+                snapshot.SourceBatches < 0 ||
+                snapshot.SourceBatches > m_configuration.PlannedSourceBatches ||
+                snapshot.RandomState == 0 ||
+                snapshot.NextId <= 0 ||
+                !snapshot.SourceMass.IsNonnegative ||
+                !Enum.IsDefined(snapshot.Lifecycle))
             {
                 throw new InvalidOperationException("Invalid committed simulation identity, counters or schema.");
             }
@@ -116,9 +121,13 @@ namespace Opc.Ua.Recycling
             var holdIds = new HashSet<long>();
             foreach (QualityHold hold in snapshot.Holds)
             {
-                if (!ids.Add(hold.Id) || hold.Id <= 0 || hold.Id >= snapshot.NextId ||
-                    hold.Stage < 0 || hold.Stage >= snapshot.Stages.Count ||
-                    hold.Tick > snapshot.Tick || !Enum.IsDefined(hold.Disposition) ||
+                if (!ids.Add(hold.Id) ||
+                    hold.Id <= 0 ||
+                    hold.Id >= snapshot.NextId ||
+                    hold.Stage < 0 ||
+                    hold.Stage >= snapshot.Stages.Count ||
+                    hold.Tick > snapshot.Tick ||
+                    !Enum.IsDefined(hold.Disposition) ||
                     (hold.Disposition != HoldDisposition.Held && string.IsNullOrWhiteSpace(hold.DisposedBy)))
                 {
                     throw new InvalidOperationException("Invalid hold or disposition record.");
@@ -128,8 +137,10 @@ namespace Opc.Ua.Recycling
             foreach (MaterialParcel parcel in snapshot.Parcels)
             {
                 ValidateMaterial(parcel, snapshot, ids, holdIds, sources, sourceZones);
-                if (parcel.Stage < 0 || parcel.Stage >= snapshot.Stages.Count ||
-                    parcel.EnteredTick > snapshot.Tick || parcel.ResidenceRemaining < 0)
+                if (parcel.Stage < 0 ||
+                    parcel.Stage >= snapshot.Stages.Count ||
+                    parcel.EnteredTick > snapshot.Tick ||
+                    parcel.ResidenceRemaining < 0)
                 {
                     throw new InvalidOperationException("Invalid material residence queue.");
                 }
@@ -138,7 +149,8 @@ namespace Opc.Ua.Recycling
             foreach (MaterialPackage package in snapshot.Packages)
             {
                 ValidateMaterial(package.Material, snapshot, ids, holdIds, sources, sourceZones);
-                if (package.Id != package.Material.Id || package.Tick > snapshot.Tick ||
+                if (package.Id != package.Material.Id ||
+                    package.Tick > snapshot.Tick ||
                     package.Material.Mass.Total != m_configuration.PackageMilligrams)
                 {
                     throw new InvalidOperationException("A package does not reconcile to the exact package weight.");
@@ -148,7 +160,8 @@ namespace Opc.Ua.Recycling
             foreach (MaterialResidue residue in snapshot.Residues)
             {
                 ValidateMaterial(residue.Material, snapshot, ids, holdIds, sources, sourceZones);
-                if (residue.Id != residue.Material.Id || residue.Tick > snapshot.Tick ||
+                if (residue.Id != residue.Material.Id ||
+                    residue.Tick > snapshot.Tick ||
                     (residue.IsEvaporation && residue.Material.Mass.Dry != 0))
                 {
                     throw new InvalidOperationException("Invalid retained material sink.");
@@ -169,13 +182,20 @@ namespace Opc.Ua.Recycling
                 MaterialMass inStage = MaterialLedger.Sum(
                     snapshot.Parcels.Span.ToArray().Where(parcel => parcel.Stage == i)
                         .Select(static parcel => parcel.Mass));
-                if (stage.Index != i || stage.Name != recipe.Name || stage.Process != recipe.Process ||
-                    stage.Inventory != inStage || stage.Inventory.Total > recipe.CapacityMilligrams ||
+                if (stage.Index != i ||
+                    stage.Name != recipe.Name ||
+                    stage.Process != recipe.Process ||
+                    stage.Inventory != inStage ||
+                    stage.Inventory.Total > recipe.CapacityMilligrams ||
                     stage.Received + stage.Additions !=
                         stage.Inventory + stage.Transferred + stage.Rejected + stage.Evaporated ||
-                    !stage.Received.IsNonnegative || !stage.Transferred.IsNonnegative ||
-                    !stage.Additions.IsNonnegative || !stage.Rejected.IsNonnegative ||
-                    !stage.Evaporated.IsNonnegative || stage.ElectricalJoules < 0 || stage.ThermalJoules < 0)
+                    !stage.Received.IsNonnegative ||
+                    !stage.Transferred.IsNonnegative ||
+                    !stage.Additions.IsNonnegative ||
+                    !stage.Rejected.IsNonnegative ||
+                    !stage.Evaporated.IsNonnegative ||
+                    stage.ElectricalJoules < 0 ||
+                    stage.ThermalJoules < 0)
                 {
                     throw new InvalidOperationException("A substep's capacity or exact material balance is invalid.");
                 }
@@ -194,8 +214,10 @@ namespace Opc.Ua.Recycling
             foreach (SourceContribution source in snapshot.Sources)
             {
                 if (!seenSources.Add(source.SourceId) ||
-                    !sources.TryGetValue(source.SourceId, out MaterialMass retained) || retained != source.Mass ||
-                    !sourceZones.TryGetValue(source.SourceId, out string? zone) || zone != source.SourceZone ||
+                    !sources.TryGetValue(source.SourceId, out MaterialMass retained) ||
+                    retained != source.Mass ||
+                    !sourceZones.TryGetValue(source.SourceId, out string? zone) ||
+                    zone != source.SourceZone ||
                     (source.Mass.Dry > 0 && !m_configuration.SourceZones.Span.ToArray().Contains(source.SourceZone)))
                 {
                     throw new InvalidOperationException("A source's component mass or source-zone identity was lost.");
@@ -203,8 +225,11 @@ namespace Opc.Ua.Recycling
             }
             foreach (MaterialExecution execution in snapshot.History)
             {
-                if (!ids.Add(execution.Id) || execution.Id <= 0 || execution.Id >= snapshot.NextId ||
-                    execution.Tick > snapshot.Tick || execution.Input + execution.Addition !=
+                if (!ids.Add(execution.Id) ||
+                    execution.Id <= 0 ||
+                    execution.Id >= snapshot.NextId ||
+                    execution.Tick > snapshot.Tick ||
+                    execution.Input + execution.Addition !=
                         execution.Output + execution.Reject + execution.Evaporation)
                 {
                     throw new InvalidOperationException("An execution's split/merge material balance does not close.");
@@ -213,7 +238,8 @@ namespace Opc.Ua.Recycling
             var participants = new HashSet<RecyclingProcess>();
             foreach (ProcessParticipant participant in snapshot.Participants)
             {
-                if (!Enum.IsDefined(participant.Process) || !participants.Add(participant.Process) ||
+                if (!Enum.IsDefined(participant.Process) ||
+                    !participants.Add(participant.Process) ||
                     string.IsNullOrWhiteSpace(participant.Identity))
                 {
                     throw new InvalidOperationException("Invalid or duplicate process membership.");
@@ -229,8 +255,11 @@ namespace Opc.Ua.Recycling
             Dictionary<string, MaterialMass> sources,
             Dictionary<string, string> sourceZones)
         {
-            if (material.Id <= 0 || material.Id >= snapshot.NextId || !ids.Add(material.Id) ||
-                material.Mass.Total <= 0 || !material.Mass.IsNonnegative ||
+            if (material.Id <= 0 ||
+                material.Id >= snapshot.NextId ||
+                !ids.Add(material.Id) ||
+                material.Mass.Total <= 0 ||
+                !material.Mass.IsNonnegative ||
                 !Enum.IsDefined(material.Form))
             {
                 throw new InvalidOperationException("Invalid or duplicate retained material.");
@@ -244,8 +273,10 @@ namespace Opc.Ua.Recycling
             }
             foreach (SourceContribution contribution in material.Contributions)
             {
-                if (string.IsNullOrWhiteSpace(contribution.SourceId) || !contribution.Mass.IsNonnegative ||
-                    contribution.Mass.Total <= 0 || string.IsNullOrWhiteSpace(contribution.SourceZone) ||
+                if (string.IsNullOrWhiteSpace(contribution.SourceId) ||
+                    !contribution.Mass.IsNonnegative ||
+                    contribution.Mass.Total <= 0 ||
+                    string.IsNullOrWhiteSpace(contribution.SourceZone) ||
                     contribution.SourceZone.Length > 64 ||
                     (sourceZones.TryGetValue(contribution.SourceId, out string? zone) &&
                         zone != contribution.SourceZone))
@@ -267,22 +298,27 @@ namespace Opc.Ua.Recycling
                 stage.StrandBreakEvents != faults.Count(window =>
                     window.Kind == RecyclingEquipmentFault.StrandBreak && window.StartTick <= snapshot.Tick) ||
                 stage.JamAlarm != faults.Any(window => window.Kind == RecyclingEquipmentFault.Jam &&
-                    window.StartTick <= snapshot.Tick && snapshot.Tick < window.EndTick) ||
+                    window.StartTick <= snapshot.Tick &&
+                    snapshot.Tick < window.EndTick) ||
                 stage.StrandBreakAlarm != faults.Any(window => window.Kind == RecyclingEquipmentFault.StrandBreak &&
-                    window.StartTick <= snapshot.Tick && snapshot.Tick < window.EndTick))
+                    window.StartTick <= snapshot.Tick &&
+                    snapshot.Tick < window.EndTick))
             {
                 throw new InvalidOperationException("Equipment-fault state or absolute onset counters are invalid.");
             }
             if (!Enum.IsDefined(stage.State) ||
-                (stage.PhAvailable && (stage.Index != 10 || stage.Ph != m_configuration.HotWashPh ||
-                    stage.PhSourceTimestampUtc.Kind != DateTimeKind.Utc)) ||
+                (stage.PhAvailable &&
+                    (stage.Index != 10 ||
+                    stage.Ph != m_configuration.HotWashPh ||
+                        stage.PhSourceTimestampUtc.Kind != DateTimeKind.Utc)) ||
                 (!stage.PhAvailable && (stage.Ph != 0 || stage.PhSourceTimestampUtc != DateTime.UnixEpoch)))
             {
                 throw new InvalidOperationException("Invalid synthetic pH observation or equipment state.");
             }
             long natural = stage.ColorNaturalPolymerMilligrams;
             long colored = stage.ColorColoredPolymerMilligrams;
-            if (natural is < 0 or > 1_000_000_000 || colored is < 0 or > 1_000_000_000 ||
+            if (natural is < 0 or > 1_000_000_000 ||
+                colored is < 0 or > 1_000_000_000 ||
                 stage.ColorMaterialId < 0 ||
                 stage.ColorMaterialId >= snapshot.NextId ||
                 stage.ColorAvailable != (natural + colored > 0) ||
@@ -290,8 +326,9 @@ namespace Opc.Ua.Recycling
                 (stage.ColorAvailable &&
                     (stage.Color != CalculateSyntheticColor(natural, colored, m_configuration) ||
                         stage.ColorSourceTimestampUtc.Kind != DateTimeKind.Utc)) ||
-                (!stage.ColorAvailable && (stage.Color != default ||
-                    stage.ColorSourceTimestampUtc != DateTime.UnixEpoch)))
+                (!stage.ColorAvailable &&
+                    (stage.Color != default ||
+                        stage.ColorSourceTimestampUtc != DateTime.UnixEpoch)))
             {
                 throw new InvalidOperationException("Invalid synthetic color response or response basis.");
             }
@@ -311,7 +348,8 @@ namespace Opc.Ua.Recycling
             byte Mix(byte naturalChannel, byte coloredChannel)
             {
                 return checked((byte)((((decimal)natural * naturalChannel) +
-                    ((decimal)colored * coloredChannel)) / total));
+                    ((decimal)colored * coloredChannel)) /
+                    total));
             }
         }
 

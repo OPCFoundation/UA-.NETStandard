@@ -20,7 +20,7 @@ internal sealed partial class AddEndpointDialog : Window
     [
         MessageSecurityMode.None,
         MessageSecurityMode.Sign,
-        MessageSecurityMode.SignAndEncrypt,
+        MessageSecurityMode.SignAndEncrypt
     ];
 
     public AddEndpointDialog()

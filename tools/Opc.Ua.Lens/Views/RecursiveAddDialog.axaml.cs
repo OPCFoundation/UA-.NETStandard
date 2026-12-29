@@ -43,7 +43,8 @@ internal sealed partial class RecursiveAddDialog : Window
             }
             if (!int.TryParse(this.RequiredControl<TextBox>("SamplingMs").Text,
                               NumberStyles.Integer, CultureInfo.InvariantCulture,
-                              out int samplingMs) || samplingMs <= 0)
+                              out int samplingMs) ||
+                samplingMs <= 0)
             {
                 err.Text = "Sampling interval must be a positive integer (ms).";
                 err.IsVisible = true;
@@ -51,7 +52,8 @@ internal sealed partial class RecursiveAddDialog : Window
             }
             if (!int.TryParse(this.RequiredControl<TextBox>("MaxItems").Text,
                               NumberStyles.Integer, CultureInfo.InvariantCulture,
-                              out int maxItems) || maxItems <= 0)
+                              out int maxItems) ||
+                maxItems <= 0)
             {
                 err.Text = "Max items must be a positive integer.";
                 err.IsVisible = true;
@@ -59,7 +61,8 @@ internal sealed partial class RecursiveAddDialog : Window
             }
             if (!int.TryParse(this.RequiredControl<TextBox>("MaxDepth").Text,
                               NumberStyles.Integer, CultureInfo.InvariantCulture,
-                              out int maxDepth) || maxDepth <= 0)
+                              out int maxDepth) ||
+                maxDepth <= 0)
             {
                 err.Text = "Max depth must be a positive integer.";
                 err.IsVisible = true;

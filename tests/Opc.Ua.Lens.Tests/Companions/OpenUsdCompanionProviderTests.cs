@@ -591,6 +591,7 @@ public sealed class OpenUsdCompanionProviderTests
     private static readonly NodeId s_asset = new("asset", 2);
     private static readonly NodeId s_source = new("temperature", 2);
     private static readonly ByteString s_content = new(Encoding.UTF8.GetBytes("#usda 1.0\n\ndef Xform \"World\" {}\n"));
+
     private static readonly CompanionTarget s_target =
         new("openusd", s_representation, "Robot", "OpenUsdRepresentation");
 }

@@ -970,6 +970,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         /// Delivery settings that retain wire bodies for caller-controlled resolution.
         /// </summary>
         private static readonly ClientComplexTypeOptions s_explicit = new() { Mode = ComplexTypeMode.Explicit };
+
         /// <summary>
         /// Delivery settings that resolve bodies before returning a response.
         /// </summary>

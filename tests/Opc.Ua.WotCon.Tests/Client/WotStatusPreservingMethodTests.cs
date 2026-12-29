@@ -320,14 +320,17 @@ namespace Opc.Ua.WotCon.Tests.Client
         }
 
         private static readonly ExpandedNodeId s_unregisteredEncodingId = new NodeId("OpaqueValidationEncoding", 0);
+
         private static readonly StatusCode[] s_nonBadStatuses =
         [
             StatusCodes.Good, StatusCodes.GoodResultsMayBeIncomplete, StatusCodes.Uncertain
         ];
+
         private static readonly StatusCode[] s_badStatuses =
         [
             StatusCodes.BadMethodInvalid, StatusCodes.BadUserAccessDenied
         ];
+
         private static readonly string[] s_resourceIds = ["healthy", "broken"];
         private static readonly string[] s_versionIds = ["v7", "v8"];
         private static readonly WoTOutcomeEnum[] s_resourceOutcomes = [WoTOutcomeEnum.Success, WoTOutcomeEnum.Rejected];

@@ -15,8 +15,8 @@ using Opc.Ua;
 using Opc.Ua.Client;
 using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
-using Di = Opc.Ua.Di;
 using static UaLens.Tests.Companions.IndustrialCompanionTestSession;
+using Di = Opc.Ua.Di;
 
 namespace UaLens.Tests.Companions;
 
@@ -1195,8 +1195,12 @@ public sealed class DeviceUpdateWorkflowTests
         "abort-prepare-sample", "resume-prepare-sample", "resume-installation-sample",
         "confirm-sample", "observe-update"
     ];
+
+
     private static readonly string[] s_uploadFields = ["path", "packageId", "sha256"];
     private static readonly string[] s_installFields = ["manufacturer", "revision", "patches", "sha256"];
+
+
     private static readonly string[] s_uploadMethods =
         ["GenerateFileForWrite", "Open", "Write", "Close", "CloseAndCommit"];
 }

@@ -798,8 +798,8 @@ namespace Opc.Ua.Server
             return ReferenceEquals(context.Session, session) &&
                 ReferenceEquals(context.UserIdentity, session?.EffectiveIdentity ?? item.EffectiveIdentity) &&
                 (session is null ||
-                (context.ChannelContext?.SecureChannelId ?? string.Empty) ==
-                    (session.SecureChannelId ?? string.Empty)) &&
+                    (context.ChannelContext?.SecureChannelId ?? string.Empty) ==
+                        (session.SecureChannelId ?? string.Empty)) &&
                 (session is null ||
                     (Session.Resolve(session) is { } runtime &&
                         ReferenceEquals(context.NotificationAuthorization, runtime.NotificationAuthorization)));

@@ -9,9 +9,9 @@ using Opc.Ua;
 using Opc.Ua.WotCon.Client;
 using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
+using static UaLens.Tests.Companions.IndustrialCompanionTestSession;
 using Wot = Opc.Ua.WotCon;
 using XRegistry = Opc.Ua.XRegistry;
-using static UaLens.Tests.Companions.IndustrialCompanionTestSession;
 
 namespace UaLens.Tests.Companions;
 

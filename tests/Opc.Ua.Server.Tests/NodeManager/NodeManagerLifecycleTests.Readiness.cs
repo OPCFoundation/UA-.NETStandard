@@ -2216,6 +2216,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             private readonly TaskCompletionSource<bool> m_disposed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_readinessCount;
             private int m_readinessCompletedCount;
             private int m_deleteAddressSpaceCount;

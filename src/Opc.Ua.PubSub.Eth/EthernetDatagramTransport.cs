@@ -448,5 +448,4 @@ namespace Opc.Ua.PubSub.Eth
                 "with a SecurityGroup / SKS) to protect the data.")]
         public static partial void EthernetConnectionHasUnsecuredGroups(this ILogger logger, string? connection);
     }
-
 }

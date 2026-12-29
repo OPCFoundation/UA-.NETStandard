@@ -245,7 +245,8 @@ namespace Opc.Ua.Server
             int resultFraming = HistoryReadResultFramingSize +
                 (returnsOperationDiagnostics ? 1 : 0) +
                 (returnsModifiedValues ? HistoryModifiedDataFramingSize : 0);
-            long budget = maxMessageSize - HistoryReadResponseFramingSize -
+            long budget = maxMessageSize -
+                HistoryReadResponseFramingSize -
                 ((long)resultCount * resultFraming);
             // the deficit is not clamped away: the continuation point bytes that complete
             // results return to the budget would otherwise cover it.

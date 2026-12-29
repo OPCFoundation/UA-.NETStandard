@@ -173,7 +173,8 @@ internal sealed partial class DiagnosticsView : UserControl
                 DataValue dv = values[i];
                 string text = CorrelatedDiagnostics.Value(dv);
                 if (s_targets[i].Label.StartsWith("Limits.", StringComparison.Ordinal) &&
-                    StatusCode.IsGood(dv.StatusCode) && dv.WrappedValue.TryGetValue(out uint advertised) &&
+                    StatusCode.IsGood(dv.StatusCode) &&
+                    dv.WrappedValue.TryGetValue(out uint advertised) &&
                     advertised == 0)
                 {
                     text = "Unspecified (0); no stated cap.";
@@ -181,7 +182,8 @@ internal sealed partial class DiagnosticsView : UserControl
                 Rows[i] = new DiagRow(s_targets[i].Label, text);
             }
             this.RequiredControl<TextBlock>("StatusLabel").Text =
-                "Last poll: " + DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) +
+                "Last poll: " +
+                DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) +
                 $"  ({values.Count} attributes; bounded to effective read limit)";
         }
         catch (Exception exception) when (exception is ServiceResultException or OperationCanceledException or

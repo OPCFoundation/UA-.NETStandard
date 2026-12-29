@@ -115,7 +115,8 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
                         other.LoadPredefinedNodesAsync();
                         other?.LoadPredefinedNodesAsync();
                     }
-                """) + """
+                """) +
+                """
 
                 class Other { }
                 """;

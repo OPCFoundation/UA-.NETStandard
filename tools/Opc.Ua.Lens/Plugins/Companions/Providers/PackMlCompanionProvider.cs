@@ -8,11 +8,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.PackML;
-using PackTypes = Opc.Ua.PackML.ObjectTypeIds;
+using static UaLens.Plugins.Companions.CompanionMethodMetadata;
 using PackMethods = Opc.Ua.PackML.MethodIds;
 using PackNames = Opc.Ua.PackML.BrowseNames;
+using PackTypes = Opc.Ua.PackML.ObjectTypeIds;
 using UaNames = Opc.Ua.BrowseNames;
-using static UaLens.Plugins.Companions.CompanionMethodMetadata;
 
 namespace UaLens.Plugins.Companions.Providers
 {

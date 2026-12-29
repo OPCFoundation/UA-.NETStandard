@@ -82,7 +82,7 @@ try
             .Create(session);
         LldpLocalSystemTypeClient localSystem = await client.GetLldp(ObjectIds.LLDP)
             .GetLocalSystemDataAsync(client.Telemetry, ct).ConfigureAwait(false)
-                ?? throw new InvalidOperationException("The standard LLDP local-system object is missing.");
+            ?? throw new InvalidOperationException("The standard LLDP local-system object is missing.");
         Console.WriteLine($"Generated LLDP proxy: {localSystem.ObjectId}");
 
         ArrayOf<NodeId> interfaces = await client.DiscoverInterfacesAsync(ct).ConfigureAwait(false);
@@ -98,7 +98,8 @@ try
             ArrayOf<NodeId> mappings = await client.GetEffectiveMappingTablesAsync(id, ct).ConfigureAwait(false);
             if (values.Speed.DataValue.StatusCode != StatusCodes.Good ||
                 values.Speed.DataValue.WrappedValue != new Variant(1_000_000_000UL) ||
-                mappings.Count != 1 || mappings[0] != table)
+                mappings.Count != 1 ||
+                mappings[0] != table)
             {
                 throw new InvalidOperationException("An interface did not expose the expected speed and mapping.");
             }

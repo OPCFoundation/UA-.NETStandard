@@ -230,5 +230,4 @@ namespace Opc.Ua.PubSub.Eth.Channels
             Message = "In-memory Ethernet channel closed on bus '{Bus}'.")]
         public static partial void InMemoryEthernetChannelClosed(this ILogger logger, string bus);
     }
-
 }

@@ -148,7 +148,8 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 "CN=R15 Leaf", publicKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
             request.CertificateExtensions.Add(new X509KeyUsageExtension(
-                X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment |
+                X509KeyUsageFlags.DigitalSignature |
+                X509KeyUsageFlags.KeyEncipherment |
                 X509KeyUsageFlags.DataEncipherment, true));
             request.CertificateExtensions.Add(issuer.BuildAuthorityKeyIdentifier());
             using X509Certificate2 native = request.Create(

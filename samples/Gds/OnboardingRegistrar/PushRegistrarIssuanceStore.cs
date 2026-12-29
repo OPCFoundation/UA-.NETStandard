@@ -210,7 +210,8 @@ namespace OnboardingRegistrar
         private static ByteString ReadCertificate(BinaryReader reader)
         {
             int length = reader.ReadInt32();
-            if (length <= 0 || length > PushRegistrarCheckpointFiles.MaximumBytes ||
+            if (length <= 0 ||
+                length > PushRegistrarCheckpointFiles.MaximumBytes ||
                 length > reader.BaseStream.Length - reader.BaseStream.Position)
             {
                 throw new InvalidDataException("The public receipt certificate length is invalid.");

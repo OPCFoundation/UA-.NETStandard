@@ -101,7 +101,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
             var registrar = new PullDcaRegistrar(
                 session.ConfiguredEndpoint.EndpointUrl ??
-                    throw new AssertionException("The connected registrar must have an endpoint URI."),
+                throw new AssertionException("The connected registrar must have an endpoint URI."),
                 ExpandedNodeId.ToNodeId(OnboardingObjectIds.DeviceRegistrar, session.NamespaceUris),
                 ExpandedNodeId.ToNodeId(ObjectIds.Directory, session.NamespaceUris));
             var profile = new PullDcaCertificateProfile(
@@ -312,7 +312,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 ApplicationRecordDataType application = await m_directory.GetApplicationAsync(
                     applicationId, cancellationToken).ConfigureAwait(false);
                 string? applicationUri = application.ApplicationUri;
-                if (application.ApplicationId != applicationId || applicationUri == null ||
+                if (application.ApplicationId != applicationId ||
+                    applicationUri == null ||
                     !m_providers.TryGetValue(applicationUri, out var provider))
                 {
                     throw new ServiceResultException(StatusCodes.BadUserAccessDenied);

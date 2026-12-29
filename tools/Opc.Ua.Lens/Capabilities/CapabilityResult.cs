@@ -70,8 +70,10 @@ internal sealed record CapabilityResult
             return new(CapabilityState.Denied,
                 $"The server denied this check ({status}). Use an authorized identity and security policy.");
         }
-        if (status == StatusCodes.BadNodeIdUnknown || status == StatusCodes.BadNodeIdInvalid ||
-            status == StatusCodes.BadAttributeIdInvalid || status == StatusCodes.BadNotSupported ||
+        if (status == StatusCodes.BadNodeIdUnknown ||
+            status == StatusCodes.BadNodeIdInvalid ||
+            status == StatusCodes.BadAttributeIdInvalid ||
+            status == StatusCodes.BadNotSupported ||
             status == StatusCodes.BadServiceUnsupported)
         {
             return new(CapabilityState.Unsupported,

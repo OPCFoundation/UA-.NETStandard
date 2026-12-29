@@ -1147,8 +1147,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         private const string Device = "urn:device:test";
         private const string RolesNamespace = "urn:opcfoundation:tests:registrar-roles";
+
         private static readonly ExpandedNodeId SoftwareUpdateAdminRole =
             new("SoftwareUpdateAdmin", RolesNamespace);
+
         private static readonly NodeId ApplicationId = new("shared-application", 2);
     }
 }

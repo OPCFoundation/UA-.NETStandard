@@ -285,11 +285,13 @@ namespace Opc.Ua.Gds.Client
                     keyPair.NamespaceUris,
                     Guid.NewGuid());
             }
-            binding = SnapshotBinding(binding ?? m_binding ??
-                throw new ServiceResultException(
-                    StatusCodes.BadInvalidState, "The original signing channel identity is not retained."));
+            binding = SnapshotBinding(binding ??
+                m_binding ??
+                    throw new ServiceResultException(
+                        StatusCodes.BadInvalidState, "The original signing channel identity is not retained."));
             installedCertificate = CopyByteString(installedCertificate);
-            if (installedCertificate.IsEmpty || binding.AttemptId == Guid.Empty ||
+            if (installedCertificate.IsEmpty ||
+                binding.AttemptId == Guid.Empty ||
                 binding.Registrar != m_selectedRegistrar)
             {
                 throw new ServiceResultException(
@@ -712,7 +714,8 @@ namespace Opc.Ua.Gds.Client
                 return;
             }
             RequireChannel(context, binding);
-            if (assignments.types.IsNull || assignments.certificates.IsNull ||
+            if (assignments.types.IsNull ||
+                assignments.certificates.IsNull ||
                 assignments.types.Count != assignments.certificates.Count)
             {
                 throw new ServiceResultException(
@@ -872,9 +875,12 @@ namespace Opc.Ua.Gds.Client
                     .ConfigureAwait(false);
                 binding = SnapshotBinding(resolved);
             }
-            if (binding == null || binding.Registrar != m_selectedRegistrar ||
-                binding.ApplicationId != applicationId || binding.RequestId != requestId ||
-                binding.Profile == null || binding.SigningRequest.IsEmpty)
+            if (binding == null ||
+                binding.Registrar != m_selectedRegistrar ||
+                binding.ApplicationId != applicationId ||
+                binding.RequestId != requestId ||
+                binding.Profile == null ||
+                binding.SigningRequest.IsEmpty)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The retained signing request does not match this operation.");
@@ -1107,7 +1113,8 @@ namespace Opc.Ua.Gds.Client
         /// </summary>
         private void RequireSelectedIdentityChannel(NodeId applicationId, ITransportChannel channel)
         {
-            if (!m_selectedIdentity.IsEmpty && applicationId == m_identityApplicationId &&
+            if (!m_selectedIdentity.IsEmpty &&
+                applicationId == m_identityApplicationId &&
                 !m_selectedIdentity.Span.SequenceEqual(channel.ClientChannelCertificate))
             {
                 throw new ServiceResultException(
@@ -1119,7 +1126,8 @@ namespace Opc.Ua.Gds.Client
         private static void RequireChannel(SessionRequestContext context, PullDcaSigningBinding binding)
         {
             ITransportChannel channel = context.Session.TransportChannel;
-            if (binding.ClientChannelCertificate.IsEmpty || binding.RegistrarChannelCertificate.IsEmpty ||
+            if (binding.ClientChannelCertificate.IsEmpty ||
+                binding.RegistrarChannelCertificate.IsEmpty ||
                 !binding.ClientChannelCertificate.Span.SequenceEqual(channel.ClientChannelCertificate) ||
                 !binding.RegistrarChannelCertificate.Span.SequenceEqual(channel.ServerChannelCertificate) ||
                 !Uri.TryCreate(binding.RegistrarApplicationUri, UriKind.Absolute, out _) ||
@@ -1127,7 +1135,8 @@ namespace Opc.Ua.Gds.Client
                     binding.RegistrarApplicationUri, channel.EndpointDescription.Server?.ApplicationUri,
                     StringComparison.Ordinal) ||
                 !Uri.TryCreate(channel.EndpointDescription.EndpointUrl, UriKind.Absolute, out Uri? endpoint) ||
-                !endpoint.Equals(binding.Registrar.EndpointUrl) || context.Invalidated.IsCompleted)
+                !endpoint.Equals(binding.Registrar.EndpointUrl) ||
+                context.Invalidated.IsCompleted)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The signing request belongs to a different channel.");
@@ -1184,7 +1193,9 @@ namespace Opc.Ua.Gds.Client
                 channel.ServerChannelCertificate.AsMemory());
             using CertificateCollection actualClient = DefaultCertificateFactory.Instance.ParseChainBlob(
                 channel.ClientChannelCertificate.AsMemory());
-            if (originalRegistrar.Count == 0 || actualRegistrar.Count == 0 || actualClient.Count == 0 ||
+            if (originalRegistrar.Count == 0 ||
+                actualRegistrar.Count == 0 ||
+                actualClient.Count == 0 ||
                 !originalRegistrar[0].RawData.AsSpan().SequenceEqual(actualRegistrar[0].RawData) ||
                 !installedCertificate.Span.SequenceEqual(actualClient[0].RawData) ||
                 !Uri.TryCreate(binding.RegistrarApplicationUri, UriKind.Absolute, out _) ||
@@ -1194,7 +1205,8 @@ namespace Opc.Ua.Gds.Client
                 !X509Utils.GetApplicationUrisFromCertificate(actualRegistrar[0])
                     .Contains(binding.RegistrarApplicationUri) ||
                 !Uri.TryCreate(channel.EndpointDescription.EndpointUrl, UriKind.Absolute, out Uri? endpoint) ||
-                !endpoint.Equals(binding.Registrar.EndpointUrl) || context.Invalidated.IsCompleted)
+                !endpoint.Equals(binding.Registrar.EndpointUrl) ||
+                context.Invalidated.IsCompleted)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The installed pull channel differs from the request.");
@@ -1209,7 +1221,9 @@ namespace Opc.Ua.Gds.Client
             foreach (NodeId id in identifiers)
             {
                 int index = id.NamespaceIndex;
-                if (id.IsNull || index >= recorded.Count || string.IsNullOrEmpty(recorded[index]) ||
+                if (id.IsNull ||
+                    index >= recorded.Count ||
+                    string.IsNullOrEmpty(recorded[index]) ||
                     !string.Equals(recorded[index], current.GetString((uint)index), StringComparison.Ordinal))
                 {
                     throw new ServiceResultException(

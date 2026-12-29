@@ -1752,7 +1752,8 @@ namespace Opc.Ua.Client.Tests
 
         private static void RecordRefreshMarker(ArrayOf<Variant> fields, ConcurrentQueue<NodeId> markers)
         {
-            if (fields.Count != 0 && fields[0].TryGetValue(out NodeId eventType) &&
+            if (fields.Count != 0 &&
+                fields[0].TryGetValue(out NodeId eventType) &&
                 (eventType == ObjectTypeIds.RefreshStartEventType || eventType == ObjectTypeIds.RefreshEndEventType))
             {
                 markers.Enqueue(eventType);
@@ -1981,9 +1982,10 @@ namespace Opc.Ua.Client.Tests
                     Primary.Endpoint,
                     Client.SessionFactory,
                     identity: identity,
-                    redundancyHandler: redundancyHandler ?? (withRedundancyHandler
-                        ? new DefaultServerRedundancyHandler(resolver, options: options)
-                        : null),
+                    redundancyHandler: redundancyHandler ??
+                        (withRedundancyHandler
+                            ? new DefaultServerRedundancyHandler(resolver, options: options)
+                            : null),
                     telemetry: Telemetry,
                     channelManager: channelManager,
                     engineFactory: engineFactory,

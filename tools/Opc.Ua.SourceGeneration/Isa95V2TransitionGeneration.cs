@@ -57,7 +57,8 @@ namespace Opc.Ua.SourceGeneration
                     XmlResolver = null
                 });
                 XElement? root = XDocument.Load(reader).Root;
-                if (root == null || root.Name != s_ns + "UANodeSet" ||
+                if (root == null ||
+                    root.Name != s_ns + "UANodeSet" ||
                     root.Element(s_ns + "NamespaceUris")?.Elements(s_ns + "Uri").FirstOrDefault()?.Value !=
                         kModelUri ||
                     root.Element(s_ns + "Models")?.Elements(s_ns + "Model")
@@ -152,6 +153,7 @@ namespace Opc.Ua.SourceGeneration
         private const string kModelUri = "http://opcfoundation.org/UA/ISA95-JOBCONTROL_V2/";
         private static readonly XNamespace s_ns = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
         private static readonly XNamespace s_types = "http://opcfoundation.org/UA/2008/02/Types.xsd";
+
         private enum ReferenceType : uint
         {
             HasTypeDefinition = 40,
@@ -335,7 +337,8 @@ namespace Opc.Ua.SourceGeneration
                     XElement component = entry.Value;
                     if (!seen.Contains(entry.Key) &&
                         (component.Name == s_ns + "UAObject" || component.Name == s_ns + "UAMethod") &&
-                        (string?)component.Attribute("ParentNodeId") is string parent && ParseId(parent) == owner)
+                        (string?)component.Attribute("ParentNodeId") is string parent &&
+                        ParseId(parent) == owner)
                     {
                         throw Invalid(component, $"is missing from '{owner}' HasComponent references.");
                     }
@@ -358,7 +361,8 @@ namespace Opc.Ua.SourceGeneration
                     }
                 }
                 XElement? propertyNode = properties.Count == 1 ? properties[0] : null;
-                if (propertyNode == null || propertyNode.Name != s_ns + "UAVariable" ||
+                if (propertyNode == null ||
+                    propertyNode.Name != s_ns + "UAVariable" ||
                     ResolveId((string?)propertyNode.Attribute("DataType") ?? string.Empty) != s_uint32 ||
                     !uint.TryParse(propertyNode.Element(s_ns + "Value")?.Element(s_types + "UInt32")?.Value.Trim(),
                         NumberStyles.None, CultureInfo.InvariantCulture, out uint number))

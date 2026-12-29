@@ -1017,8 +1017,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 [LifecycleChange.Add(CreateTrackingNodeManagementFactory(
                     kGeneration1Value, _ => { }, kModelNamespaceUri))]).ConfigureAwait(false);
             NodeManagerRegistrationSnapshot snapshot = result.Registrations[0];
-            if (!snapshot.TryGetNodeManager(out IAsyncNodeManager? manager) || manager is null ||
-                !snapshot.TryGetRegistration(out NodeManagerRegistration? registration) || registration is null)
+            if (!snapshot.TryGetNodeManager(out IAsyncNodeManager? manager) ||
+                manager is null ||
+                !snapshot.TryGetRegistration(out NodeManagerRegistration? registration) ||
+                registration is null)
             {
                 throw new InvalidOperationException("The live lifecycle owner did not expose its candidate.");
             }
@@ -1161,7 +1163,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await Task.Delay(TimeSpan.FromMilliseconds(25)).ConfigureAwait(false);
             }
         }
-
     }
 }
 

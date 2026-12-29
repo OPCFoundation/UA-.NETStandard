@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Opc.Ua.Client;
-using Opc.Ua.MachineTool.Client;
 using Opc.Ua.Machinery.Jobs;
+using Opc.Ua.MachineTool.Client;
 using V2 = Opc.Ua.ISA95.JobControl.V2;
 
 namespace Opc.Ua.Mcp.Tools
@@ -235,7 +235,9 @@ namespace Opc.Ua.Mcp.Tools
             {
                 throw new ServiceResultException(path.StatusCode);
             }
-            if (path.Targets.Count != 1 || path.Targets[0].RemainingPathIndex != uint.MaxValue ||
+
+            if (path.Targets.Count != 1 ||
+                path.Targets[0].RemainingPathIndex != uint.MaxValue ||
                 path.Targets[0].TargetId.ServerIndex != 0)
             {
                 throw new ServiceResultException(StatusCodes.BadUnexpectedError,

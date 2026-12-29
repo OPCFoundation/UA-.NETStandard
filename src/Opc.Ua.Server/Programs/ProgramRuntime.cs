@@ -26,7 +26,8 @@ namespace Opc.Ua.Server.Programs
             Definition = definition;
             m_diagnostics.CreateSessionId = GetSessionId(context);
             m_diagnostics.CreateClientName = (context as ServerSystemContext)?.OperationContext?.Session
-                ?.ReadDiagnostics(static value => value.ClientDescription?.ApplicationName.Text) ?? string.Empty;
+                ?.ReadDiagnostics(static value => value.ClientDescription?.ApplicationName.Text) ??
+                string.Empty;
             SessionSystemContext internalContext = context is ServerSystemContext serverContext
                 ? new ServerSystemContext(serverContext.Server)
                 {
@@ -417,7 +418,8 @@ namespace Opc.Ua.Server.Programs
 
         private bool CanExecute(ProgramControlMethod control)
         {
-            return m_activated && !m_stopping &&
+            return m_activated &&
+                !m_stopping &&
                 (!m_observationFaulted || control == ProgramControlMethod.Reset) &&
                 Node.CurrentState?.StatusCode != StatusCodes.BadStateNotActive &&
                 TryTarget(CurrentState, control, out _) &&
@@ -511,7 +513,8 @@ namespace Opc.Ua.Server.Programs
                                 result = acceptance.Result;
                             }
                             terminated = ServiceResult.IsGood(result) &&
-                                target == ProgramState.Halted && m_started;
+                                target == ProgramState.Halted &&
+                                m_started;
                         }
                     }
                 }
@@ -715,7 +718,8 @@ namespace Opc.Ua.Server.Programs
             try
             {
                 bool startsRun = update.SubStateMachineId.IsNull &&
-                    CurrentState == ProgramState.Ready && update.TargetState == ProgramState.Running;
+                    CurrentState == ProgramState.Ready &&
+                    update.TargetState == ProgramState.Running;
                 if (m_stopping || !m_activated)
                 {
                     return StatusCodes.BadInvalidState;
@@ -773,8 +777,10 @@ namespace Opc.Ua.Server.Programs
                 result = await CommitAsync(m_context, machine, prepared, update.IntermediateResult,
                     update.FinalResults, null, null, default, startsRun ? () => BeginRun(update.RunId) : null)
                     .ConfigureAwait(false);
-                terminated = ServiceResult.IsGood(result) && ReferenceEquals(machine, Node) &&
-                    update.TargetState == ProgramState.Halted && m_started;
+                terminated = ServiceResult.IsGood(result) &&
+                    ReferenceEquals(machine, Node) &&
+                    update.TargetState == ProgramState.Halted &&
+                    m_started;
                 return result;
             }
             finally
@@ -860,8 +866,9 @@ namespace Opc.Ua.Server.Programs
         private static T Required<T>(T? value)
             where T : class
         {
-            return value ?? throw new ServiceResultException(StatusCodes.BadConfigurationError,
-                "A mandatory Program model element is missing.");
+            return value ??
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    "A mandatory Program model element is missing.");
         }
 
         private static NodeId GetSessionId(ISystemContext context)
@@ -917,8 +924,10 @@ namespace Opc.Ua.Server.Programs
         private readonly SemaphoreSlim m_gate = new(1, 1);
         private readonly CancellationTokenSource m_lifetime = new();
         private readonly Lock m_disposalLock = new();
+
         private readonly TaskCompletionSource<bool> m_drained =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly Dictionary<ProgramControlMethod, MethodState> m_methods = [];
         private IProgramExecution? m_execution;
         private Task m_observation = Task.CompletedTask;

@@ -92,7 +92,8 @@ namespace Opc.Ua.GranulateDrying.Tests
             }
             authority.Current = authority.Current with
             {
-                Values = initial.ToArrayOf(), RemoteControlEnabled = remote
+                Values = initial.ToArrayOf(),
+                RemoteControlEnabled = remote
             };
             var authorization = new Mock<IGranulateDryingAuthorization>(MockBehavior.Strict);
             authorization.Setup(value => value.CanControl(It.IsAny<ISystemContext>())).Returns(allowed);

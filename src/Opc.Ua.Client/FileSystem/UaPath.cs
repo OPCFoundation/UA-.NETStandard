@@ -81,7 +81,8 @@ namespace Opc.Ua.Client.FileSystem
                 remaining = remaining[1..];
             }
             // An escaped final '/' ("a&/") belongs to the last name.
-            if (remaining.Length > 0 && remaining[^1] == Separator &&
+            if (remaining.Length > 0 &&
+                remaining[^1] == Separator &&
                 !IsEscaped(remaining, remaining.Length - 1))
             {
                 remaining = remaining[..^1];

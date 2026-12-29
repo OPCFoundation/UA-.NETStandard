@@ -86,6 +86,7 @@ namespace Robotics
         /// </remarks>
         internal long RestingSequence { get; set; }
     }
+
     /// <summary>
     /// Counters describing how the cell is performing.
     /// </summary>

@@ -242,11 +242,13 @@ namespace Opc.Ua.Redundancy.Server
         private readonly ILoadWeightProvider m_loadWeightProvider;
         private readonly TimeProvider m_timeProvider;
         private ILogger? m_logger;
+
         private readonly Channel<bool> m_pending = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
         {
             SingleReader = true,
             FullMode = BoundedChannelFullMode.DropWrite
         });
+
         private SharedPeerDirectionPublisher? m_publisher;
         private IServerEndpointRegistryProvider? m_endpointRegistry;
         private SharedPeerEndpointPublisher? m_endpointPublisher;
@@ -291,5 +293,4 @@ namespace Opc.Ua.Redundancy.Server
             Message = "Failed to publish the local endpoint snapshot for load direction.")]
         public static partial void FailedToPublishLocalEndpointSnapshot(this ILogger logger, Exception exception);
     }
-
 }

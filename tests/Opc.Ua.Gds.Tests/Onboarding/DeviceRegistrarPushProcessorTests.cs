@@ -2835,7 +2835,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         new CertificateRequestIssuance(
                             "DefaultApplicationGroup",
                             application.RetainedCertificateTypeId ??
-                                GetCertificateTypeName(application.EffectiveCertificateTypeId),
+                            GetCertificateTypeName(application.EffectiveCertificateTypeId),
                             application.Certificate, default, [application.Certificate])));
                 return application;
             }

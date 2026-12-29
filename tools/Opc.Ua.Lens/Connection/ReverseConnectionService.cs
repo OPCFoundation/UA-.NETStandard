@@ -79,8 +79,9 @@ internal sealed class ReverseConnectionService : IAsyncDisposable
             cancellation.Token.ThrowIfCancellationRequested();
             if (m_runtime is not null)
             {
-                if (Snapshot.Profile == profile && Snapshot.Phase is
-                    ReverseConnectionPhase.Listening or ReverseConnectionPhase.Waiting)
+                if (Snapshot.Profile == profile &&
+                    Snapshot.Phase is
+                        ReverseConnectionPhase.Listening or ReverseConnectionPhase.Waiting)
                 {
                     return;
                 }
@@ -151,7 +152,8 @@ internal sealed class ReverseConnectionService : IAsyncDisposable
             {
                 throw new InvalidOperationException("The reverse listener is stopping; no new lease may be acquired.");
             }
-            if (m_runtime is null || Snapshot.Profile != profile ||
+            if (m_runtime is null ||
+                Snapshot.Profile != profile ||
                 Snapshot.Phase is not (ReverseConnectionPhase.Listening or ReverseConnectionPhase.Waiting))
             {
                 throw new InvalidOperationException(

@@ -6,8 +6,8 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
-using Opc.Ua.GMS.Contracts;
 using Opc.Ua.GMS.Client;
+using Opc.Ua.GMS.Contracts;
 using Opc.Ua.GMS.Server;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.MachineTool;
@@ -40,8 +40,12 @@ namespace Opc.Ua.GMS.Tests
             await using GmsHandle handle = await GmsSystemTests.Builder(context, "CalibratedGms", provider)
                 .WithOptions(new GmsSystemOptions
                 {
-                    Features = GmsFeatures.Identification | GmsFeatures.Sensors | GmsFeatures.Loading |
-                        GmsFeatures.ToolMonitoring | GmsFeatures.Calibration
+
+                    Features = GmsFeatures.Identification |
+                        GmsFeatures.Sensors |
+                        GmsFeatures.Loading |
+                        GmsFeatures.ToolMonitoring |
+                        GmsFeatures.Calibration
                 })
                 .WithResults(new InMemoryGmsResultStore(ModelTestContext.CreateMessageContext()))
                 .BuildAsync().ConfigureAwait(false);
@@ -49,8 +53,9 @@ namespace Opc.Ua.GMS.Tests
             Assert.That(handle.State.Monitoring!.LoadingMonitoring, Is.TypeOf<LoadingMonitoringState>());
             Assert.That(handle.State.Monitoring.ToolMonitoring, Is.TypeOf<ToolMonitoringState>());
             var calibration = handle.State.Notification!.Prognoses!.FindChild(context.Context,
-                new QualifiedName("Calibration", (ushort)context.Context.NamespaceUris.GetIndex(GmsModel.NamespaceUri)))
-                as CalibrationPrognosisState;
+
+                new QualifiedName("Calibration", (ushort)context.Context.NamespaceUris.GetIndex(GmsModel.NamespaceUri))) as
+                CalibrationPrognosisState;
             Assert.That(calibration, Is.Not.Null);
             Assert.That(calibration!.Calibrated!.Value, Is.True);
             Assert.That(handle.TryGetSensor("Probe", out BaseToolState? sensor), Is.True);
@@ -126,7 +131,9 @@ namespace Opc.Ua.GMS.Tests
                 kinds[i] = kind;
                 var value = new MachineToolPrognosis
                 {
-                    Key = kind.ToString(), Kind = kind, PredictedTime = initial.Calibration!.PredictedTime,
+                    Key = kind.ToString(),
+                    Kind = kind,
+                    PredictedTime = initial.Calibration!.PredictedTime,
                     Sample = new MachineToolSampleInfo(GmsEquipmentTests.AcquisitionTime, StatusCodes.Good)
                 };
                 entries[i] = kind switch
@@ -140,16 +147,20 @@ namespace Opc.Ua.GMS.Tests
                     },
                     MachineToolPrognosisKind.PartLoad or MachineToolPrognosisKind.PartUnload => value with
                     {
-                        PartIdentifier = "P-1", PartName = "Workpiece",
+                        PartIdentifier = "P-1",
+                        PartName = "Workpiece",
                         Location = new LocalizedText("Measurement area"),
                         Target = new MachineToolPrognosisTarget
                         {
-                            JobKey = "JobSlot", PartSetKey = "Set", PartKey = "Part"
+                            JobKey = "JobSlot",
+                            PartSetKey = "Set",
+                            PartKey = "Part"
                         }
                     },
                     MachineToolPrognosisKind.ProductionJobEnd => value with
                     {
-                        SourceIdentifier = "J-1", Target = new MachineToolPrognosisTarget { JobKey = "JobSlot" }
+                        SourceIdentifier = "J-1",
+                        Target = new MachineToolPrognosisTarget { JobKey = "JobSlot" }
                     },
                     MachineToolPrognosisKind.UtilityChange => value with { UtilityName = "Compressed air" },
                     _ => value with { Location = new LocalizedText("Magazine"), ToolName = "Replacement probe" }
@@ -161,14 +172,20 @@ namespace Opc.Ua.GMS.Tests
                 {
                     Prognoses = new MachineToolPrognosisObservation { Entries = entries.ToArrayOf() }
                 },
-                Jobs = production.Jobs, Parts = production.Parts
+                Jobs = production.Jobs,
+                Parts = production.Parts
             };
             await using GmsHandle handle = await GmsSystemTests.Builder(context, "SharedForecasts",
                 new InMemoryGmsProvider(initial))
                 .WithOptions(new GmsSystemOptions
                 {
-                    Features = GmsFeatures.Identification | GmsFeatures.Sensors | GmsFeatures.Loading |
-                        GmsFeatures.ToolMonitoring | GmsFeatures.Calibration | GmsFeatures.Production
+
+                    Features = GmsFeatures.Identification |
+                        GmsFeatures.Sensors |
+                        GmsFeatures.Loading |
+                        GmsFeatures.ToolMonitoring |
+                        GmsFeatures.Calibration |
+                        GmsFeatures.Production
                 }).WithMachineToolFeatures(MachineToolFeatures.ProductionStatistics)
                 .WithPrognoses(new MachineToolPrognosisOptions
                 {

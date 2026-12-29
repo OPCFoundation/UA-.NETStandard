@@ -50,7 +50,9 @@ namespace Opc.Ua.CranesHoists.Tests
                 source.GetProperty("url").GetString(),
                 Is.EqualTo(
                     "https://raw.githubusercontent.com/OPCFoundation/UA-Nodeset/" +
-                    CranesHoistsModel.SourceCommit + "/CranesHoists/" + file));
+                    CranesHoistsModel.SourceCommit +
+                    "/CranesHoists/" +
+                    file));
         }
 
         /// <summary>

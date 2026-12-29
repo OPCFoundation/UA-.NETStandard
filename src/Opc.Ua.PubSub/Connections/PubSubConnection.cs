@@ -1577,8 +1577,8 @@ namespace Opc.Ua.PubSub.Connections
                         expected.Equals(publisherId) ||
                         (expected.Type is PublisherIdType.Byte or PublisherIdType.UInt16 or
                             PublisherIdType.UInt32 or PublisherIdType.UInt64 &&
-                        !publisherId.IsNull &&
-                        string.Equals(expected.ToString(), publisherId.ToString(), StringComparison.Ordinal)))
+                            !publisherId.IsNull &&
+                            string.Equals(expected.ToString(), publisherId.ToString(), StringComparison.Ordinal)))
                     {
                         return true;
                     }
@@ -3330,8 +3330,8 @@ namespace Opc.Ua.PubSub.Connections
                     count < byte.MaxValue &&
                     sizes[start] <= ushort.MaxValue &&
                     sizes[start + count] <= ushort.MaxValue &&
-                    headerSize + (2 * count) + (2 * (count + 1)) + payloadSize + sizes[start + count]
-                        <= maxNetworkMessageSize)
+                    headerSize + (2 * count) + (2 * (count + 1)) + payloadSize + sizes[start + count] <=
+                        maxNetworkMessageSize)
                 {
                     payloadSize += sizes[start + count];
                     count++;
@@ -3599,8 +3599,9 @@ namespace Opc.Ua.PubSub.Connections
             try
             {
                 int payloadOffset = preEncoded?.PayloadOffset ?? 0;
-                ReadOnlyMemory<byte> encoded = preEncoded?.Frame ?? UadpEncoder.EncodeWithSecurityBoundary(
-                    message, context, out payloadOffset);
+                ReadOnlyMemory<byte> encoded = preEncoded?.Frame ??
+                    UadpEncoder.EncodeWithSecurityBoundary(
+                        message, context, out payloadOffset);
                 ReadOnlyMemory<byte> prefix = encoded[..payloadOffset];
                 ReadOnlyMemory<byte> inner = encoded[payloadOffset..];
                 wrapped = await WrapOutboundUadpAsync(m_securityWrapper!, prefix, inner, permit, cancellationToken)
@@ -4328,5 +4329,4 @@ namespace Opc.Ua.PubSub.Connections
             string connection,
             long dropped);
     }
-
 }

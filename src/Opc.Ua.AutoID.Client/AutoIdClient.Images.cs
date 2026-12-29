@@ -56,7 +56,8 @@ namespace Opc.Ua.AutoID.Client
                     ReferenceDescription file = files[j];
                     NodeId fileId = ExpandedNodeId.ToNodeId(file.NodeId, Session.NamespaceUris);
                     NodeId typeId = ExpandedNodeId.ToNodeId(file.TypeDefinition, Session.NamespaceUris);
-                    if (fileId.IsNull || typeId.IsNull ||
+                    if (fileId.IsNull ||
+                        typeId.IsNull ||
                         !await Session.NodeCache.IsTypeOfAsync(
                             typeId, global::Opc.Ua.ObjectTypeIds.FileType, cancellationToken).ConfigureAwait(false))
                     {

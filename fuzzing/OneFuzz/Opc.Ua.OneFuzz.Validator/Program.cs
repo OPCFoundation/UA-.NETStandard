@@ -246,7 +246,8 @@ namespace Opc.Ua.OneFuzz
             for (int index = 1; index < args.Length; index += 2)
             {
                 if (!args[index].StartsWith("--", StringComparison.Ordinal) ||
-                    index + 1 >= args.Length || !options.TryAdd(args[index][2..], args[index + 1]))
+                    index + 1 >= args.Length ||
+                    !options.TryAdd(args[index][2..], args[index + 1]))
                 {
                     throw new ArgumentException("Options require distinct --name value pairs.");
                 }

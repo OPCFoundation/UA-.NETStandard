@@ -61,7 +61,9 @@ namespace Opc.Ua.Mcp
                             ["additionalProperties"] = false,
                             ["examples"] = new JsonArray(new JsonObject
                             {
-                                ["filterField"] = "JobId", ["filterValue"] = "J-1", ["orderBy"] = "ResultId"
+                                ["filterField"] = "JobId",
+                                ["filterValue"] = "J-1",
+                                ["orderBy"] = "ResultId"
                             }),
                             ["properties"] = new JsonObject
                             {
@@ -156,7 +158,8 @@ namespace Opc.Ua.Mcp
                             ["uniqueItems"] = true,
                             ["examples"] = new JsonArray(new JsonArray(new JsonObject
                             {
-                                ["name"] = "Bore", ["namespaceIndex"] = 12
+                                ["name"] = "Bore",
+                                ["namespaceIndex"] = 12
                             })),
                             ["items"] = new JsonObject
                             {

@@ -122,7 +122,9 @@ namespace Opc.Ua.Client
                     ReferenceDescription reference = references[index];
                     NodeId actualType = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
                     NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
-                    if (!node.IsNull && !actualType.IsNull && seen.Add(node) &&
+                    if (!node.IsNull &&
+                        !actualType.IsNull &&
+                        seen.Add(node) &&
                         await session.NodeCache.IsTypeOfAsync(actualType, type, ct).ConfigureAwait(false))
                     {
                         yield return create(session, node, parent.Telemetry);

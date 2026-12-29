@@ -52,7 +52,8 @@ namespace UaLens.Views
             };
             m_laneStyles.SelectionChanged += (_, _) =>
             {
-                if (!m_updatingLaneStyle && m_laneItems.SelectedItem is MonitoredItemConfig item &&
+                if (!m_updatingLaneStyle &&
+                    m_laneItems.SelectedItem is MonitoredItemConfig item &&
                     m_laneStyles.SelectedIndex >= 0)
                 {
                     m_animation.SetLineStyle(item.Id, (LineStyle)m_laneStyles.SelectedIndex);

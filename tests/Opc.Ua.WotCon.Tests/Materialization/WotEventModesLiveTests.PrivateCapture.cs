@@ -261,7 +261,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             }
             else if (notification.Data.TryGetValue(["ConditionName"], out DataValue name) &&
                 name.WrappedValue.TryGetValue(out string? text) &&
-                text is "ConditionA" or "ConditionB" && !writer.TryWrite(notification))
+                text is "ConditionA" or "ConditionB" &&
+                !writer.TryWrite(notification))
             {
                 writer.TryComplete(new InvalidOperationException("The public Condition queue is full."));
             }

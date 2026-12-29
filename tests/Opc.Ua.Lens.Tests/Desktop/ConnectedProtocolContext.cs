@@ -104,17 +104,23 @@ internal sealed class ConnectedProtocolContext : IAsyncDisposable
     public PluginHost Host { get; }
     public bool Connected { get; private set; }
     public List<ArrayOf<ReadValueId>> Reads { get; } = [];
+
     public Func<ArrayOf<ReadValueId>, CancellationToken, ValueTask<ReadResponse>> Read { get; set; } =
         (_, _) => throw new AssertionException("Unexpected protocol read.");
+
     public Func<ArrayOf<BrowseDescription>, CancellationToken, ValueTask<BrowseResponse>> Browse { get; set; } =
         (_, _) => ValueTask.FromResult(new BrowseResponse { Results = [new BrowseResult()] });
+
     public Func<bool, ArrayOf<ByteString>, CancellationToken, ValueTask<BrowseNextResponse>> BrowseNext { get; set; } =
         (_, _, _) => throw new AssertionException("Unexpected continuation point.");
+
     public Func<ArrayOf<CallMethodRequest>, CancellationToken, ValueTask<CallResponse>> Call { get; set; } =
         (_, _) => throw new AssertionException("Unexpected protocol mutation.");
+
     public Func<ArrayOf<BrowsePath>, CancellationToken, ValueTask<TranslateBrowsePathsToNodeIdsResponse>>
         Translate
     { get; set; } = (_, _) => throw new AssertionException("Unexpected browse-path translation.");
+
     public Func<ArrayOf<WriteValue>, CancellationToken, ValueTask<WriteResponse>> Write { get; set; } =
         (_, _) => throw new AssertionException("Unexpected protocol write.");
 

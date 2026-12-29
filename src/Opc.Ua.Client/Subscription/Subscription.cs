@@ -1408,7 +1408,8 @@ namespace Opc.Ua.Client.Subscriptions
                                 // and apply only the new work until the backoff
                                 // ends.
                                 deferRetries = await WaitForBackoffOrChangeAsync(backoff, ct)
-                                    .ConfigureAwait(false) && TimeProvider.GetTimestamp() < retryDue;
+                                    .ConfigureAwait(false) &&
+                                    TimeProvider.GetTimestamp() < retryDue;
                             }
                         }
                         catch (OperationCanceledException)

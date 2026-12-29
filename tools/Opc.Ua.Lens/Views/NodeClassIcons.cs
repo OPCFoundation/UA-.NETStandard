@@ -50,14 +50,14 @@ internal static class NodeClassIcons
     public static IReadOnlyDictionary<NodeClass, Tile> Tiles { get; }
         = new Dictionary<NodeClass, Tile>
         {
-            [NodeClass.Object]        = new("C",  Brush("#3B82F6"), IsOutline: false), // blue-500
-            [NodeClass.ObjectType]    = new("C",  Brush("#93C5FD"), IsOutline: true),  // blue-300
-            [NodeClass.Variable]      = new("V",  Brush("#10B981"), IsOutline: false), // emerald-500
-            [NodeClass.VariableType]  = new("V",  Brush("#6EE7B7"), IsOutline: true),  // emerald-300
-            [NodeClass.Method]        = new("M",  Brush("#A855F7"), IsOutline: false), // violet-500
-            [NodeClass.ReferenceType] = new("R",  Brush("#EC4899"), IsOutline: false), // pink-500
-            [NodeClass.DataType]      = new("T",  Brush("#22D3EE"), IsOutline: false), // cyan-400
-            [NodeClass.View]          = new("W",  Brush("#F59E0B"), IsOutline: false), // amber-500
+            [NodeClass.Object] = new("C", Brush("#3B82F6"), IsOutline: false), // blue-500
+            [NodeClass.ObjectType] = new("C", Brush("#93C5FD"), IsOutline: true),  // blue-300
+            [NodeClass.Variable] = new("V", Brush("#10B981"), IsOutline: false), // emerald-500
+            [NodeClass.VariableType] = new("V", Brush("#6EE7B7"), IsOutline: true),  // emerald-300
+            [NodeClass.Method] = new("M", Brush("#A855F7"), IsOutline: false), // violet-500
+            [NodeClass.ReferenceType] = new("R", Brush("#EC4899"), IsOutline: false), // pink-500
+            [NodeClass.DataType] = new("T", Brush("#22D3EE"), IsOutline: false), // cyan-400
+            [NodeClass.View] = new("W", Brush("#F59E0B"), IsOutline: false) // amber-500
         };
 }
 
@@ -86,8 +86,9 @@ internal sealed class NodeClassToFillConverter : IValueConverter
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not NodeClass cls
-            || !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
+
+        if (value is not NodeClass cls ||
+            !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
         {
             return NodeClassIcons.Transparent;
         }
@@ -105,8 +106,9 @@ internal sealed class NodeClassToStrokeConverter : IValueConverter
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not NodeClass cls
-            || !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
+
+        if (value is not NodeClass cls ||
+            !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
         {
             return NodeClassIcons.Transparent;
         }
@@ -128,8 +130,9 @@ internal sealed class NodeClassToForegroundConverter : IValueConverter
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not NodeClass cls
-            || !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
+
+        if (value is not NodeClass cls ||
+            !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
         {
             return NodeClassIcons.WhiteText;
         }

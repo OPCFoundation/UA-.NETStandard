@@ -134,6 +134,5 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             return snapshot;
         }
-
     }
 }

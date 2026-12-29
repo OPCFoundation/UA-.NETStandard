@@ -387,6 +387,7 @@ namespace Opc.Ua.Server
 
             private readonly NodeId m_sourceSessionId;
             private readonly NodeId m_destinationSessionId;
+
             private readonly TaskCompletionSource<bool> m_completed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }

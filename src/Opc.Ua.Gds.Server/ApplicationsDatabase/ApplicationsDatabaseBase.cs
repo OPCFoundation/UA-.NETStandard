@@ -371,7 +371,6 @@ namespace Opc.Ua.Gds.Server.Database
             return likePattern;
         }
 
-
         public virtual bool SetApplicationCertificate(
             NodeId applicationId,
             string certificateTypeId,

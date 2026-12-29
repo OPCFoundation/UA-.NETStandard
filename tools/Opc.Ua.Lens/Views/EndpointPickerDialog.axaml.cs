@@ -93,9 +93,10 @@ internal sealed partial class EndpointPickerDialog : Window
             {
                 ok.IsEnabled = false;
                 status.Text = tree.SelectedItem is PickerNode n
-                    ? n.UnavailableReason ?? (n.TokenPolicy is null
-                        ? "This endpoint requires an explicit user-token policy. Expand it and select one."
-                        : "This caller has no configured identity-provider flow for the selected token type.")
+                    ? n.UnavailableReason ??
+                        (n.TokenPolicy is null
+                            ? "This endpoint requires an explicit user-token policy. Expand it and select one."
+                            : "This caller has no configured identity-provider flow for the selected token type.")
                     : "Pick an endpoint or expand and pick a user-token policy.";
             }
         }
@@ -144,8 +145,8 @@ internal sealed partial class EndpointPickerDialog : Window
                 IsSelectable = anonymous is not null && unavailable is null,
                 UnavailableReason = unavailable
             };
-            rootNode.IsNoneNone = ep.SecurityMode == MessageSecurityMode.None
-                && (ep.SecurityPolicyUri ?? string.Empty).EndsWith("#None", StringComparison.Ordinal);
+            rootNode.IsNoneNone = ep.SecurityMode == MessageSecurityMode.None &&
+                (ep.SecurityPolicyUri ?? string.Empty).EndsWith("#None", StringComparison.Ordinal);
 
             foreach (UserTokenPolicy pol in ep.UserIdentityTokens)
             {

@@ -118,8 +118,6 @@ namespace Opc.Ua.Wot
 #endif
         }
 
-
-
         private static bool TryParseDigest(string text, out byte[] digest)
         {
             string trimmed = text.Trim();
@@ -151,8 +149,6 @@ namespace Opc.Ua.Wot
             digest = [];
             return false;
         }
-
-
 
         private static bool FixedEquals(byte[] left, byte[] right)
         {

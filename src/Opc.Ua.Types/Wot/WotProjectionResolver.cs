@@ -2855,7 +2855,9 @@ namespace Opc.Ua.Wot
                     return name;
                 }
                 string stem = "q:d:" +
-                    EncodeDependencyName(source.Source.SourceName) + ":" + EncodeDependencyName(pointer);
+                    EncodeDependencyName(source.Source.SourceName) +
+                    ":" +
+                    EncodeDependencyName(pointer);
                 string candidate = stem;
                 for (int suffix = 1; !Claim(kind, candidate); suffix++)
                 {

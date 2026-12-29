@@ -133,10 +133,10 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(FileSystemDeviceRegistrarLifecycle) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarLifecycle) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarIdentityLifecycle) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarCertificateLifecycle) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarApplicationScopeLifecycle)))
+                        descriptor.ServiceType == typeof(IDeviceRegistrarLifecycle) ||
+                        descriptor.ServiceType == typeof(IDeviceRegistrarIdentityLifecycle) ||
+                        descriptor.ServiceType == typeof(IDeviceRegistrarCertificateLifecycle) ||
+                        descriptor.ServiceType == typeof(IDeviceRegistrarApplicationScopeLifecycle)))
                 {
                     throw new InvalidOperationException("Select only one registrar lifecycle provider.");
                 }
@@ -176,7 +176,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(FileSystemProvisionableDeviceRegistrarStore) ||
-                    descriptor.ServiceType == typeof(IProvisionableDeviceRegistrarStore)))
+                        descriptor.ServiceType == typeof(IProvisionableDeviceRegistrarStore)))
                 {
                     throw new InvalidOperationException("Select only one device registrar candidate store.");
                 }
@@ -260,12 +260,12 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(ProvisionableDeviceSecurity) ||
-                    descriptor.ServiceType == typeof(IProvisionableDeviceSecurity) ||
-                    descriptor.ServiceType == typeof(IProvisionableDeviceRegistrarConfiguration) ||
-                    descriptor.ServiceType == typeof(IProvisionableDevicePullInstallation) ||
-                    descriptor.ServiceType == typeof(IProvisionableDevicePullInstallationRecovery) ||
-                    descriptor.ServiceType == typeof(IPushConfigurationAuthorization) ||
-                    descriptor.ServiceType == typeof(IServerConfigurationResetProvider)))
+                        descriptor.ServiceType == typeof(IProvisionableDeviceSecurity) ||
+                        descriptor.ServiceType == typeof(IProvisionableDeviceRegistrarConfiguration) ||
+                        descriptor.ServiceType == typeof(IProvisionableDevicePullInstallation) ||
+                        descriptor.ServiceType == typeof(IProvisionableDevicePullInstallationRecovery) ||
+                        descriptor.ServiceType == typeof(IPushConfigurationAuthorization) ||
+                        descriptor.ServiceType == typeof(IServerConfigurationResetProvider)))
                 {
                     throw new InvalidOperationException("Select only one device security/reset provider.");
                 }
@@ -649,8 +649,9 @@ namespace Microsoft.Extensions.DependencyInjection
             services.AddSingleton<IDeviceRegistrarPushConnectionProvider>(provider =>
                 new SessionDeviceRegistrarPushConnectionProvider(
                     configurationFactory(provider) ??
-                        throw new InvalidOperationException("The push client configuration factory returned null."),
-                    sessionFactory ?? provider.GetService<ISessionFactory>() ??
+                    throw new InvalidOperationException("The push client configuration factory returned null."),
+                    sessionFactory ??
+                    provider.GetService<ISessionFactory>() ??
                         new DefaultSessionFactory(provider.GetRequiredService<ITelemetryContext>()),
                     selectTarget));
             return services;
@@ -684,9 +685,10 @@ namespace Microsoft.Extensions.DependencyInjection
             services.AddSingleton<IDeviceRegistrarManagedApplicationChannelVerifier>(provider =>
                 new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                     configurationFactory(provider) ??
-                        throw new InvalidOperationException(
-                            "The managed application client configuration factory returned null."),
-                    sessionFactory ?? provider.GetService<ISessionFactory>() ??
+                    throw new InvalidOperationException(
+                        "The managed application client configuration factory returned null."),
+                    sessionFactory ??
+                    provider.GetService<ISessionFactory>() ??
                         new DefaultSessionFactory(provider.GetRequiredService<ITelemetryContext>())));
             return services;
         }
@@ -767,8 +769,8 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(IDeviceRegistrarPushScheduler) ||
-                    descriptor.ServiceType == typeof(DeviceRegistrarPushScheduler) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarPushProcessor)))
+                        descriptor.ServiceType == typeof(DeviceRegistrarPushScheduler) ||
+                        descriptor.ServiceType == typeof(IDeviceRegistrarPushProcessor)))
                 {
                     throw new InvalidOperationException("Select only one registrar push scheduler and processor.");
                 }
@@ -974,7 +976,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(ICertificateRequestIssuanceStore) ||
-                    descriptor.ServiceType == typeof(SecretStoreCertificateRequestIssuanceStore)))
+                        descriptor.ServiceType == typeof(SecretStoreCertificateRequestIssuanceStore)))
                 {
                     throw new InvalidOperationException("Select only one certificate issuance receipt provider.");
                 }

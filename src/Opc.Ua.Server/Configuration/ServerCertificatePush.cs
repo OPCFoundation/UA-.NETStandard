@@ -159,7 +159,8 @@ namespace Opc.Ua.Server
                 // CertificateGroup determines the validation rules for
                 // Certificate being updated."
                 bool isApplicationCertificateGroup = ServerPushConfiguration.IsApplicationCertificateGroup(certificateGroup);
-                if (!isApplicationCertificateGroup && issuerCertificates.Count != 0 &&
+                if (!isApplicationCertificateGroup &&
+                    issuerCertificates.Count != 0 &&
                     m_context.Coordinator is IPushConfigurationTrustStoreMutationGate trustStoreGate)
                 {
                     trustStoreGate.ValidateUnfencedTrustStoreMutation();
@@ -196,7 +197,8 @@ namespace Opc.Ua.Server
                         "Certificate type of new certificate doesn't match the provided certificate type.");
                 }
 
-                if (m_context.ApplicationPushTarget != null && isApplicationCertificateGroup &&
+                if (m_context.ApplicationPushTarget != null &&
+                    isApplicationCertificateGroup &&
                     !X509Utils.CompareApplicationUriWithCertificate(newCert, m_context.Configuration.ApplicationUri!))
                 {
                     throw new ServiceResultException(

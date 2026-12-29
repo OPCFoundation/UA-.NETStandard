@@ -71,7 +71,8 @@ namespace Opc.Ua.ISA95.Server.Hosting
                 {
                     string currentOwner =
                         (descriptor.ImplementationInstance as Isa95AddressSpaceOwnership)?
-                            .OwnerName ?? "another ISA-95-aware hosting registration";
+                            .OwnerName ??
+                        "another ISA-95-aware hosting registration";
                     throw new InvalidOperationException(
                         $"The ISA-95 namespaces and address space are already owned by " +
                         $"'{currentOwner}'. {ownerName} cannot register a second " +

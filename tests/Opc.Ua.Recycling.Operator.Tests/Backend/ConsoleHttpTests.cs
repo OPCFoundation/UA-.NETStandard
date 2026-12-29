@@ -53,7 +53,10 @@ public sealed class ConsoleHttpTests
             new SummaryDto("0", "0", "0", "0", "0", 0, 0), [], [], [], []));
         m_feed.SetupGet(item => item.Snapshot).Returns(new CommittedSnapshot
         {
-            RunId = "run", Revision = 3, Tick = 1, Lifecycle = RunLifecycle.Paused
+            RunId = "run",
+            Revision = 3,
+            Tick = 1,
+            Lifecycle = RunLifecycle.Paused
         });
         var configuration = new Dictionary<string, string?>
         {
@@ -191,7 +194,9 @@ public sealed class ConsoleHttpTests
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/commands")
         {
             Content = new StringContent(
-                "{\"requestId\":\"" + Guid.NewGuid().ToString("D") +
+
+                "{\"requestId\":\"" +
+                Guid.NewGuid().ToString("D") +
                 "\",\"runId\":\"run\",\"expectedRevision\":\"3\",\"kind\":\"EnableProcess\"," +
                 "\"process\":\"Sorting\",\"misspelledControl\":true}", Encoding.UTF8, "application/json")
         };
@@ -323,7 +328,9 @@ public sealed class ConsoleHttpTests
         var second = first with { Id = firstId + 1 };
         m_feed.SetupGet(item => item.Snapshot).Returns(new CommittedSnapshot
         {
-            RunId = "run", Revision = 3, Parcels = [first, second]
+            RunId = "run",
+            Revision = 3,
+            Parcels = [first, second]
         });
         await AuthenticateAsync().ConfigureAwait(false);
         using JsonDocument initial = JsonDocument.Parse(await m_http.GetStringAsync(
@@ -356,7 +363,9 @@ public sealed class ConsoleHttpTests
         }
         m_feed.SetupGet(item => item.Snapshot).Returns(new CommittedSnapshot
         {
-            RunId = "run", Revision = 3, Holds = holds
+            RunId = "run",
+            Revision = 3,
+            Holds = holds
         });
         await AuthenticateAsync().ConfigureAwait(false);
         using JsonDocument page = JsonDocument.Parse(await m_http.GetStringAsync(new Uri(
@@ -410,14 +419,24 @@ public sealed class ConsoleHttpTests
 
     /// <summary>Owned host instance.</summary>
     private WebApplication? m_app;
+
+
     /// <summary>Owned test HTTP client.</summary>
     private HttpClient m_http = null!;
+
+
     /// <summary>Injected typed transport boundary.</summary>
     private Mock<IOperatorPlantFeed> m_feed = null!;
+
+
     /// <summary>Injected session clock.</summary>
     private ConsoleFeedTests.TestClock m_clock = null!;
+
+
     /// <summary>Owned external credential directory.</summary>
     private string m_directory = string.Empty;
+
+
     /// <summary>Ephemeral launch credential, never logged.</summary>
     private string m_key = string.Empty;
 }

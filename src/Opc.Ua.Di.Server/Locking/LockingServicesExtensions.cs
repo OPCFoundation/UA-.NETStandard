@@ -215,8 +215,10 @@ namespace Opc.Ua.Di.Server.Locking
             ILockService service,
             NodeId elementId)
         {
-            if (node.Locked == null && node.LockingClient == null &&
-                node.LockingUser == null && node.RemainingLockTime == null)
+            if (node.Locked == null &&
+                node.LockingClient == null &&
+                node.LockingUser == null &&
+                node.RemainingLockTime == null)
             {
                 return false;
             }

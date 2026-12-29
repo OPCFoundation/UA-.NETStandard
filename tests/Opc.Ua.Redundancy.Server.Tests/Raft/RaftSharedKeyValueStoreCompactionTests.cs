@@ -881,10 +881,13 @@ namespace Opc.Ua.Server.Tests.Redundancy
             private readonly Lock m_proposedLock = new();
             private readonly Lock m_compactionsLock = new();
             private readonly SemaphoreSlim m_gate = new(1, 1);
+
             private readonly TaskCompletionSource<bool> m_compacted =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_proposed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private ulong m_index;
         }
     }

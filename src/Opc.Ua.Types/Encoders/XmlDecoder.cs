@@ -978,8 +978,10 @@ namespace Opc.Ua
                 {
                     ValidateNamespaceMapping(value.NamespaceIndex);
                 }
-                if (Options.RequireCompleteValue && value.ServerIndex != 0 &&
-                    (m_serverMappings is null || value.ServerIndex >= m_serverMappings.Length ||
+                if (Options.RequireCompleteValue &&
+                    value.ServerIndex != 0 &&
+                    (m_serverMappings is null ||
+                        value.ServerIndex >= m_serverMappings.Length ||
                         m_serverMappings[value.ServerIndex] == ushort.MaxValue))
                 {
                     throw new ServiceResultException(
@@ -2311,8 +2313,8 @@ namespace Opc.Ua
             }
             return localName is "Null" or "Matrix" ||
                 (Enum.TryParse(localName, out BuiltInType builtInType) &&
-                builtInType is >= BuiltInType.Boolean and <= BuiltInType.DiagnosticInfo &&
-                localName == builtInType.ToString());
+                    builtInType is >= BuiltInType.Boolean and <= BuiltInType.DiagnosticInfo &&
+                    localName == builtInType.ToString());
         }
 
         /// <summary>
@@ -3429,8 +3431,9 @@ namespace Opc.Ua
         {
             m_reader.MoveToContent();
             bool binary = m_reader.LocalName == "ByteString" && m_reader.NamespaceURI == Namespaces.OpcUaXsd;
-            if (!m_undefinedIndexesAreUnknown && ExtensionObjectCaptureBase.TrySelectPolicy(
-                this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
+            if (!m_undefinedIndexesAreUnknown &&
+                ExtensionObjectCaptureBase.TrySelectPolicy(
+                    this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
                 return ExtensionObjectCapture.Create(
                     typeId, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings),
@@ -3543,7 +3546,8 @@ namespace Opc.Ua
         private void ValidateNamespaceMapping(ushort index)
         {
             if (Options.RequireCompleteValue &&
-                (m_namespaceMappings is null || index >= m_namespaceMappings.Length ||
+                (m_namespaceMappings is null ||
+                    index >= m_namespaceMappings.Length ||
                     m_namespaceMappings[index] == ushort.MaxValue))
             {
                 throw new ServiceResultException(

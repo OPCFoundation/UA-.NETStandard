@@ -67,7 +67,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     {
                         nodes.Add(captured.SourceNode);
                     }
-                    if (captured.HasConditionId && !captured.ConditionId.IsNull &&
+                    if (captured.HasConditionId &&
+                        !captured.ConditionId.IsNull &&
                         !nodes.Contains(captured.ConditionId))
                     {
                         nodes.Add(captured.ConditionId);
@@ -126,7 +127,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private void ValidateNodeAuthority(ExpandedNodeId node, WotEventSource source)
         {
-            if (!node.IsNull && m_transparentNodes.TryGetValue(node, out NodeClaim? existing) &&
+            if (!node.IsNull &&
+                m_transparentNodes.TryGetValue(node, out NodeClaim? existing) &&
                 !existing.Source.HasSameAuthority(source))
             {
                 throw new ServiceResultException(

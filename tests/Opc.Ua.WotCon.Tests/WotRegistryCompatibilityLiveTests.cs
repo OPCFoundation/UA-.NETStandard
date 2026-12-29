@@ -179,7 +179,8 @@ namespace Opc.Ua.WotCon.Tests
                     Assert.That(
                         materializationEvents.Any(evt =>
                             evt.Kind == WotMaterializationEventKind.Resource &&
-                            evt.Xid == stored.Xid && evt.ResourceId == "legacy"),
+                            evt.Xid == stored.Xid &&
+                            evt.ResourceId == "legacy"),
                         Is.False);
                     NodeId abstractResourceEvent = ExpandedNodeId.ToNodeId(
                         ObjectTypeIds.WoTResourceEventType, server.CurrentInstance.NamespaceUris);

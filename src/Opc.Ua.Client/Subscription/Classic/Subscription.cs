@@ -2328,7 +2328,8 @@ namespace Opc.Ua.Client
                     // already processed to the worker again.
                     if (message.NotificationData.Count > 0 && !newEntry.Processed)
                     {
-                        if (newEntry.Delivery != null && newEntry.Message != null &&
+                        if (newEntry.Delivery != null &&
+                            newEntry.Message != null &&
                             !ReferenceEquals(newEntry.Message, message))
                         {
                             ReleaseUndeliveredMessage(newEntry.Message);
@@ -2506,11 +2507,14 @@ namespace Opc.Ua.Client
                 LinkedListNode<IncomingMessage>? next = node.Next;
 
                 // can only pull off processed or expired or missing messages.
-                if (entry.Materializing || entry.RepublishInProgress || (!entry.Processed &&
-                    (entry.Delivery != null || !entry.Republished ||
-                        (entry.RepublishStatus == StatusCodes.Good &&
-                            m_timeProvider.GetElapsedTime(entry.MonotonicTimestamp)
-                                .TotalMilliseconds <= kRepublishMessageExpiredTimeout))))
+                if (entry.Materializing ||
+                    entry.RepublishInProgress ||
+                    (!entry.Processed &&
+                        (entry.Delivery != null ||
+                        !entry.Republished ||
+                            (entry.RepublishStatus == StatusCodes.Good &&
+                                m_timeProvider.GetElapsedTime(entry.MonotonicTimestamp)
+                                    .TotalMilliseconds <= kRepublishMessageExpiredTimeout))))
                 {
                     break;
                 }
@@ -2918,8 +2922,10 @@ namespace Opc.Ua.Client
                             entry.RepublishStatus = default;
                             entry.RepublishFailures = 0;
                         }
-                        if (hasTransferResult && entry.Delivery != null &&
-                            (entry.Materializing || entry.Message != null) && entry.Claim == IdClaim)
+                        if (hasTransferResult &&
+                            entry.Delivery != null &&
+                            (entry.Materializing || entry.Message != null) &&
+                            entry.Claim == IdClaim)
                         {
                             entry.HasTransferResult = true;
                             entry.RepublishOwner = null;
@@ -3709,8 +3715,11 @@ namespace Opc.Ua.Client
                             lock (m_cache)
                             {
                                 // A live transfer changes the session, not the server subscription's claim.
-                                if (ct.IsCancellationRequested || m_disposed || entry.Claim != IdClaim ||
-                                    IsIdClaimSuperseded || Id != subscriptionId)
+                                if (ct.IsCancellationRequested ||
+                                    m_disposed ||
+                                    entry.Claim != IdClaim ||
+                                    IsIdClaimSuperseded ||
+                                    Id != subscriptionId)
                                 {
                                     continue;
                                 }
@@ -3863,7 +3872,8 @@ namespace Opc.Ua.Client
                     bool expired = false;
                     try
                     {
-                        if (session != null && subscriptionId != 0 &&
+                        if (session != null &&
+                            subscriptionId != 0 &&
                             republishGeneration == Volatile.Read(ref m_republishGeneration))
                         {
                             var tasks = new Task<(bool, ServiceResult)>[count];
@@ -3889,7 +3899,9 @@ namespace Opc.Ua.Client
                                     ? (false, ServiceResult.Bad) : results[ii];
                                 missing.Republished = success;
                                 missing.RepublishStatus = result.StatusCode;
-                                if (!success && orderedGap && missing.Message == null &&
+                                if (!success &&
+                                    orderedGap &&
+                                    missing.Message == null &&
                                     ++missing.RepublishFailures >=
                                         Subscriptions.MessageProcessor.kMaxConsecutiveRepublishFailures)
                                 {
@@ -4387,7 +4399,9 @@ namespace Opc.Ua.Client
             if (target.SubscriptionEngine is DefaultSubscriptionEngine bridge)
             {
                 AcknowledgementScope? scope = bridge.GetSessionSubscriptionScope(subscriptionId);
-                if (scope != null && ReferenceEquals(scope.Owner, this) && IdClaim == entry.Claim &&
+                if (scope != null &&
+                    ReferenceEquals(scope.Owner, this) &&
+                    IdClaim == entry.Claim &&
                     !IsIdClaimSuperseded)
                 {
                     bridge.QueueSessionAcknowledgement(subscriptionId, entry.SequenceNumber, scope);
@@ -4424,10 +4438,14 @@ namespace Opc.Ua.Client
                 {
                     generation = m_republishGeneration;
                     session = entry.HasTransferResult ? entry.RepublishOwner : source;
-                    if (ct.IsCancellationRequested || m_disposed || entry.Claim != IdClaim ||
-                        IsIdClaimSuperseded || Id != subscriptionId ||
+                    if (ct.IsCancellationRequested ||
+                        m_disposed ||
+                        entry.Claim != IdClaim ||
+                        IsIdClaimSuperseded ||
+                        Id != subscriptionId ||
                         (failure is not NotificationConversionError { GenerationRetired: true } &&
-                        entry.RepublishOwner == null && Volatile.Read(ref m_transfersInProgress) == 0))
+                            entry.RepublishOwner == null &&
+                            Volatile.Read(ref m_transfersInProgress) == 0))
                     {
                         return (null, entry.Delivery!, FinishMaterialization(entry));
                     }
@@ -4441,7 +4459,8 @@ namespace Opc.Ua.Client
                     {
                         return (replacement, delivery, FinishMaterialization(entry));
                     }
-                    if ((entry.HasTransferResult && entry.RepublishOwner == null &&
+                    if ((entry.HasTransferResult &&
+                        entry.RepublishOwner == null &&
                         Volatile.Read(ref m_transfersInProgress) == 0) ||
                         m_timeProvider.GetElapsedTime(started).TotalMilliseconds >= kRepublishMessageExpiredTimeout)
                     {
@@ -4482,9 +4501,13 @@ namespace Opc.Ua.Client
                     await m_timeProvider.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
                 }
                 // A transfer can finish while waiting for recovery and reuse the same Session instance.
-                if (ct.IsCancellationRequested || m_disposed || !ReferenceEquals(session, Session) ||
+                if (ct.IsCancellationRequested ||
+                    m_disposed ||
+                    !ReferenceEquals(session, Session) ||
                     generation != Volatile.Read(ref m_republishGeneration) ||
-                    entry.Claim != IdClaim || IsIdClaimSuperseded || Id != subscriptionId)
+                    entry.Claim != IdClaim ||
+                    IsIdClaimSuperseded ||
+                    Id != subscriptionId)
                 {
                     return (null, delivery);
                 }
@@ -4497,7 +4520,8 @@ namespace Opc.Ua.Client
                     .RepublishAsync(null, subscriptionId, sequenceNumber, ct).ConfigureAwait(false);
                 NotificationMessage copy = response.NotificationMessage;
                 if (StatusCode.IsNotGood(response.ResponseHeader.ServiceResult) ||
-                    copy.SequenceNumber != sequenceNumber || copy.NotificationData.Count == 0)
+                    copy.SequenceNumber != sequenceNumber ||
+                    copy.NotificationData.Count == 0)
                 {
                     ReleaseUndeliveredMessage(copy);
                     throw new ServiceResultException(StatusCodes.BadMessageNotAvailable);
@@ -4527,10 +4551,11 @@ namespace Opc.Ua.Client
                 {
                     return physical.NotificationRecoveryInProgress;
                 }
-                return owner.Reconnecting || owner.TransportChannel is IManagedTransportChannel
-                {
-                    State: ChannelState.TransportReconnecting or ChannelState.TransportConnectedSessionReactivating
-                };
+                return owner.Reconnecting ||
+                    owner.TransportChannel is IManagedTransportChannel
+                        {
+                            State: ChannelState.TransportReconnecting or ChannelState.TransportConnectedSessionReactivating
+                        };
             }
         }
 
@@ -4592,7 +4617,8 @@ namespace Opc.Ua.Client
                     await SetPublishingModeAsync(PublishingEnabled, completion?.Token ?? ct).ConfigureAwait(false);
                 }
             }
-            catch (Exception ex) when (!recovering && deliveryError?.Response is CreateMonitoredItemsResponse &&
+            catch (Exception ex) when (!recovering &&
+                deliveryError?.Response is CreateMonitoredItemsResponse &&
                 ex is ServiceResultException or OperationCanceledException or
                     ComplexTypeDeliveryException { Response: SetPublishingModeResponse })
             {

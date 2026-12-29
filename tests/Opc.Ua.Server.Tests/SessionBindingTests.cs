@@ -551,6 +551,7 @@ namespace Opc.Ua.Server.Tests
                 "The binding stays committed; only the evidence issued before the change ends.");
             await m_manager.CloseSessionAsync(created.SessionId).ConfigureAwait(false);
         }
+
         [Test]
         public async Task BindingLivenessEndsWhenSessionStartsClosingAsync()
         {
@@ -1220,7 +1221,6 @@ namespace Opc.Ua.Server.Tests
                 }
                 return admitted;
             }
-
 
             private readonly IServerInternal m_server;
             private readonly Certificate m_certificate;

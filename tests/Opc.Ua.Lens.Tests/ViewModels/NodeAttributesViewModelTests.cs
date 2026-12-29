@@ -75,6 +75,6 @@ public sealed class NodeAttributesViewModelTests
         "UserWriteMask",
         "RolePermissions",
         "UserRolePermissions",
-        "AccessRestrictions",
+        "AccessRestrictions"
     ];
 }

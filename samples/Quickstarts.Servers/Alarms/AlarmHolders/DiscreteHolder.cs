@@ -79,5 +79,4 @@ namespace Alarms
             Message = "{Name} Discrete Constructor Optional = {Optional}")]
         public static partial void DiscreteConstructorOptional(this ILogger logger, string name, bool optional);
     }
-
 }

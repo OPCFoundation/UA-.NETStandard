@@ -177,8 +177,9 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
         foreach (FileSystemState.RootSpec spec in specs)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(spec.NodeId) || !NodeId.TryParse(spec.NodeId, out NodeId rootId)
-                || rootId.IsNull)
+            if (string.IsNullOrEmpty(spec.NodeId) ||
+                !NodeId.TryParse(spec.NodeId, out NodeId rootId) ||
+                rootId.IsNull)
             {
                 continue;
             }
@@ -464,8 +465,8 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
         bool isDirectory = node.AsDirectory is not null;
         string message = isDirectory
             ? string.Format(CultureInfo.InvariantCulture,
-                "Delete directory '{0}' and ALL of its contents on the server?\n\n"
-                + "This is recursive and cannot be undone.", node.FullPath)
+                "Delete directory '{0}' and ALL of its contents on the server?\n\n" +
+                "This is recursive and cannot be undone.", node.FullPath)
             : string.Format(CultureInfo.InvariantCulture,
                 "Delete file '{0}' on the server?\n\nThis cannot be undone.", node.FullPath);
         bool confirmed = await ConfirmDangerousAsync(owner, "Delete", message, "Delete")
@@ -678,8 +679,8 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
         {
             return true;
         }
-        if (m_filter.AllowFileSystem
-            && await IsSubtypeOfAsync(session, typeDef, ObjectTypeIds.FileDirectoryType).ConfigureAwait(true))
+        if (m_filter.AllowFileSystem &&
+            await IsSubtypeOfAsync(session, typeDef, ObjectTypeIds.FileDirectoryType).ConfigureAwait(true))
         {
             // Most servers expose FileSystems as FileDirectoryType (or a
             // subtype thereof) under Server / Objects.
@@ -819,8 +820,8 @@ internal sealed partial class FileSystemPlugin : ObservableObject, IPlugin
             {
                 NodeId td = await ReadTypeDefinitionAsync(session, candidate, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
-                if (td == ObjectTypeIds.FileDirectoryType
-                    || await IsSubtypeOfAsync(session, td, ObjectTypeIds.FileDirectoryType, cancellationToken)
+                if (td == ObjectTypeIds.FileDirectoryType ||
+                    await IsSubtypeOfAsync(session, td, ObjectTypeIds.FileDirectoryType, cancellationToken)
                         .ConfigureAwait(false))
                 {
                     return candidate;

@@ -31,8 +31,8 @@ internal sealed record CertificateOperationResult(
     string Operation, CertStoreKind Store, int Attempted, int Succeeded, int Failed, string Detail)
 {
     public string Summary =>
-        $"{Operation} — {Store}: attempted {Attempted}, succeeded {Succeeded}, failed {Failed}."
-        + (string.IsNullOrEmpty(Detail) ? string.Empty : $" {Detail}");
+        $"{Operation} — {Store}: attempted {Attempted}, succeeded {Succeeded}, failed {Failed}." +
+        (string.IsNullOrEmpty(Detail) ? string.Empty : $" {Detail}");
 }
 
 /// <summary>

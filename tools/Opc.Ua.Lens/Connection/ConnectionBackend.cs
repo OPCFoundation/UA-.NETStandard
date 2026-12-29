@@ -84,8 +84,9 @@ internal sealed class StackConnectionBackend : IConfiguredConnectionBackend, IAs
         m_configurationFactory = configurationFactory ?? throw new ArgumentNullException(nameof(configurationFactory));
         Transports = transports ?? new ConnectionTransportCatalog();
         Configurations = configurations ?? new ConnectionConfigurationCatalog();
-        ReverseConnections = reverseConnections ?? new ReverseConnectionService(
-            new StackReverseConnectionRuntimeFactory(telemetry, Transports, Configurations));
+        ReverseConnections = reverseConnections ??
+            new ReverseConnectionService(
+                new StackReverseConnectionRuntimeFactory(telemetry, Transports, Configurations));
         m_ownsReverseConnections = reverseConnections is null;
     }
 
@@ -315,6 +316,7 @@ internal sealed class StackConnectionBackend : IConfiguredConnectionBackend, IAs
                 }
             }
         }
+
         private bool m_transferred;
     }
 

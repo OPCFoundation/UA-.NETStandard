@@ -769,6 +769,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         }
 
         private const uint ClientHandle = 77;
+
         private static readonly string[] s_placeholderDefaultSwitchChanged =
         [
             "createdat",

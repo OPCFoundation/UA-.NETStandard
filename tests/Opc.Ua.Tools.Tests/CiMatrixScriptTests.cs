@@ -384,8 +384,9 @@ namespace Opc.Ua.Tools.Tests
             string[] underBudget = matrix.Tests
                 .Where(entry =>
                     entry.TimeoutMinutes <
-                        20 + entry.Projects.Split(';', StringSplitOptions.RemoveEmptyEntries).Length *
-                        entry.PerProjectTimeout)
+                        20 +
+                        entry.Projects.Split(';', StringSplitOptions.RemoveEmptyEntries).Length *
+                            entry.PerProjectTimeout)
                 .Select(entry => $"{entry.Id} allows {entry.TimeoutMinutes}min for " +
                     $"20 + {entry.Projects.Split(';', StringSplitOptions.RemoveEmptyEntries).Length} x " +
                     $"{entry.PerProjectTimeout}min")

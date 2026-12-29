@@ -82,146 +82,146 @@ internal static class EventsProbe
 #pragma warning disable CA2000
                 using (sub)
                 {
-                int evCount = 0;
-                int dcCount = 0;
-                sub.NotificationMessageHandler = new UaLens.Subscriptions.ClassicNotificationHandler(
-                    (_, _, dc) => Interlocked.Add(ref dcCount, dc.Count),
-                    (_, _, events) =>
-                    {
-                        foreach (Opc.Ua.Client.Subscriptions.EventNotification ev in events)
+                    int evCount = 0;
+                    int dcCount = 0;
+                    sub.NotificationMessageHandler = new UaLens.Subscriptions.ClassicNotificationHandler(
+                        (_, _, dc) => Interlocked.Add(ref dcCount, dc.Count),
+                        (_, _, events) =>
                         {
-                            Interlocked.Increment(ref evCount);
-                            Console.WriteLine($"[event] handle={ev.ClientHandle} fields={ev.Fields.Count}");
-                        }
+                            foreach (Opc.Ua.Client.Subscriptions.EventNotification ev in events)
+                            {
+                                Interlocked.Increment(ref evCount);
+                                Console.WriteLine($"[event] handle={ev.ClientHandle} fields={ev.Fields.Count}");
+                            }
+                        });
+                    session.AddSubscription(sub);
+                    await sub.CreateAsync(CancellationToken.None).ConfigureAwait(false);
+                    Console.WriteLine($"  subscription created: Id={sub.Id}");
+
+                    var mi = new MonitoredItem(session.MessageContext.Telemetry, new MonitoredItemOptions
+                    {
+                        DisplayName = "event:Server",
+                        StartNodeId = ObjectIds.Server,
+                        AttributeId = Attributes.EventNotifier,
+                        MonitoringMode = MonitoringMode.Reporting,
+                        SamplingInterval = 0,
+                        QueueSize = 100,
+                        DiscardOldest = true,
+                        Filter = filter
                     });
-                session.AddSubscription(sub);
-                await sub.CreateAsync(CancellationToken.None).ConfigureAwait(false);
-                Console.WriteLine($"  subscription created: Id={sub.Id}");
+                    sub.AddItem(mi);
 
-                var mi = new MonitoredItem(session.MessageContext.Telemetry, new MonitoredItemOptions
-                {
-                    DisplayName = "event:Server",
-                    StartNodeId = ObjectIds.Server,
-                    AttributeId = Attributes.EventNotifier,
-                    MonitoringMode = MonitoringMode.Reporting,
-                    SamplingInterval = 0,
-                    QueueSize = 100,
-                    DiscardOldest = true,
-                    Filter = filter
-                });
-                sub.AddItem(mi);
-
-                // Also subscribe DataChange to CurrentTime as a sanity check —
-                // if DataChange ticks but EventNotifier never fires, the
-                // pipeline routes data but not events.
-                var miTime = new MonitoredItem(session.MessageContext.Telemetry, new MonitoredItemOptions
-                {
-                    DisplayName = "data:CurrentTime",
-                    StartNodeId = VariableIds.Server_ServerStatus_CurrentTime,
-                    AttributeId = Attributes.Value,
-                    MonitoringMode = MonitoringMode.Reporting,
-                    SamplingInterval = 1000,
-                    QueueSize = 10,
-                    DiscardOldest = true
-                });
-                sub.AddItem(miTime);
-                await sub.ApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
-
-                Console.WriteLine($"  monitored item handle:                       {mi.ClientHandle}");
-                Console.WriteLine($"  monitored item status error:                 {mi.Status.Error}");
-                Console.WriteLine($"  monitored item filter result:                {mi.Status.FilterResult}");
-                if (mi.Status.FilterResult is EventFilterResult efr)
-                {
-                    Console.WriteLine($"    select clause count:                       {efr.SelectClauseResults.Count}");
-                    for (int i = 0; i < efr.SelectClauseResults.Count; i++)
+                    // Also subscribe DataChange to CurrentTime as a sanity check —
+                    // if DataChange ticks but EventNotifier never fires, the
+                    // pipeline routes data but not events.
+                    var miTime = new MonitoredItem(session.MessageContext.Telemetry, new MonitoredItemOptions
                     {
-                        Console.WriteLine($"    select[{i}] {fields[i]}:                  {efr.SelectClauseResults[i]}");
+                        DisplayName = "data:CurrentTime",
+                        StartNodeId = VariableIds.Server_ServerStatus_CurrentTime,
+                        AttributeId = Attributes.Value,
+                        MonitoringMode = MonitoringMode.Reporting,
+                        SamplingInterval = 1000,
+                        QueueSize = 10,
+                        DiscardOldest = true
+                    });
+                    sub.AddItem(miTime);
+                    await sub.ApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
+
+                    Console.WriteLine($"  monitored item handle:                       {mi.ClientHandle}");
+                    Console.WriteLine($"  monitored item status error:                 {mi.Status.Error}");
+                    Console.WriteLine($"  monitored item filter result:                {mi.Status.FilterResult}");
+                    if (mi.Status.FilterResult is EventFilterResult efr)
+                    {
+                        Console.WriteLine($"    select clause count:                       {efr.SelectClauseResults.Count}");
+                        for (int i = 0; i < efr.SelectClauseResults.Count; i++)
+                        {
+                            Console.WriteLine($"    select[{i}] {fields[i]}:                  {efr.SelectClauseResults[i]}");
+                        }
                     }
-                }
 
-                // Wait a bit for any auto-fired audit events.
-                await Task.Delay(2500).ConfigureAwait(false);
-                int auditCount = Interlocked.CompareExchange(ref evCount, 0, 0);
-                Console.WriteLine($"  after 2.5s wait, events received:            {auditCount}");
+                    // Wait a bit for any auto-fired audit events.
+                    await Task.Delay(2500).ConfigureAwait(false);
+                    int auditCount = Interlocked.CompareExchange(ref evCount, 0, 0);
+                    Console.WriteLine($"  after 2.5s wait, events received:            {auditCount}");
 
-                // Try every known way to trigger an event-emitting action:
-                // (a) Call Server.GetMonitoredItems — fires AuditCallEventType.
-                // (b) Write to Server.Auditing — fires AuditUpdateMethodEventType on audit-enabled servers.
-                try
-                {
-                    CallMethodRequest req = new()
+                    // Try every known way to trigger an event-emitting action:
+                    // (a) Call Server.GetMonitoredItems — fires AuditCallEventType.
+                    // (b) Write to Server.Auditing — fires AuditUpdateMethodEventType on audit-enabled servers.
+                    try
                     {
-                        ObjectId = ObjectIds.Server,
-                        MethodId = MethodIds.Server_GetMonitoredItems
-                    };
-                    req.InputArguments = req.InputArguments.AddItem(new Variant((uint)123));
-                    ArrayOf<CallMethodRequest> calls = new CallMethodRequest[] { req };
-                    CallResponse cr = await session.CallAsync(null, calls, CancellationToken.None).ConfigureAwait(false);
-                    Console.WriteLine($"  method call (audit trigger) status:          {cr.Results[0].StatusCode}");
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"  method call threw: {ex.Message}");
-                }
-
-                // Try writing to Server.Auditing (toggle then restore).
-                try
-                {
-                    WriteValue wv = new()
+                        CallMethodRequest req = new()
+                        {
+                            ObjectId = ObjectIds.Server,
+                            MethodId = MethodIds.Server_GetMonitoredItems
+                        };
+                        req.InputArguments = req.InputArguments.AddItem(new Variant((uint)123));
+                        ArrayOf<CallMethodRequest> calls = new CallMethodRequest[] { req };
+                        CallResponse cr = await session.CallAsync(null, calls, CancellationToken.None).ConfigureAwait(false);
+                        Console.WriteLine($"  method call (audit trigger) status:          {cr.Results[0].StatusCode}");
+                    }
+                    catch (Exception ex)
                     {
-                        NodeId = VariableIds.Server_Auditing,
-                        AttributeId = Attributes.Value,
-                        Value = new DataValue(new Variant(true))
-                    };
-                    ArrayOf<WriteValue> writes = new WriteValue[] { wv };
-                    WriteResponse wresp = await session.WriteAsync(null, writes, CancellationToken.None).ConfigureAwait(false);
-                    Console.WriteLine($"  Server.Auditing write status:                {wresp.Results[0]}");
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"  Server.Auditing write threw: {ex.Message}");
-                }
+                        Console.WriteLine($"  method call threw: {ex.Message}");
+                    }
 
-                // Fire a trigger event by writing to TriggerNode01.
-                NodeId triggerId = await ResolveTriggerNodeAsync(session).ConfigureAwait(false);
-                Console.WriteLine($"  TriggerNode01 NodeId:                        {triggerId}");
-                if (!triggerId.IsNull)
-                {
-                    var wv = new WriteValue
+                    // Try writing to Server.Auditing (toggle then restore).
+                    try
                     {
-                        NodeId = triggerId,
-                        AttributeId = Attributes.Value,
-                        Value = new DataValue(new Variant(42))
-                    };
-                    ArrayOf<WriteValue> nodesToWrite = new WriteValue[] { wv };
-                    WriteResponse wr = await session.WriteAsync(null, nodesToWrite, CancellationToken.None).ConfigureAwait(false);
-                    Console.WriteLine($"  trigger write status:                        {wr.Results[0]}");
-                }
+                        WriteValue wv = new()
+                        {
+                            NodeId = VariableIds.Server_Auditing,
+                            AttributeId = Attributes.Value,
+                            Value = new DataValue(new Variant(true))
+                        };
+                        ArrayOf<WriteValue> writes = new WriteValue[] { wv };
+                        WriteResponse wresp = await session.WriteAsync(null, writes, CancellationToken.None).ConfigureAwait(false);
+                        Console.WriteLine($"  Server.Auditing write status:                {wresp.Results[0]}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"  Server.Auditing write threw: {ex.Message}");
+                    }
 
-                await Task.Delay(3500).ConfigureAwait(false);
-                int finalCount = Interlocked.CompareExchange(ref evCount, 0, 0);
-                int finalDc = Interlocked.CompareExchange(ref dcCount, 0, 0);
-                Console.WriteLine($"  total events received:                       {finalCount}");
-                Console.WriteLine($"  total data-changes received:                 {finalDc}");
+                    // Fire a trigger event by writing to TriggerNode01.
+                    NodeId triggerId = await ResolveTriggerNodeAsync(session).ConfigureAwait(false);
+                    Console.WriteLine($"  TriggerNode01 NodeId:                        {triggerId}");
+                    if (!triggerId.IsNull)
+                    {
+                        var wv = new WriteValue
+                        {
+                            NodeId = triggerId,
+                            AttributeId = Attributes.Value,
+                            Value = new DataValue(new Variant(42))
+                        };
+                        ArrayOf<WriteValue> nodesToWrite = new WriteValue[] { wv };
+                        WriteResponse wr = await session.WriteAsync(null, nodesToWrite, CancellationToken.None).ConfigureAwait(false);
+                        Console.WriteLine($"  trigger write status:                        {wr.Results[0]}");
+                    }
 
-                // Dump any warnings the SDK logged during the probe.
-                Console.WriteLine();
-                Console.WriteLine("---- SDK log buffer ----");
-                foreach (var entry in logBuf.SnapshotList())
-                {
-                    Console.WriteLine($"  [{entry.Level}] {entry.Category}: {entry.Message}");
-                }
+                    await Task.Delay(3500).ConfigureAwait(false);
+                    int finalCount = Interlocked.CompareExchange(ref evCount, 0, 0);
+                    int finalDc = Interlocked.CompareExchange(ref dcCount, 0, 0);
+                    Console.WriteLine($"  total events received:                       {finalCount}");
+                    Console.WriteLine($"  total data-changes received:                 {finalDc}");
 
-                await session.RemoveSubscriptionAsync(sub).ConfigureAwait(false);
-                await connection.DisconnectAsync().ConfigureAwait(false);
+                    // Dump any warnings the SDK logged during the probe.
+                    Console.WriteLine();
+                    Console.WriteLine("---- SDK log buffer ----");
+                    foreach (var entry in logBuf.SnapshotList())
+                    {
+                        Console.WriteLine($"  [{entry.Level}] {entry.Category}: {entry.Message}");
+                    }
 
-                if (finalCount > 0)
-                {
-                    Console.WriteLine("EVENTS PROBE PASS");
-                    return 0;
-                }
-                Console.WriteLine("FAIL: no events received.");
-                return 3;
+                    await session.RemoveSubscriptionAsync(sub).ConfigureAwait(false);
+                    await connection.DisconnectAsync().ConfigureAwait(false);
+
+                    if (finalCount > 0)
+                    {
+                        Console.WriteLine("EVENTS PROBE PASS");
+                        return 0;
+                    }
+                    Console.WriteLine("FAIL: no events received.");
+                    return 3;
                 }
 #pragma warning restore CA2000
             }
@@ -275,9 +275,10 @@ internal static class EventsProbe
         ArrayOf<BrowsePath> paths = new BrowsePath[] { browsePath };
         TranslateBrowsePathsToNodeIdsResponse resp = await session
             .TranslateBrowsePathsToNodeIdsAsync(null, paths, CancellationToken.None).ConfigureAwait(false);
-        if (resp.Results.Count == 0
-            || resp.Results[0].StatusCode != StatusCodes.Good
-            || resp.Results[0].Targets.Count == 0)
+
+        if (resp.Results.Count == 0 ||
+            resp.Results[0].StatusCode != StatusCodes.Good ||
+            resp.Results[0].Targets.Count == 0)
         {
             return NodeId.Null;
         }

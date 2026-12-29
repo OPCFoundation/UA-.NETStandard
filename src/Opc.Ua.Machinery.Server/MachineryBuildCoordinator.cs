@@ -345,10 +345,13 @@ namespace Opc.Ua.Machinery.Server
         private static readonly ConditionalWeakTable<
             DiNodeManager,
             ResourceCleanup> s_managerCoordinators = new();
+
         private readonly Dictionary<ushort, NamespaceNodeIdReservations>
             m_nodeIdReservations = [];
+
         private readonly Dictionary<NodeId, HashSet<QualifiedName>>
             m_rootBrowseNameReservations = [];
+
         private readonly List<IAsyncDisposable> m_resources = [];
 
         private readonly Lock m_lock = new();

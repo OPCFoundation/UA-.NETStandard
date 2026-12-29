@@ -26,7 +26,6 @@ namespace UaLens.Tests.Companions
     [TestFixture]
     public sealed partial class CompanionDeploymentWorkflowTests
     {
-
         [Test]
         [Platform("Win,Linux")]
         [Category("LensDesktopMainline")]

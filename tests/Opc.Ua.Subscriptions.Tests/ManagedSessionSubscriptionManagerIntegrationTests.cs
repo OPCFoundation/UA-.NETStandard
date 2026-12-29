@@ -455,6 +455,7 @@ namespace Opc.Ua.Subscriptions.Tests
         private sealed class CopyingHandler(int expected) : ISubscriptionNotificationHandler
         {
             private readonly List<(string, DataValue)> m_values = [];
+
             private readonly TaskCompletionSource<bool> m_completed
                 = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -524,6 +525,7 @@ namespace Opc.Ua.Subscriptions.Tests
         {
             private readonly TaskCompletionSource<bool> m_firstData
                 = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_secondData
                 = new(TaskCreationOptions.RunContinuationsAsynchronously);
 

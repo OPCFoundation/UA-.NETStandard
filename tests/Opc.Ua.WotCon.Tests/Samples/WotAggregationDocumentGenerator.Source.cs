@@ -319,6 +319,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
 
         private static readonly string[] s_sourceNames = ["SourceA", "SourceB"];
         private static readonly string[] s_controlOperations = ["Start", "Stop", "Reset"];
+
         private static readonly (string Alarm, string Source)[] s_alarmSources =
         [
             ("Cavitation", "SourceA"),

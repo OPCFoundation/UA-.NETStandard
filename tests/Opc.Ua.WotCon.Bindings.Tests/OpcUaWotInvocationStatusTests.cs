@@ -333,8 +333,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                                         "OwnerType", sourceNamespace)
                                 }]
                                 : request.NodeId == typeOwner &&
-                                    request.ReferenceTypeId == Types.ReferenceTypeIds.HasComponent
-                                    && !inherited
+                                    request.ReferenceTypeId == Types.ReferenceTypeIds.HasComponent &&
+                                    !inherited
                                 ? [new ReferenceDescription
                                 {
                                     NodeId = new ExpandedNodeId(

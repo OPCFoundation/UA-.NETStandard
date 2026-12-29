@@ -289,7 +289,9 @@ namespace Opc.Ua.MachineTool.Tests
                             foreach (MonitoredItemNotification value in values.MonitoredItems)
                             {
                                 if (value.ClientHandle == 3 &&
-                                    value.Value.WrappedValue.TryGetValue(out uint count) && count == 1)
+
+                                    value.Value.WrappedValue.TryGetValue(out uint count) &&
+                                    count == 1)
                                 {
                                     FinalValue = value.Value;
                                     m_hasFinalValue = true;
@@ -347,7 +349,8 @@ namespace Opc.Ua.MachineTool.Tests
             private static SimpleAttributeOperand Field(NodeId type, params QualifiedName[] path) =>
                 new()
                 {
-                    TypeDefinitionId = type, BrowsePath = new ArrayOf<QualifiedName>(path),
+                    TypeDefinitionId = type,
+                    BrowsePath = new ArrayOf<QualifiedName>(path),
                     AttributeId = Attributes.Value
                 };
 

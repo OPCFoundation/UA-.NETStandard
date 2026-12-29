@@ -58,7 +58,7 @@ try
             options.Session = new ManagedSessionOptions
             {
                 SessionName = "MinimalClient",
-                SessionTimeout = TimeSpan.FromSeconds(60),
+                SessionTimeout = TimeSpan.FromSeconds(60)
             };
         })
         .AddDiscoveryAndConnect(options =>
@@ -185,7 +185,7 @@ static async Task RunClientAsync(IServiceProvider services)
                 BrowseDirection = BrowseDirection.Forward,
                 NodeClassMask = (uint)NodeClass.Object | (uint)NodeClass.Variable,
                 ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
-                IncludeSubtypes = true,
+                IncludeSubtypes = true
             };
 
             ArrayOf<ReferenceDescription> references = await browser.BrowseAsync(
@@ -210,8 +210,8 @@ static async Task RunClientAsync(IServiceProvider services)
                     new ReadValueId
                     {
                         NodeId = VariableIds.Server_ServerStatus_CurrentTime,
-                        AttributeId = Attributes.Value,
-                    },
+                        AttributeId = Attributes.Value
+                    }
                 },
                 cancellationToken).ConfigureAwait(false);
 

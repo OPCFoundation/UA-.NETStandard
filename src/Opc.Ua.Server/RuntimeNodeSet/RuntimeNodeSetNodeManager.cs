@@ -279,7 +279,6 @@ namespace Opc.Ua.Server.RuntimeNodeSet
             }
         }
 
-
         /// <inheritdoc/>
         protected override ValueTask DisposeAsyncCore()
         {
@@ -404,7 +403,8 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                     dataType.DataTypeDefinition.TryGetValue(
                         out DataTypeDefinition? definition))
                 {
-                    if (completeMetadata && definition is StructureDefinition structure &&
+                    if (completeMetadata &&
+                        definition is StructureDefinition structure &&
                         (structure.BaseDataType.IsNull || structure.DefaultEncodingId.IsNull))
                     {
                         var completed = (StructureDefinition)structure.Clone();

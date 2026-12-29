@@ -408,8 +408,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             public void ValidatePreparation(ArrayOf<WotProjectionChange> changes)
             {
-                if (FailShadowReload && changes.ToList().Any(change =>
-                    change.Document is not null && change.Current is not null))
+                if (FailShadowReload &&
+                    changes.ToList().Any(change =>
+                        change.Document is not null && change.Current is not null))
                 {
                     throw new System.IO.IOException("Injected shadow reload failure.");
                 }

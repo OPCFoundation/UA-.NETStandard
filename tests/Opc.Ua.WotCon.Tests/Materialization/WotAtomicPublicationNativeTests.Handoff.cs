@@ -87,7 +87,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(result.Summary.Failed, Is.Zero);
             Assert.That(result.Summary.Retired, Is.Zero);
             Assert.That(result.Results, Has.Length.EqualTo(2));
-            Assert.That(result.Results.All(row => row.Generation == 1 && row.VersionId == "v1" &&
+            Assert.That(result.Results.All(row => row.Generation == 1 &&
+                row.VersionId == "v1" &&
                 row.Outcome == WoTOutcomeEnum.Warning), Is.True);
             if (observerWarning)
             {
@@ -541,7 +542,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         private void AssertHandoffEvents(string requestId, uint generation, params WotResource[] resources)
         {
             WotMaterializationEventArgs[] active = [.. m_events.Where(change =>
-                change.RequestId == requestId && change.Kind == WotMaterializationEventKind.Resource &&
+                change.RequestId == requestId &&
+                change.Kind == WotMaterializationEventKind.Resource &&
                 change.LoadState == WoTLoadStateEnum.Active)];
             Assert.That(active.Select(change => change.Xid),
                 Is.EquivalentTo(resources.Select(resource => resource.Xid)));

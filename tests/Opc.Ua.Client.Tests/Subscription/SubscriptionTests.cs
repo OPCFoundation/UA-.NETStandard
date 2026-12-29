@@ -3816,6 +3816,7 @@ namespace Opc.Ua.Client.Subscriptions
             public AsyncManualResetEvent SubscriptionStateChanged { get; } = new();
             public AsyncManualResetEvent PublishStateChanged { get; } = new();
             public PublishState LastPublishState { get; private set; }
+
             /// <summary>
             /// Gets the number of publish-state notifications observed by the test subscription.
             /// </summary>

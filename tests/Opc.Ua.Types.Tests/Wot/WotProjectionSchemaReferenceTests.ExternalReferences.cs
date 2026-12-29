@@ -668,10 +668,12 @@ namespace Opc.Ua.Types.Tests.Wot
               }
             }
             """;
+
         private static readonly string[] s_externalLocationChain =
         [
             "https://origin.test/models/events/derived.json", "https://origin.test/models/base.json"
         ];
+
         private static readonly string[] s_externalCycleLocations =
         [
             "https://origin.test/models/a.json", "https://origin.test/models/b.json"

@@ -124,8 +124,9 @@ internal sealed class PluginDocumentOperations
                 pending.EventSources.RemoveAt(0);
             }
         }
-        if (pending.PickPerformanceTarget && document is PerformancePlugin performance
-            && performance.PickTargetCommand.CanExecute(null))
+        if (pending.PickPerformanceTarget &&
+            document is PerformancePlugin performance &&
+            performance.PickTargetCommand.CanExecute(null))
         {
             await performance.PickTargetCommand.ExecuteAsync(null).ConfigureAwait(true);
             cancellationToken.ThrowIfCancellationRequested();
@@ -151,8 +152,8 @@ internal sealed class PluginDocumentOperations
     {
         cancellationToken.ThrowIfCancellationRequested();
         long generation = m_connection.Snapshot.Generation;
-        if (document.Adapter is not null
-            && (m_connection.CurrentSession is null || state.SubscriptionGeneration != generation))
+        if (document.Adapter is not null &&
+            (m_connection.CurrentSession is null || state.SubscriptionGeneration != generation))
         {
             await document.DetachAdapterAsync().ConfigureAwait(true);
             state.SubscriptionGeneration = -1;
@@ -165,8 +166,8 @@ internal sealed class PluginDocumentOperations
         {
             return;
         }
-        if (!m_connection.IsConnected
-            && !await WaitForConnectionAvailabilityAsync(generation, cancellationToken).ConfigureAwait(true))
+        if (!m_connection.IsConnected &&
+            !await WaitForConnectionAvailabilityAsync(generation, cancellationToken).ConfigureAwait(true))
         {
             return;
         }
@@ -183,8 +184,10 @@ internal sealed class PluginDocumentOperations
         }
         finally
         {
-            if (!attached || cancellationToken.IsCancellationRequested || m_connection.CurrentSession is null
-                || m_connection.Snapshot.Generation != generation)
+            if (!attached ||
+                cancellationToken.IsCancellationRequested ||
+                m_connection.CurrentSession is null ||
+                m_connection.Snapshot.Generation != generation)
             {
                 await document.DetachAdapterAsync().ConfigureAwait(true);
                 state.SubscriptionGeneration = -1;
@@ -297,20 +300,26 @@ internal sealed record SubscriptionDocumentState(
         {
             throw new FormatException($"Unknown monitor visualization '{tab.AnimationMode}'.");
         }
-        if (!double.IsFinite(tab.PublishingInterval.Milliseconds) || tab.PublishingInterval.Milliseconds < 0
-            || !double.IsFinite(tab.AnimationTimeScale) || tab.AnimationTimeScale is < 0.125 or > 8
-            || tab.DisplayModeIndex is < 0 or > 6 || tab.Items is null)
+        if (!double.IsFinite(tab.PublishingInterval.Milliseconds) ||
+            tab.PublishingInterval.Milliseconds < 0 ||
+            !double.IsFinite(tab.AnimationTimeScale) ||
+            tab.AnimationTimeScale is < 0.125 or > 8 ||
+            tab.DisplayModeIndex is < 0 or > 6 ||
+            tab.Items is null)
         {
             throw new FormatException("The monitor has invalid publishing, visualization or item settings.");
         }
         foreach (SessionFile.ItemSnapshot item in tab.Items)
         {
-            if (!double.IsFinite(item.SamplingInterval.Milliseconds) || item.SamplingInterval.Milliseconds < -1
-                || !Enum.IsDefined((MonitoringMode)item.MonitoringMode)
-                || item.Filter is { } filter && (!Enum.IsDefined(filter.Trigger)
-                    || filter.DeadbandType > (uint)DeadbandType.Percent || !double.IsFinite(filter.DeadbandValue)
-                    || filter.DeadbandValue < 0
-                    || filter.DeadbandType == (uint)DeadbandType.Percent && filter.DeadbandValue > 100))
+            if (!double.IsFinite(item.SamplingInterval.Milliseconds) ||
+                item.SamplingInterval.Milliseconds < -1 ||
+                !Enum.IsDefined((MonitoringMode)item.MonitoringMode) ||
+                item.Filter is { } filter &&
+                    (!Enum.IsDefined(filter.Trigger) ||
+                        filter.DeadbandType > (uint)DeadbandType.Percent ||
+                    !double.IsFinite(filter.DeadbandValue) ||
+                        filter.DeadbandValue < 0 ||
+                        filter.DeadbandType == (uint)DeadbandType.Percent && filter.DeadbandValue > 100))
             {
                 throw new FormatException("A monitored item has invalid sampling, mode or filter settings.");
             }

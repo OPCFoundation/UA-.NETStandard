@@ -104,8 +104,10 @@ namespace Opc.Ua.PackML.Tests
     {
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => m_ticks;
+
         public override DateTimeOffset GetUtcNow() =>
             new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(m_ticks);
+
         public void Advance(TimeSpan amount) => m_ticks += amount.Ticks;
         private long m_ticks;
     }
@@ -117,12 +119,14 @@ namespace Opc.Ua.PackML.Tests
         public int Saves { get; private set; }
         public Exception? SaveException { get; set; }
         public Func<CancellationToken, ValueTask>? SaveCallback { get; set; }
+
         public ValueTask<PackMLAdministrationSnapshot?> LoadAsync(CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Loads++;
             return new(Snapshot);
         }
+
         public async ValueTask SaveAsync(
             PackMLAdministrationSnapshot snapshot, CancellationToken cancellationToken = default)
         {

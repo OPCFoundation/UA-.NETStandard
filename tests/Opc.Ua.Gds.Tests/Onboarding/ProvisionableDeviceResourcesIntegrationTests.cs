@@ -583,7 +583,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             {
                 try
                 {
-                    if (sessionActive && server is not null && requestHeader is not null &&
+                    if (sessionActive &&
+                        server is not null &&
+                        requestHeader is not null &&
                         secureChannelContext is not null)
                     {
                         requestHeader.Timestamp = DateTimeUtc.Now;
@@ -1085,7 +1087,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 matches,
                 Has.Count.EqualTo(1),
                 $"Expected one {name} reference; found " +
-                    string.Join(", ", matches.Select(reference => reference.NodeId)));
+                string.Join(", ", matches.Select(reference => reference.NodeId)));
             return matches[0];
         }
 

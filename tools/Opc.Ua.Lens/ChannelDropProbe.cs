@@ -35,7 +35,7 @@ internal static class ChannelDropProbe
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
-            SingleWriter = true,
+            SingleWriter = true
         }, _ => Interlocked.Increment(ref dropped));
 
         // CanCount must be supported on this channel.

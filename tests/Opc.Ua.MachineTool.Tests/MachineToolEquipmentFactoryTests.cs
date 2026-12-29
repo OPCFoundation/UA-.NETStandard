@@ -410,6 +410,5 @@ namespace Opc.Ua.MachineTool.Tests
                 Assert.That(resource.WorkCompleted, Is.True);
             }
         }
-
     }
 }

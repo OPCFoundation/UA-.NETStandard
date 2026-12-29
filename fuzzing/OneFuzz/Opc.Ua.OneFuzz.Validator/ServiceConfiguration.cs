@@ -179,7 +179,8 @@ namespace Opc.Ua.OneFuzz
                     JsonContract.String(fuzzer, "Method"));
                 if (entry.GetProperty("Skip").GetBoolean() ||
                     JsonContract.String(fuzzer, "$type") != "libfuzzerDotNet" ||
-                    !actual.Add(key) || !expected.TryGetValue(key, out var pair))
+                    !actual.Add(key) ||
+                    !expected.TryGetValue(key, out var pair))
                 {
                     throw new InvalidDataException($"Skipped, duplicate, or unexpected configured callback: {key}");
                 }
@@ -270,7 +271,8 @@ namespace Opc.Ua.OneFuzz
                     OwnershipString(coverage, "PipelineId"),
                     NumberStyles.None,
                     CultureInfo.InvariantCulture,
-                    out long pipelineId) || pipelineId <= 0)
+                    out long pipelineId) ||
+                pipelineId <= 0)
             {
                 throw new InvalidDataException("A positive supplied coverage PipelineId is required.");
             }
@@ -410,7 +412,8 @@ namespace Opc.Ua.OneFuzz
         private static bool IsContainerName(string value)
         {
             return value.Length is >= 3 and <= 63 &&
-                char.IsAsciiLetterOrDigit(value[0]) && char.IsAsciiLetterOrDigit(value[^1]) &&
+                char.IsAsciiLetterOrDigit(value[0]) &&
+                char.IsAsciiLetterOrDigit(value[^1]) &&
                 !value.Contains("--", StringComparison.Ordinal) &&
                 value.All(static c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
         }

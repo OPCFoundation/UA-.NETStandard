@@ -2033,9 +2033,10 @@ namespace Opc.Ua
                             out byte encoding))
                         {
                             JsonElement uaBody = GetPropertyElement(JsonProperties.UaBody);
-                            if (!m_undefinedIndexesAreUnknown && ExtensionObjectCaptureBase.TrySelectPolicy(
-                                this, typeId, fieldName, inVariant, typed: false,
-                                out IExtensionObjectCapturePolicy? policy))
+                            if (!m_undefinedIndexesAreUnknown &&
+                                ExtensionObjectCaptureBase.TrySelectPolicy(
+                                    this, typeId, fieldName, inVariant, typed: false,
+                                    out IExtensionObjectCapturePolicy? policy))
                             {
                                 value = ReadOpaqueBody(policy, typeId, encoding, element, uaBody);
                                 return true;
@@ -2327,7 +2328,8 @@ namespace Opc.Ua
         /// </summary>
         private bool MustRethrowBodyError(Exception ex)
         {
-            return m_options.ParseStrict || Context is ServiceMessageContext { IsRetainedDecode: true } ||
+            return m_options.ParseStrict ||
+                Context is ServiceMessageContext { IsRetainedDecode: true } ||
                 (ex is ServiceResultException sre &&
                     sre.StatusCode == StatusCodes.BadEncodingLimitsExceeded);
         }
@@ -5199,8 +5201,9 @@ namespace Opc.Ua
                     m_wrappers = m_outerWrappers
                 };
                 JsonElement body = decoder.Root;
-                if (!decoder.m_options.ParseStrict && decoder.GetPropertyElement(JsonProperties.UaBody) is
-                    { ValueKind: not JsonValueKind.Undefined } uaBody)
+                if (!decoder.m_options.ParseStrict &&
+                    decoder.GetPropertyElement(JsonProperties.UaBody) is
+                        { ValueKind: not JsonValueKind.Undefined } uaBody)
                 {
                     body = uaBody;
                     decoder.m_outerDepth++;

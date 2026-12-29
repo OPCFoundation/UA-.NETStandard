@@ -186,8 +186,8 @@ namespace Opc.Ua.History.Tests.Compliance
             // history is empty; any other Bad status is a failed read.
             Assert.That(
                 StatusCode.IsNotBad(result.StatusCode) ||
-                    result.StatusCode.Code == StatusCodes.BadNoData.Code ||
-                    result.StatusCode.Code == StatusCodes.BadBoundNotFound.Code,
+                result.StatusCode.Code == StatusCodes.BadNoData.Code ||
+                result.StatusCode.Code == StatusCodes.BadBoundNotFound.Code,
                 Is.True,
                 $"history read failed: {result.StatusCode}");
             return [];

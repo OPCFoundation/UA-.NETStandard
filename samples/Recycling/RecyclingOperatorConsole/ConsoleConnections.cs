@@ -92,6 +92,7 @@ internal sealed class ConsoleConnections(IServiceProvider services, ConsoleOptio
 
     /// <summary>Single-flight certificate/trust initialization.</summary>
     private readonly SemaphoreSlim m_initialization = new(1, 1);
+
     /// <summary>Whether explicit trust stores have been applied.</summary>
     private bool m_initialized;
 }

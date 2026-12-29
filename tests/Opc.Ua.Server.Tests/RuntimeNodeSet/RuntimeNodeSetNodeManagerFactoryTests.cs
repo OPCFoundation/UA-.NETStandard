@@ -43,7 +43,9 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
                 "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">\r\n" +
                 "  <Models>\r\n" +
-                "    <Model ModelUri=\"" + modelUri + "\" />\r\n" +
+                "    <Model ModelUri=\"" +
+                modelUri +
+                "\" />\r\n" +
                 "  </Models>\r\n" +
                 "</UANodeSet>";
         }
@@ -54,8 +56,12 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
                 "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">\r\n" +
                 "  <Models>\r\n" +
-                "    <Model ModelUri=\"" + ownUri + "\">\r\n" +
-                "      <RequiredModel ModelUri=\"" + requiresUri + "\" />\r\n" +
+                "    <Model ModelUri=\"" +
+                ownUri +
+                "\">\r\n" +
+                "      <RequiredModel ModelUri=\"" +
+                requiresUri +
+                "\" />\r\n" +
                 "    </Model>\r\n" +
                 "  </Models>\r\n" +
                 "</UANodeSet>";
@@ -383,9 +389,15 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
                 "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">\r\n" +
                 "  <Models>\r\n" +
-                "    <Model ModelUri=\"" + kUriA + "\" />\r\n" +
-                "    <Model ModelUri=\"" + kUriB + "\">\r\n" +
-                "      <RequiredModel ModelUri=\"" + kUriA + "\" />\r\n" +
+                "    <Model ModelUri=\"" +
+                kUriA +
+                "\" />\r\n" +
+                "    <Model ModelUri=\"" +
+                kUriB +
+                "\">\r\n" +
+                "      <RequiredModel ModelUri=\"" +
+                kUriA +
+                "\" />\r\n" +
                 "    </Model>\r\n" +
                 "  </Models>\r\n" +
                 "</UANodeSet>";

@@ -282,7 +282,8 @@ namespace Opc.Ua
                 {
                     RecordTimeInQueue(queued.EnqueueTimestamp);
                     CancellationToken ct = m_stopToken;
-                    if (ct.IsCancellationRequested || Volatile.Read(ref m_stopped) ||
+                    if (ct.IsCancellationRequested ||
+                        Volatile.Read(ref m_stopped) ||
                         queued.CancellationToken.IsCancellationRequested)
                     {
                         RejectRequest(
@@ -378,7 +379,8 @@ namespace Opc.Ua
                 {
                     lock (m_workerGate)
                     {
-                        if (!m_stopped && m_totalThreadCount < m_maxThreadCount &&
+                        if (!m_stopped &&
+                            m_totalThreadCount < m_maxThreadCount &&
                             m_activeThreadCount >= m_totalThreadCount)
                         {
                             Interlocked.Increment(ref m_totalThreadCount);
@@ -464,7 +466,8 @@ namespace Opc.Ua
                         var queued = new QueuedRequest(
                             entry.Request, entry.EnqueueTimestamp, entry.CancellationToken);
                         RecordTimeInQueue(queued.EnqueueTimestamp);
-                        if (ct.IsCancellationRequested || Volatile.Read(ref m_stopped) ||
+                        if (ct.IsCancellationRequested ||
+                            Volatile.Read(ref m_stopped) ||
                             queued.CancellationToken.IsCancellationRequested)
                         {
                             entry.Dispose();

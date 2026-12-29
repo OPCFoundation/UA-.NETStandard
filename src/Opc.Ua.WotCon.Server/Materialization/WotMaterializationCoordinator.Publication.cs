@@ -52,7 +52,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// </summary>
         public ArrayOf<WoTAtomicityEnum> SupportedAtomicities =>
             m_registry is IWotInvocationRegistryPublicationService { SupportsPreparedPublication: true } &&
-                m_sourceHost is IWotInvocationProjectionHost source
+            m_sourceHost is IWotInvocationProjectionHost source
                 ? [.. source.SupportedAtomicities] : [];
 
         /// <summary>
@@ -104,8 +104,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     .SelectMany(closure => closure.ActivationMembers.ToList()).Select(member => member.Xid),
                     StringComparer.Ordinal);
                 bool blocked = unit.ToList().SelectMany(closure => closure.Dependencies).Any(edge =>
-                    edge.Resolved && edge.TargetXid is { } target && activation.Contains(target) &&
-                    !unitXids.Contains(target) && !satisfied.Contains(target));
+                    edge.Resolved &&
+                    edge.TargetXid is { } target &&
+                    activation.Contains(target) &&
+                    !unitXids.Contains(target) &&
+                    !satisfied.Contains(target));
                 if (blocked)
                 {
                     foreach (WotResource member in unit.ToList()
@@ -181,10 +184,13 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 rows.Clear();
                 foreach (WoTResourceLoadResultDataType row in unique)
                 {
-                    if (row.Outcome == WoTOutcomeEnum.Failed && preview.Projections.Any(projection =>
-                        projection.GroupId == row.GroupId && projection.ResourceId == row.ResourceId &&
-                        projection.LoadState == WoTLoadStateEnum.Unloaded && projection.ActiveVersionId is null &&
-                        !projection.RetainPreviousActiveVersion))
+                    if (row.Outcome == WoTOutcomeEnum.Failed &&
+                        preview.Projections.Any(projection =>
+                            projection.GroupId == row.GroupId &&
+                        projection.ResourceId == row.ResourceId &&
+                            projection.LoadState == WoTLoadStateEnum.Unloaded &&
+                        projection.ActiveVersionId is null &&
+                            !projection.RetainPreviousActiveVersion))
                     {
                         row.Outcome = WoTOutcomeEnum.Skipped;
                         row.Phase = WoTPhaseEnum.Activation;
@@ -320,7 +326,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             bool failed = staged.Summary.Failed != 0;
             bool dryRun = request.DryRun;
             bool changed = capture.Changes.Count != 0 ||
-                capture.ViewUpdates.Count != 0 || capture.ViewRemovals.Count != 0;
+                capture.ViewUpdates.Count != 0 ||
+                capture.ViewRemovals.Count != 0;
             if (failed || !changed && mutation is null)
             {
                 if (failed)
@@ -347,8 +354,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 foreach (WotMaterializationEventArgs change in capture.Events)
                 {
-                    if (!dryRun && change.Kind is (WotMaterializationEventKind.ValidationFailure or
-                        WotMaterializationEventKind.LoadFailure or WotMaterializationEventKind.BindingFailure))
+                    if (!dryRun &&
+                        change.Kind is (WotMaterializationEventKind.ValidationFailure or
+                            WotMaterializationEventKind.LoadFailure or WotMaterializationEventKind.BindingFailure))
                     {
                         RaiseEvent(CopyEvent(change, m_generation, request.RequestId));
                     }
@@ -598,7 +606,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     m_publicationRecoveryRequired = true;
                     AddCommittedWarning(staged,
-                        "Committed durability warning: " + durabilityWarning.Message + " " +
+                        "Committed durability warning: " +
+                        durabilityWarning.Message +
+                        " " +
                         DescribeCommittedFailure(durabilityWarning.PersistenceFailure));
                 }
                 if (prepared.CleanupFailure is { } cleanupFailure)
@@ -734,8 +744,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 bool mutated = mutation is not null &&
                     mutation.Previous.FindResource(groupId, resourceId) is { } previous &&
                     mutation.ChangedResourceXids.Contains(previous.Xid);
-                if (!mutated && !capture.Projections.Any(projection =>
-                    projection.GroupId == groupId && projection.ResourceId == resourceId))
+                if (!mutated &&
+                    !capture.Projections.Any(projection =>
+                        projection.GroupId == groupId && projection.ResourceId == resourceId))
                 {
                     continue;
                 }
@@ -788,7 +799,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             for (int index = 0; index < capture.Projections.Count; index++)
             {
                 WotResourceProjection projection = capture.Projections[index];
-                if (projection.RetainPreviousActiveVersion || projection.ActiveVersionId is null ||
+                if (projection.RetainPreviousActiveVersion ||
+                    projection.ActiveVersionId is null ||
                     projection.LoadState != WoTLoadStateEnum.Active)
                 {
                     continue;
@@ -883,9 +895,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 WotDependencySnapshot? attempt = attempted is null ? null : new WotDependencySnapshot(
                     attempted.SourceVersionId, m_generation, attempted.RequestId, attempted.ResolvedAt, false,
                     attempted.EffectiveInputDigest, attempted.Edges, attempted.Targets);
-                bool active = previous.ActiveVersionId is not null && m_closures.Values.Any(closure =>
-                    closure.Members.Any(member => member.Xid == previous.Xid &&
-                        member.VersionId == previous.ActiveVersionId));
+                bool active = previous.ActiveVersionId is not null &&
+                    m_closures.Values.Any(closure =>
+                        closure.Members.Any(member => member.Xid == previous.Xid &&
+                            member.VersionId == previous.ActiveVersionId));
                 observations.Add(new WotResourceProjection(
                     projection.GroupId, projection.ResourceId,
                     active ? WoTLoadStateEnum.Active :

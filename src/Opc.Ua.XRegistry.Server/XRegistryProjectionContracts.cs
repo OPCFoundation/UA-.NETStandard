@@ -796,6 +796,7 @@ namespace Opc.Ua.XRegistry.Server
         /// remain ordered by their caller.
         /// </summary>
         public Func<Func<CancellationToken, ValueTask>, CancellationToken, ValueTask>?
-            ProjectionDispatcher { get; init; }
+            ProjectionDispatcher
+        { get; init; }
     }
 }

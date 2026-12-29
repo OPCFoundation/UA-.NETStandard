@@ -85,8 +85,9 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
         Attributes = new NodeAttributesViewModel(telemetry, Connection, m_dispatcher, () => OfflineAddressSpace);
         References = new ReferencesViewModel(telemetry, Connection, m_dispatcher, () => OfflineAddressSpace);
         m_documentOperations = documentOperations ?? new PluginDocumentOperations(Connection);
-        Workspace = workspace ?? new DocumentWorkspace<IPlugin>(
-            m_log, m_dispatcher, m_documentOperations.SynchronizeConnectionAsync);
+        Workspace = workspace ??
+            new DocumentWorkspace<IPlugin>(
+                m_log, m_dispatcher, m_documentOperations.SynchronizeConnectionAsync);
         Commands = commands ?? new CommandRegistry();
         m_pluginHost = new PluginHost(this, Connection, Browser, telemetry, capabilities, pluginFactory, Captures);
 
@@ -233,6 +234,7 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
     public NodeViewModel? SelectedNode => m_selectedNode;
     public ArrayOf<(NodeId NodeId, string DisplayName)> SelectionVariables { get; private set; } = [];
     public ResourceMonitorHost? ResourceMonitor { get; set; }
+
     public (double Cpu, double MemMiB) ResourceSample
         => ResourceMonitor?.LastSample ?? (double.NaN, double.NaN);
 
@@ -262,6 +264,7 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
 
     public bool ShowAttributes
         => AttributesPanelMode is SidePanelMode.AttrsOnly or SidePanelMode.AttrsAndRefs;
+
     public bool ShowReferences
         => AttributesPanelMode is SidePanelMode.AttrsAndRefs or SidePanelMode.RefsOnly;
 
@@ -288,8 +291,8 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
         }
     }
 
-    private bool CanChangeEngine => m_disposal is null
-        && Connection.Snapshot.Phase != ConnectionPhase.Connecting;
+    private bool CanChangeEngine => m_disposal is null &&
+        Connection.Snapshot.Phase != ConnectionPhase.Connecting;
 
     public PluginHost CreatePluginHost() => m_pluginHost;
 
@@ -318,8 +321,9 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
     {
         var seed = new ToolSeed(
             seedEventSource, seedPickTarget, seedRegisteredApp, seedDiscoveryEndpoint, seedBenchNode);
-        if (kind == PluginKind.SubscriptionBench && seedBenchNode is not null
-            && Tabs.OfType<SubscriptionBenchPlugin>().LastOrDefault() is { } existing)
+        if (kind == PluginKind.SubscriptionBench &&
+            seedBenchNode is not null &&
+            Tabs.OfType<SubscriptionBenchPlugin>().LastOrDefault() is { } existing)
         {
             Workspace.Activate(existing);
             await Workspace.ConfigureAsync(
@@ -400,8 +404,8 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
             await RestoreWorkspaceAsync(file).ConfigureAwait(true);
             return;
         }
-        if (!Enum.TryParse(file.Engine, ignoreCase: true, out SubscriptionEngineKind engine)
-            || !Enum.IsDefined(engine))
+        if (!Enum.TryParse(file.Engine, ignoreCase: true, out SubscriptionEngineKind engine) ||
+            !Enum.IsDefined(engine))
         {
             throw new FormatException($"Unknown subscription engine '{file.Engine}'.");
         }
@@ -526,8 +530,9 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
                 return m_connectionWork.WaitAsync(cancellationToken);
             }
             ConnectionSnapshot snapshot = Connection.Snapshot;
-            if (snapshot == m_queuedConnectionSnapshot
-                && !m_connectionWork.IsCanceled && !m_connectionWork.IsFaulted)
+            if (snapshot == m_queuedConnectionSnapshot &&
+                !m_connectionWork.IsCanceled &&
+                !m_connectionWork.IsFaulted)
             {
                 return m_connectionWork.WaitAsync(cancellationToken);
             }
@@ -736,8 +741,8 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
                     ConnectCommand.Cancel();
                     await Connection.CancelAsync().ConfigureAwait(true);
                 }),
-                () => !Workspace.IsClosing
-                    && (ConnectCommand.IsRunning || Connection.Snapshot.Phase == ConnectionPhase.Connecting)),
+                () => !Workspace.IsClosing &&
+                    (ConnectCommand.IsRunning || Connection.Snapshot.Phase == ConnectionPhase.Connecting)),
             new(
                 "connection.change-engine", CommandScope.Connection, "Change subscription engine", null,
                 ToggleEngineCommand, () => !Workspace.IsClosing),
@@ -951,8 +956,8 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
                             Commands.Refresh();
                         }, cancellationToken).ConfigureAwait(false);
                     }
-                    catch (Exception error) when (Workspace.IsClosing
-                        && error is OperationCanceledException or ObjectDisposedException)
+                    catch (Exception error) when (Workspace.IsClosing &&
+                        error is OperationCanceledException or ObjectDisposedException)
                     {
                         await Workspace.DisposeAsync().ConfigureAwait(false);
                     }
@@ -1010,16 +1015,16 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
             cancellationToken.ThrowIfCancellationRequested();
             await m_dispatcher.InvokeAsync(async () =>
             {
-                if (snapshot.Generation != Connection.Snapshot.Generation
-                    || !ReferenceEquals(expectedSession, Connection.CurrentSession))
+                if (snapshot.Generation != Connection.Snapshot.Generation ||
+                    !ReferenceEquals(expectedSession, Connection.CurrentSession))
                 {
                     return;
                 }
                 RefreshConnectionPresentation(Connection.Snapshot);
                 await Workspace.SynchronizeConnectionAsync(cancellationToken).ConfigureAwait(true);
                 cancellationToken.ThrowIfCancellationRequested();
-                if (snapshot.Generation != Connection.Snapshot.Generation
-                    || !ReferenceEquals(expectedSession, Connection.CurrentSession))
+                if (snapshot.Generation != Connection.Snapshot.Generation ||
+                    !ReferenceEquals(expectedSession, Connection.CurrentSession))
                 {
                     return;
                 }
@@ -1188,9 +1193,9 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
                     {
                         return;
                     }
-                    if (response.Results.Count > 0
-                        && !StatusCode.IsBad(response.Results[0].StatusCode)
-                        && response.Results[0].WrappedValue.TryGetValue(out byte access))
+                    if (response.Results.Count > 0 &&
+                        !StatusCode.IsBad(response.Results[0].StatusCode) &&
+                        response.Results[0].WrappedValue.TryGetValue(out byte access))
                     {
                         CanWriteVariable = (access & AccessLevels.CurrentWrite) != 0;
                     }
@@ -1347,8 +1352,8 @@ internal sealed partial class MainViewModel : ObservableObject, IPluginWorkspace
                         {
                             // Startup errors have already surfaced to the desktop adapter.
                             await startup.ConfigureAwait(
-                                ConfigureAwaitOptions.ContinueOnCapturedContext
-                                    | ConfigureAwaitOptions.SuppressThrowing);
+                                ConfigureAwaitOptions.ContinueOnCapturedContext |
+                                ConfigureAwaitOptions.SuppressThrowing);
                         }
                         if (ResourceMonitor is { } monitor)
                         {

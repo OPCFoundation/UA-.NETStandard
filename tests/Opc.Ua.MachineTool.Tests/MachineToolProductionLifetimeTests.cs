@@ -314,7 +314,10 @@ namespace Opc.Ua.MachineTool.Tests
             };
             job = job with
             {
-                Phase = MachineToolProductionPhase.Running, PartsCompleted = 1, PartsGood = 1, PartSets = [set]
+                Phase = MachineToolProductionPhase.Running,
+                PartsCompleted = 1,
+                PartsGood = 1,
+                PartSets = [set]
             };
             initial = initial with { Production = initial.Production with { Jobs = [job] } };
             var provider = new InMemoryMachineToolProvider(initial);
@@ -324,8 +327,11 @@ namespace Opc.Ua.MachineTool.Tests
                 .WithProvider(provider)
                 .WithProduction(new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.DynamicProductionPlan |
-                        MachineToolFeatures.ProductionParts | MachineToolFeatures.ProductionStatistics,
+
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.DynamicProductionPlan |
+                        MachineToolFeatures.ProductionParts |
+                        MachineToolFeatures.ProductionStatistics,
                     CreatePartAsync = (context, parent, name, _) =>
                         new ValueTask<MachineToolProductionNode<ProductionPartState>>(
                             new MachineToolProductionNode<ProductionPartState>(

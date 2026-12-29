@@ -831,7 +831,6 @@ namespace Opc.Ua.Gds.Server.Hosting
                     request);
             }
 
-
             /// <summary>
             /// Gets or sets the registrar's optional argument-specific certificate authorization.
             /// </summary>
@@ -902,7 +901,6 @@ namespace Opc.Ua.Gds.Server.Hosting
                     server.IdentityRegistry.RegisterAugmenter(augmenter);
                 }
             }
-
 
             protected override async ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
                 IServerInternal server,
@@ -990,7 +988,8 @@ namespace Opc.Ua.Gds.Server.Hosting
                             : new DefaultManagedApplicationsNodeManager(
                                 server,
                                 configuration,
-                                m_store ?? throw new InvalidOperationException(
+                                m_store ??
+                                throw new InvalidOperationException(
                                     "The configuration data store was not configured."));
                         IAsyncNodeManager result = await new ValueTask<IAsyncNodeManager>(manager).ConfigureAwait(false);
                         manager = null;

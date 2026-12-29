@@ -121,7 +121,7 @@ namespace Microsoft.Extensions.DependencyInjection
                     reservations.Add(new TrustedResourceReservation(
                         ParseIsolationEnum<ResourceIsolationStage>(reservation, "Stage"),
                         ReadIsolationLong(reservation, "Reserved") ??
-                            throw new ArgumentException("A trusted reservation requires Reserved."),
+                        throw new ArgumentException("A trusted reservation requires Reserved."),
                         ReadIsolationLong(reservation, "HardLimit")));
                 }
                 owners.Add(new TrustedResourceOwnerOptions

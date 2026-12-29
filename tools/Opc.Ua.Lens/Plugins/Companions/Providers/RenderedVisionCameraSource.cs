@@ -33,6 +33,7 @@ namespace UaLens.Plugins.Companions.Providers
         /// </summary>
         Task<ArrayOf<RenderedVisionCamera>> DiscoverAsync(
             CompanionContext context, CancellationToken cancellationToken);
+
         /// <summary>
         /// Rejects stale or reclassified sensor identities before accepting local frame evidence.
         /// </summary>

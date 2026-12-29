@@ -193,10 +193,12 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             /// Gets a value indicating whether traversal replaces integer values and extension objects.
             /// </summary>
             public bool Replace { get; init; }
+
             /// <summary>
             /// Gets field names in traversal order, including repeated array and matrix elements.
             /// </summary>
             public List<string> Fields { get; } = [];
+
             /// <summary>
             /// Gets the integer values seen before any replacements were applied.
             /// </summary>
@@ -247,22 +249,27 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             "VisitParentFields", "Selection", "Active", "One", "Data", "Many", "Data",
             "Grid", "Data", "Bodies", "Bodies"
         ];
+
         /// <summary>
         /// Integer values expected on the first traversal of the sample packet.
         /// </summary>
         private static readonly int[] s_originalValues = [1, 2, 3, 4];
+
         /// <summary>
         /// Integer values expected after the replacing visitor has updated each active field.
         /// </summary>
         private static readonly int[] s_updatedValues = [11, 12, 13, 14];
+
         /// <summary>
         /// Dimensions that distinguish the empty matrix from a missing field.
         /// </summary>
         private static readonly int[] s_emptyDimensions = [0, 3];
+
         /// <summary>
         /// Shape the visitor must preserve when replacing extension object elements.
         /// </summary>
         private static readonly int[] s_bodyDimensions = [1, 2, 1];
+
         /// <summary>
         /// Serialized names of the inherited and declared fields on the source-defined type.
         /// </summary>

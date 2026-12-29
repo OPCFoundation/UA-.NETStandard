@@ -1250,6 +1250,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthorization
         private const string kSession = "Prod-A";
         private const string kNoCaller = "No trusted MCP caller identity is available.";
         private const string kGrantDenied = "The caller has no grant for the IdentityAdministration capability.";
+
         private const string kRegistrationDenied =
             "The caller cannot replace, remove or borrow this UA session registration.";
 

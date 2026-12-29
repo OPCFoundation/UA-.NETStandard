@@ -78,11 +78,16 @@ internal static class ContinuityState
         {
             throw new FormatException("Select between 1 and 64 variable targets.");
         }
-        if (!double.IsFinite(dto.PublishingIntervalMs) || dto.PublishingIntervalMs is < 20 or > 60000 ||
-            !double.IsFinite(dto.SamplingIntervalMs) || dto.SamplingIntervalMs is < 0 or > 60000 ||
-            dto.QueueSize is < 1 or > 10000 || dto.KeepAliveCount is < 1 or > 1000 ||
-            dto.LifetimeCount < 3 * dto.KeepAliveCount || dto.LifetimeCount > 100000 ||
-            dto.ItemsPerPartition is < 1 or > MaxTargets || dto.DurableLifetimeHours is < 1 or > 168)
+        if (!double.IsFinite(dto.PublishingIntervalMs) ||
+            dto.PublishingIntervalMs is < 20 or > 60000 ||
+            !double.IsFinite(dto.SamplingIntervalMs) ||
+            dto.SamplingIntervalMs is < 0 or > 60000 ||
+            dto.QueueSize is < 1 or > 10000 ||
+            dto.KeepAliveCount is < 1 or > 1000 ||
+            dto.LifetimeCount < 3 * dto.KeepAliveCount ||
+            dto.LifetimeCount > 100000 ||
+            dto.ItemsPerPartition is < 1 or > MaxTargets ||
+            dto.DurableLifetimeHours is < 1 or > 168)
         {
             throw new FormatException("Continuity settings exceed the bounded lab limits.");
         }
@@ -91,8 +96,10 @@ internal static class ContinuityState
         for (int i = 0; i < targets.Length; i++)
         {
             string text = dto.Targets[i];
-            if (string.IsNullOrWhiteSpace(text) || text.Length > 2048 ||
-                !ExpandedNodeId.TryParse(text, out ExpandedNodeId target) || target.IsNull ||
+            if (string.IsNullOrWhiteSpace(text) ||
+                text.Length > 2048 ||
+                !ExpandedNodeId.TryParse(text, out ExpandedNodeId target) ||
+                target.IsNull ||
                 target.ServerIndex != 0 ||
                 (target.NamespaceIndex != 0 && string.IsNullOrEmpty(target.NamespaceUri)))
             {

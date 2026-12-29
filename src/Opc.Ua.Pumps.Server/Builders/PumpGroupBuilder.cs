@@ -75,7 +75,8 @@ namespace Opc.Ua.Pumps.Server.Builders
         /// <inheritdoc/>
         public IPumpGroupBuilder Set(string browseName, Variant value)
         {
-            if (Node is DesignState && browseName == BrowseNames.PumpClass &&
+            if (Node is DesignState &&
+                browseName == BrowseNames.PumpClass &&
                 (!value.TryGetValue(out DeviceTypeEnum pumpClass) ||
                     (int)pumpClass is < 0 or > 6))
             {

@@ -146,8 +146,10 @@ namespace Opc.Ua.Gds.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(options));
             }
-            if (options.FinishRetryDelay < TimeSpan.Zero || options.FinishRetryDelay > TimeSpan.FromMinutes(1) ||
-                options.OperationTimeout <= TimeSpan.Zero || options.OperationTimeout > TimeSpan.FromDays(1) ||
+            if (options.FinishRetryDelay < TimeSpan.Zero ||
+                options.FinishRetryDelay > TimeSpan.FromMinutes(1) ||
+                options.OperationTimeout <= TimeSpan.Zero ||
+                options.OperationTimeout > TimeSpan.FromDays(1) ||
                 options.MaximumTrustListSize <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(options));
@@ -408,9 +410,11 @@ namespace Opc.Ua.Gds.Client
                             : null
                     };
                 }
-                if (identity == null || identity.SelectedIdentity.IsEmpty ||
+                if (identity == null ||
+                    identity.SelectedIdentity.IsEmpty ||
                     !request.IdentityOffer.Identities.Contains(identity.SelectedIdentity) ||
-                    identity.ApplicationId.IsNull || identity.MatchingTicket == null)
+                    identity.ApplicationId.IsNull ||
+                    identity.MatchingTicket == null)
                 {
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
                 }
@@ -851,7 +855,8 @@ namespace Opc.Ua.Gds.Client
             CancellationToken ct)
         {
             if (attempt.State != PullDcaNewKeyPairRecoveryState.Received ||
-                attempt.Certificate.IsEmpty || attempt.PrivateKeyPfx.IsEmpty)
+                attempt.Certificate.IsEmpty ||
+                attempt.PrivateKeyPfx.IsEmpty)
             {
                 PullDcaConnection.ClearPrivateKeyMaterial(attempt.PrivateKeyPfx);
                 throw new ServiceResultException(
@@ -915,8 +920,12 @@ namespace Opc.Ua.Gds.Client
             NodeId applicationId,
             PullDcaCertificateProfile profile)
         {
-            if (scope == null || scope.Registrar == null || scope.Registrar.EndpointUrl == null ||
-                registrar == null || registrar.EndpointUrl == null || scope.Profile == null ||
+            if (scope == null ||
+                scope.Registrar == null ||
+                scope.Registrar.EndpointUrl == null ||
+                registrar == null ||
+                registrar.EndpointUrl == null ||
+                scope.Profile == null ||
                 !scope.Registrar.EndpointUrl.Equals(registrar.EndpointUrl) ||
                 scope.Registrar.RegistrarId != registrar.RegistrarId ||
                 scope.Registrar.CertificateDirectoryId != registrar.CertificateDirectoryId ||
@@ -926,7 +935,8 @@ namespace Opc.Ua.Gds.Client
                 scope.ClientChannelCertificate.IsEmpty ||
                 scope.RegistrarChannelCertificate.IsEmpty ||
                 string.IsNullOrWhiteSpace(scope.RegistrarApplicationUri) ||
-                scope.NamespaceUris.IsNull || scope.NamespaceUris.Count == 0)
+                scope.NamespaceUris.IsNull ||
+                scope.NamespaceUris.Count == 0)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The key-pair recovery scope is incomplete or mismatched.");
@@ -939,7 +949,9 @@ namespace Opc.Ua.Gds.Client
         private static PullDcaNewKeyPairRecoveryAttempt SnapshotRecoveryAttempt(
             PullDcaNewKeyPairRecoveryAttempt attempt)
         {
-            if (attempt == null || attempt.Binding == null || attempt.Binding.Scope == null ||
+            if (attempt == null ||
+                attempt.Binding == null ||
+                attempt.Binding.Scope == null ||
                 attempt.Binding.AttemptId == Guid.Empty)
             {
                 throw new ServiceResultException(
@@ -961,7 +973,8 @@ namespace Opc.Ua.Gds.Client
             if (attempt.State == PullDcaNewKeyPairRecoveryState.Received &&
                 (attempt.Certificate.IsEmpty || attempt.PrivateKeyPfx.IsEmpty) ||
                 attempt.State != PullDcaNewKeyPairRecoveryState.Received &&
-                (!attempt.Certificate.IsEmpty || !attempt.PrivateKeyPfx.IsEmpty ||
+                (!attempt.Certificate.IsEmpty ||
+                    !attempt.PrivateKeyPfx.IsEmpty ||
                     attempt.IssuerCertificates.Count > 0))
             {
                 throw new ServiceResultException(
@@ -1258,8 +1271,10 @@ namespace Opc.Ua.Gds.Client
             {
                 throw new ArgumentNullException(nameof(registrar));
             }
-            if (registrar.EndpointUrl == null || !registrar.EndpointUrl.IsAbsoluteUri ||
-                registrar.RegistrarId.IsNull || registrar.CertificateDirectoryId.IsNull)
+            if (registrar.EndpointUrl == null ||
+                !registrar.EndpointUrl.IsAbsoluteUri ||
+                registrar.RegistrarId.IsNull ||
+                registrar.CertificateDirectoryId.IsNull)
             {
                 throw new ArgumentException("A registrar requires an absolute endpoint and resolved node identifiers.",
                     nameof(registrar));
@@ -1275,7 +1290,8 @@ namespace Opc.Ua.Gds.Client
             {
                 throw new ArgumentNullException(nameof(request));
             }
-            if (request.IdentityOffer == null || request.IdentityOffer.Identities.IsEmpty ||
+            if (request.IdentityOffer == null ||
+                request.IdentityOffer.Identities.IsEmpty ||
                 request.IdentityOffer.Identities.Contains(static identity => identity.IsEmpty))
             {
                 throw new ArgumentException("At least one non-empty identity must be offered.", nameof(request));
@@ -1303,7 +1319,8 @@ namespace Opc.Ua.Gds.Client
             for (int i = 0; i < applications.Length; i++)
             {
                 PullDcaManagedApplication application = managedApplications[i];
-                if (application == null || application.Application == null ||
+                if (application == null ||
+                    application.Application == null ||
                     !Uri.TryCreate(application.Application.ApplicationUri, UriKind.Absolute, out _) ||
                     (application.ProtocolUri?.Length != 0 &&
                         !Uri.TryCreate(application.ProtocolUri, UriKind.Absolute, out _)))

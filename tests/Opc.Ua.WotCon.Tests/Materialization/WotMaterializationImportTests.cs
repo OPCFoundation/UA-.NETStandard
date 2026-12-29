@@ -98,7 +98,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.DoesNotThrow(
                 () => reread.Import(context, nodes),
                 "A converted registry document has to be importable:" +
-                Environment.NewLine + Encoding.UTF8.GetString(xml));
+                Environment.NewLine +
+                Encoding.UTF8.GetString(xml));
             Assert.That(nodes, Is.Not.Empty);
         }
 

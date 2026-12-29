@@ -5,7 +5,6 @@
 // adds noise without a behavioural benefit. Disabled file-level for the suite.
 #pragma warning disable CA2007
 
-
 using System;
 using System.Collections.Generic;
 using System.Threading;

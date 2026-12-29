@@ -1408,6 +1408,7 @@ namespace Opc.Ua.Client.Tests
             Assert.That(observer.Outcomes, Is.Empty, "Nothing ended: the subscription lives on.");
             Assert.That(sent, Is.EqualTo(s_resentOnce), "Sent once on the new session; the transfer adds no duplicate.");
         }
+
         private static readonly uint[] s_resentOnce = [3u];
 
         private static readonly uint[] s_inFlightAndPending = [3u, 4u, 5u];
@@ -2503,8 +2504,10 @@ namespace Opc.Ua.Client.Tests
             }
 
             private readonly System.Collections.Concurrent.ConcurrentQueue<AcknowledgementOutcome> m_outcomes = new();
+
             private readonly TaskCompletionSource<bool> m_completion = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_outcomeCount;
         }
 

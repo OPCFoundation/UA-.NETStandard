@@ -55,7 +55,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
         {
             if (string.IsNullOrWhiteSpace(productInstanceUri) ||
                 !Uri.TryCreate(productInstanceUri, UriKind.Absolute, out _) ||
-                applicationId.IsNull || selectedIdentity.IsEmpty)
+                applicationId.IsNull ||
+                selectedIdentity.IsEmpty)
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidArgument);
             }
@@ -73,7 +74,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 foreach (DeviceRegistrarDevice device in m_devices.Values)
                 {
                     if (device.ProductInstanceUri != productInstanceUri &&
-                        (OwnsApplication(device, applicationId) || device.DcaCertificate == selectedIdentity ||
+                        (OwnsApplication(device, applicationId) ||
+                            device.DcaCertificate == selectedIdentity ||
                             device.PendingDcaCertificate == selectedIdentity))
                     {
                         throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
@@ -119,7 +121,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                                 SelectedIdentity = ByteString.From(candidate.SelectedIdentity.Span),
                                 CertificateIssuanceAllowed =
                                     (candidate.CertificateIssuanceAllowed &&
-                                        string.IsNullOrEmpty(device.SoftwareRevision)) || device.SoftwareStatus
+                                        string.IsNullOrEmpty(device.SoftwareRevision)) ||
+                                    device.SoftwareStatus
                             });
                         }
                     }
@@ -542,6 +545,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
 
         private readonly Lock m_lock = new();
         private readonly Dictionary<string, DeviceRegistrarDevice> m_devices = new(StringComparer.Ordinal);
+
         private readonly Dictionary<string, DeviceRegistrarIdentityCandidate> m_candidates =
             new(StringComparer.Ordinal);
     }

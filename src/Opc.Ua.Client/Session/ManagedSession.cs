@@ -78,7 +78,8 @@ namespace Opc.Ua.Client
             ServerRedundancyOptions redundancyOptions = serverRedundancy ?? new ServerRedundancyOptions();
             redundancyOptions.Validate();
             m_requireRedundancyPeerIdentity = redundancyHandler != null ||
-                enableTokenReuseFailover || redundancyOptions.ExpectedServerApplicationUri != null;
+                enableTokenReuseFailover ||
+                redundancyOptions.ExpectedServerApplicationUri != null;
             m_configuredRedundancyPeerUri = redundancyOptions.ExpectedServerApplicationUri;
             m_redundancyRefreshTimeout = redundancyOptions.RefreshTimeout;
             m_peerProbeTimeout = redundancyOptions.PeerDiscoveryTimeout;
@@ -338,8 +339,9 @@ namespace Opc.Ua.Client
                     options.Takeover ?? new SessionTakeoverOptions(),
                     options.Endpoint?.Description,
                     telemetry);
-                endpoint = options.Endpoint ?? CoreUtils.Clone(handoff.Session.ConfiguredEndpoint)
-                    ?? throw new ArgumentNullException(nameof(options), "The handoff has no endpoint.");
+                endpoint = options.Endpoint ??
+                    CoreUtils.Clone(handoff.Session.ConfiguredEndpoint)
+                        ?? throw new ArgumentNullException(nameof(options), "The handoff has no endpoint.");
             }
             else
             {
@@ -2819,7 +2821,7 @@ namespace Opc.Ua.Client
                 m_redundancyInfo = ApplyMemberConnections(
                     await refresh.WaitAsync(m_redundancyRefreshTimeout, m_timeProvider, ct)
                         .ConfigureAwait(false)
-                        ?? throw ServiceResultException.Unexpected("The redundancy handler returned no snapshot."),
+                    ?? throw ServiceResultException.Unexpected("The redundancy handler returned no snapshot."),
                     ConfiguredEndpoint);
                 if (m_redundancyInfo is { Mode: RedundancySupport.Transparent, CurrentServerId.Length: > 0 })
                 {
@@ -3203,7 +3205,8 @@ namespace Opc.Ua.Client
                     endpoint.ReverseConnect?.ServerUri ?? endpoint.Description.Server?.ApplicationUri,
                     waitCt).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested && budgetCts != null &&
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested &&
+                budgetCts != null &&
                 budgetCts.IsCancellationRequested)
             {
                 await WaitUntilBudgetExhaustedAsync(budget!, ct).ConfigureAwait(false);
@@ -3232,7 +3235,8 @@ namespace Opc.Ua.Client
         /// </summary>
         private async Task WaitUntilBudgetExhaustedAsync(IRetryBudget budget, CancellationToken ct)
         {
-            while (!budget.IsExhausted && budget.ElapsedSinceFirstAttempt > TimeSpan.Zero &&
+            while (!budget.IsExhausted &&
+                budget.ElapsedSinceFirstAttempt > TimeSpan.Zero &&
                 GetRemainingReconnectTime(budget) is TimeSpan remaining)
             {
                 await m_timeProvider.Delay(
@@ -3827,8 +3831,9 @@ namespace Opc.Ua.Client
             }
 
             // Retention and a close the worker already committed exclude each other.
-            bool retentionLost = retainServerSession && Interlocked.CompareExchange(
-                ref m_serverSessionFate, kServerSessionRetained, kServerSessionOpen) == kServerSessionClosing;
+            bool retentionLost = retainServerSession &&
+                Interlocked.CompareExchange(
+                    ref m_serverSessionFate, kServerSessionRetained, kServerSessionOpen) == kServerSessionClosing;
             await ReleaseResourcesAsync(completion, retainServerSession && !retentionLost).ConfigureAwait(false);
             if (retentionLost)
             {

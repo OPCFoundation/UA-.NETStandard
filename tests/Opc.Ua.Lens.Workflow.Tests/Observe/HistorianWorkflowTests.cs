@@ -22,7 +22,6 @@ namespace UaLens.Tests.Observe;
 [NonParallelizable]
 public sealed partial class HistorianWorkflowTests
 {
-
     [TestCase(false)]
     [TestCase(true)]
     [Platform("Win,Linux")]

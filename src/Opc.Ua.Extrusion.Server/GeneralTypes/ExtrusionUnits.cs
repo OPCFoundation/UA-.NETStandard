@@ -146,8 +146,9 @@ namespace Opc.Ua.Extrusion.Server
             {
                 return Celsius;
             }
-            if (path.Contains("Pressure", StringComparison.Ordinal) || path.Contains("Vacuum",
-                StringComparison.Ordinal))
+            if (path.Contains("Pressure", StringComparison.Ordinal) ||
+                path.Contains("Vacuum",
+                    StringComparison.Ordinal))
             {
                 return Bar;
             }

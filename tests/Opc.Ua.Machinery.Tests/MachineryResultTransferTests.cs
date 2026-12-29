@@ -396,7 +396,8 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(m_transfer.Calls[^1].InputArguments[0].TryGetValue(out uint handle), Is.True);
             Assert.That(handle, Is.EqualTo(m_transfer.Handle));
             Assert.That(m_transfer.Paths, Has.None.Matches<BrowsePath>(static path =>
-                path is not null && path.StartingNode == TransferHarness.FileId &&
+                path is not null &&
+                path.StartingNode == TransferHarness.FileId &&
                 path.RelativePath.Elements[0].TargetName.Name == "Close"));
             m_transfer.Session.Verify(session => session.Dispose(), Times.Never);
         }

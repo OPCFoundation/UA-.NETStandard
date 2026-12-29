@@ -177,6 +177,7 @@ namespace Opc.Ua.Sessions.Tests
                 }
             }
         }
+
         /// <summary>
         /// Gives the sysadmin identity a token expiration a fixed time after activation.
         /// </summary>

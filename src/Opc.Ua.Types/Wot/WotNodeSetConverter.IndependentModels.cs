@@ -558,6 +558,7 @@ namespace Opc.Ua.Wot
 
         private static readonly IComparer<string> s_namespaceUriComparer =
             Comparer<string>.Create(CompareNamespaceUris);
+
         private static readonly EncodeableFactory s_independentValueFactory = CreateIndependentValueFactory();
     }
 }

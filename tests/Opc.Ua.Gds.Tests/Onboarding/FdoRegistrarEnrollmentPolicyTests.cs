@@ -370,16 +370,22 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         /// <summary>The explicitly approved product instance.</summary>
         private const string Product = "urn:sample:product";
+
         /// <summary>The explicitly approved DCA application.</summary>
         private const string Application = "urn:sample:dca";
+
         /// <summary>The operator-approved DCA certificate subject.</summary>
         private const string Subject = "CN=Sample DCA";
+
         /// <summary>The wire-order Device GUID.</summary>
         private static readonly ByteString s_device = ByteString.From(new byte[16]);
+
         /// <summary>Attestation bytes already checked by the role.</summary>
         private static readonly ByteString s_attestation = ByteString.From(new byte[] { 1 });
+
         /// <summary>Request bytes already checked by the role.</summary>
         private static readonly ByteString s_csr = ByteString.From(new byte[] { 2 });
+
         /// <summary>A different leaf presented to the policy.</summary>
         private static readonly ByteString s_otherCertificate = ByteString.From(new byte[] { 4 });
     }

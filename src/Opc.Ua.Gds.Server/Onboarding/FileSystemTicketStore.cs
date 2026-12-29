@@ -220,7 +220,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     cancellationToken.ThrowIfCancellationRequested();
                     string id = ReadText(reader, buffer);
                     int length = reader.ReadInt32();
-                    if (id.Length == 0 || records.ContainsKey(id) || length < 0 ||
+                    if (id.Length == 0 ||
+                        records.ContainsKey(id) ||
+                        length < 0 ||
                         length > buffer.Length - buffer.Position)
                     {
                         throw new InvalidDataException("The ticket checkpoint record is invalid.");
@@ -347,8 +349,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
         {
             if (metadata.Kind is not (
                 TicketKind.Unspecified or TicketKind.DeviceIdentity or TicketKind.CompositeIdentity) ||
-                metadata.ManufacturerName == null || metadata.ModelName == null ||
-                metadata.SerialNumber == null || metadata.ProductInstanceUri == null)
+                metadata.ManufacturerName == null ||
+                metadata.ModelName == null ||
+                metadata.SerialNumber == null ||
+                metadata.ProductInstanceUri == null)
             {
                 throw new ArgumentException("Ticket metadata is invalid.", nameof(metadata));
             }

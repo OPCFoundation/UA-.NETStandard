@@ -97,8 +97,11 @@ namespace Opc.Ua.MachineTool.Tests
             await using var controller = new MachineToolProductionController(m_fixture.Context, machine,
                 new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
-                        MachineToolFeatures.ProductionStatistics | MachineToolFeatures.ProductionInterruptions,
+
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
+                        MachineToolFeatures.ProductionStatistics |
+                        MachineToolFeatures.ProductionInterruptions,
                     MaximumProgramsPerJob = 2,
                     MaximumTextLength = 64
                 }, TimeProvider.System);
@@ -147,7 +150,8 @@ namespace Opc.Ua.MachineTool.Tests
             await controller.InitializeAsync(initial).ConfigureAwait(false);
             var next = initial with
             {
-                Revision = 1, ActiveProgram = program with { Phase = to, TransitionSequence = 1 }
+                Revision = 1,
+                ActiveProgram = program with { Phase = to, TransitionSequence = 1 }
             };
             await controller.ApplyAsync(next).ConfigureAwait(false);
             FiniteTransitionVariableState transition = machine.Production!.ActiveProgram!.State!.LastTransition!;

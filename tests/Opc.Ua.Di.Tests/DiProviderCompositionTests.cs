@@ -242,7 +242,8 @@ namespace Opc.Ua.Di.Tests
             using ServiceProvider provider = services.BuildServiceProvider();
             IDiModelProvider[] resolved = provider.GetServices<IDiModelProvider>().ToArray();
             string[] namespaces = provider.GetRequiredService<DiNodeManagerFactory>()
-                .NamespacesUris.ToArray() ?? [];
+                .NamespacesUris.ToArray() ??
+                [];
 
             Assert.Multiple(() =>
             {

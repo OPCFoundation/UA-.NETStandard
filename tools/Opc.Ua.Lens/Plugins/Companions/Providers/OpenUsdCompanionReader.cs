@@ -90,8 +90,8 @@ internal sealed class OpenUsdCompanionReader : IOpenUsdCompanionReader
                 stageNodeId, [$"/{namespaceIndex}:Assets"], cancellationToken).ConfigureAwait(false);
         if (errors.Count == 1 &&
             (errors[0].StatusCode == StatusCodes.BadNoMatch ||
-             errors[0].StatusCode == StatusCodes.BadNotFound ||
-             errors[0].StatusCode == StatusCodes.BadNodeIdUnknown))
+                errors[0].StatusCode == StatusCodes.BadNotFound ||
+                errors[0].StatusCode == StatusCodes.BadNodeIdUnknown))
         {
             return [];
         }
@@ -159,7 +159,8 @@ internal sealed class OpenUsdCompanionReader : IOpenUsdCompanionReader
                     throw new ServiceResultException(values[valueIndex].StatusCode);
                 }
             }
-            if (!values[0].WrappedValue.TryGetValue(out string? identifier) || string.IsNullOrEmpty(identifier) ||
+            if (!values[0].WrappedValue.TryGetValue(out string? identifier) ||
+                string.IsNullOrEmpty(identifier) ||
                 !values[1].WrappedValue.TryGetValue(out OpenUsdAssetKind kind) ||
                 !values[2].WrappedValue.TryGetValue(out ByteString digest) ||
                 !values[3].WrappedValue.TryGetValue(out OpenUsdDigestAlgorithm algorithm))

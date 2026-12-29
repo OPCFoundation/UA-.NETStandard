@@ -816,7 +816,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         private string CreateTicketWithHeader(string ticketPayload, string headerJson)
         {
             string protectedText = Base64Url(Encoding.UTF8.GetBytes(headerJson));
-            byte[] input = Encoding.ASCII.GetBytes(protectedText + "." +
+            byte[] input = Encoding.ASCII.GetBytes(protectedText +
+                "." +
                 Base64Url(Encoding.UTF8.GetBytes(ticketPayload)));
             byte[] signature = Sign(m_rsaCertificate, "RS256", input, null, null);
             return EncodeEnvelope(

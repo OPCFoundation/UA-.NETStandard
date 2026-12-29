@@ -38,7 +38,8 @@ namespace Opc.Ua.Robotics.Client
                 ReferenceDescription reference = references[ii];
                 NodeId typeDefinition = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
                 NodeId nodeId = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
-                if (!nodeId.IsNull && !typeDefinition.IsNull &&
+                if (!nodeId.IsNull &&
+                    !typeDefinition.IsNull &&
                     await Session.NodeCache.IsTypeOfAsync(typeDefinition, wantedType, cancellationToken)
                         .ConfigureAwait(false))
                 {
@@ -436,7 +437,8 @@ namespace Opc.Ua.Robotics.Client
                 NodeId typeDefinition = ExpandedNodeId.ToNodeId(
                     references[ii].TypeDefinition, Session.NamespaceUris);
                 NodeId nodeId = ExpandedNodeId.ToNodeId(references[ii].NodeId, Session.NamespaceUris);
-                if (!nodeId.IsNull && !typeDefinition.IsNull &&
+                if (!nodeId.IsNull &&
+                    !typeDefinition.IsNull &&
                     await Session.NodeCache.IsTypeOfAsync(typeDefinition, wantedType, cancellationToken)
                         .ConfigureAwait(false))
                 {
@@ -1332,7 +1334,8 @@ namespace Opc.Ua.Robotics.Client
             int propertyIndex,
             LocalizedText fallback)
         {
-            if (propertyIndex < properties.Count && !properties[propertyIndex].IsNull &&
+            if (propertyIndex < properties.Count &&
+                !properties[propertyIndex].IsNull &&
                 values.TryGetValue(properties[propertyIndex], out DataValue value) &&
                 value.WrappedValue.TryGetValue(out LocalizedText text))
             {
@@ -1346,7 +1349,8 @@ namespace Opc.Ua.Robotics.Client
             Dictionary<NodeId, DataValue> values,
             int propertyIndex)
         {
-            if (propertyIndex < properties.Count && !properties[propertyIndex].IsNull &&
+            if (propertyIndex < properties.Count &&
+                !properties[propertyIndex].IsNull &&
                 values.TryGetValue(properties[propertyIndex], out DataValue value) &&
                 value.WrappedValue.TryGetValue(out string text))
             {

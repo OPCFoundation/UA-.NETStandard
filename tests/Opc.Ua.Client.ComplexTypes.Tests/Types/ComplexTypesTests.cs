@@ -338,6 +338,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
                 }
             }
         }
+
         private sealed class StructurePropertyHolder
         {
             public Argument Scalar { get; set; } = null!;

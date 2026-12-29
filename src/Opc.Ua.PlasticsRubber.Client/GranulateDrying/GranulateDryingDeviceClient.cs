@@ -74,7 +74,8 @@ namespace Opc.Ua.GranulateDrying.Client
             CancellationToken cancellationToken = default)
         {
             OperationTypeClient proxy = await Proxy.GetOperationAsync(m_context.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw new ServiceResultException(StatusCodes.BadNotSupported);
+                .ConfigureAwait(false) ??
+                throw new ServiceResultException(StatusCodes.BadNotSupported);
             return new GranulateDryingOperationClient(m_context, proxy);
         }
 
@@ -178,7 +179,9 @@ namespace Opc.Ua.GranulateDrying.Client
                 ReferenceDescription reference = references[index];
                 NodeId actual = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_context.Session.NamespaceUris);
                 NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, m_context.Session.NamespaceUris);
-                if (!node.IsNull && !actual.IsNull && seen.Add(node) &&
+                if (!node.IsNull &&
+                    !actual.IsNull &&
+                    seen.Add(node) &&
                     await m_context.Session.NodeCache.IsTypeOfAsync(actual, type,
                         cancellationToken).ConfigureAwait(false))
                 {

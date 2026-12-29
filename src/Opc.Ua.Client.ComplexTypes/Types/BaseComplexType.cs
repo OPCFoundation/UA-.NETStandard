@@ -348,7 +348,7 @@ namespace Opc.Ua.Client.ComplexTypes
                     // Variant as a null field; an XML matrix stays nil.)
                     if (variant.IsNull &&
                         (encoder.EncodingType == EncodingType.Binary ||
-                        (encoder.EncodingType == EncodingType.Xml && !property.TypeInfo.IsMatrix)))
+                            (encoder.EncodingType == EncodingType.Xml && !property.TypeInfo.IsMatrix)))
                     {
                         variant = Variant.CreateDefault(property.TypeInfo);
                     }

@@ -197,8 +197,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 .PrepareAsync([LifecycleChange.Add(factory)], cancellationToken)
                 .ConfigureAwait(false);
             await using var preparedLifetime = prepared.ConfigureAwait(false);
-            WotProjectionViewNodeManager candidate = factory.Created ?? throw new InvalidOperationException(
-                "The projection-view NodeManager factory did not create a NodeManager.");
+            WotProjectionViewNodeManager candidate = factory.Created ??
+                throw new InvalidOperationException(
+                    "The projection-view NodeManager factory did not create a NodeManager.");
             LifecycleResult result = await prepared
                 .CommitAsync(null, () => m_manager = candidate, cancellationToken).ConfigureAwait(false);
             m_initializationFailure = result.Issues.IsEmpty ? result.CleanupFailure : null;

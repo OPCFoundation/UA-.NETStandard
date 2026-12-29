@@ -587,8 +587,8 @@ namespace Opc.Ua.History.Tests.Compliance
                         // a node may run out of time or of continuation points, but not fail.
                         Assert.That(
                             StatusCode.IsNotBad(result.StatusCode) ||
-                                result.StatusCode.CodeBits == StatusCodes.BadTimeout.CodeBits ||
-                                result.StatusCode.CodeBits == StatusCodes.BadNoContinuationPoints.CodeBits,
+                            result.StatusCode.CodeBits == StatusCodes.BadTimeout.CodeBits ||
+                            result.StatusCode.CodeBits == StatusCodes.BadNoContinuationPoints.CodeBits,
                             Is.True,
                             $"{details.GetType().Name}: {result.StatusCode}");
                     }

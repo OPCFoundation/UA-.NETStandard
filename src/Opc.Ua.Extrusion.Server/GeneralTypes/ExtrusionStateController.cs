@@ -94,8 +94,10 @@ namespace Opc.Ua.Extrusion.Server
             {
                 throw new ArgumentNullException(nameof(snapshot));
             }
-            if ((uint)snapshot.ItemState > 3 || (uint)snapshot.OperationMode > 3 ||
-                (uint)snapshot.ExecutingState > 2 || snapshot.SourceTimestamp == DateTimeUtc.MinValue)
+            if ((uint)snapshot.ItemState > 3 ||
+                (uint)snapshot.OperationMode > 3 ||
+                (uint)snapshot.ExecutingState > 2 ||
+                snapshot.SourceTimestamp == DateTimeUtc.MinValue)
             {
                 throw new ArgumentOutOfRangeException(nameof(snapshot));
             }

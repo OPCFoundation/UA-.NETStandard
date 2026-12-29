@@ -564,11 +564,13 @@ namespace Opc.Ua.ECM.Tests
                 Snapshot("meter/units",
                     FloatReading(nameof(BrowseNames.AcActivePowerTotal), 10f,
                         StatusCodes.Good, new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc))
-                    with { EngineeringUnits = firstUnits }),
+                    with
+                    { EngineeringUnits = firstUnits }),
                 Snapshot("meter/units",
                     FloatReading(nameof(BrowseNames.AcActivePowerTotal), 12f,
                         StatusCodes.Good, new DateTime(2026, 8, 14, 9, 10, 12, DateTimeKind.Utc))
-                    with { EngineeringUnits = nextUnits }));
+                    with
+                    { EngineeringUnits = nextUnits }));
             BaseObjectState parent = await AddParentAsync(manager, "EquivalentUnitsDevice");
             EcmMeasurementBinding binding = await manager.CreateMeasurementAsync(
                 new QualifiedName("EquivalentUnitsMeter", manager.InstanceNamespaceIndex),
@@ -804,7 +806,8 @@ namespace Opc.Ua.ECM.Tests
                     FloatReading(nameof(BrowseNames.AcActivePowerTotal), 99f,
                         StatusCodes.Good, nextTimestamp),
                     FloatReading(nameof(BrowseNames.DcCurrent), 200f,
-                        StatusCodes.Good, nextTimestamp) with { MeasurementId = 12 }));
+                        StatusCodes.Good, nextTimestamp) with
+                    { MeasurementId = 12 }));
             BaseObjectState parent = await AddParentAsync(manager, "AtomicRefreshDevice");
             EcmMeasurementBinding binding = await manager.CreateMeasurementAsync(
                 new QualifiedName("AtomicRefreshMeter", manager.InstanceNamespaceIndex),
@@ -1579,7 +1582,7 @@ namespace Opc.Ua.ECM.Tests
                     Assert.That(nodeId, Is.EqualTo(domain.NodeId));
                     return domain;
                 }
-                : null;
+            : null;
             await using var binding = new EcmMeasurementBinding(context, point, provider, findNode: resolver);
             if (supplyResolver)
             {
@@ -2177,8 +2180,9 @@ namespace Opc.Ua.ECM.Tests
             string name,
             ushort ecmNamespace)
         {
-            return point.FindChild(context, new QualifiedName(name, ecmNamespace))
-                as EnergyMeasurementValueState ??
+
+            return point.FindChild(context, new QualifiedName(name, ecmNamespace)) as
+                EnergyMeasurementValueState ??
                 throw new InvalidOperationException($"Measurement {name} was not published.");
         }
 

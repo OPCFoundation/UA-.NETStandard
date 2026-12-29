@@ -429,7 +429,8 @@ namespace Opc.Ua
                     bool retiredBeforePublication;
                     lock (m_certificateManagerLock)
                     {
-                        retiredBeforePublication = releasedDuringCreation || m_certificateManagerLeaseReleased ||
+                        retiredBeforePublication = releasedDuringCreation ||
+                            m_certificateManagerLeaseReleased ||
                             generation != m_certificateManagerGeneration;
                         selected = Volatile.Read(ref m_certificateManager) ?? selected;
                         lock (s_certificateManagerLifetimeLock)
@@ -1138,7 +1139,8 @@ namespace Opc.Ua
                 foreach (ICertificateStoreProvider provider in storeProviders)
                 {
                     configuration.CertificateStoreProviders.Add(
-                        provider ?? throw new ArgumentException(
+                        provider ??
+                        throw new ArgumentException(
                             "Store providers must not be null.", nameof(storeProviders)));
                 }
                 if (applicationCertificateManager != null)
@@ -1306,7 +1308,7 @@ namespace Opc.Ua
                 SecurityConfiguration.Validate(
                     m_telemetry,
                     validationManager as ICertificateStoreResolver ??
-                        CreateCertificateStoreProviderResolver(m_telemetry));
+                    CreateCertificateStoreProviderResolver(m_telemetry));
             }
             catch (ServiceResultException)
             {

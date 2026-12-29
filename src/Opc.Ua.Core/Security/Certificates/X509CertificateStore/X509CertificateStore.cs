@@ -523,5 +523,4 @@ namespace Opc.Ua
             global::System.Exception? exception,
             string? storeName);
     }
-
 }

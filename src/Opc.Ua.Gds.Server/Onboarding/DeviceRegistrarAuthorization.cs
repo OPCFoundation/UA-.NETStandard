@@ -287,7 +287,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             DeviceRegistrarApplicationBinding? binding = await certificateLifecycle.FindApplicationAsync(
                 application.ApplicationId, cancellationToken).ConfigureAwait(false);
-            if (binding == null || binding.IsDca ||
+            if (binding == null ||
+                binding.IsDca ||
                 !string.Equals(binding.ProductInstanceUri, candidate.ProductInstanceUri, StringComparison.Ordinal) ||
                 !string.Equals(binding.ProtocolUri, protocolUri, StringComparison.Ordinal))
             {
@@ -349,7 +350,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 await certificates.ConfirmDcaCertificateAsync(channel.ClientChannelCertificate, cancellationToken)
                     .ConfigureAwait(false);
             }
-            if (m_externalAuthentication != null && m_identities != null &&
+            if (m_externalAuthentication != null &&
+                m_identities != null &&
                 await m_identities.FindCandidateByCertificateAsync(
                     channel.ClientChannelCertificate, cancellationToken).ConfigureAwait(false) == null &&
                 string.IsNullOrEmpty(await m_lifecycle.FindDeviceByCertificateAsync(
@@ -375,7 +377,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                         }
                         DeviceRegistrarApplicationBinding? owner = await lifecycle.FindApplicationAsync(
                             existing[0].ApplicationId, cancellationToken).ConfigureAwait(false);
-                        if (owner == null || !owner.IsDca ||
+                        if (owner == null ||
+                            !owner.IsDca ||
                             owner.ProductInstanceUri != external.ProductInstanceUri)
                         {
                             throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);

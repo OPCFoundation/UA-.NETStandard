@@ -123,9 +123,9 @@ namespace Opc.Ua.Recycling
             ushort index = context.Context.NamespaceUris.GetIndexOrAppend(RecyclingModelMapping.NamespaceUri);
             if (m_options.Role == RecyclingHostRole.Coordinator)
             {
-                var state = context.Manager.FindPredefinedNode(new NodeId(Model.Objects.Coordinator, index))
-                    as RecyclingCoordinatorState ??
-                        throw new InvalidOperationException("Coordinator model was not loaded.");
+                var state = context.Manager.FindPredefinedNode(new NodeId(Model.Objects.Coordinator, index)) as
+                    RecyclingCoordinatorState ??
+                    throw new InvalidOperationException("Coordinator model was not loaded.");
                 state.LineId!.Value = m_options.LineId;
                 BindReads(state.State!, state.Available!);
                 state.Execute!.OnCall = async (callContext, _, _, command) =>
@@ -155,9 +155,9 @@ namespace Opc.Ua.Recycling
             }
             else
             {
-                var state = context.Manager.FindPredefinedNode(new NodeId(Model.Objects.ProcessView, index))
-                    as RecyclingProcessViewState ??
-                        throw new InvalidOperationException("Process-view model was not loaded.");
+                var state = context.Manager.FindPredefinedNode(new NodeId(Model.Objects.ProcessView, index)) as
+                    RecyclingProcessViewState ??
+                    throw new InvalidOperationException("Process-view model was not loaded.");
                 state.LineId!.Value = m_options.LineId;
                 state.Process!.Value = (ProcessEnum)m_options.Process;
                 state.CompanionBindingsComplete!.Value = m_adapter.CompanionBindingsComplete;
@@ -226,8 +226,10 @@ namespace Opc.Ua.Recycling
                 {
                     return;
                 }
-                if (previous == null || snapshot.RunId != previous.Snapshot.RunId ||
-                    snapshot.Revision != previous.Snapshot.Revision || (available && !previous.Available))
+                if (previous == null ||
+                    snapshot.RunId != previous.Snapshot.RunId ||
+                    snapshot.Revision != previous.Snapshot.Revision ||
+                    (available && !previous.Available))
                 {
                     await m_adapter.ApplyAsync(snapshot, cancellationToken).ConfigureAwait(false);
                 }
@@ -282,8 +284,10 @@ namespace Opc.Ua.Recycling
                     {
                         m_membershipIdentity = participant.Identity;
                     }
-                    if (participant != null && participant.ConnectionId != connectionId &&
-                        participant.ConnectionId.Length != 0 && participant.LeaseExpiresUtc > now &&
+                    if (participant != null &&
+                        participant.ConnectionId != connectionId &&
+                        participant.ConnectionId.Length != 0 &&
+                        participant.LeaseExpiresUtc > now &&
                         participant.Identity == m_membershipIdentity)
                     {
                         return await MembershipPendingAsync(
@@ -292,7 +296,8 @@ namespace Opc.Ua.Recycling
                             cancellationToken).ConfigureAwait(false);
                     }
                     RecyclingCommandKind kind = participant == null ||
-                        participant.ConnectionId != connectionId || participant.LeaseExpiresUtc <= now
+                        participant.ConnectionId != connectionId ||
+                        participant.LeaseExpiresUtc <= now
                         ? RecyclingCommandKind.Register
                         : participant.Initialized ? RecyclingCommandKind.Heartbeat : RecyclingCommandKind.Initialize;
                     if (kind == RecyclingCommandKind.Initialize)
@@ -328,7 +333,8 @@ namespace Opc.Ua.Recycling
                         {
                             ProcessParticipant? current = latest.Participants.Span.ToArray()
                                 .FirstOrDefault(item => item.Process == m_options.Process);
-                            if (kind == RecyclingCommandKind.Register || current == null ||
+                            if (kind == RecyclingCommandKind.Register ||
+                                current == null ||
                                 current.ConnectionId != connectionId ||
                                 current.LeaseExpiresUtc > m_timeProvider.GetUtcNow().UtcDateTime)
                             {
@@ -460,13 +466,19 @@ namespace Opc.Ua.Recycling
                 return false;
             }
             StatusCode status = serviceError.StatusCode;
-            return status == StatusCodes.BadNoCommunication || status == StatusCodes.BadCommunicationError ||
-                status == StatusCodes.BadConnectionClosed || status == StatusCodes.BadSecureChannelClosed ||
-                status == StatusCodes.BadSessionClosed || status == StatusCodes.BadSessionIdInvalid ||
-                status == StatusCodes.BadTimeout || status == StatusCodes.BadRequestTimeout ||
+            return status == StatusCodes.BadNoCommunication ||
+                status == StatusCodes.BadCommunicationError ||
+                status == StatusCodes.BadConnectionClosed ||
+                status == StatusCodes.BadSecureChannelClosed ||
+                status == StatusCodes.BadSessionClosed ||
+                status == StatusCodes.BadSessionIdInvalid ||
+                status == StatusCodes.BadTimeout ||
+                status == StatusCodes.BadRequestTimeout ||
                 status == StatusCodes.BadServerNotConnected ||
-                status == StatusCodes.BadNotConnected || status == StatusCodes.BadOutOfService ||
-                status == StatusCodes.BadServerHalted || status == StatusCodes.BadShutdown;
+                status == StatusCodes.BadNotConnected ||
+                status == StatusCodes.BadOutOfService ||
+                status == StatusCodes.BadServerHalted ||
+                status == StatusCodes.BadShutdown;
         }
 
         private void BindReads(BaseVariableState snapshot, BaseVariableState available)
@@ -695,7 +707,8 @@ namespace Opc.Ua.Recycling
                     throw new ServiceResultException(StatusCodes.BadNoCommunication, notification.Detail);
                 }
                 bool initialized = notification.Snapshot.Participants.Span.ToArray()
-                    .Any(participant => participant.Process == m_options.Process && participant.Initialized &&
+                    .Any(participant => participant.Process == m_options.Process &&
+                        participant.Initialized &&
                         participant.ConnectionId == client.Session.SessionId.ToString());
                 await ApplyProjectionAsync(
                     notification.Snapshot, initialized && MembershipState == RecyclingMembershipState.Ready,
@@ -750,7 +763,8 @@ namespace Opc.Ua.Recycling
             }
             foreach (RecyclingIdentityBinding binding in m_options.Identities)
             {
-                if (binding.Access == RecyclingAccess.ProcessView && binding.Process == m_options.Process &&
+                if (binding.Access == RecyclingAccess.ProcessView &&
+                    binding.Process == m_options.Process &&
                     string.Equals(
                         binding.CertificateSha256, client.CertificateSha256, StringComparison.OrdinalIgnoreCase))
                 {

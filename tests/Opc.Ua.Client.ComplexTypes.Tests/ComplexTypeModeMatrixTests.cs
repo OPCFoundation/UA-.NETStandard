@@ -1092,32 +1092,39 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// Isolated directory for the client and server certificate stores.
         /// </summary>
         private readonly string m_pkiRoot = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+
         /// <summary>
         /// Reference server fixture shared by the delivery modes.
         /// </summary>
         private ServerFixture<InMemoryServer> m_host = null!;
+
         /// <summary>
         /// Client configuration used to open a fresh session for each case.
         /// </summary>
         private ClientFixture m_client = null!;
+
         /// <summary>
         /// Telemetry shared by the server, client and in-memory transport.
         /// </summary>
         private ITelemetryContext m_telemetry = null!;
+
         /// <summary>
         /// Anonymous binary endpoint advertised by the reference server.
         /// </summary>
         private EndpointDescription m_endpoint = null!;
+
         /// <summary>
         /// Reference server variable containing the feature flags.
         /// </summary>
         private static readonly ExpandedNodeId s_features =
             new("DataAccess_OptionSet_Features", ReferenceNamespaces.ReferenceServer);
+
         /// <summary>
         /// Data type identifier expected for the feature flags.
         /// </summary>
         private static readonly ExpandedNodeId s_optionSetType =
             new("ReferenceFeaturesOptionSet", ReferenceNamespaces.ReferenceServer);
+
         /// <summary>
         /// Feature names in the order of their bit positions.
         /// </summary>
@@ -1126,22 +1133,27 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             "Reading", "Writing", "Subscribing", "Browsing", "Calling",
             "History", "Events", "Alarms", "Diagnostics", "Redundancy"
         ];
+
         /// <summary>
         /// Features enabled in the server's original value.
         /// </summary>
         private static readonly string[] s_setFeatures = ["Reading", "Subscribing", "Diagnostics"];
+
         /// <summary>
         /// Features expected after setting the redundancy bit.
         /// </summary>
         private static readonly string[] s_editedFeatures = [.. s_setFeatures, "Redundancy"];
+
         /// <summary>
         /// Shape of the vector matrix nested in a Variant.
         /// </summary>
         private static readonly int[] s_matrixDimensions = [2, 3];
+
         /// <summary>
         /// Coordinate names used to inspect dynamic vector fields.
         /// </summary>
         private static readonly string[] s_coordinates = ["X", "Y", "Z"];
+
         /// <summary>
         /// Scalar and array fields expected in a multiple-vector structure.
         /// </summary>
@@ -1201,34 +1213,42 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             /// Gets the status substituted for DataTypeDefinition reads to exercise dictionary fallback.
             /// </summary>
             public StatusCode DefinitionStatus { get; init; }
+
             /// <summary>
             /// Invoked after decoding the request and before the in-memory server handles it.
             /// </summary>
             public Action<IServiceRequest>? BeforeDispatch { get; set; }
+
             /// <summary>
             /// Gets or sets the nodes counted as application reads, or an empty list to count all timestamped reads.
             /// </summary>
             public ArrayOf<NodeId> ApplicationNodes { get; set; }
+
             /// <summary>
             /// Gets the number of browse requests for the OPC Binary Schema type system.
             /// </summary>
             public int DictionaryBrowses => Volatile.Read(ref m_dictionaryBrowses);
+
             /// <summary>
             /// Gets the number of matching application read requests, regardless of batch size.
             /// </summary>
             public int Reads => Volatile.Read(ref m_reads);
+
             /// <summary>
             /// Gets attribute reads issued by type discovery, excluding value reads such as keep-alive.
             /// </summary>
             public int MetadataReads => Volatile.Read(ref m_metadataReads);
+
             /// <summary>
             /// Gets the combined number of Browse and BrowseNext requests.
             /// </summary>
             public int Browses => Volatile.Read(ref m_browses);
+
             /// <summary>
             /// Gets a value indicating whether a CreateSession request reached the handler.
             /// </summary>
             public bool SessionCreated { get; private set; }
+
             /// <summary>
             /// Gets the HTTP client created for the in-memory channel, if any.
             /// </summary>
@@ -1262,8 +1282,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     Interlocked.Increment(ref m_metadataReads);
                 }
                 if (service is ReadRequest { TimestampsToReturn: TimestampsToReturn.Both } values &&
-                    (ApplicationNodes.IsEmpty || values.NodesToRead.Contains(
-                        item => item.AttributeId == Attributes.Value && ApplicationNodes.Contains(item.NodeId))))
+                    (ApplicationNodes.IsEmpty ||
+                        values.NodesToRead.Contains(
+                            item => item.AttributeId == Attributes.Value && ApplicationNodes.Contains(item.NodeId))))
                 {
                     Interlocked.Increment(ref m_reads);
                 }
@@ -1278,7 +1299,8 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 }
                 IServiceResponse response = await m_server.Endpoint
                     .ProcessRequestAsync(m_channel, service, cancellationToken).ConfigureAwait(false);
-                if (DefinitionStatus != StatusCodes.Good && service is ReadRequest read &&
+                if (DefinitionStatus != StatusCodes.Good &&
+                    service is ReadRequest read &&
                     response is ReadResponse results)
                 {
                     for (int i = 0; i < read.NodesToRead.Count; i++)
@@ -1312,20 +1334,25 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             /// Server whose message context and dispatcher handle each request.
             /// </summary>
             private readonly InMemoryServer m_server;
+
             /// <summary>
             /// Channel identity supplied to the service dispatcher across requests.
             /// </summary>
             private readonly SecureChannelContext m_channel;
+
             /// <summary>
             /// Count of matching read requests received by the handler.
             /// </summary>
             private int m_reads;
+
             /// <summary>Count of metadata reads.</summary>
             private int m_metadataReads;
+
             /// <summary>
             /// Count of initial and continuation browse requests.
             /// </summary>
             private int m_browses;
+
             /// <summary>
             /// Count of browse requests targeting the binary dictionary root.
             /// </summary>

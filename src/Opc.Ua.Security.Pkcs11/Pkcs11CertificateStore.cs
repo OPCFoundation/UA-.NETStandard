@@ -7,9 +7,9 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Net.Pkcs11Interop.Common;
 using Net.Pkcs11Interop.HighLevelAPI;
-using Microsoft.Extensions.Logging;
 using Opc.Ua.Redaction;
 using Opc.Ua.Security.Certificates;
 

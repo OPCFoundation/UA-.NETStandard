@@ -82,15 +82,15 @@ namespace Opc.Ua.Extrusion.Tests
 
         internal static ReferenceDescription Reference(
             ExpandedNodeId node, ExpandedNodeId type, QualifiedName name) => new()
-        {
-            NodeId = node,
-            TypeDefinition = type,
-            BrowseName = name,
-            DisplayName = new LocalizedText("en", "Display " + name.Name),
-            NodeClass = NodeClass.Object,
-            ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent,
-            IsForward = true
-        };
+            {
+                NodeId = node,
+                TypeDefinition = type,
+                BrowseName = name,
+                DisplayName = new LocalizedText("en", "Display " + name.Name),
+                NodeClass = NodeClass.Object,
+                ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent,
+                IsForward = true
+            };
 
         internal static ReferenceDescription Variable(NodeId node, QualifiedName name) => new()
         {
@@ -138,7 +138,9 @@ namespace Opc.Ua.Extrusion.Tests
         {
             Session.Setup(session => session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token))
+
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token))
                 .Returns(new ValueTask<ReadResponse>(new ReadResponse
                 {
                     ResponseHeader = new ResponseHeader(),
@@ -146,7 +148,9 @@ namespace Opc.Ua.Extrusion.Tests
                 }));
             m_verify.Add(() => Session.Verify(session => session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token), Times.Once));
+
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token), Times.Once));
         }
 
         internal void ExpectWrite(
@@ -154,7 +158,9 @@ namespace Opc.Ua.Extrusion.Tests
         {
             Session.Setup(session => session.WriteAsync(null,
                 It.Is<ArrayOf<WriteValue>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token))
+
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token))
                 .Returns((RequestHeader _, ArrayOf<WriteValue> items, CancellationToken _) =>
                 {
                     Assert.Multiple(() =>
@@ -172,7 +178,9 @@ namespace Opc.Ua.Extrusion.Tests
                 });
             m_verify.Add(() => Session.Verify(session => session.WriteAsync(null,
                 It.Is<ArrayOf<WriteValue>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token), Times.Once));
+
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token), Times.Once));
         }
 
         internal void ExpectType(
@@ -193,9 +201,11 @@ namespace Opc.Ua.Extrusion.Tests
             NodeId owner, QualifiedName name, NodeId target, StatusCode status = default, Exception? failure = null)
         {
             Session.Setup(session => session.TranslateBrowsePathsToNodeIdsAsync(null,
-                It.Is<ArrayOf<BrowsePath>>(paths => paths.Count == 1 && paths[0].StartingNode == owner &&
-                    paths[0].RelativePath.Elements.Count == 1
-                        && paths[0].RelativePath.Elements[0].TargetName == name), Token))
+
+                It.Is<ArrayOf<BrowsePath>>(paths => paths.Count == 1 &&
+                    paths[0].StartingNode == owner &&
+                    paths[0].RelativePath.Elements.Count == 1 &&
+                    paths[0].RelativePath.Elements[0].TargetName == name), Token))
                 .Returns((RequestHeader _, ArrayOf<BrowsePath> paths, CancellationToken _) =>
                 {
                     RelativePathElement element = paths[0].RelativePath.Elements[0];
@@ -225,8 +235,11 @@ namespace Opc.Ua.Extrusion.Tests
                     });
                 });
             m_verify.Add(() => Session.Verify(session => session.TranslateBrowsePathsToNodeIdsAsync(null,
-                It.Is<ArrayOf<BrowsePath>>(paths => paths.Count == 1 && paths[0].StartingNode == owner &&
-                    paths[0].RelativePath.Elements.Count == 1 && paths[0].RelativePath.Elements[0].TargetName == name),
+
+                It.Is<ArrayOf<BrowsePath>>(paths => paths.Count == 1 &&
+                    paths[0].StartingNode == owner &&
+                    paths[0].RelativePath.Elements.Count == 1 &&
+                    paths[0].RelativePath.Elements[0].TargetName == name),
                 Token), Times.Once));
         }
 

@@ -43,7 +43,8 @@ namespace Opc.Ua.WotCon.Samples.Tests
                     EndpointUrl = environment.ClientOptions.SourceAEndpoint,
                     SecurityMode = MessageSecurityMode.SignAndEncrypt,
                     SecurityPolicyUri = SecurityPolicies.Basic256Sha256
-                }, null) { UpdateBeforeConnect = true }, ct).ConfigureAwait(false);
+                }, null)
+                { UpdateBeforeConnect = true }, ct).ConfigureAwait(false);
             Assert.That(upstream.TransportChannel.MessageContext.NamespaceUris, Is.SameAs(upstream.NamespaceUris));
             using ISessionClient before = await ((ISessionBindingProvider)upstream).CreateBindingAsync(ct)
                 .ConfigureAwait(false);
@@ -318,8 +319,9 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
         private static string Describe(WotRegistryRefreshResult result)
         {
-            return $"Generation={result.NewGeneration}; " + string.Join("; ", result.Results.ToList().Select(load =>
-                $"{load.ResourceId}: {load.Phase}/{load.Outcome}: {load.Message}"));
+            return $"Generation={result.NewGeneration}; " +
+                string.Join("; ", result.Results.ToList().Select(load =>
+                    $"{load.ResourceId}: {load.Phase}/{load.Outcome}: {load.Message}"));
         }
 
         private static readonly string[] s_ownedNodes = ["ns=1;s=Owner", "ns=1;s=AlarmType"];

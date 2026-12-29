@@ -200,7 +200,6 @@ namespace Opc.Ua.WotCon.Server
             AddressSpaceActivationContext activation,
             CancellationToken cancellationToken)
         {
-
             // Register WoTRegistry as a root notifier so Server event MonitoredItems subscribe to
             // it, and publish the forward HasNotifier reference for browseability.
             if (m_registryNode is not null)
@@ -456,14 +455,15 @@ namespace Opc.Ua.WotCon.Server
                 throw new ServiceResultException(
                     StatusCodes.BadConfigurationError, "SupportedBindings must be a Folder.");
             }
-            var folder = existingFolder as FolderState ?? new FolderState(registry)
-            {
-                NodeId = new NodeId("WoTRegistry/SupportedBindings", ns),
-                BrowseName = folderName,
-                DisplayName = new LocalizedText(BrowseNames.SupportedBindings),
-                ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent,
-                TypeDefinitionId = Ua.ObjectTypeIds.FolderType
-            };
+            var folder = existingFolder as FolderState ??
+                new FolderState(registry)
+                    {
+                        NodeId = new NodeId("WoTRegistry/SupportedBindings", ns),
+                        BrowseName = folderName,
+                        DisplayName = new LocalizedText(BrowseNames.SupportedBindings),
+                        ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent,
+                        TypeDefinitionId = Ua.ObjectTypeIds.FolderType
+                    };
             if (existingFolder is null)
             {
                 registry.AddChild(folder);
@@ -488,7 +488,8 @@ namespace Opc.Ua.WotCon.Server
                         StatusCodes.BadConfigurationError, "Conflicting binding descriptor identity.");
                 }
                 seen.Add((uri, version), capability);
-                string key = "WoTRegistry/SupportedBindings/" + Uri.EscapeDataString(uri) +
+                string key = "WoTRegistry/SupportedBindings/" +
+                    Uri.EscapeDataString(uri) +
                     (version is null ? "/unversioned" : "/version/" + Uri.EscapeDataString(version));
                 var binding = new WoTBindingState(folder);
                 binding.Create(SystemContext, new NodeId(key, ns),
@@ -517,8 +518,9 @@ namespace Opc.Ua.WotCon.Server
                 var identities = new Dictionary<NodeId, NodeId>();
                 foreach (BaseInstanceState property in properties)
                 {
-                    string name = property.BrowseName.Name ?? throw new InvalidOperationException(
-                        "A generated binding property has no BrowseName.");
+                    string name = property.BrowseName.Name ??
+                        throw new InvalidOperationException(
+                            "A generated binding property has no BrowseName.");
                     var propertyId = new NodeId(key + "/" + Uri.EscapeDataString(name), ns);
                     if (!property.NodeId.IsNull)
                     {

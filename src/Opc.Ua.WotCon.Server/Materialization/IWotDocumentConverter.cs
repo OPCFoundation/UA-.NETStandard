@@ -417,6 +417,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 return index;
             }
         }
+
         private readonly WotNodeSetConverterOptions m_options;
         private WotRegistrySnapshot? m_archiveSnapshot;
         private WotNodeSetConverter.ArchiveContextIndex? m_archiveContexts;

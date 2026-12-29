@@ -405,7 +405,8 @@ namespace Opc.Ua.PubSub.Kafka.Internal
         /// options and the group id resolved for the current connection.
         /// </summary>
         internal Func<KafkaConnectionOptions, string, CancellationToken, ValueTask<IKafkaConsumer<byte[], byte[]>>>?
-            ConsumerFactory { get; set; }
+            ConsumerFactory
+        { get; set; }
 
         /// <summary>
         /// Test hook for the back-off before a failed consumer is rebuilt.

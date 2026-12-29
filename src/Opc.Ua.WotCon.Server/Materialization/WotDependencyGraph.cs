@@ -747,7 +747,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 foreach (WotResourceReference reference in metadata.References)
                 {
                     WotResource? target = ResolveReference(snapshot, resource, reference);
-                    if (target is null && reference.Lookup != WotResourceReferenceLookup.Document &&
+                    if (target is null &&
+                        reference.Lookup != WotResourceReferenceLookup.Document &&
                         !snapshot.AllResources().Any(candidate => DefinesReferencedNode(candidate, reference)))
                     {
                         continue;
@@ -894,7 +895,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (root.TryGetProperty("uav:nodes", out JsonElement native) &&
                     native.ValueKind == JsonValueKind.Object &&
                     native.TryGetProperty("profileVersion", out JsonElement profile) &&
-                    profile.ValueKind == JsonValueKind.String && profile.GetString() == "1.0" &&
+                    profile.ValueKind == JsonValueKind.String &&
+                    profile.GetString() == "1.0" &&
                     native.TryGetProperty("models", out JsonElement models) &&
                     models.ValueKind == JsonValueKind.Array)
                 {
@@ -924,7 +926,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         }
                     }
                 }
-                if (owned.Count == 0 && root.TryGetProperty("uav:id", out JsonElement identity) &&
+                if (owned.Count == 0 &&
+                    root.TryGetProperty("uav:id", out JsonElement identity) &&
                     identity.ValueKind == JsonValueKind.String &&
                     identity.GetString() is string identifier &&
                     ExpandedNodeId.TryParse(identifier, out ExpandedNodeId nodeId) &&
@@ -984,7 +987,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             $"Unresolved {edge.RefType} dependency '{edge.TargetHref}' " +
                             $"referenced by '{edge.SourceXid}'.");
                     }
-                    else if (edge.TargetXid is not null && memberXids.Contains(edge.TargetXid) &&
+                    else if (edge.TargetXid is not null &&
+                        memberXids.Contains(edge.TargetXid) &&
                         IsOrderingReference(edge.RefType) &&
                         (edge.TargetXid != member.Xid || edge.RefType != "uav:dataTypeSubtypeOf"))
                     {
@@ -1241,7 +1245,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             WotResource source, string href, string relation, WotResource? target)
         {
             int fragment = href.IndexOf('#', StringComparison.Ordinal);
-            return fragment >= 0 && fragment + 1 < href.Length &&
+            return fragment >= 0 &&
+                fragment + 1 < href.Length &&
                 relation is "tm:ref" or EventTypeRefType or EventSelectClauseRefType &&
                 (fragment == 0 || target?.Xid == source.Xid);
         }

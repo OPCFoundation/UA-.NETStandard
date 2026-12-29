@@ -6,6 +6,9 @@ using System.IO;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using AggregationClient;
+using AggregationServer;
+using FlatTagServer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -14,9 +17,6 @@ using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.WotCon.Client;
 using Opc.Ua.WotCon.Tests.Registry;
-using AggregationClient;
-using AggregationServer;
-using FlatTagServer;
 
 namespace Opc.Ua.WotCon.Samples.Tests
 {
@@ -332,7 +332,6 @@ namespace Opc.Ua.WotCon.Samples.Tests
             {
                 Directory.Delete(Root, recursive: true);
             }
-
         }
 
         private static async Task StopHostAsync(IHost host)

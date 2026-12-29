@@ -82,8 +82,10 @@ namespace Opc.Ua.Recycling
                         }
                         (RecyclingCheckpoint image, string hash) = await ReadAsync(name, cancellationToken)
                             .ConfigureAwait(false);
-                        if (image.SchemaVersion != 2 || image.ConfigurationHash != configurationHash ||
-                            image.LineId != lineId || image.Sequence < 0)
+                        if (image.SchemaVersion != 2 ||
+                            image.ConfigurationHash != configurationHash ||
+                            image.LineId != lineId ||
+                            image.Sequence < 0)
                         {
                             throw new InvalidDataException(
                                 "Persistence schema, configuration/model or line mismatch.");
@@ -260,8 +262,10 @@ namespace Opc.Ua.Recycling
             byte[] header = new byte[kHeaderLength];
             await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
             int length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(8));
-            if (!header.AsSpan(0, 8).SequenceEqual("RECYCL02"u8) || length < 1 ||
-                length > kMaximumRecordBytes || entry.Length != length + kHeaderLength)
+            if (!header.AsSpan(0, 8).SequenceEqual("RECYCL02"u8) ||
+                length < 1 ||
+                length > kMaximumRecordBytes ||
+                entry.Length != length + kHeaderLength)
             {
                 throw new InvalidDataException("Invalid framing or partial committed record.");
             }

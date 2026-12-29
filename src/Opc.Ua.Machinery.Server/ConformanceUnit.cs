@@ -257,7 +257,7 @@ namespace Opc.Ua.Machinery.Server
             "Machinery Job Management Result RunsCompleted",
             "Machinery Job Management Result RunsStarted",
             "Machinery Job Management Result StartTime",
-            "Machinery Job Management Planned Base",
+            "Machinery Job Management Planned Base"
         ];
 
         /// <summary>

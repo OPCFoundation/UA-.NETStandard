@@ -304,17 +304,20 @@ namespace Opc.Ua.MachineTool.Client
         {
             MachineToolTypeClient machine = GetMachineProxy(machineId);
             MonitoringTypeClient monitoring = await machine.GetMonitoringAsync(Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw MissingMandatory(BrowseNames.Monitoring);
+                .ConfigureAwait(false) ??
+                throw MissingMandatory(BrowseNames.Monitoring);
             MachineOperationMonitoringTypeClient operation = await monitoring
                 .GetMachineToolAsync(Telemetry, cancellationToken).ConfigureAwait(false) ??
                 throw MissingMandatory(BrowseNames.MachineTool);
             ProductionTypeClient production = await machine.GetProductionAsync(Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw MissingMandatory(BrowseNames.Production);
+                .ConfigureAwait(false) ??
+                throw MissingMandatory(BrowseNames.Production);
             ProductionActiveProgramTypeClient program = await production
                 .GetActiveProgramAsync(Telemetry, cancellationToken).ConfigureAwait(false) ??
                 throw MissingMandatory(BrowseNames.ActiveProgram);
             ProductionProgramStateMachineTypeClient state = await program.GetStateAsync(Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw MissingMandatory(BrowseNames.State);
+                .ConfigureAwait(false) ??
+                throw MissingMandatory(BrowseNames.State);
             ArrayOf<NodeId> operationValues = await ResolveChildNodesAsync(operation.ObjectId,
                 [
                     Name(BrowseNames.OperationMode, Namespaces.MachineTool),

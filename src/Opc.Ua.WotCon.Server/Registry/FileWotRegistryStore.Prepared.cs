@@ -709,6 +709,7 @@ namespace Opc.Ua.WotCon.Server.Registry
 
             private readonly TaskCompletionSource<bool> m_finished =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_state;
             private int m_disposed;
         }

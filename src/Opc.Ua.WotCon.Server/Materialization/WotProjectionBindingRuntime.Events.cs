@@ -120,7 +120,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         action.JsonPointer);
                 }
                 ExpandedNodeId candidate = ExpandedNodeId.Parse(owner);
-                if (candidate.IsNull || candidate.ServerIndex != 0 ||
+                if (candidate.IsNull ||
+                    candidate.ServerIndex != 0 ||
                     (candidate.NamespaceIndex != 0 && string.IsNullOrEmpty(candidate.NamespaceUri)) ||
                     (!target.IsNull && target != candidate))
                 {
@@ -417,6 +418,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
             private readonly TaskCompletionSource<bool> m_ready =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_enumerated;
         }
 

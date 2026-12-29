@@ -383,8 +383,9 @@ namespace Opc.Ua.GranulateDrying.Server
                 ((variable.Parent is PlasticsRubber.MonitoredParameterState parameter &&
                     variable.BrowseName.Name?.Contains("Tolerance", StringComparison.Ordinal) == true &&
                     parameter.AutomaticMonitoring?.Value == true) ||
-                (variable.Parent is PlasticsRubber.ClosedLoopControlState control &&
-                    variable.BrowseName.Name == "PIDParameters" && control.AutomaticControllerMode?.Value == true));
+                    (variable.Parent is PlasticsRubber.ClosedLoopControlState control &&
+                        variable.BrowseName.Name == "PIDParameters" &&
+                    control.AutomaticControllerMode?.Value == true));
             if (!CanMutate(context) || automaticallyOwned)
             {
                 accessLevel &= unchecked((byte)~AccessLevels.CurrentWrite);

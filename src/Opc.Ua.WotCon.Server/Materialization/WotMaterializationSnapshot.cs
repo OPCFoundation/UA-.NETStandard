@@ -175,8 +175,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             _ = resource ?? throw new ArgumentNullException(nameof(resource));
             _ = version ?? throw new ArgumentNullException(nameof(version));
             WotResourceVersion? captured = Registry.FindResource(resource.GroupId, resource.ResourceId)?.DefaultVersion;
-            if (captured is null || captured.IncarnationId != version.IncarnationId ||
-                captured.Epoch != version.Epoch || !WotContentDigest.Equal(captured.Digest, version.Digest) ||
+            if (captured is null ||
+                captured.IncarnationId != version.IncarnationId ||
+                captured.Epoch != version.Epoch ||
+                !WotContentDigest.Equal(captured.Digest, version.Digest) ||
                 !Contents.TryGetValue(version.DigestHex, out ByteString content))
             {
                 throw new ServiceResultException(
@@ -295,7 +297,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             WotResourceVersion retained = previous.Versions[0];
                             WotResourceVersion candidate = input.Versions[0];
                             // Reloaded records have independent process-local incarnation IDs.
-                            if (previous.Kind != input.Kind || previous.SourceId != input.SourceId ||
+                            if (previous.Kind != input.Kind ||
+                                previous.SourceId != input.SourceId ||
                                 previous.MetaCreatedAt != input.MetaCreatedAt ||
                                 !SameCommittedInputVersion(retained, candidate))
                             {
@@ -333,7 +336,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 foreach (WotResource input in retainedInputs.Values)
                 {
                     WotResource? current = original.FindResource(input.GroupId, input.ResourceId);
-                    if (current is null || current.Kind != input.Kind || current.SourceId != input.SourceId ||
+                    if (current is null ||
+                        current.Kind != input.Kind ||
+                        current.SourceId != input.SourceId ||
                         current.MetaCreatedAt != input.MetaCreatedAt)
                     {
                         throw new ServiceResultException(
@@ -430,7 +435,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         }
                     }
                     ByteString bytes = await registry.ReadContentAsync(version, token).ConfigureAwait(false);
-                    if (bytes.IsNull || bytes.Length != version.ContentLength ||
+                    if (bytes.IsNull ||
+                        bytes.Length != version.ContentLength ||
                         !WotContentDigest.Equal(WotContentDigest.Compute(bytes), version.Digest))
                     {
                         throw new ServiceResultException(
@@ -505,8 +511,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 foreach (WoTResourceSelectorDataType selector in selectors)
                 {
-                    if (selector is null || selector.Kind is not (WoTDocumentKindEnum.ThingDescription or
-                        WoTDocumentKindEnum.ThingModel or WoTDocumentKindEnum.All))
+                    if (selector is null ||
+                        selector.Kind is not (WoTDocumentKindEnum.ThingDescription or
+                            WoTDocumentKindEnum.ThingModel or WoTDocumentKindEnum.All))
                     {
                         throw new ServiceResultException(StatusCodes.BadInvalidArgument, "Invalid selector Kind.");
                     }
@@ -576,7 +583,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     changed = false;
                     foreach (WotResource resource in snapshot.AllResources())
                     {
-                        if (selected.ContainsKey(resource.Xid) || !resource.Enabled ||
+                        if (selected.ContainsKey(resource.Xid) ||
+                            !resource.Enabled ||
                             resource.DefaultVersion?.Dependencies is not { } metadata)
                         {
                             continue;
@@ -608,9 +616,12 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private static bool SameCommittedInputVersion(WotResourceVersion left, WotResourceVersion right)
         {
-            return left.VersionId == right.VersionId && left.CreatedAt == right.CreatedAt &&
-                left.Epoch == right.Epoch && left.ContentLength == right.ContentLength &&
-                left.Format == right.Format && left.ContentType == right.ContentType &&
+            return left.VersionId == right.VersionId &&
+                left.CreatedAt == right.CreatedAt &&
+                left.Epoch == right.Epoch &&
+                left.ContentLength == right.ContentLength &&
+                left.Format == right.Format &&
+                left.ContentType == right.ContentType &&
                 WotContentDigest.Equal(left.Digest, right.Digest);
         }
 

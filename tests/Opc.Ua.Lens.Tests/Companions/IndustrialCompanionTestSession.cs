@@ -69,11 +69,12 @@ internal sealed class IndustrialCompanionTestSession
                         m_released.Add(point);
                     }
                 }
-                BrowseNextResponse response = NextHandler?.Invoke(release, points, token) ?? new BrowseNextResponse
-                {
-                    ResponseHeader = new ResponseHeader(),
-                    Results = [new BrowseResult { StatusCode = StatusCodes.Good }]
-                };
+                BrowseNextResponse response = NextHandler?.Invoke(release, points, token) ??
+                    new BrowseNextResponse
+                        {
+                            ResponseHeader = new ResponseHeader(),
+                            Results = [new BrowseResult { StatusCode = StatusCodes.Good }]
+                        };
                 return new ValueTask<BrowseNextResponse>(response);
             });
         Session.Setup(session => session.ReadAsync(
@@ -303,12 +304,15 @@ internal sealed class IndustrialCompanionTestSession
     private readonly Dictionary<NodeId, ReferenceDescription> m_objects = [];
     private readonly Dictionary<(NodeId Parent, QualifiedName Name), NodeId> m_children = [];
     private readonly Dictionary<(NodeId Node, uint Attribute), DataValue> m_values = [];
+
     private readonly Dictionary<(NodeId Parent, BrowseDirection Direction, NodeId Type),
         ArrayOf<ReferenceDescription>> m_references = [];
+
     private readonly List<CallMethodRequest> m_calls = [];
     private readonly List<BrowseDescription> m_browseCalls = [];
     private readonly List<ByteString> m_released = [];
     private int m_nextProperty;
+
     private static readonly ArrayOf<string> s_modelUris =
     [
         Opc.Ua.Di.Namespaces.OpcUaDi,

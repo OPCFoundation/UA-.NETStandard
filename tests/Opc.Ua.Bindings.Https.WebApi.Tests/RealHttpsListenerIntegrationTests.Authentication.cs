@@ -315,7 +315,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 string[] challenges = [.. socket.HttpResponseHeaders?
                     .Where(h => string.Equals(h.Key, "WWW-Authenticate", StringComparison.OrdinalIgnoreCase))
                     .SelectMany(h => h.Value)
-                    .Select(v => v.Split(' ')[0]) ?? []];
+                    .Select(v => v.Split(' ')[0]) ??
+                    []];
                 switch (authMode)
                 {
                     case "basic":
@@ -715,7 +716,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 configureListenerServices: services => services.AddAuthorizationBuilder()
                     .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAssertion(authorization =>
                         authorization.Resource is HttpContext request &&
-                        request.Items.TryGetValue(grant, out object? value) && value is true).Build()),
+                        request.Items.TryGetValue(grant, out object? value) &&
+                        value is true).Build()),
                 configureBearer: options => options.Events = new JwtBearerEvents
                 {
                     OnTokenValidated = context =>
@@ -770,7 +772,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     services.AddAuthorizationBuilder()
                         .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAssertion(authorization =>
                             authorization.Resource is HttpContext request &&
-                            request.Items.TryGetValue(tenant, out object? value) && value is "west").Build());
+                            request.Items.TryGetValue(tenant, out object? value) &&
+                            value is "west").Build());
                 })
                 .ConfigureAwait(false);
             string token = CreateJwt(s_jwtSigningKey);
@@ -1291,8 +1294,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     }));
                     services.AddAuthorizationBuilder().SetDefaultPolicy(
                         new AuthorizationPolicyBuilder(WebApiAuthSchemes.Bearer).RequireAssertion(auth =>
-                            auth.Resource is HttpContext request && request.Request.PathBase == "/proxy" &&
-                            request.Request.Headers["X-Forwarded-Host"] == "gateway.example" && accepted).Build());
+                            auth.Resource is HttpContext request &&
+                            request.Request.PathBase == "/proxy" &&
+                            request.Request.Headers["X-Forwarded-Host"] == "gateway.example" &&
+                            accepted).Build());
                 },
                 configureBearer: options => options.Events = new JwtBearerEvents
                 {
@@ -1558,7 +1563,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     if (request.WebSockets.IsWebSocketRequest)
                     {
                         observed.TrySetResult(ReferenceEquals(request.Items, original) &&
-                            request.Items.TryGetValue("state", out object? value) && ReferenceEquals(state, value) &&
+                            request.Items.TryGetValue("state", out object? value) &&
+                            ReferenceEquals(state, value) &&
                             !request.Items.ContainsKey("verified") &&
                             !request.Request.Headers.ContainsKey("Authorization"));
                     }
@@ -1715,7 +1721,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 {
                     await Task.Yield();
                     completed.TrySetResult((probe, probe.Disposal.IsCompleted,
-                        ReferenceEquals(accessor.HttpContext, request) && originalScope &&
+                        ReferenceEquals(accessor.HttpContext, request) &&
+                        originalScope &&
                         ReferenceEquals(request.RequestServices.GetRequiredService<ValidationScopeProbe>(), probe)));
                 });
             }
@@ -2264,7 +2271,6 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             {
                 // Aborted by the server.
             }
-
         }
 
         private static ReadRequest CreateReadRequest(uint requestHandle)

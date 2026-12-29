@@ -32,6 +32,7 @@ namespace Opc.Ua.Di.Tests
     {
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_host;
+
         /// <summary>
         /// Pumps the fixture's server materialises, which is the
         /// PumpDeviceIntegrationOptions default.
@@ -69,7 +70,8 @@ namespace Opc.Ua.Di.Tests
                         Opc.Ua.Identity.AuthenticationResult.NotHandled);
                 }
                 byte[]? password = handler.DecryptedPassword;
-                if (handler.UserName != UserName || password == null ||
+                if (handler.UserName != UserName ||
+                    password == null ||
                     System.Text.Encoding.UTF8.GetString(password) != Password)
                 {
                     return new ValueTask<Opc.Ua.Identity.AuthenticationResult>(
@@ -1025,8 +1027,8 @@ namespace Opc.Ua.Di.Tests
                 Assert.Multiple(() =>
                 {
                     Assert.That(assets, Has.Count.EqualTo(2), "Expected 2 served layers.");
-                    Assert.That(assets.Exists(a => a.Identifier == "Plant.usda"
-                        && a.Kind == OpenUsdAssetKind.RootLayer), Is.True, "Plant.usda RootLayer not served.");
+                    Assert.That(assets.Exists(a => a.Identifier == "Plant.usda" &&
+                        a.Kind == OpenUsdAssetKind.RootLayer), Is.True, "Plant.usda RootLayer not served.");
                     Assert.That(assets.Exists(a => a.Identifier == "pump.usda"), Is.True, "pump.usda not served.");
                     Assert.That(assets.TrueForAll(a => a.DigestVerified), Is.True,
                         "A served layer failed digest verification.");

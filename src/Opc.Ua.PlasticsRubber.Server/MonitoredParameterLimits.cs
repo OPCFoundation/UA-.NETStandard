@@ -62,8 +62,10 @@ namespace Opc.Ua.PlasticsRubber.Server
                 throw new ArgumentException("The minimum must not exceed the maximum.");
             }
             if (!SetValue.HasValue &&
-                (LowerTolerance.HasValue || UpperTolerance.HasValue ||
-                    LowerTolerance2.HasValue || UpperTolerance2.HasValue))
+                (LowerTolerance.HasValue ||
+                    UpperTolerance.HasValue ||
+                    LowerTolerance2.HasValue ||
+                    UpperTolerance2.HasValue))
             {
                 throw new ArgumentException("Relative tolerances require a setpoint.");
             }
@@ -116,8 +118,12 @@ namespace Opc.Ua.PlasticsRubber.Server
                     return 6;
                 }
             }
-            return Minimum.HasValue || Maximum.HasValue || LowerTolerance.HasValue ||
-                UpperTolerance.HasValue || LowerTolerance2.HasValue || UpperTolerance2.HasValue
+            return Minimum.HasValue ||
+                Maximum.HasValue ||
+                LowerTolerance.HasValue ||
+                UpperTolerance.HasValue ||
+                LowerTolerance2.HasValue ||
+                UpperTolerance2.HasValue
                 ? (ushort)5
                 : (ushort)0;
         }

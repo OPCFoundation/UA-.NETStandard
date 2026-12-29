@@ -254,9 +254,9 @@ internal sealed class ResourceMonitorHost : IAsyncDisposable
             {
                 InstrumentPublished = (instrument, listener) =>
                 {
-                    if (instrument.Meter.Name == kResourceMeter
-                        && ReferenceEquals(instrument.Meter.Scope, factory)
-                        && instrument.Name is kProcessCpu or kContainerCpu)
+                    if (instrument.Meter.Name == kResourceMeter &&
+                        ReferenceEquals(instrument.Meter.Scope, factory) &&
+                        instrument.Name is kProcessCpu or kContainerCpu)
                     {
                         listener.EnableMeasurementEvents(instrument);
                     }

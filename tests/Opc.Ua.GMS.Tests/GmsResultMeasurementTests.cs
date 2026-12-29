@@ -61,7 +61,9 @@ namespace Opc.Ua.GMS.Tests
                 .WithResults(new InMemoryGmsResultStore(ModelTestContext.CreateMessageContext()),
                     new GmsResultBindingOptions
                     {
-                        IncludeUsedTools = true, PublishedResults = 1, EnableFileTransfer = false
+                        IncludeUsedTools = true,
+                        PublishedResults = 1,
+                        EnableFileTransfer = false
                     })
                 .BuildAsync().ConfigureAwait(false);
             await handle.Results.PublishAsync(new GmsResult(
@@ -131,7 +133,9 @@ namespace Opc.Ua.GMS.Tests
                 new InMemoryGmsResultStore(ModelTestContext.CreateMessageContext()), out GmsResultBinding binding,
                 new GmsResultBindingOptions
                 {
-                    PublishedResults = count, IncludeUsedTools = tools, EnableFileTransfer = false
+                    PublishedResults = count,
+                    IncludeUsedTools = tools,
+                    EnableFileTransfer = false
                 });
             using GmsResultBinding ownedBinding = binding;
             GMSResultState[] slots = ModelTestContext.IndexNodes(context.Context, [root])

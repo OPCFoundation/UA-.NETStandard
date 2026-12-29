@@ -130,7 +130,7 @@ namespace Opc.Ua.WotCon.Bindings
                 ReadString(converted.Affordance, "uav:conditionAction"),
                 ReadString(converted.Affordance, "uav:actsOn"),
                 ReadString(converted.Affordance, "uav:conditionTypeId") ??
-                    (ReadString(converted.Affordance, "uav:conditionType") is null ? null : string.Empty))
+                (ReadString(converted.Affordance, "uav:conditionType") is null ? null : string.Empty))
             {
                 Definition = converted.Affordance,
                 PayloadSchema = converted.PayloadSchema,
@@ -220,7 +220,10 @@ namespace Opc.Ua.WotCon.Bindings
                     declarations.Add(new WotProjectedAffordance(
                         kind,
                         member.Name,
-                        "/" + collection + "/" + member.Name
+                        "/" +
+                        collection +
+                        "/" +
+                        member.Name
                             .Replace("~", "~0", StringComparison.Ordinal)
                             .Replace("/", "~1", StringComparison.Ordinal),
                         ReadString(affordance, "uav:id") ?? string.Empty,
@@ -228,7 +231,7 @@ namespace Opc.Ua.WotCon.Bindings
                         ReadString(affordance, "uav:conditionAction"),
                         ReadString(affordance, "uav:actsOn"),
                         ReadString(affordance, "uav:conditionTypeId") ??
-                            (ReadString(affordance, "uav:conditionType") is null ? null : string.Empty))
+                        (ReadString(affordance, "uav:conditionType") is null ? null : string.Empty))
                     {
                         Definition = payload.Definition,
                         PayloadSchema = payload,

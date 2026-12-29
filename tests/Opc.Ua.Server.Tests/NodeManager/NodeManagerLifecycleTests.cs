@@ -4380,6 +4380,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await DeleteSubscriptionAsync(services, dataSubscriptionId).ConfigureAwait(false);
             await DeleteSubscriptionAsync(services, eventSubscriptionId).ConfigureAwait(false);
         }
+
         [Test]
         public async Task ConditionRefreshWorkerIdleShutdownCompletesAsync()
         {
@@ -4843,7 +4844,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 return Task.CompletedTask;
             });
 
-
             releaseRequest.TrySetResult(true);
             await requestTask.ConfigureAwait(false);
             await AssertLifecycleOperationDidNotUseDisposedServicesAsync(addTask)
@@ -4930,7 +4930,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.Dispose();
                 return Task.CompletedTask;
             });
-
 
             releaseRequest.TrySetResult(true);
             await requestTask.ConfigureAwait(false);
@@ -7786,7 +7785,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         ReferenceEquals(candidate.NodeManager, nodeManager)) is not null)
                 .ConfigureAwait(false);
         }
-
 
         private static Task HoldRequestAsync(
             IServerInternal server,

@@ -141,7 +141,8 @@ namespace Opc.Ua.Wot
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid, error);
             }
-            if (path[0] != '/' && allowNumericNamespacePrefixes &&
+            if (path[0] != '/' &&
+                allowNumericNamespacePrefixes &&
                 TryCanonicalizeAnchor(
                     document, explicitAnchor ? anchorNode : identityNode, anchor, out string? canonicalAnchor))
             {

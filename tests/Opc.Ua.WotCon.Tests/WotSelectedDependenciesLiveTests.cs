@@ -528,6 +528,7 @@ namespace Opc.Ua.WotCon.Tests
             /// </summary>
             public NodeId Logical => Allocation.LogicalResource.ResourceNodeId;
             public string Digest => WotContentDigest.ToHex(WotContentDigest.Compute(Content));
+
             public WoTResourceSelectorDataType Selector => new()
             {
                 Kind = Group.Kind,
@@ -565,6 +566,7 @@ namespace Opc.Ua.WotCon.Tests
             /// Gets or sets the host for <c>LiveFixture</c>.
             /// </summary>
             public PausableWotProjectionHost Host { get; private set; } = null!;
+
             public WotMaterializationCoordinator Coordinator =>
                 m_services!.GetRequiredService<WotMaterializationCoordinator>();
 

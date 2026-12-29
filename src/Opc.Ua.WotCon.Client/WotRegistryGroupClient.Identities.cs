@@ -149,8 +149,9 @@ namespace Opc.Ua.WotCon.Client
                 {
                     WotRegistryResourceAllocation result = Allocation(
                         logical, version, resourceId, assignedVersion, handle, createdVersion);
-                    if (!createdVersion && await result.Version.HasContentAsync(
-                        operation?.Owner.Client as ISession ?? Session, ct).ConfigureAwait(false) == false)
+                    if (!createdVersion &&
+                        await result.Version.HasContentAsync(
+                            operation?.Owner.Client as ISession ?? Session, ct).ConfigureAwait(false) == false)
                     {
                         result.Version.MarkPendingStructuralVersion();
                     }

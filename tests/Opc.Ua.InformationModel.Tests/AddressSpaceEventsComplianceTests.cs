@@ -36,7 +36,8 @@ namespace Opc.Ua.InformationModel.Tests
             List<(NodeId Node, byte Notifier)> walked = await WalkObjectsEventNotifierAsync().ConfigureAwait(false);
             Assert.That(walked, Has.Count.GreaterThan(10), "Walk visited too few Objects.");
             const byte definedBits = EventNotifiers.SubscribeToEvents |
-                EventNotifiers.HistoryRead | EventNotifiers.HistoryWrite;
+                EventNotifiers.HistoryRead |
+                EventNotifiers.HistoryWrite;
             foreach ((NodeId node, byte notifier) in walked)
             {
                 Assert.That(notifier & ~definedBits, Is.Zero,

@@ -304,7 +304,8 @@ namespace Opc.Ua.MachineTool.Server
                 lists.Add(list);
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = list.NodeId, AffectedType = list.TypeDefinitionId,
+                    Affected = list.NodeId,
+                    AffectedType = list.TypeDefinitionId,
                     Verb = (byte)(ModelChangeVerbs.ReferenceAdded | ModelChangeVerbs.ReferenceDeleted)
                 });
             }
@@ -312,12 +313,14 @@ namespace Opc.Ua.MachineTool.Server
             {
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = addition.Node.NodeId, AffectedType = addition.Node.TypeDefinitionId,
+                    Affected = addition.Node.NodeId,
+                    AffectedType = addition.Node.TypeDefinitionId,
                     Verb = (byte)ModelChangeVerbs.NodeAdded
                 });
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = addition.Parent.NodeId, AffectedType = addition.Parent.TypeDefinitionId,
+                    Affected = addition.Parent.NodeId,
+                    AffectedType = addition.Parent.TypeDefinitionId,
                     Verb = (byte)ModelChangeVerbs.ReferenceAdded
                 });
                 if (addition.Parent.HasNodeVersion())
@@ -329,12 +332,14 @@ namespace Opc.Ua.MachineTool.Server
             {
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = removal.Node.NodeId, AffectedType = removal.Node.TypeDefinitionId,
+                    Affected = removal.Node.NodeId,
+                    AffectedType = removal.Node.TypeDefinitionId,
                     Verb = (byte)ModelChangeVerbs.NodeDeleted
                 });
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = removal.Parent.NodeId, AffectedType = removal.Parent.TypeDefinitionId,
+                    Affected = removal.Parent.NodeId,
+                    AffectedType = removal.Parent.TypeDefinitionId,
                     Verb = (byte)ModelChangeVerbs.ReferenceDeleted
                 });
                 if (removal.Parent.HasNodeVersion())

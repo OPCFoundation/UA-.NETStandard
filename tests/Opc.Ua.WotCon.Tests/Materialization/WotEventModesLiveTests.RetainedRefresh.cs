@@ -101,7 +101,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     {
                         Assert.That(sourceRefresh[index], Is.EqualTo(original[index]),
                             "Core retained refresh must preserve " +
-                                s_refreshNativeSelection.Clauses[index].BrowsePath);
+                            s_refreshNativeSelection.Clauses[index].BrowsePath);
                     }
                 }
                 Assert.That(sourceRefresh[s_privateCoreSelection.Clauses.Count], Is.EqualTo(new Variant(110d)));

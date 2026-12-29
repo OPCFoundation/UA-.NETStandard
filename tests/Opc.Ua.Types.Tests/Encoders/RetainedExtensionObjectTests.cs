@@ -344,7 +344,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             context.MaxEncodingNestingLevels = 4;
             const string field = "\"Value\":{\"UaType\":16,\"Value\":\"<a><b><c/></b></a>\"}";
             string json = "{\"F\":{\"UaTypeId\":\"i=88901\"," +
-                (separateBody ? "\"UaBody\":{" + field + "}" : field) + "}}";
+                (separateBody ? "\"UaBody\":{" + field + "}" : field) +
+                "}}";
             using var decoder = new JsonDecoder(json, context, new JsonDecoderOptions { ParseStrict = false });
             ExtensionObject retained = decoder.ReadExtensionObject("F");
             Assert.That(retained.TryDecodeRetained(context, out IEncodeable? value), Is.True);
@@ -879,26 +880,32 @@ namespace Opc.Ua.Types.Tests.Encoders
             /// Gets a value indicating whether capture is restricted to extension objects inside Variants.
             /// </summary>
             public bool VariantsOnly { get; init; }
+
             /// <summary>
             /// Gets the policy to attach to matching bodies instead of this selector.
             /// </summary>
             public Policy? Selected { get; init; }
+
             /// <summary>
             /// Gets or sets whether forwarding must fail with an encoding error.
             /// </summary>
             public bool RejectWrites { get; set; }
+
             /// <summary>
             /// Gets the number of forwarding attempts accepted by the policy.
             /// </summary>
             public int Writes { get; private set; }
+
             /// <summary>
             /// Gets the field name supplied on the most recent capture decision.
             /// </summary>
             public string? LastField { get; private set; }
+
             /// <summary>
             /// Gets the type identifier from the last accepted forwarding attempt.
             /// </summary>
             public ExpandedNodeId WrittenId { get; private set; }
+
             /// <summary>
             /// Gets the body encoding from the last accepted forwarding attempt.
             /// </summary>

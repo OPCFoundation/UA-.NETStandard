@@ -14,7 +14,6 @@ using UaLens.Plugins.Companions;
 
 namespace UaLens.Tests.Companions
 {
-
     internal sealed class CompanionTestTaskInput(string review) : CompanionTaskInput
     {
         public override string Review => review;

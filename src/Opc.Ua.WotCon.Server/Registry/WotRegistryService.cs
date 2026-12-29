@@ -1658,9 +1658,13 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
             ImmutableArray<string> dependentXids = xids.ToImmutable();
 
-            if (delete && policy == WoTDeletePolicyEnum.Retire && !resource.Enabled &&
-                resource.LoadState == WoTLoadStateEnum.Retired && resource.ActiveVersionId is null &&
-                resource.RootNodeId.IsNull && resource.MaterializedNodeCount == 0)
+            if (delete &&
+                policy == WoTDeletePolicyEnum.Retire &&
+                !resource.Enabled &&
+                resource.LoadState == WoTLoadStateEnum.Retired &&
+                resource.ActiveVersionId is null &&
+                resource.RootNodeId.IsNull &&
+                resource.MaterializedNodeCount == 0)
             {
                 return new WotRegistryLifecyclePlan(null, resource, new WotDeleteResult(
                     WoTOutcomeEnum.Unchanged, policy, snapshot.Generation, deleted: false, retired: true,
@@ -1669,7 +1673,7 @@ namespace Opc.Ua.WotCon.Server.Registry
 
             if (policy == WoTDeletePolicyEnum.Reject &&
                 (dependents.Any(dependent => delete || dependent.Resource.ActiveVersionId is not null) ||
-                 unknown.Length != 0))
+                    unknown.Length != 0))
             {
                 // Nothing is written: a rejected delete has to leave every
                 // piece of state exactly as the caller found it, or the

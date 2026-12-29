@@ -303,5 +303,4 @@ namespace Opc.Ua.PubSub.Transcoding
             Message = "Transcoding route '{Route}' removed.")]
         public static partial void TranscodingRouteRemoved(this ILogger logger, string route);
     }
-
 }

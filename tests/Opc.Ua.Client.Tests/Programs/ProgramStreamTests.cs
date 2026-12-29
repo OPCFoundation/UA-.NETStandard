@@ -15,9 +15,9 @@ using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.MonitoredItems;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Tests;
+using MonitoringOptions = Opc.Ua.Client.Subscriptions.MonitoredItems.MonitoredItemOptions;
 using ProgramState = Opc.Ua.Programs.ProgramState;
 using ProgramStateMachineModel = Opc.Ua.Programs.ProgramStateMachineModel;
-using MonitoringOptions = Opc.Ua.Client.Subscriptions.MonitoredItems.MonitoredItemOptions;
 
 namespace Opc.Ua.Client.Tests.Programs
 {

@@ -172,16 +172,18 @@ internal static class SubscriptionBenchState
 
         BenchSubscriptionDto sub = dto.Subscription
             ?? throw new FormatException("The saved bench subscription settings are missing.");
-        if (!double.IsFinite(sub.PublishingIntervalMs) || sub.PublishingIntervalMs < 0
-            || sub.PublishingIntervalMs > MaxIntervalMs)
+        if (!double.IsFinite(sub.PublishingIntervalMs) ||
+            sub.PublishingIntervalMs < 0 ||
+            sub.PublishingIntervalMs > MaxIntervalMs)
         {
             throw new FormatException("The saved publishing interval is out of range.");
         }
 
         BenchItemDto item = dto.Item
             ?? throw new FormatException("The saved bench item settings are missing.");
-        if (!double.IsFinite(item.SamplingIntervalMs) || item.SamplingIntervalMs < -1
-            || item.SamplingIntervalMs > MaxIntervalMs)
+        if (!double.IsFinite(item.SamplingIntervalMs) ||
+            item.SamplingIntervalMs < -1 ||
+            item.SamplingIntervalMs > MaxIntervalMs)
         {
             throw new FormatException("The saved sampling interval is out of range.");
         }
@@ -192,10 +194,11 @@ internal static class SubscriptionBenchState
         DataChangeFilter? filter = null;
         if (item.Filter is { } f)
         {
-            if (!Enum.IsDefined((DataChangeTrigger)f.Trigger)
-                || f.DeadbandType > (uint)DeadbandType.Percent
-                || !double.IsFinite(f.DeadbandValue) || f.DeadbandValue < 0
-                || (f.DeadbandType == (uint)DeadbandType.Percent && f.DeadbandValue > 100))
+            if (!Enum.IsDefined((DataChangeTrigger)f.Trigger) ||
+                f.DeadbandType > (uint)DeadbandType.Percent ||
+                !double.IsFinite(f.DeadbandValue) ||
+                f.DeadbandValue < 0 ||
+                (f.DeadbandType == (uint)DeadbandType.Percent && f.DeadbandValue > 100))
             {
                 throw new FormatException("The saved data-change filter is invalid.");
             }

@@ -115,7 +115,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
             report.AppendLine(
                 "namespaces: " + string.Join(" | ", nodeSet.NamespaceUris ?? []));
             report.AppendLine(
-                "models: " + string.Join(
+                "models: " +
+                string.Join(
                     " | ", (nodeSet.Models ?? []).Select(model => model.ModelUri)));
             foreach (UANode node in (nodeSet.Items ?? [])
                 .OrderBy(item => item.NodeId, StringComparer.Ordinal))

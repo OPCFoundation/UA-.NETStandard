@@ -574,7 +574,8 @@ namespace MemoryBuffer
 
             lock (m_dataLock)
             {
-                if (m_itemCount > 0 && m_updateCount < m_itemCount &&
+                if (m_itemCount > 0 &&
+                    m_updateCount < m_itemCount &&
                     m_logger.IsEnabled(LogLevel.Information))
                 {
                     m_logger.MemoryBufferReported(
@@ -628,5 +629,4 @@ namespace MemoryBuffer
             Message = "{StateName} ****** PUBLISH DELAY ({Delta}ms) ******")]
         public static partial void PublishDelay(this ILogger logger, string stateName, double delta);
     }
-
 }

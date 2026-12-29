@@ -13,8 +13,8 @@ using NUnit.Framework;
 using Opc.Ua.Gds.Server;
 using Opc.Ua.Gds.Server.Database.Linq;
 using Opc.Ua.Gds.Server.Onboarding;
-using Opc.Ua.Server;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.Gds.Tests.Onboarding
 {

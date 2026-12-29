@@ -94,8 +94,9 @@ namespace Opc.Ua.OpenUsd.Server
                 throw new InvalidOperationException("The stage must belong to the OpenUSD facility's Stages folder.");
             }
 
-            OpenUsdArtifactRegistryState registry = root.Artifacts ?? root.CreateOrReplaceArtifacts(
-                context, context.CreateOpenUsdRootType_Artifacts(root, forInstance: true));
+            OpenUsdArtifactRegistryState registry = root.Artifacts ??
+                root.CreateOrReplaceArtifacts(
+                    context, context.CreateOpenUsdRootType_Artifacts(root, forInstance: true));
             registry.RegistryId!.Value = "openusd-artifacts";
             registry.AddName(context).Name!.Value = "OpenUSD artifacts";
             registry.DisplayName = new LocalizedText(registry.Name!.Value);
@@ -129,8 +130,9 @@ namespace Opc.Ua.OpenUsd.Server
             }
 
             var created = new List<OpenUsdAssetState>();
-            FolderState folder = stage.Assets ?? stage.CreateOrReplaceAssets(
-                context, context.CreateOpenUsdStageType_Assets(stage, forInstance: true));
+            FolderState folder = stage.Assets ??
+                stage.CreateOrReplaceAssets(
+                    context, context.CreateOpenUsdStageType_Assets(stage, forInstance: true));
             foreach (ServedAsset a in assets)
             {
                 string identifier = a.Identifier;

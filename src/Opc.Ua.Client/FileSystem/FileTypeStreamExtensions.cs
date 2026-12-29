@@ -546,8 +546,10 @@ namespace Opc.Ua.Client
             }
             CallMethodResult? result = response.Results.Count != 0 ? response.Results[0] : null;
             uint handle = 0;
-            bool issued = result != null && StatusCode.IsNotBad(result.StatusCode) &&
-                result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out handle);
+            bool issued = result != null &&
+                StatusCode.IsNotBad(result.StatusCode) &&
+                result.OutputArguments.Count > 0 &&
+                result.OutputArguments[0].TryGetValue(out handle);
             try
             {
                 if (StatusCode.IsNotGood(response.ResponseHeader.ServiceResult))
@@ -573,7 +575,8 @@ namespace Opc.Ua.Client
                 }
                 return handle;
             }
-            catch (ServiceResultException ex) when (result != null && StatusCode.IsNotBad(result.StatusCode) &&
+            catch (ServiceResultException ex) when (result != null &&
+                StatusCode.IsNotBad(result.StatusCode) &&
                 ex is not MethodOutputException)
             {
                 throw new MethodOutputException(response, ex, ex.StatusCode);

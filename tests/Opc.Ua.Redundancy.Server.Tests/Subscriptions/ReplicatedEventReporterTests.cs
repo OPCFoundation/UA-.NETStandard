@@ -176,7 +176,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 alarm.ConditionRefresh(context, retained, false);
                 IFilterTarget branch = retained.Single(e =>
                     ReadField(filterContext, e, BrowseNames.BranchId)
-                        .TryGetValue(out NodeId actualBranchId) && actualBranchId == branchId);
+
+                        .TryGetValue(out NodeId actualBranchId) &&
+                    actualBranchId == branchId);
                 return ReadEventId(filterContext, branch);
             }
 
@@ -239,7 +241,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
         private sealed class TestRelay : IReplicatedConditionMethodRelay
         {
             public Func<Uuid, ISystemContext, NodeId, ReplicatedConditionMethod, ByteString, LocalizedText,
-                ValueTask<ServiceResult>>? Handler { get; set; }
+                ValueTask<ServiceResult>>? Handler
+            { get; set; }
 
             public int Calls { get; private set; }
 

@@ -91,18 +91,21 @@ namespace Opc.Ua.GMS.Client
             GMSMonitoringTypeClient monitoring = await root.GetMonitoringAsync(Telemetry, ct).ConfigureAwait(false) ??
                 throw Missing(MachineTool.BrowseNames.Monitoring);
             MachineOperationMonitoringTypeClient machine = await monitoring.GetMachineToolAsync(Telemetry, ct)
-                .ConfigureAwait(false) ?? throw Missing(MachineTool.BrowseNames.MachineTool);
+                .ConfigureAwait(false) ??
+                throw Missing(MachineTool.BrowseNames.MachineTool);
             AddNodes(await ResolveFieldsAsync(machine.ObjectId,
                 [MachineName(MachineTool.BrowseNames.OperationMode), MachineName(MachineTool.BrowseNames.FeedOverride),
                     MachineName(MachineTool.BrowseNames.IsWarmUp)], ct).ConfigureAwait(false));
             ProductionTypeClient production = await root.GetProductionAsync(Telemetry, ct).ConfigureAwait(false) ??
                 throw Missing(MachineTool.BrowseNames.Production);
             ProductionActiveProgramTypeClient program = await production.GetActiveProgramAsync(Telemetry, ct)
-                .ConfigureAwait(false) ?? throw Missing(MachineTool.BrowseNames.ActiveProgram);
+                .ConfigureAwait(false) ??
+                throw Missing(MachineTool.BrowseNames.ActiveProgram);
             AddNodes(await ResolveFieldsAsync(
                 program.ObjectId, [MachineName(MachineTool.BrowseNames.Name)], ct).ConfigureAwait(false));
             ProductionProgramStateMachineTypeClient state = await program.GetStateAsync(Telemetry, ct)
-                .ConfigureAwait(false) ?? throw Missing(MachineTool.BrowseNames.State);
+                .ConfigureAwait(false) ??
+                throw Missing(MachineTool.BrowseNames.State);
             AddNodes(await ResolveFieldsAsync(state.ObjectId,
                 [new QualifiedName(Opc.Ua.BrowseNames.CurrentState)], ct).ConfigureAwait(false));
             GmsSystemReadSnapshot system = await ReadSnapshotAsync(root.ObjectId, ct).ConfigureAwait(false);

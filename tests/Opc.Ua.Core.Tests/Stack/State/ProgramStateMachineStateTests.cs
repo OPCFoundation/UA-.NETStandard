@@ -637,7 +637,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 {
                     syncAfterCalls++;
                     return ServiceResult.Good;
-                });
+                }
+            );
             child.InitialStateSynchronizationAsync += async (context, _) =>
                 await grandchild.SetStateAndActiveAsync(
                     context, Objects.ProgramStateMachineType_Halted, active: false).ConfigureAwait(false);
@@ -665,7 +666,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
                         return default;
                     });
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
-                });
+                }
+            );
             Task<ServiceResult> transition = parent.DoTransitionAsync(
                 m_context, Objects.ProgramStateMachineType_ReadyToRunning, 0, default, []).AsTask();
             try
@@ -722,7 +724,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
                         return default;
                     });
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
-                });
+                }
+            );
             machine.CurrentState!.OnStateChangedAsync = (_, _, _, _) =>
             {
                 order.Add("state");
@@ -1091,6 +1094,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
 
         private static readonly string[] s_expectedPendingHierarchyOrder = ["grandchild", "child"];
         private static readonly string[] s_expectedHierarchyOrder = ["grandchild", "child", "observer"];
+
+
         private static readonly string[] s_expectedCompletionOrder =
             ["completion", "next completion", "observer", "next observer", "state"];
 

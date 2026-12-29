@@ -211,7 +211,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             await using var publicationLifetime = publication.ConfigureAwait(false);
                             if (!ReferenceEquals(expectedRegistry, registryPublication.Current) ||
                                 capture.PreparationGeneration != registryPublication.Current.RefreshGeneration ||
-                                !publication.IsCurrent || !IsCurrentCapture(capture))
+                                !publication.IsCurrent ||
+                                !IsCurrentCapture(capture))
                             {
                                 continue;
                             }
@@ -650,16 +651,18 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         {
                             foreach (WoTBindingCapabilityDataType capability in plan.Capabilities)
                             {
-                                string uri = capability.BindingUri ?? throw new InvalidOperationException(
-                                    "A selected binding has no BindingUri.");
+                                string uri = capability.BindingUri ??
+                                    throw new InvalidOperationException(
+                                        "A selected binding has no BindingUri.");
                                 selected[(uri, capability.ProfileVersion)] = capability;
                             }
                         }
                     }
                     return selected.OrderBy(pair => pair.Key.Uri, StringComparer.Ordinal)
                         .ThenBy(pair => pair.Key.Version, StringComparer.Ordinal)
-                        .Select(pair => CoreUtils.Clone(pair.Value) ?? throw new InvalidOperationException(
-                            "A selected binding capability could not be copied.")).ToArrayOf();
+                        .Select(pair => CoreUtils.Clone(pair.Value) ??
+                            throw new InvalidOperationException(
+                                "A selected binding capability could not be copied.")).ToArrayOf();
                 }
                 finally
                 {
@@ -1034,7 +1037,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     memberContent = localContent;
                 }
                 bool ownsResolutionDefinitions = emitsDeclarations &&
-                    activeXids.Contains(member.Xid) && !declarationOwnerAssigned;
+                    activeXids.Contains(member.Xid) &&
+                    !declarationOwnerAssigned;
                 declarationOwnerAssigned |= ownsResolutionDefinitions;
 
                 (UANodeSet? nodeSet, ExpandedNodeId root, string? conversionError, WoTPhaseEnum failurePhase,
@@ -1112,7 +1116,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (!root.IsNull)
                 {
                     perMemberRoot[member.Xid] = root;
-                    if (activeXids.Contains(member.Xid) && ServerNamespaceUris is not null &&
+                    if (activeXids.Contains(member.Xid) &&
+                        ServerNamespaceUris is not null &&
                         m_preparing is { } preparing)
                     {
                         preparing.SourceRoots[member.Xid] = root;

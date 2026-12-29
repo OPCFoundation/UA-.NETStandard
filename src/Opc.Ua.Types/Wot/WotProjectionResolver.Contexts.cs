@@ -86,7 +86,7 @@ namespace Opc.Ua.Wot
                             return Invalid("A semantic context contains a duplicate member.", location);
                         }
                         if ((member.Name == "@context" ||
-                                member.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array) &&
+                            member.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array) &&
                             !ValidateContext(member.Value, location))
                         {
                             return false;

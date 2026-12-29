@@ -18,7 +18,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class GdsManagementWorkflowTests
 {
-
     [TestCase("  PRESS ALPHA ", 1)]
     [TestCase("URN:CELL:A", 1)]
     [TestCase("PRESS:SKU", 1)]
@@ -162,6 +161,6 @@ public sealed partial class GdsManagementWorkflowTests
     private static readonly string[] s_filterMatchesTrimmedCaseInsensitiveDisplayFieldsButNotDiscoveExpected =
     [
         "Press Alpha",
-        "Viewer Beta",
+        "Viewer Beta"
     ];
 }

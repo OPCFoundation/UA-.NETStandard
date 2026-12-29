@@ -155,7 +155,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 return ServiceResult.Good;
             }
             if (!value.TryGetValue(out ExtensionObject extension) ||
-                ServiceResult.IsBad(TryDecodeExtensionObject(extension, context, out options)) || options is null)
+                ServiceResult.IsBad(TryDecodeExtensionObject(extension, context, out options)) ||
+                options is null)
             {
                 return ServiceResult.Create(
                     StatusCodes.BadInvalidArgument,

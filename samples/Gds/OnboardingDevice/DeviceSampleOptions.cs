@@ -79,8 +79,11 @@ namespace OnboardingDevice
             }
             EndpointUrl = AbsoluteUri(configuration, "endpointUrl");
             var endpoint = new Uri(EndpointUrl);
-            if (endpoint.Scheme != "opc.tcp" || endpoint.Port is < 1 or > 65535 ||
-                endpoint.UserInfo.Length != 0 || endpoint.Fragment.Length != 0 || endpoint.Query.Length != 0)
+            if (endpoint.Scheme != "opc.tcp" ||
+                endpoint.Port is < 1 or > 65535 ||
+                endpoint.UserInfo.Length != 0 ||
+                endpoint.Fragment.Length != 0 ||
+                endpoint.Query.Length != 0)
             {
                 throw new ArgumentException("--endpointUrl requires an opc.tcp URL with an explicit valid port.");
             }
@@ -100,8 +103,11 @@ namespace OnboardingDevice
             if (pullEndpoint != null)
             {
                 if (!Uri.TryCreate(pullEndpoint, UriKind.Absolute, out Uri? selected) ||
-                    selected.Scheme != "opc.tcp" || selected.Port is < 1 or > 65535 ||
-                    selected.UserInfo.Length != 0 || selected.Fragment.Length != 0 || selected.Query.Length != 0 ||
+                    selected.Scheme != "opc.tcp" ||
+                    selected.Port is < 1 or > 65535 ||
+                    selected.UserInfo.Length != 0 ||
+                    selected.Fragment.Length != 0 ||
+                    selected.Query.Length != 0 ||
                     !Uri.TryCreate(pullApplication, UriKind.Absolute, out _))
                 {
                     throw new ArgumentException("Pull onboarding requires an opc.tcp endpoint and application URI.");

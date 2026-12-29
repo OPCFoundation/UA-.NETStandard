@@ -137,7 +137,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             services.AddDeviceRegistrarSoftwareUpdateRole(
                 new ExpandedNodeId(CoreObjectIds.WellKnownRole_SecurityAdmin, CoreNamespaces.OpcUa));
             m_endpoint = new Uri("opc.tcp://localhost:" +
-                ServerFixtureUtils.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) + "/PullRegistrar");
+                ServerFixtureUtils.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) +
+                "/PullRegistrar");
             var serverStarted = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             string trustedTickets = Path.Combine(m_root, "ticket-trusted");
@@ -796,7 +797,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 scope = await connection.CaptureNewKeyPairRecoveryScopeAsync(applicationId, profile, ct)
                     .ConfigureAwait(false);
                 PullDcaNewKeyPairRecoveryAttempt pending = await recovery.GetPendingAsync(scope, ct)
-                    .ConfigureAwait(false) ?? throw new AssertionException("The received checkpoint was not saved.");
+                    .ConfigureAwait(false) ??
+                    throw new AssertionException("The received checkpoint was not saved.");
                 try
                 {
                     Assert.That(pending.Binding.RequestId, Is.EqualTo(requestId));

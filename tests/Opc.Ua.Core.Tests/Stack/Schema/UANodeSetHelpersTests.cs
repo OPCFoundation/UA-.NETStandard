@@ -445,7 +445,8 @@ namespace Opc.Ua.Core.Tests.Stack.Schema
             NodeId expectedParent = new(5001u, (ushort)localContext.NamespaceUris.GetIndex(
                 "http://opcfoundation.org/UA/Elsewhere"));
 
-            Assert.Multiple(() => {
+            Assert.Multiple(() =>
+            {
                 Assert.That(
                     Export.UANodeSet.TryGetUnresolvedParentNodeId(orphan, out NodeId unresolvedParent),
                     Is.True,
@@ -508,7 +509,8 @@ namespace Opc.Ua.Core.Tests.Stack.Schema
 
             foreach (NodeState node in importedNodeStates)
             {
-                Assert.Multiple(() => {
+                Assert.Multiple(() =>
+                {
                     Assert.That(
                         Export.UANodeSet.TryGetUnresolvedParentNodeId(node, out NodeId unresolvedParent),
                         Is.False,

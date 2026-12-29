@@ -315,7 +315,8 @@ namespace Opc.Ua.AI.Client
 
         private static UsageDataType? GetUsage(ArrayOf<Variant> outputs, IServiceMessageContext context)
         {
-            if (outputs.Count <= 3 || outputs[3].IsNull ||
+            if (outputs.Count <= 3 ||
+                outputs[3].IsNull ||
                 (outputs[3].TryGetValue(out ExtensionObject body) && body.IsNull))
             {
                 return null;

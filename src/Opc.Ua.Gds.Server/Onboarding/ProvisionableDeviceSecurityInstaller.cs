@@ -182,7 +182,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             m_context = ServiceMessageContext.Create(telemetry);
             m_defaultsIdentifier = new SecretIdentifier(
                 "ProvisionableDeviceDefaults-" +
-                    Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(scope))),
+                Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(scope))),
                 secrets.StoreType);
             m_pendingKeyContext = new PendingCertificateKeyContext(
                 new CertificateStoreIdentifier(
@@ -365,7 +365,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 using Certificate expected = Certificate.FromRawData(certificate);
                 using CertificateEntry? current = m_certificates
                     .AcquireApplicationCertificateByType(ApplicationCertificateType);
-                if (current == null || !current.Certificate.HasPrivateKey ||
+                if (current == null ||
+                    !current.Certificate.HasPrivateKey ||
                     !current.Certificate.RawData.AsSpan().SequenceEqual(certificate.Span))
                 {
                     throw new ServiceResultException(
@@ -1036,7 +1037,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             using Certificate? stored = await store.LoadPrivateKeyAsync(
                 expected.Thumbprint, null, m_applicationUri,
                 ApplicationCertificateType, password, ct).ConfigureAwait(false);
-            if (stored == null || !stored.HasPrivateKey ||
+            if (stored == null ||
+                !stored.HasPrivateKey ||
                 !stored.RawData.AsSpan().SequenceEqual(expected.RawData) ||
                 !X509Utils.VerifyKeyPair(expected, stored))
             {

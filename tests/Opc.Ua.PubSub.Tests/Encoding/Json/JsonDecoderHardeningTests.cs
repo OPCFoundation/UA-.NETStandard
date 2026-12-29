@@ -40,7 +40,9 @@ namespace OpcUaPubSubJsonTests
         {
             string json =
                 "{\"MessageType\":\"ua-data\",\"Messages\":[{\"DataSetWriterId\":1,\"Payload\":{" +
-                "\"f\":{\"UaType\":12,\"Value\":\"" + new string('a', 70000) + "\"}}}]}";
+                "\"f\":{\"UaType\":12,\"Value\":\"" +
+                new string('a', 70000) +
+                "\"}}}]}";
             PubSubNetworkMessageContext ctx = JsonTestUtilities.NewContext();
 
             PubSubNetworkMessage? result = await DecodeAsync(json, ctx).ConfigureAwait(false);
@@ -58,7 +60,8 @@ namespace OpcUaPubSubJsonTests
             PubSubNetworkMessageContext ctx = JsonTestUtilities.NewContext();
             ((ServiceMessageContext)ctx.MessageContext).MaxMessageSize = 64;
             string json = "{\"MessageType\":\"ua-data\",\"MessageId\":\"" +
-                new string('m', 64) + "\",\"Messages\":[]}";
+                new string('m', 64) +
+                "\",\"Messages\":[]}";
 
             PubSubNetworkMessage? result = await DecodeAsync(json, ctx).ConfigureAwait(false);
 
@@ -184,7 +187,8 @@ namespace OpcUaPubSubJsonTests
             string json =
                 "{\"MessageType\":\"ua-data\",\"PublisherId\":\"P\",\"Messages\":[{\"DataSetWriterId\":1," +
                 "\"MetaDataVersion\":{\"MajorVersion\":1,\"MinorVersion\":0},\"Payload\":{" +
-                payload + "}}]}";
+                payload +
+                "}}]}";
 
             PubSubNetworkMessage? result = await DecodeAsync(json, ctx).ConfigureAwait(false);
 
@@ -298,7 +302,8 @@ namespace OpcUaPubSubJsonTests
             PubSubNetworkMessageContext ctx = NewContextWithMetaData(meta);
             string json =
                 "{\"MessageType\":\"ua-data\",\"PublisherId\":\"P\",\"Messages\":[{\"DataSetWriterId\":1," +
-                "\"MinorVersion\":" + minorVersion.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "\"MinorVersion\":" +
+                minorVersion.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                 ",\"Payload\":{\"BoolField\":true,\"IntField\":1,\"StringField\":\"s\"}}]}";
 
             PubSubNetworkMessage? result = await DecodeAsync(json, ctx).ConfigureAwait(false);
@@ -739,7 +744,8 @@ namespace OpcUaPubSubJsonTests
         {
             PubSubNetworkMessageContext ctx = JsonTestUtilities.NewContext();
             string json =
-                "{\"MessageType\":\"ua-data\",\"Messages\":[{\"DataSetWriterId\":1,\"Status\":" + status +
+                "{\"MessageType\":\"ua-data\",\"Messages\":[{\"DataSetWriterId\":1,\"Status\":" +
+                status +
                 ",\"Payload\":{\"a\":{\"UaType\":6,\"Value\":7}}}]}";
 
             PubSubNetworkMessage? result = await DecodeAsync(json, ctx).ConfigureAwait(false);
@@ -758,7 +764,9 @@ namespace OpcUaPubSubJsonTests
             PubSubNetworkMessageContext ctx = JsonTestUtilities.NewContext();
             const string publisherId = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
             const string json =
-                "{\"MessageType\":\"ua-data\",\"PublisherId\":\"" + publisherId + "\",\"Messages\":[" +
+                "{\"MessageType\":\"ua-data\",\"PublisherId\":\"" +
+                publisherId +
+                "\",\"Messages\":[" +
                 "{\"DataSetWriterId\":1,\"Payload\":{\"a\":{\"UaType\":6,\"Value\":7}}}]}";
 
             PubSubNetworkMessage? result = await DecodeAsync(json, ctx).ConfigureAwait(false);
@@ -776,7 +784,8 @@ namespace OpcUaPubSubJsonTests
         {
             PubSubNetworkMessageContext ctx = JsonTestUtilities.NewContext();
             string json =
-                "{\"MessageType\":\"ua-data\",\"Messages\":[{\"DataSetWriterId\":1,\"Timestamp\":\"" + wire +
+                "{\"MessageType\":\"ua-data\",\"Messages\":[{\"DataSetWriterId\":1,\"Timestamp\":\"" +
+                wire +
                 "\",\"Payload\":{\"a\":{\"UaType\":6,\"Value\":7}}}]}";
 
             PubSubNetworkMessage? result = await DecodeAsync(json, ctx).ConfigureAwait(false);

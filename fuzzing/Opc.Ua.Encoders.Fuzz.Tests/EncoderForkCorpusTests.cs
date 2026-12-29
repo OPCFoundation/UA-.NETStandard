@@ -173,7 +173,8 @@ namespace Opc.Ua.Fuzzing
                 $"GAP: {messageName}.json, unsupported TypeId/Body legacy envelope; " +
                 "strict decoder throws ServiceResultException, BadDecodingError (0x80070000). " +
                 "All 14 applicable JSON callbacks remain without positive original-byte coverage.\n" +
-                "Input: " + json);
+                "Input: " +
+                json);
         }
 
         private static IEnumerable<TestCaseData> OriginalCases()
@@ -232,7 +233,9 @@ namespace Opc.Ua.Fuzzing
                 {
                     if (wire != "Json" || mode != "Verbose")
                     {
-                        yield return route + wire + (wire == "Json" ? "Encoder" : "JsonEncoder") +
+                        yield return route +
+                            wire +
+                            (wire == "Json" ? "Encoder" : "JsonEncoder") +
                             (mode == "Verbose" ? string.Empty : mode);
                     }
                 }
@@ -694,13 +697,16 @@ namespace Opc.Ua.Fuzzing
         private static readonly float[] s_singles = [1.1f, 2.2f, 3.3f];
         private static readonly double[] s_doubles = [1.1, 2.2, 3.3];
         private static readonly string[] s_strings = ["one", "two", "three"];
+
         private static readonly StatusCode[] s_serviceDiagnostics =
         [
             StatusCodes.BadAggregateConfigurationRejected, StatusCodes.BadIndexRangeInvalid,
             StatusCodes.BadSecureChannelIdInvalid, StatusCodes.BadAlreadyExists
         ];
+
         private static readonly StatusCode[] s_nestedDiagnostics =
             [StatusCodes.BadCertificateHostNameInvalid, StatusCodes.BadNodeIdUnknown];
+
         private static readonly string[] s_jsonModes =
             ["Verbose", "Compact", "RawData", "LegacyReversible", "LegacyNonReversible"];
 

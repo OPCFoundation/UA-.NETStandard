@@ -414,7 +414,8 @@ namespace IndustrialAutomationSample
                         folder.AddChild(environment);
                     })
                     .WithOptionalFields(IaCalibrationTargetFields.NextValidationDate |
-                        IaCalibrationTargetFields.Quality | IaCalibrationTargetFields.CertificateUri)
+                        IaCalibrationTargetFields.Quality |
+                        IaCalibrationTargetFields.CertificateUri)
                     .Build();
                 DateTimeUtc acquired = DateTime.UtcNow;
                 DateTime nextValidation = DateTime.UtcNow.AddDays(365);

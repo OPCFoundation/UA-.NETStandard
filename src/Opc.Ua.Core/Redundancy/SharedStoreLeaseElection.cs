@@ -256,7 +256,8 @@ namespace Opc.Ua.Redundancy
                 long confirmedExpiry = 0;
                 bool stillOwned = found &&
                     TryParseLease(current, nowTicks, out bool ownRecord, out confirmedExpiry) &&
-                    ownRecord && nowTicks < confirmedExpiry;
+                    ownRecord &&
+                    nowTicks < confirmedExpiry;
                 return CompleteAttempt(attempt, confirmation, false, 0, stillOwned ? confirmedExpiry : 0);
             }
             catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadSecurityChecksFailed)
@@ -478,7 +479,9 @@ namespace Opc.Ua.Redundancy
             return confirmed;
         }
 
-        private bool HasCurrentFenceLocked() => !m_disposed && m_isLeader && !m_confirmedGrant.IsNull &&
+        private bool HasCurrentFenceLocked() => !m_disposed &&
+            m_isLeader &&
+            !m_confirmedGrant.IsNull &&
             GetRemainingLeaseTime(m_confirmedTimestamp, m_confirmedExpiryTicks) > TimeSpan.Zero;
 
         private SharedStoreWriteGrant ReadBoundGrant(Guid generation)
@@ -656,7 +659,8 @@ namespace Opc.Ua.Redundancy
                 !fields[(2 * sizeof(long) + kGuidLength)..].SequenceEqual(s_emptyGuid) &&
                 issuedTicks >= 0 &&
                 (issuedTicks <= nowTicks || (ownIncarnation && issuedTicks - nowTicks <= m_leaseDuration.Ticks)) &&
-                expiryUtcTicks > issuedTicks && expiryUtcTicks <= DateTimeOffset.MaxValue.UtcTicks &&
+                expiryUtcTicks > issuedTicks &&
+                expiryUtcTicks <= DateTimeOffset.MaxValue.UtcTicks &&
                 expiryUtcTicks - issuedTicks <= m_leaseDuration.Ticks;
         }
 

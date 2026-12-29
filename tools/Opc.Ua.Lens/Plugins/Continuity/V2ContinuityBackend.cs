@@ -400,7 +400,8 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
             };
             string key = "sample-" + (++index).ToString(CultureInfo.InvariantCulture);
             if (!subscription.MonitoredItems.TryAdd(
-                key, new OptionsMonitor<V2MonitoredItemOptions>(itemOptions), out IMonitoredItem? item) || item is null)
+                key, new OptionsMonitor<V2MonitoredItemOptions>(itemOptions), out IMonitoredItem? item) ||
+                item is null)
             {
                 throw new ServiceResultException(StatusCodes.BadTooManyMonitoredItems);
             }
@@ -475,8 +476,10 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
         m_subscription = loaded[0];
         await WaitForItemsAsync(m_subscription, ct).ConfigureAwait(false);
         ArrayOf<uint> restoredIds = PartitionIds(m_subscription);
-        bool recreated = !transfer || handler.CreationObservations > 0 ||
-            (!m_savedPartitionIds.IsEmpty && !restoredIds.IsEmpty &&
+        bool recreated = !transfer ||
+            handler.CreationObservations > 0 ||
+            (!m_savedPartitionIds.IsEmpty &&
+                !restoredIds.IsEmpty &&
                 !SameIds(m_savedPartitionIds, restoredIds));
         bool transferObserved = handler.TransferObservations > 0;
         if (recreated)
@@ -497,7 +500,9 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
                 await CreateSubscriptionAsync(ct).ConfigureAwait(false);
             }
         }
-        if (transferObserved && !recreated && SameIds(m_savedPartitionIds, restoredIds) &&
+        if (transferObserved &&
+            !recreated &&
+            SameIds(m_savedPartitionIds, restoredIds) &&
             purpose == ContinuitySessionPurpose.Restore)
         {
             m_retainedResourcesUnconfirmed = false;
@@ -613,7 +618,8 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
                     "Last observed owned partition; deletion response is not exposed.",
                     m_clientSessionId, DiagnosticCorrelation.Subscription(subscription), id);
             }
-            if (m_sessionPurpose == ContinuitySessionPurpose.Source && m_lease is not null &&
+            if (m_sessionPurpose == ContinuitySessionPurpose.Source &&
+                m_lease is not null &&
                 !m_retainedResourcesUnconfirmed)
             {
                 m_timeline.Record(ContinuityEvidenceKind.Lifecycle,
@@ -624,8 +630,10 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
         }
         // An unsuccessful Load can register a subset before throwing. Only an
         // owned auxiliary session can have all of its manager items reclaimed.
-        if (m_lease is not null && m_session is not null &&
-            m_session.TryGetSubscriptionManager(out ISubscriptionManager? manager) && manager is not null)
+        if (m_lease is not null &&
+            m_session is not null &&
+            m_session.TryGetSubscriptionManager(out ISubscriptionManager? manager) &&
+            manager is not null)
         {
             var remaining = new List<ISubscription>(manager.Items);
             foreach (ISubscription item in remaining)
@@ -647,7 +655,8 @@ internal sealed class V2ContinuityBackend : IContinuityBackend
     private ISubscriptionManager RequireManager()
     {
         return m_session is not null &&
-            m_session.TryGetSubscriptionManager(out ISubscriptionManager? manager) && manager is not null
+            m_session.TryGetSubscriptionManager(out ISubscriptionManager? manager) &&
+            manager is not null
             ? manager
             : throw new InvalidOperationException("A V2 subscription manager is required.");
     }

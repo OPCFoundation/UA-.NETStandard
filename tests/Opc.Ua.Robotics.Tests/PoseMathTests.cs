@@ -344,7 +344,6 @@ namespace Opc.Ua.Robotics.Server.Tests
             };
         }
 
-
         private static void AssertOrientationEqual(
             double expectedA,
             double expectedB,

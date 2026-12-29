@@ -962,7 +962,8 @@ namespace Opc.Ua.Scales.Tests
                 Throws.TypeOf<ArgumentOutOfRangeException>());
             var customGram = new EUInformation
             {
-                NamespaceUri = "urn:custom:units", UnitId = ScaleUnits.Gram.UnitId
+                NamespaceUri = "urn:custom:units",
+                UnitId = ScaleUnits.Gram.UnitId
             };
             Assert.That(ScaleUnits.TryConvertMass(1000, customGram, ScaleUnits.Kilogram, out _), Is.False);
         }
@@ -2019,7 +2020,10 @@ namespace Opc.Ua.Scales.Tests
         {
             return new CurrencyUnitType
             {
-                AlphabeticCode = "EUR", NumericCode = 978, Exponent = 2, Currency = new LocalizedText("Euro")
+                AlphabeticCode = "EUR",
+                NumericCode = 978,
+                Exponent = 2,
+                Currency = new LocalizedText("Euro")
             };
         }
 
@@ -2198,6 +2202,8 @@ namespace Opc.Ua.Scales.Tests
         }
 
         private static EUInformation Millimetre => ScaleUnits.Create("MMT", "mm", "millimetre");
+
+
         /// <summary>The selected product while the first product reservation is active.</summary>
         private static readonly string[] FirstProductSelection = ["A"];
 

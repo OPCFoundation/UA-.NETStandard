@@ -49,8 +49,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             m_host = new FakeWotProjectionHost();
             m_preparedHost = m_runtime.Observe(m_host.RecordCommitted, prepare: changes =>
             {
-                if (m_host.FailNextReload && changes.ToList().Any(change =>
-                    change.Current is not null && change.Document is not null))
+                if (m_host.FailNextReload &&
+                    changes.ToList().Any(change =>
+                        change.Current is not null && change.Document is not null))
                 {
                     m_host.FailNextReload = false;
                     throw new IOException("Injected projection reload failure.");

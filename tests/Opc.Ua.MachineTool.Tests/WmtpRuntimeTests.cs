@@ -159,7 +159,9 @@ namespace Opc.Ua.MachineTool.Tests
             var equipment = new WmtpTestEquipment();
             WmtpMeasurementDefinition definition = WmtpTestEquipment.Definition() with
             {
-                DataType = BuiltInType.UInt16, Delta = Variant.From((ushort)2), StaleAfter = TimeSpan.FromSeconds(5)
+                DataType = BuiltInType.UInt16,
+                Delta = Variant.From((ushort)2),
+                StaleAfter = TimeSpan.FromSeconds(5)
             };
             equipment.Samples[definition.Name] = equipment.Sample(Variant.From((ushort)42));
             DateTimeUtc acquired = equipment.Samples[definition.Name].Value.SourceTimestamp;
@@ -193,7 +195,8 @@ namespace Opc.Ua.MachineTool.Tests
         {
             var equipment = new WmtpTestEquipment();
             WmtpMeasurementDefinition definition = WmtpTestEquipment.Definition(
-                features: WmtpMeasurementFeatures.LimitCounters) with { StaleAfter = TimeSpan.FromSeconds(10) };
+                features: WmtpMeasurementFeatures.LimitCounters) with
+            { StaleAfter = TimeSpan.FromSeconds(10) };
             equipment.Samples[definition.Name] = equipment.Sample(Variant.From(85d));
             await using WmtpPeripheral peripheral = await equipment.Builder(m_fixture.Context)
                 .AddMeasurement(definition).BuildAsync().ConfigureAwait(false);
@@ -293,7 +296,8 @@ namespace Opc.Ua.MachineTool.Tests
             var equipment = new WmtpTestEquipment();
             WmtpMeasurementDefinition definition = WmtpTestEquipment.Definition() with
             {
-                DataType = BuiltInType.UInt64, Delta = Variant.From(0ul)
+                DataType = BuiltInType.UInt64,
+                Delta = Variant.From(0ul)
             };
             equipment.Samples[definition.Name] = equipment.Sample(Variant.From(7ul));
             await using WmtpPeripheral peripheral = await equipment.Builder(m_fixture.Context)
@@ -321,7 +325,10 @@ namespace Opc.Ua.MachineTool.Tests
             var equipment = new WmtpTestEquipment();
             equipment.FullSnapshot();
             await using WmtpPeripheral peripheral = await equipment.Builder(m_fixture.Context)
-                .WithFeatures(WmtpFeatures.Calibration | WmtpFeatures.DeviceTime | WmtpFeatures.Firmware |
+
+                .WithFeatures(WmtpFeatures.Calibration |
+                    WmtpFeatures.DeviceTime |
+                    WmtpFeatures.Firmware |
                     WmtpFeatures.License).WithByteLimits(3, 256).BuildAsync().ConfigureAwait(false);
             var request = new WmtpRequest();
             await peripheral.SetCalibrationAsync(1, request).ConfigureAwait(false);

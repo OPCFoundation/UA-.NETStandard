@@ -17,8 +17,9 @@ namespace Opc.Ua.ECM.Server
         internal static T Required<T>(T? node)
             where T : NodeState
         {
-            return node ?? throw new InvalidOperationException(
-                $"The ECM graph is missing a required {typeof(T).Name} child.");
+            return node ??
+                throw new InvalidOperationException(
+                    $"The ECM graph is missing a required {typeof(T).Name} child.");
         }
     }
 }

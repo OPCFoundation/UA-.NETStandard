@@ -200,7 +200,8 @@ namespace Opc.Ua.Types.Tests.State
                 Assert.That(value.TryGetValue(out ArrayOf<int> slice) && slice[0] == 9, Is.True);
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
             ArrayOf<int> replacement = [9];
 

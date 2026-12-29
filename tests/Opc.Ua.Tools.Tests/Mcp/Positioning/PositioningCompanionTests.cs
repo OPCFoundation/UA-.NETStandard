@@ -337,6 +337,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             "positioning_gpos_list", "positioning_gpos_read", "positioning_gpos_transform",
             "positioning_gpos_observe"
         ];
+
         private static readonly string[] s_directions = ["GlobalToLocal", "LocalToGlobal"];
         private static readonly string[] s_angleUnits = ["Radians", "Degrees"];
         private static readonly string[] s_transformFields = ["zoneNodeId", "direction", "x", "y", "angleUnit"];

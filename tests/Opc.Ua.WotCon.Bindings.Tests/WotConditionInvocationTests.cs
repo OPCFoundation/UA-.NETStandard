@@ -348,7 +348,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     "base": "opc.tcp://source:4840",
                   """
                 : string.Empty;
-            string receiverFields = "\"uav:id\":\"" + methodId + "\"" +
+            string receiverFields = "\"uav:id\":\"" +
+                methodId +
+                "\"" +
                 (captureReceiver ? string.Empty : ",\"uav:callObjectId\":\"nsu=urn:source;s=Alarm\"");
             string document = $$"""
                 {

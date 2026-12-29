@@ -27,8 +27,10 @@ namespace Opc.Ua.GranulateDrying.Server
             foreach (KeyValuePair<string, HelpOffNormalAlarmState> entry in m_errors.ToArray())
             {
                 HelpOffNormalAlarmState alarm = entry.Value;
-                if (!active.Contains(entry.Key) && !alarm.ActiveState!.Id!.Value &&
-                    alarm.AckedState!.Id!.Value && alarm.GetBranchCount() == 0)
+                if (!active.Contains(entry.Key) &&
+                    !alarm.ActiveState!.Id!.Value &&
+                    alarm.AckedState!.Id!.Value &&
+                    alarm.GetBranchCount() == 0)
                 {
                     if (m_registered)
                     {
@@ -183,8 +185,8 @@ namespace Opc.Ua.GranulateDrying.Server
                 bool known = StatusCode.IsGood(status.StatusCode) &&
                     TryEnumeration(status.WrappedValue, out int number);
                 int currentStatus = known && TryEnumeration(status.WrappedValue, out number) ? number : 0;
-                bool changed = (int)alarm.Status!.Value != currentStatus
-                    || alarm.Status.StatusCode != status.StatusCode;
+                bool changed = (int)alarm.Status!.Value != currentStatus ||
+                    alarm.Status.StatusCode != status.StatusCode;
                 alarm.Status.Value = (MaintenanceStatusEnumeration)currentStatus;
                 alarm.Status.StatusCode = status.StatusCode;
                 alarm.Status.Timestamp = status.SourceTimestamp;
@@ -225,8 +227,10 @@ namespace Opc.Ua.GranulateDrying.Server
             bool changed)
         {
             bool wasActive = alarm.ActiveState!.Id!.Value;
-            changed |= wasActive != active || alarm.Severity!.Value != severity ||
-                !alarm.Message!.Value.Equals(message) || !alarm.HelpText!.Value.Equals(help);
+            changed |= wasActive != active ||
+                alarm.Severity!.Value != severity ||
+                !alarm.Message!.Value.Equals(message) ||
+                !alarm.HelpText!.Value.Equals(help);
             if (!changed)
             {
                 return;

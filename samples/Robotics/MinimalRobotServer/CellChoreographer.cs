@@ -182,7 +182,8 @@ namespace Robotics
         /// <param name="x">The X position, in metres.</param>
         /// <param name="y">The Y position, in metres.</param>
         /// <returns>The zone.</returns>
-        public static CellZone ZoneAt(double x, double y)        {
+        public static CellZone ZoneAt(double x, double y)
+        {
             // A dock is its own zone. A robot with no work parks there and releases the end
             // zone, so the station stays free for the other robot to deliver into - without
             // that, an idle robot standing next to its table deadlocks the whole cell.
@@ -730,8 +731,12 @@ namespace Robotics
             var taken = new bool[count];
             foreach (CellPart part in m_parts)
             {
-                if (part.IsResting && !part.OnFloor && part.Station == station &&
-                    part.Slot >= 0 && part.Slot < count)
+
+                if (part.IsResting &&
+                    !part.OnFloor &&
+                    part.Station == station &&
+                    part.Slot >= 0 &&
+                    part.Slot < count)
                 {
                     taken[part.Slot] = true;
                 }

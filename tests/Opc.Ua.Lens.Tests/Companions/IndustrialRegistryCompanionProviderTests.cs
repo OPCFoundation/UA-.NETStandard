@@ -10,8 +10,8 @@ using NUnit.Framework;
 using Opc.Ua;
 using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
-using XRegistry = Opc.Ua.XRegistry;
 using static UaLens.Tests.Companions.IndustrialCompanionTestSession;
+using XRegistry = Opc.Ua.XRegistry;
 
 namespace UaLens.Tests.Companions;
 

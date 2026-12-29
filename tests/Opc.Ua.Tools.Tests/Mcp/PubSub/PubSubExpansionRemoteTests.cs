@@ -256,6 +256,7 @@ namespace Opc.Ua.Tools.Tests.McpPubSub
         private ServerFixture<ReferenceServer> m_fixture = null!;
         private IPubSubApplication m_application = null!;
         private ServiceProvider m_services = null!;
+
         /// <summary>The fixture-owned client configuration and certificate stores.</summary>
         private ClientFixture? m_client;
     }

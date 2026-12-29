@@ -476,6 +476,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
         private readonly Process m_process;
         private readonly Action<string> m_writeOutput;
         private readonly List<string> m_lines = [];
+
         /// <summary>Protects the captured output lines.</summary>
         private readonly Lock m_lock = new();
     }

@@ -335,7 +335,8 @@ namespace Opc.Ua.Server
         {
             lock (m_operationLifetimeLock)
             {
-                if (m_disposed && m_operationContext.Value?.Active != true &&
+                if (m_disposed &&
+                    m_operationContext.Value?.Active != true &&
                     (!m_disposeAsyncCoreActive || !m_disposeAsyncCoreContext.Value))
                 {
                     throw new ObjectDisposedException(GetType().Name);
@@ -1131,7 +1132,8 @@ namespace Opc.Ua.Server
                 monitoredItem,
                 adoption,
                 cancellationToken).ConfigureAwait(false);
-            if (changed && ServiceResult.IsGood(result) &&
+            if (changed &&
+                ServiceResult.IsGood(result) &&
                 monitoredItem.ManagerHandle is { } handle)
             {
                 ServerSystemContext context =
@@ -1318,8 +1320,10 @@ namespace Opc.Ua.Server
                     using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
                     {
                         MonitoredItemSourceSnapshot current = binding.CaptureSource();
-                        if (current.Revision == sourceRevision && current.Generation is null &&
-                            !binding.IsRemoved && !MonitoredItems.ContainsKey(monitoredItem.Id))
+                        if (current.Revision == sourceRevision &&
+                            current.Generation is null &&
+                            !binding.IsRemoved &&
+                            !MonitoredItems.ContainsKey(monitoredItem.Id))
                         {
                             try
                             {
@@ -1398,7 +1402,6 @@ namespace Opc.Ua.Server
                     await OnMonitoredItemDetachedAsync(context, handle, monitoredItem, ct).ConfigureAwait(false);
                 }
             }
-
         }
 
         /// <summary>
@@ -4436,7 +4439,8 @@ namespace Opc.Ua.Server
             NodeState node = removal.Node;
 
             // remove from type table.
-            if (node is BaseTypeState type && removal.RegistrationVersion != 0 &&
+            if (node is BaseTypeState type &&
+                removal.RegistrationVersion != 0 &&
                 !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
             {
                 MasterNodeManager.RemoveTypeRegistration(
@@ -4931,7 +4935,8 @@ namespace Opc.Ua.Server
 
                 DisposeValueReadAuthorization(node);
                 await OnNodeRemovedAsync(node, cancellationToken).ConfigureAwait(false);
-                if (node is BaseTypeState type && registrationVersion != 0 &&
+                if (node is BaseTypeState type &&
+                    registrationVersion != 0 &&
                     !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
                 {
                     MasterNodeManager.RemoveTypeRegistration(
@@ -7849,7 +7854,8 @@ namespace Opc.Ua.Server
         {
             OperationContext? operation = context.OperationContext;
             return SessionContinuationPoints.Resolve(operation?.Session?.ContinuationPoints)?
-                .GetRestoredHistoryProvider(node.NodeId, operation!.Execution.HistoryFlow) ?? ResolveHistorianProvider(node);
+                .GetRestoredHistoryProvider(node.NodeId, operation!.Execution.HistoryFlow) ??
+                ResolveHistorianProvider(node);
         }
 
         /// <summary>
@@ -9853,8 +9859,8 @@ namespace Opc.Ua.Server
                     (!IsCurrentRootNotifier(source) ||
                         (change.Owner is { Active: false }) ||
                         (change.Owner is null &&
-                        m_allEventsSubscriptions.TryGetValue(monitoredItem, out AllEventsSubscription? current) &&
-                        current.ActiveOwnerCount == 0)))
+                            m_allEventsSubscriptions.TryGetValue(monitoredItem, out AllEventsSubscription? current) &&
+                            current.ActiveOwnerCount == 0)))
                 {
                     return ServiceResult.Good;
                 }
@@ -12594,7 +12600,8 @@ namespace Opc.Ua.Server
             {
                 NodeId key = handle.NodeId;
                 if (!uniqueNodesServiceAttributesCache.TryGetValue(key, out values) ||
-                    values.Length != 3 || RequiresDynamicPermissionReads(target))
+                    values.Length != 3 ||
+                    RequiresDynamicPermissionReads(target))
                 {
                     values = ReadAndCacheValidationAttributes(
                         uniqueNodesServiceAttributesCache,
@@ -12694,7 +12701,8 @@ namespace Opc.Ua.Server
                 {
                     if (reference.TryGetTarget(out NodeState? node) &&
                         s_securityAdminCallPermissions.TryGetValue(node, out SecurityAdminCallPermissionGrant? grant) &&
-                        grant.Owner.TryGetTarget(out AsyncCustomNodeManager? owner) && ReferenceEquals(owner, this))
+                        grant.Owner.TryGetTarget(out AsyncCustomNodeManager? owner) &&
+                        ReferenceEquals(owner, this))
                     {
                         grant.Retire(node);
                     }
@@ -12793,7 +12801,8 @@ namespace Opc.Ua.Server
             {
                 (ServiceResult result, DataValue readValue) = await node.ReadAttributeAsync(
                     context, attributeId, indexRange, dataEncoding, value, cancellationToken).ConfigureAwait(false);
-                if (ServiceResult.IsGood(result) && snapshot.UsedDefaults &&
+                if (ServiceResult.IsGood(result) &&
+                    snapshot.UsedDefaults &&
                     defaults.Generation != NamespaceDefaultPermissionReader.Generation)
                 {
                     NamespaceDefaultPermissions current = await NamespaceDefaultPermissionReader.ReadAsync(
@@ -13009,7 +13018,8 @@ namespace Opc.Ua.Server
                     _ => false
                 };
                 if ((attributeId is Attributes.RolePermissions or Attributes.UserRolePermissions or
-                    Attributes.AccessRestrictions) && !ServiceResult.IsGood(result) &&
+                    Attributes.AccessRestrictions) &&
+                    !ServiceResult.IsGood(result) &&
                     (result.StatusCode != StatusCodes.BadAttributeIdInvalid || !absentAttribute))
                 {
                     throw new ServiceResultException(result);
@@ -13117,9 +13127,11 @@ namespace Opc.Ua.Server
             public bool IsCurrent(NodeState node)
             {
                 return Volatile.Read(ref m_active) != 0 &&
-                    Owner.TryGetTarget(out AsyncCustomNodeManager? owner) && !owner.m_disposed &&
+                    Owner.TryGetTarget(out AsyncCustomNodeManager? owner) &&
+                    !owner.m_disposed &&
                     s_securityAdminCallPermissions.TryGetValue(node, out SecurityAdminCallPermissionGrant? current) &&
-                    ReferenceEquals(current, this) && node.OnReadRolePermissions == ReadRolePermissions;
+                    ReferenceEquals(current, this) &&
+                    node.OnReadRolePermissions == ReadRolePermissions;
             }
 
             /// <summary>
@@ -13155,9 +13167,11 @@ namespace Opc.Ua.Server
                     return result;
                 }
                 if (Volatile.Read(ref m_active) == 0 ||
-                    !Owner.TryGetTarget(out AsyncCustomNodeManager? owner) || owner.m_disposed ||
+                    !Owner.TryGetTarget(out AsyncCustomNodeManager? owner) ||
+                    owner.m_disposed ||
                     !s_securityAdminCallPermissions.TryGetValue(node, out SecurityAdminCallPermissionGrant? current) ||
-                    !ReferenceEquals(current, this) || node.OnReadRolePermissions != ReadRolePermissions)
+                    !ReferenceEquals(current, this) ||
+                    node.OnReadRolePermissions != ReadRolePermissions)
                 {
                     return StatusCodes.BadInvalidState;
                 }
@@ -13187,9 +13201,11 @@ namespace Opc.Ua.Server
                         ? ArrayOf<RolePermissionType>.Empty : defaults.DefaultRolePermissions;
                 }
                 value = AddSecurityAdminCallPermissions(value);
-                if (Volatile.Read(ref m_active) == 0 || owner.m_disposed ||
+                if (Volatile.Read(ref m_active) == 0 ||
+                    owner.m_disposed ||
                     !s_securityAdminCallPermissions.TryGetValue(node, out current) ||
-                    !ReferenceEquals(current, this) || node.OnReadRolePermissions != ReadRolePermissions)
+                    !ReferenceEquals(current, this) ||
+                    node.OnReadRolePermissions != ReadRolePermissions)
                 {
                     value = default;
                     return StatusCodes.BadInvalidState;
@@ -13418,7 +13434,8 @@ namespace Opc.Ua.Server
             if (uniqueNodesServiceAttributesCache != null)
             {
                 if (!uniqueNodesServiceAttributesCache.TryGetValue(key, out values) ||
-                    values.Length != 3 || RequiresDynamicPermissionReads(target))
+                    values.Length != 3 ||
+                    RequiresDynamicPermissionReads(target))
                 {
                     values = ReadAndCacheValidationAttributes(
                         uniqueNodesServiceAttributesCache,

@@ -230,11 +230,13 @@ namespace AggregationClient
                     {
                         ArrayOf<Variant> fields = item.EventFields;
                         if (fields.Count != s_alarmFields.Length ||
-                            !fields[1].TryGetValue(out NodeId receivedType) || receivedType != eventType)
+                            !fields[1].TryGetValue(out NodeId receivedType) ||
+                            receivedType != eventType)
                         {
                             continue;
                         }
-                        if (!fields[0].TryGetValue(out ByteString eventId) || eventId.IsEmpty ||
+                        if (!fields[0].TryGetValue(out ByteString eventId) ||
+                            eventId.IsEmpty ||
                             !fields[2].TryGetValue(out bool isActive) ||
                             !fields[3].TryGetValue(out bool isAcknowledged) ||
                             !fields[4].TryGetValue(out bool isConfirmed) ||
@@ -243,8 +245,10 @@ namespace AggregationClient
                             throw new ServiceResultException(
                                 StatusCodes.BadDecodingError, "The aggregate omitted selected alarm state fields.");
                         }
-                        if (isActive == active && isAcknowledged == acknowledged &&
-                            isConfirmed == confirmed && isRetained == retained)
+                        if (isActive == active &&
+                            isAcknowledged == acknowledged &&
+                            isConfirmed == confirmed &&
+                            isRetained == retained)
                         {
                             return eventId;
                         }
@@ -316,7 +320,8 @@ namespace AggregationClient
             };
             TranslateBrowsePathsToNodeIdsResponse response = await session.TranslateBrowsePathsToNodeIdsAsync(
                 null, [browsePath], cancellationToken).ConfigureAwait(false);
-            if (response.Results.Count != 1 || StatusCode.IsBad(response.Results[0].StatusCode) ||
+            if (response.Results.Count != 1 ||
+                StatusCode.IsBad(response.Results[0].StatusCode) ||
                 response.Results[0].Targets.Count != 1)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown, $"The source has no {parent}/{path}.");
@@ -329,7 +334,8 @@ namespace AggregationClient
         {
             DataValue value = await session.ReadValueAsync(node, cancellationToken).ConfigureAwait(false);
             if (StatusCode.IsBad(value.StatusCode) ||
-                !value.WrappedValue.TryGetValue(out bool actual) || actual != expected)
+                !value.WrappedValue.TryGetValue(out bool actual) ||
+                actual != expected)
             {
                 throw new InvalidOperationException($"Source {node} did not become {expected}.");
             }
@@ -378,7 +384,8 @@ namespace AggregationClient
             List<DemoAction> actions, string endpoint, string pump, string method)
         {
             return actions.Single(action =>
-                action.Endpoint == endpoint && action.UpstreamOwner == pump &&
+                action.Endpoint == endpoint &&
+                action.UpstreamOwner == pump &&
                 action.UpstreamMethod == pump + "." + method);
         }
 
@@ -462,6 +469,7 @@ namespace AggregationClient
         private sealed record DemoEvent(string Key, NodeId LocalId, string Endpoint, string UpstreamNotifier);
 
         private static readonly string[] s_demoSources = ["SourceA", "SourceB"];
+
         private static readonly string[] s_alarmFields =
             ["EventId", "EventType", "ActiveState/Id", "AckedState/Id", "ConfirmedState/Id", "Retain"];
     }

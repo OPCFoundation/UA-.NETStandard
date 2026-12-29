@@ -561,8 +561,9 @@ namespace Opc.Ua.PubSub.Udp
         {
             if (m_datagramIo is not null ||
                 (socket.AddressFamily == AddressFamily.InterNetwork &&
-                socket.LocalEndPoint is IPEndPoint localEndPoint &&
-                !IPAddress.IsLoopback(localEndPoint.Address)))
+
+                    socket.LocalEndPoint is IPEndPoint localEndPoint &&
+                    !IPAddress.IsLoopback(localEndPoint.Address)))
             {
                 await SendOnceAsync(
                     socket,
@@ -733,10 +734,10 @@ namespace Opc.Ua.PubSub.Udp
                             anyEndPoint,
                             cancellationToken).ConfigureAwait(false);
 #else
-                        result = await socket.ReceiveMessageFromAsync(
-                            new ArraySegment<byte>(receiveBuffer, 0, maxFrameSize),
-                            SocketFlags.None,
-                            anyEndPoint).ConfigureAwait(false);
+                            result = await socket.ReceiveMessageFromAsync(
+                                new ArraySegment<byte>(receiveBuffer, 0, maxFrameSize),
+                                SocketFlags.None,
+                                anyEndPoint).ConfigureAwait(false);
 #endif
                         }
                     }

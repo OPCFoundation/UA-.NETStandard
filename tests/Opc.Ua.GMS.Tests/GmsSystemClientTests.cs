@@ -39,8 +39,13 @@ namespace Opc.Ua.GMS.Tests
                 context, "NativeClient", new InMemoryGmsProvider(initial))
                 .WithOptions(new GmsSystemOptions
                 {
-                    Features = GmsFeatures.Sensors | GmsFeatures.DynamicSensors | GmsFeatures.Identification |
-                        GmsFeatures.Loading | GmsFeatures.ToolMonitoring | GmsFeatures.Calibration |
+
+                    Features = GmsFeatures.Sensors |
+                        GmsFeatures.DynamicSensors |
+                        GmsFeatures.Identification |
+                        GmsFeatures.Loading |
+                        GmsFeatures.ToolMonitoring |
+                        GmsFeatures.Calibration |
                         GmsFeatures.Production
                 }).WithMachineToolFeatures(MachineToolFeatures.ProductionStatistics)
                 .WithResults(new InMemoryGmsResultStore(ModelTestContext.CreateMessageContext()))
@@ -103,7 +108,9 @@ namespace Opc.Ua.GMS.Tests
                 new MachineToolObservationOptions { Window = TimeSpan.FromSeconds(5), MaximumNotifications = 100 })
                 .ConfigureAwait(false);
             Assert.That(observed.Changes.ToArray()!.Any(value => value.NodeId == sensor.Inherited.Life[0].NodeId &&
-                value.Value.WrappedValue.TryGetValue(out double hours) && hours == 2.5), Is.True);
+
+                value.Value.WrappedValue.TryGetValue(out double hours) &&
+                hours == 2.5), Is.True);
             Assert.That(observed.DroppedNotifications, Is.Zero);
             Assert.That(await client.GetResults(handle.NodeId).QueryAsync(1).ConfigureAwait(false), Is.Empty);
             GmsSystemReadSnapshot minimal = await client.ReadSnapshotAsync(mandatory.NodeId).ConfigureAwait(false);
@@ -138,9 +145,12 @@ namespace Opc.Ua.GMS.Tests
             {
                 values[i] = new GmsAdditionalSensor
                 {
-                    Key = "Sensor" + i, Identifier = "S-" + i, Name = "Environmental sensor",
+                    Key = "Sensor" + i,
+                    Identifier = "S-" + i,
+                    Name = "Environmental sensor",
                     Value = GmsEquipmentTests.Sample(Variant.From(20.0f)),
-                    Class = GmsEquipmentTests.Sample(Variant.From((byte)1)), EngineeringUnits = Unit()
+                    Class = GmsEquipmentTests.Sample(Variant.From((byte)1)),
+                    EngineeringUnits = Unit()
                 };
             }
             await using GmsHandle handle = await GmsSystemTests.Builder(context, "ManyNative",
@@ -293,7 +303,9 @@ namespace Opc.Ua.GMS.Tests
         internal static EUInformation Unit() => new()
         {
             NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
-            UnitId = 4408652, DisplayName = new LocalizedText("°C"), Description = new LocalizedText("degree Celsius")
+            UnitId = 4408652,
+            DisplayName = new LocalizedText("°C"),
+            Description = new LocalizedText("degree Celsius")
         };
     }
 }

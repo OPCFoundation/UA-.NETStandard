@@ -448,8 +448,10 @@ namespace Opc.Ua.MachineTool.Tests
         }
 
         private static readonly XNamespace s_ns = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
+
         private static readonly string[] s_optionalPeripheralMembers =
             ["DeviceConfiguration", "WMTPWorkCycleData", "WMTPServiceCycleData"];
+
         private static readonly string[] s_measurementNames =
             ["temperature", "rotation speed", "humidity", "acceleration", "force", "torque", "position", "dimension"];
     }

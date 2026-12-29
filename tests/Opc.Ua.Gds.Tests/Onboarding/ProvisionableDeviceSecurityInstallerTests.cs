@@ -312,7 +312,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             await installer.PreserveDefaultsAsync().ConfigureAwait(false);
             var id = new SecretIdentifier(
                 "ProvisionableDeviceDefaults-" +
-                    Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes("device"))),
+                Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes("device"))),
                 m_secrets.StoreType);
             if (removeDefaults)
             {
@@ -355,7 +355,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             await installer.PreserveDefaultsAsync().ConfigureAwait(false);
             var id = new SecretIdentifier(
                 "ProvisionableDeviceDefaults-" +
-                    Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes("device"))),
+                Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes("device"))),
                 m_secrets.StoreType);
             Assert.That(await m_secrets.RemoveAsync(id).ConfigureAwait(false), Is.True);
             using Certificate replacement = CreateCertificate(kApplicationUri);
@@ -1153,25 +1153,30 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private static readonly string[] s_expectedInstalledEvents =
             ["identity", "trust", "application", "registry", "activate"];
+
         /// <summary>
         /// The event order for resetting server-managed defaults.
         /// </summary>
         private static readonly string[] s_expectedResetEvents = ["load-identity"];
+
         /// <summary>
         /// The event order for restoring a pending certificate.
         /// </summary>
         private static readonly string[] s_expectedRestoreEvents =
             ["identity", "claim", "trust", "application", "registry", "restore"];
+
         /// <summary>
         /// The event order for rotating the application certificate.
         /// </summary>
         private static readonly string[] s_expectedRotationEvents =
             ["identity", "claim", "trust", "application", "registry", "activate"];
+
         /// <summary>
         /// The event order for activating an existing application certificate.
         /// </summary>
         private static readonly string[] s_expectedActivationEvents =
             ["load-identity", "trust", "application", "registry", "activate"];
+
         /// <summary>
         /// The event order retained when pending-key restoration fails.
         /// </summary>

@@ -547,7 +547,8 @@ namespace Opc.Ua.Bindings.WebApi
                         "Use the listener-managed accessor or register IWssRequestContextIsolation.");
                 }
                 IDisposable EnterContext(HttpContext current) =>
-                    isolation.Enter(current) ?? throw new InvalidOperationException(
+                    isolation.Enter(current) ??
+                    throw new InvalidOperationException(
                         "WSS bearer authentication could not isolate the ambient HTTP context. " +
                         "Use the listener-managed accessor for authentication and authorization callbacks.");
 
@@ -955,9 +956,10 @@ namespace Opc.Ua.Bindings.WebApi
                 ClaimsPrincipal principal,
                 HashSet<ClaimsIdentity> verifiedIdentities)
             {
-                return principal.Identities.Any() && principal.Identities.All(identity =>
-                    verifiedIdentities.Contains(identity) ||
-                    verifiedIdentities.Any(verified => IsEquivalentIdentity(identity, verified)));
+                return principal.Identities.Any() &&
+                    principal.Identities.All(identity =>
+                        verifiedIdentities.Contains(identity) ||
+                        verifiedIdentities.Any(verified => IsEquivalentIdentity(identity, verified)));
             }
 
             private static bool IsEquivalentIdentity(ClaimsIdentity candidate, ClaimsIdentity verified)
@@ -971,7 +973,8 @@ namespace Opc.Ua.Bindings.WebApi
                     !string.Equals(candidate.RoleClaimType, verified.RoleClaimType, StringComparison.Ordinal) ||
                     !string.Equals(candidate.Label, verified.Label, StringComparison.Ordinal) ||
                     (!ReferenceEquals(candidate.BootstrapContext, verified.BootstrapContext) &&
-                        !(candidate.BootstrapContext is string text && verified.BootstrapContext is string original &&
+                        !(candidate.BootstrapContext is string text &&
+                            verified.BootstrapContext is string original &&
                             string.Equals(text, original, StringComparison.Ordinal))))
                 {
                     return false;
@@ -1007,7 +1010,6 @@ namespace Opc.Ua.Bindings.WebApi
                         verified.Properties.TryGetValue(property.Key, out string? value) &&
                         string.Equals(property.Value, value, StringComparison.Ordinal));
             }
-
         }
 
         private sealed class WssAuthenticationHandlerProvider(IAuthenticationHandlerProvider inner) :
@@ -1363,7 +1365,8 @@ namespace Opc.Ua.Bindings.WebApi
                     }
                     // Scoped services cannot be copied. Keep them out of speculative policy
                     // passes and release them to the identity mapper only after authorization.
-                    if (item.Key is Type type && item.Value is IDisposable or IAsyncDisposable &&
+                    if (item.Key is Type type &&
+                        item.Value is IDisposable or IAsyncDisposable &&
                         type.IsInstanceOfType(item.Value))
                     {
                         (m_resources ??= [])[type] = item.Value;
@@ -1432,11 +1435,14 @@ namespace Opc.Ua.Bindings.WebApi
             private readonly string m_proofKey = Guid.NewGuid().ToString("N");
             private readonly System.Threading.Lock m_pathLock = new();
             private readonly Dictionary<string, AuthenticationPath> m_activePaths = new(StringComparer.Ordinal);
+
             private readonly ConcurrentDictionary<string, VerifiedWssAuthentication?> m_attempts =
                 new(StringComparer.Ordinal);
+
             private readonly ConcurrentDictionary<string,
                 (IAuthenticationHandler Handler, HttpContext Context, IFeatureCollection Features)>
                 m_handlers = new(StringComparer.Ordinal);
+
             private long m_validatedJwtExpiry = long.MaxValue;
 
             public bool IsAuthenticating { get; private set; }
@@ -1544,7 +1550,8 @@ namespace Opc.Ua.Bindings.WebApi
                 foreach (string root in verified.Keys)
                 {
                     string? target = m_attempts[root]?.ForwardedScheme;
-                    while (target != null && m_attempts.GetValueOrDefault(target) is { } forwarded &&
+                    while (target != null &&
+                        m_attempts.GetValueOrDefault(target) is { } forwarded &&
                         published.TryAdd(target, forwarded.Ticket))
                     {
                         target = forwarded.ForwardedScheme;
@@ -1709,11 +1716,12 @@ namespace Opc.Ua.Bindings.WebApi
                     DateTimeOffset customExpiry = default;
                     // Cookies and other tickets can carry saved tokens that were not validated on this request.
                     var path = context.Features.GetRequiredFeature<AuthenticationPath>();
-                    if (proof != null || (!path.ObservedJwtHandler &&
-                        m_handlers.GetValueOrDefault(scheme).Handler is IWssBearerTokenHandler handler &&
-                        string.Equals(
-                            properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal) &&
-                        handler.TryGetValidatedTokenExpiry(expectedToken, out customExpiry)))
+                    if (proof != null ||
+                        (!path.ObservedJwtHandler &&
+                            m_handlers.GetValueOrDefault(scheme).Handler is IWssBearerTokenHandler handler &&
+                            string.Equals(
+                                properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal) &&
+                            handler.TryGetValidatedTokenExpiry(expectedToken, out customExpiry)))
                     {
                         VerifiedWssAuthentication? forwarded = proof?.Scheme is { } target
                             ? m_attempts.GetValueOrDefault(target)
@@ -1781,7 +1789,6 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 return forwarded == null ? [current] : [.. forwarded.Responses, current];
             }
-
         }
 
         /// <summary>

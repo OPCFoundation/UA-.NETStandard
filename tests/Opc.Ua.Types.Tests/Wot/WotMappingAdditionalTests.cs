@@ -25,12 +25,17 @@ namespace Opc.Ua.Types.Tests.Wot
     {
         private const string s_uavCtx = "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
             "\"ua\":\"http://opcfoundation.org/UA/\"";
+
         private const string s_wotCtx = "\"https://www.w3.org/2022/wot/td/v1.1\"";
 
         private static byte[] ThingModelJson(string extra = "")
         {
             string json =
-                "{\"@context\":[" + s_wotCtx + ",{" + s_uavCtx + "}]," +
+                "{\"@context\":[" +
+                s_wotCtx +
+                ",{" +
+                s_uavCtx +
+                "}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"T\",\"uav:browseName\":\"1:T\"" +
                 (string.IsNullOrEmpty(extra) ? string.Empty : "," + extra) +
@@ -41,7 +46,13 @@ namespace Opc.Ua.Types.Tests.Wot
         private static byte[] ThingModelWithContextJson(string extraContext, string extra = "")
         {
             string json =
-                "{\"@context\":[" + s_wotCtx + ",{" + s_uavCtx + "," + extraContext + "}]," +
+                "{\"@context\":[" +
+                s_wotCtx +
+                ",{" +
+                s_uavCtx +
+                "," +
+                extraContext +
+                "}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"T\",\"uav:browseName\":\"1:T\"" +
                 (string.IsNullOrEmpty(extra) ? string.Empty : "," + extra) +
@@ -1233,7 +1244,8 @@ namespace Opc.Ua.Types.Tests.Wot
             UANode root1266 = (result.Value!.Items?.FirstOrDefault())!;
             Assert.That(root1266, Is.Not.Null);
             bool hasForwardComponents = root1266.References?.Any(r =>
-                r.IsForward && string.Equals(r.ReferenceType, "HasComponent", StringComparison.Ordinal)) ?? false;
+                r.IsForward && string.Equals(r.ReferenceType, "HasComponent", StringComparison.Ordinal)) ??
+                false;
             Assert.That(
                 hasForwardComponents,
                 Is.True,
@@ -1257,7 +1269,8 @@ namespace Opc.Ua.Types.Tests.Wot
             UANode root1290 = (result.Value!.Items?.FirstOrDefault())!;
             Assert.That(root1290, Is.Not.Null);
             bool hasBackwardComponent = root1290.References?.Any(r =>
-                !r.IsForward && string.Equals(r.ReferenceType, "HasComponent", StringComparison.Ordinal)) ?? false;
+                !r.IsForward && string.Equals(r.ReferenceType, "HasComponent", StringComparison.Ordinal)) ??
+                false;
             Assert.That(
                 hasBackwardComponent,
                 Is.True,
@@ -1321,8 +1334,9 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Value, Is.Not.Null);
             bool hasSynthesizedUri = result.Value!.NamespaceUris?.Any(
                 ns => ns.Contains("opcua", StringComparison.OrdinalIgnoreCase) ||
-                      ns.Contains("synthesized", StringComparison.OrdinalIgnoreCase) ||
-                      ns.Contains("wot", StringComparison.OrdinalIgnoreCase)) ?? false;
+                    ns.Contains("synthesized", StringComparison.OrdinalIgnoreCase) ||
+                    ns.Contains("wot", StringComparison.OrdinalIgnoreCase)) ??
+                false;
             Assert.That(
                 result.Value.NamespaceUris,
                 Is.Not.Null.And.Not.Empty,
@@ -1395,7 +1409,8 @@ namespace Opc.Ua.Types.Tests.Wot
             UAMethod method = result.Value!.Items!.OfType<UAMethod>().FirstOrDefault()!;
             Assert.That(method, Is.Not.Null);
             Assert.That(
-                method.DisplayName != null && method.DisplayName.Length > 0 &&
+                method.DisplayName != null &&
+                method.DisplayName.Length > 0 &&
                 method.DisplayName[0].Value == "Start Motor",
                 Is.True,
                 "An action with a title should populate the UAMethod DisplayName.");
@@ -1421,7 +1436,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 .Skip(1).FirstOrDefault()!;
             Assert.That(eventType, Is.Not.Null);
             Assert.That(
-                eventType.DisplayName != null && eventType.DisplayName.Length > 0 &&
+                eventType.DisplayName != null &&
+                eventType.DisplayName.Length > 0 &&
                 eventType.DisplayName[0].Value == "High Temp Alarm",
                 Is.True,
                 "An event affordance with a title should populate the UAObjectType DisplayName.");
@@ -1984,7 +2000,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(
                 root.References?.Any(r =>
                     !r.IsForward &&
-                    string.Equals(r.ReferenceType, "HasComponent", StringComparison.Ordinal)) ?? false,
+                    string.Equals(r.ReferenceType, "HasComponent", StringComparison.Ordinal)) ??
+                false,
                 Is.False,
                 "No uav:componentOf link leaves the existing Objects-folder Organizes placement to runtime import.");
         }
@@ -1995,7 +2012,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                 "\"@type\":\"uav:object\",\"title\":\"Child\"," +
-                "\"links\":[{\"rel\":\"uav:componentOf\",\"href\":\"" + href + "\"}]}");
+                "\"links\":[{\"rel\":\"uav:componentOf\",\"href\":\"" +
+                href +
+                "\"}]}");
         }
 
         private static void AssertParentReference(UANodeSet nodeSet, string parentNodeId)
@@ -2006,7 +2025,8 @@ namespace Opc.Ua.Types.Tests.Wot
                     !r.IsForward &&
                     string.Equals(r.ReferenceType, "HasComponent", StringComparison.Ordinal) &&
                     string.Equals(
-                        r.Value, WotTestData.LocalNodeId(nodeSet, parentNodeId), StringComparison.Ordinal)) ?? false,
+                        r.Value, WotTestData.LocalNodeId(nodeSet, parentNodeId), StringComparison.Ordinal)) ??
+                false,
                 Is.True);
         }
 

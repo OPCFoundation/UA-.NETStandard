@@ -187,7 +187,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TConfigurator">The Machinery configurator type.</typeparam>
         public static IOpcUaServerBuilder ConfigureMachinery<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-            TConfigurator>(
+        TConfigurator>(
                 this IOpcUaServerBuilder builder)
             where TConfigurator : class, IMachineryConfigurator
         {
@@ -269,7 +269,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public static IOpcUaServerBuilder ConfigureMachineryFor<
             TNodeManager,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-            TConfigurator>(
+        TConfigurator>(
                 this IOpcUaServerBuilder builder)
             where TNodeManager : DiNodeManager
             where TConfigurator : class, IMachineryConfigurator

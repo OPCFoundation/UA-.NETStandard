@@ -142,8 +142,8 @@ namespace Opc.Ua.CranesHoists.Tests
                 It.IsAny<TimestampsToReturn>(), It.IsAny<ArrayOf<ReadValueId>>(), It.IsAny<CancellationToken>()))
                 .Returns((RequestHeader _, double _, TimestampsToReturn _, ArrayOf<ReadValueId> reads,
                     CancellationToken _) => new ValueTask<ReadResponse>(new ReadResponse
-                {
-                    Results = reads.Count == 5
+                    {
+                        Results = reads.Count == 5
                     ?
                     [
                         new DataValue(Variant.From(new LocalizedText("Manufacturer"))),
@@ -159,7 +159,7 @@ namespace Opc.Ua.CranesHoists.Tests
                         new DataValue(Variant.Null, StatusCodes.BadSensorFailure, CraneRuntimeTestData.SourceTime),
                         new DataValue((byte)AccessLevels.CurrentRead)
                     ]
-                }));
+                    }));
             CraneElementSnapshot result = await harness.Client().ReadElementAsync(harness.Root).ConfigureAwait(false);
             CraneSignalValue on = result.Signals.ToArray()!.Single(value => value.Signal == CraneSignal.SystemOn);
             CraneSignalValue external = result.Signals.ToArray()!.Single(
@@ -183,9 +183,9 @@ namespace Opc.Ua.CranesHoists.Tests
                 It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
                     new TranslateBrowsePathsToNodeIdsResponse
-                {
-                    Results = [new BrowsePathResult { StatusCode = StatusCodes.BadUserAccessDenied }]
-                }));
+                    {
+                        Results = [new BrowsePathResult { StatusCode = StatusCodes.BadUserAccessDenied }]
+                    }));
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await harness.Client().ReadElementAsync(harness.Root).ConfigureAwait(false)))!;
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -206,9 +206,9 @@ namespace Opc.Ua.CranesHoists.Tests
                     It.Is<ArrayOf<BrowsePath>>(paths => paths.Count > 1), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
                         new TranslateBrowsePathsToNodeIdsResponse
-                    {
-                        Results = []
-                    }));
+                        {
+                            Results = []
+                        }));
             }
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await harness.Client().ReadElementAsync(harness.Root).ConfigureAwait(false)))!;

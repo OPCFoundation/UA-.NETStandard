@@ -88,7 +88,8 @@ namespace Opc.Ua.Scales.Server.Runtime
                     m_owner.ProductionPreset?.ReserveActiveProduct();
                 ScaleStatistics? output = m_owner.ProductionOutput;
                 if (reservation?.Product is not CheckweigherProductState product ||
-                    product.Statistic is not CheckweigherStatisticState statistic || output == null)
+                    product.Statistic is not CheckweigherStatisticState statistic ||
+                    output == null)
                 {
                     return ServiceResult.Create(
                         StatusCodes.BadInvalidState, "Checkweigher reset requires selected product statistics.");
@@ -150,7 +151,8 @@ namespace Opc.Ua.Scales.Server.Runtime
                     reservation = m_owner.ProductionPreset?.ReserveActiveProduct();
                     ScaleStatistics? output = m_owner.ProductionOutput;
                     if (reservation?.Product is not CheckweigherProductState product ||
-                        product.Statistic is not CheckweigherStatisticState statistic || output == null)
+                        product.Statistic is not CheckweigherStatisticState statistic ||
+                        output == null)
                     {
                         return ServiceResult.Create(
                             StatusCodes.BadInvalidState,
@@ -207,7 +209,6 @@ namespace Opc.Ua.Scales.Server.Runtime
 
         /// <summary>The scale owning publication and product-selection admission.</summary>
         private readonly ScaleHandle m_owner;
-
     }
 
     /// <summary>
@@ -782,7 +783,9 @@ namespace Opc.Ua.Scales.Server.Runtime
             referenceWeight = 0;
             return product.ReferencePieceWeight != null &&
                 product.ReferencePieceWeight.WrappedValue.TryGetValue(out referenceWeight) &&
-                !double.IsNaN(referenceWeight) && !double.IsInfinity(referenceWeight) && referenceWeight > 0;
+                !double.IsNaN(referenceWeight) &&
+                !double.IsInfinity(referenceWeight) &&
+                referenceWeight > 0;
         }
 
         /// <summary>
@@ -1705,7 +1708,7 @@ namespace Opc.Ua.Scales.Server.Runtime
             {
                 if (product is VehicleProductState candidate &&
                     (string.Equals(candidate.VehicleId?.Value, vehicleId, StringComparison.Ordinal) ||
-                     string.Equals(candidate.ProductId?.Value, vehicleId, StringComparison.Ordinal)))
+                        string.Equals(candidate.ProductId?.Value, vehicleId, StringComparison.Ordinal)))
                 {
                     vehicle = candidate;
                     return true;

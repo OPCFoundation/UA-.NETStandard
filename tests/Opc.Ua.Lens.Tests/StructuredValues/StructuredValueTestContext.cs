@@ -47,6 +47,7 @@ internal sealed class StructuredValueTestContext : IDisposable
     public NodeId SessionId { get; set; } = new(1u);
     public bool Connected { get; set; } = true;
     public int Reads { get; private set; }
+
     public EndpointDescription Endpoint { get; } = new()
     {
         EndpointUrl = "opc.tcp://unit.test:4840",

@@ -365,6 +365,7 @@ public sealed class ConnectedHistorianTests
     private static readonly NodeId s_node = new("Temperature", 2);
     private static readonly DateTime s_start = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
     private static readonly double?[] s_numbers = [11, 22];
+
     private static readonly DataValue[] s_values =
     [
         new(Variant.From(11), StatusCodes.Good, s_start, s_start),

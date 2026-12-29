@@ -126,8 +126,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             string targetPropertyName)
         {
             return result.TryResolveBindingTarget(
-                targetPrimPath, targetPropertyName, out UsdAttributeState? attribute)
-                    && attribute != null
+                targetPrimPath, targetPropertyName, out UsdAttributeState? attribute) &&
+                attribute != null
                 ? attribute.NodeId
                 : NodeId.Null;
         }
@@ -218,8 +218,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             string targetPropertyName)
         {
             return results.TryResolveBindingTarget(
-                targetStage, targetPrimPath, targetPropertyName, out UsdAttributeState? attribute)
-                    && attribute != null
+                targetStage, targetPrimPath, targetPropertyName, out UsdAttributeState? attribute) &&
+                attribute != null
                 ? attribute.NodeId
                 : NodeId.Null;
         }

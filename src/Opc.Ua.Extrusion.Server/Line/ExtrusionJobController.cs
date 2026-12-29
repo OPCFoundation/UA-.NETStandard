@@ -89,8 +89,10 @@ namespace Opc.Ua.Extrusion.Server
                     Node, new QualifiedName("JobGroup_" + index.ToString("D3", CultureInfo.InvariantCulture),
                         Node.BrowseName.NamespaceIndex));
                 m_materializer.MaterializeChild(node, "JobGroups/JobGroup_<Nr>",
-                    "Extrusion/Jobs/" + Uri.EscapeDataString(m_line.NodeId.IdentifierAsString) +
-                    "/" + Uri.EscapeDataString(definition.Id));
+                    "Extrusion/Jobs/" +
+                    Uri.EscapeDataString(m_line.NodeId.IdentifierAsString) +
+                    "/" +
+                    Uri.EscapeDataString(definition.Id));
                 var request = new ExtrusionJobRequest(requestContext, ExtrusionJobOperation.AddGroup,
                     Node.NodeId, definition, null);
                 ExtrusionJobResult result = await CommitAsync(request, pending.Token).ConfigureAwait(false);
@@ -641,9 +643,11 @@ namespace Opc.Ua.Extrusion.Server
                 throw new ArgumentNullException(nameof(definition));
             }
             RequireText(definition.Id, nameof(definition.Id));
-            if (definition.Priority == 0 || !IsNonnegative(definition.PlannedProductionTime) ||
+            if (definition.Priority == 0 ||
+                !IsNonnegative(definition.PlannedProductionTime) ||
                 !IsNonnegative(definition.PlannedSetUpTime) ||
-                (definition.PlannedStart != DateTimeUtc.MinValue && definition.LatestEnd != DateTimeUtc.MinValue &&
+                (definition.PlannedStart != DateTimeUtc.MinValue &&
+                    definition.LatestEnd != DateTimeUtc.MinValue &&
                     definition.LatestEnd < definition.PlannedStart))
             {
                 throw Error(StatusCodes.BadInvalidArgument,
@@ -665,8 +669,10 @@ namespace Opc.Ua.Extrusion.Server
                 throw new ArgumentNullException(nameof(definition));
             }
             RequireText(definition.Id, nameof(definition.Id));
-            if (definition.Strand == 0 || definition.Sequence == 0 ||
-                !IsNonnegative(definition.SetOutput) || !IsNonnegative(definition.LotSize))
+            if (definition.Strand == 0 ||
+                definition.Sequence == 0 ||
+                !IsNonnegative(definition.SetOutput) ||
+                !IsNonnegative(definition.LotSize))
             {
                 throw Error(StatusCodes.BadInvalidArgument, "Invalid job strand, sequence, set output or lot size.");
             }
@@ -680,7 +686,8 @@ namespace Opc.Ua.Extrusion.Server
             var seen = new HashSet<uint>();
             foreach (ConfigurationParameterType parameter in parameters)
             {
-                if (!seen.Add(parameter.Id) || parameter.Id == 0 ||
+                if (!seen.Add(parameter.Id) ||
+                    parameter.Id == 0 ||
                     (parameter.Id > 7 && parameter.Id < 100) ||
                     (parameter.Id <= 7 && !parameter.DefaultValue.TryGetValue(out double _)))
                 {
@@ -733,8 +740,10 @@ namespace Opc.Ua.Extrusion.Server
             JobStatusEnumeration status = job?.Node.Status!.Value ?? group.Node.Status!.Value;
             if (operation is ExtrusionJobOperation.RemoveGroup or ExtrusionJobOperation.RemoveJob)
             {
-                if (IsActive(status) || (job == null && group.Jobs.Values.Any(entry
-                    => IsActive(entry.Node.Status!.Value))))
+                if (IsActive(status) ||
+                    (job == null &&
+                    group.Jobs.Values.Any(entry
+                        => IsActive(entry.Node.Status!.Value))))
                 {
                     throw Error(StatusCodes.BadInvalidState, "Active production cannot be removed.");
                 }
@@ -756,7 +765,8 @@ namespace Opc.Ua.Extrusion.Server
                 if (job != null)
                 {
                     if (!IsActive(group.Node.Status!.Value) ||
-                        group.Jobs.Values.Any(entry => entry != job && IsActive(entry.Node.Status!.Value) &&
+                        group.Jobs.Values.Any(entry => entry != job &&
+                            IsActive(entry.Node.Status!.Value) &&
                             entry.Definition.Strand == job.Definition.Strand))
                     {
                         throw Error(StatusCodes.BadInvalidState,
@@ -805,8 +815,10 @@ namespace Opc.Ua.Extrusion.Server
                 throw new ArgumentNullException(nameof(snapshot));
             }
             ValidateStatus(snapshot.Status);
-            if (!IsNonnegative(snapshot.ActualOutput) || !IsNonnegative(snapshot.ActualGoodOutput) ||
-                !IsNonnegative(snapshot.ActualBadOutput) || !IsNonnegative(snapshot.ActualSampleOutput) ||
+            if (!IsNonnegative(snapshot.ActualOutput) ||
+                !IsNonnegative(snapshot.ActualGoodOutput) ||
+                !IsNonnegative(snapshot.ActualBadOutput) ||
+                !IsNonnegative(snapshot.ActualSampleOutput) ||
                 !IsNonnegative(snapshot.ActualOutputRate) ||
                 snapshot.ActualGoodOutput + snapshot.ActualBadOutput + snapshot.ActualSampleOutput >
                     snapshot.ActualOutput ||

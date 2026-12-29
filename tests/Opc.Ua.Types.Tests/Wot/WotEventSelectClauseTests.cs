@@ -356,7 +356,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(
                 TryParse(
                     "[{\"tm:ref\":\"./base-event.tm.jsonld\",\"uav:browsePath\":\"" +
-                    browsePath + "\"}]",
+                    browsePath +
+                    "\"}]",
                     out _,
                     out string error),
                 Is.False);

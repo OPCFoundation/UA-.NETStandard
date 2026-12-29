@@ -168,9 +168,10 @@ namespace Opc.Ua.PADIM.Server
                 signal.GetChildren(Context, children);
                 foreach (BaseInstanceState child in children)
                 {
-                    if (child is BaseVariableState value && child.BrowseName.Name is
-                        "AnalogSignal" or "ControlSignal" or "DiscreteSignal" or
-                        "TwoStateDiscreteSignal" or "MultiStateDiscreteSignal")
+                    if (child is BaseVariableState value &&
+                        child.BrowseName.Name is
+                            "AnalogSignal" or "ControlSignal" or "DiscreteSignal" or
+                            "TwoStateDiscreteSignal" or "MultiStateDiscreteSignal")
                     {
                         PrimeAcquisition(value);
                     }

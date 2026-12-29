@@ -72,17 +72,23 @@ namespace CompanionSuite
             }
             assets.Sort((left, right) =>
                 string.Compare(left.BrowseName.Name, right.BrowseName.Name, StringComparison.Ordinal));
-            Require(mills.Length == options.Instances && peripherals.Length == options.Instances &&
-                systems.Length == options.Instances && craneSystems.Length == options.Instances &&
-                inspectionSystems.Count == options.Instances && assets.Count == options.Instances,
+            Require(mills.Length == options.Instances &&
+                peripherals.Length == options.Instances &&
+                systems.Length == options.Instances &&
+                craneSystems.Length == options.Instances &&
+                inspectionSystems.Count == options.Instances &&
+                assets.Count == options.Instances,
                 "The endpoint did not expose the complete sample workcell.");
             var roots = new HashSet<NodeId>();
             for (int index = 0; index < options.Instances; index++)
             {
                 int number = index + 1;
-                Require(roots.Add(mills[index].NodeId) && roots.Add(peripherals[index].NodeId) &&
-                    roots.Add(systems[index].NodeId) && roots.Add(craneSystems[index].NodeId) &&
-                    roots.Add(inspectionSystems[index].NodeId) && roots.Add(assets[index].NodeId),
+                Require(roots.Add(mills[index].NodeId) &&
+                    roots.Add(peripherals[index].NodeId) &&
+                    roots.Add(systems[index].NodeId) &&
+                    roots.Add(craneSystems[index].NodeId) &&
+                    roots.Add(inspectionSystems[index].NodeId) &&
+                    roots.Add(assets[index].NodeId),
                     "Independent families share a root identifier.");
                 await ReadMachineAsync(tools, mills[index].NodeId, number, ct).ConfigureAwait(false);
                 await ReadPeripheralAsync(tools, peripherals[index].NodeId, number, ct).ConfigureAwait(false);
@@ -145,7 +151,9 @@ namespace CompanionSuite
                 .ConfigureAwait(false);
             ArrayOf<WMTPOutputDataType> second = await records.ReadAsync(new WmtpRecordQuery(), cancellationToken: ct)
                 .ConfigureAwait(false);
-            Require(first.Count == 1 && second.Count == 1 && first[0].ActualValue == 200.0 + number &&
+            Require(first.Count == 1 &&
+                second.Count == 1 &&
+                first[0].ActualValue == 200.0 + number &&
                 second[0].Index == first[0].Index, "A passive record query consumed or confused a dataset.");
             Console.WriteLine($"WMTP copied record index={first[0].Index} value={first[0].ActualValue}");
         }
@@ -164,12 +172,14 @@ namespace CompanionSuite
             PrintValue("GMS qualified hours", qualified.Value);
             Require(snapshot.ToolMonitoring != null &&
                 snapshot.ToolMonitoring.ActiveTool.Value.WrappedValue.TryGetValue(out ArrayOf<NodeId> active) &&
-                active.Count == 1 && active[0] == equipment.Sensors[0].Inherited.NodeId,
+                active.Count == 1 &&
+                active[0] == equipment.Sensors[0].Inherited.NodeId,
                 "The GMS active sensor reference escaped its own inventory.");
             GmsResultClient results = client.GetResults(node);
             var result = await results.GetLatestAsync(ct).ConfigureAwait(false);
             Require(result.ResultMetaData!.ResultId == "Result" + number &&
-                result.ResultContent[0].TryGetValue(out double value) && value == 100.0 + number,
+                result.ResultContent[0].TryGetValue(out double value) &&
+                value == 100.0 + number,
                 "The GMS result belongs to another instance.");
             ByteString content = await results.DownloadAsync("Result" + number, ct).ConfigureAwait(false);
             Require(content.Span.SequenceEqual(ByteString.From((byte)number, 7, 9).Span),
@@ -216,7 +226,8 @@ namespace CompanionSuite
                 .ConfigureAwait(false);
             Require(assetState.IsComplete, "The sample asset read exceeded its explicit bounds.");
             MachineVisionAssetValue temperature = assetState.Values.ToArray()!.Single(value =>
-                value.BrowsePath.Count == 2 && value.BrowsePath[0].Name == "Health" &&
+                value.BrowsePath.Count == 2 &&
+                value.BrowsePath[0].Name == "Health" &&
                 value.BrowsePath[1].Name == "Temperature");
             Require(temperature.Value.WrappedValue.TryGetValue(out double degrees) && degrees == 20.0 + number,
                 "The MachineVision asset returned another camera's temperature.");

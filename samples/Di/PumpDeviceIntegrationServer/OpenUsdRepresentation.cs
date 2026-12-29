@@ -11,8 +11,8 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Server;
-using Opc.Ua.Server;
 using Opc.Ua.Pumps;
+using Opc.Ua.Server;
 
 namespace Pumps
 {
@@ -258,7 +258,7 @@ namespace Pumps
             return new List<ServedAsset>
             {
                 new ServedAsset("Plant.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Plant.usda")),
-                new ServedAsset("pump.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("pump.usda")),
+                new ServedAsset("pump.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("pump.usda"))
             };
         }
 
@@ -413,7 +413,9 @@ namespace Pumps
                 GuidFor("BearingTempNeedle"),
                 bearingTemp, primPath + "/PowerEnd/TempGauge/Needle", "xformOp:rotateZ", "double",
                 OpenUsdRenderTargetKindEnum.Rotation,
-                GaugeSweepDegrees / (PumpDatasheet.Ranges.BearingTemperatureMax -
+
+                GaugeSweepDegrees /
+                (PumpDatasheet.Ranges.BearingTemperatureMax -
                     PumpDatasheet.Ranges.BearingTemperatureMin),
                 offset: -GaugeSweepDegrees * PumpDatasheet.Ranges.BearingTemperatureMin /
                     (PumpDatasheet.Ranges.BearingTemperatureMax -
@@ -694,7 +696,7 @@ namespace Pumps
                 ValueRank = ValueRanks.Scalar,
                 AccessLevel = access,
                 UserAccessLevel = access,
-                Value = initialValue,
+                Value = initialValue
             };
             pump.AddChild(v);
             v.NodeId = SystemContext.NodeIdFactory.New(SystemContext, v);

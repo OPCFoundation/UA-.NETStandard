@@ -511,7 +511,10 @@ namespace Opc.Ua.MachineTool.Tests
                     MonitoringMode = MonitoringMode.Reporting,
                     RequestedParameters = new MonitoringParameters
                     {
-                        ClientHandle = 3, QueueSize = 100, DiscardOldest = true, Filter = new ExtensionObject(filter)
+                        ClientHandle = 3,
+                        QueueSize = 100,
+                        DiscardOldest = true,
+                        Filter = new ExtensionObject(filter)
                     }
                 });
             }

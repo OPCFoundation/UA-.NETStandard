@@ -356,5 +356,4 @@ namespace Alarms
             double normalSpan,
             double percentageOfRange);
     }
-
 }

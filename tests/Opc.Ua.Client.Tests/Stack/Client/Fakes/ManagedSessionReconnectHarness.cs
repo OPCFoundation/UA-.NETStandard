@@ -806,7 +806,8 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                         ResponseHeader = channel.CreateGoodHeader(),
                         Results = [new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid }]
                     };
-                case ReadRequest read when SnapshotRead != null && read.NodesToRead.Count > 0 &&
+                case ReadRequest read when SnapshotRead != null &&
+                    read.NodesToRead.Count > 0 &&
                     read.NodesToRead[0].NodeId.NamespaceIndex == 1:
                     return new ReadResponse
                     {

@@ -599,6 +599,7 @@ public sealed class CapabilityServiceTests
 
     private static readonly CapabilityRequest s_request = new(new NodeId("target", 0), CapabilityOperation.ReadValue);
     private static readonly CapabilityResult s_supported = new(CapabilityState.Supported, "Concrete target evidence.");
+
     private static readonly TestCaseData[] s_failedEvidenceCases =
     [
         new(StatusCodes.BadNodeIdUnknown, (int)CapabilityState.Unsupported),

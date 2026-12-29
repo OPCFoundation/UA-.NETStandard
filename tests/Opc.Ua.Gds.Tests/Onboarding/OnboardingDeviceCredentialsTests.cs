@@ -532,11 +532,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_credentials = new OnboardingDeviceCredentials(m_configuration, m_telemetry, [storeProvider.Object]);
             m_manager.Setup(m => m.ValidateAsync(
                     It.Is<CertificateCollection>(chain => chain.Count == 1 &&
-                        chain[0].Thumbprint == m_identity.Thumbprint && !chain[0].HasPrivateKey),
+                        chain[0].Thumbprint == m_identity.Thumbprint &&
+                        !chain[0].HasPrivateKey),
                     TrustListIdentifier.Peers,
                     It.Is<ValidationOptions>(options => options.TrustScope == scope &&
                         options.RejectUnknownRevocationStatus == true &&
-                        options.AutoAcceptUntrustedCertificates == false && !options.RecordRejectedCertificates),
+                        options.AutoAcceptUntrustedCertificates == false &&
+                        !options.RecordRejectedCertificates),
                     CancellationToken.None))
                 .ReturnsAsync(trusted
                     ? CertificateValidationResult.Success

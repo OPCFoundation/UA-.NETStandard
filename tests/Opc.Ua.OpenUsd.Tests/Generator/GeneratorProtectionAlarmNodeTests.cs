@@ -253,7 +253,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
             var owner = new BaseObjectState(null)
             {
                 NodeId = new NodeId(1, 1),
-                BrowseName = new QualifiedName("GeneratorSet_1", 1),
+                BrowseName = new QualifiedName("GeneratorSet_1", 1)
             };
             return context.CreateInstanceOfGeneratorProtectionAlarmType(
                 owner, new QualifiedName("LowOilPressureAlarm", 1));
@@ -276,7 +276,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
             return new SystemContext(null!)
             {
                 NamespaceUris = namespaceUris,
-                TypeTable = new TypeTable(namespaceUris),
+                TypeTable = new TypeTable(namespaceUris)
             };
         }
     }

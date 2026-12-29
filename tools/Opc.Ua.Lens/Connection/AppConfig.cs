@@ -85,8 +85,8 @@ internal static class AppConfig
         // Preserve the legacy builder's single RSA certificate and store
         // resolution. Its default-certificate-list helper also adds ECC
         // certificates, which would change existing stores and policy support.
-        string root = pkiRoot is null
-            || pkiRoot.Equals(CertificateStoreType.Directory, StringComparison.OrdinalIgnoreCase)
+        string root = pkiRoot is null ||
+            pkiRoot.Equals(CertificateStoreType.Directory, StringComparison.OrdinalIgnoreCase)
             ? CertificateStoreIdentifier.DefaultPKIRoot
             : pkiRoot.Equals(CertificateStoreType.X509Store, StringComparison.OrdinalIgnoreCase)
                 ? CertificateStoreIdentifier.CurrentUser
@@ -102,18 +102,19 @@ internal static class AppConfig
             {
                 suffix--;
             }
-            if (suffix <= 0
-                || !root.AsSpan(suffix, 3).Equals("own", StringComparison.OrdinalIgnoreCase))
+            if (suffix <= 0 ||
+                !root.AsSpan(suffix, 3).Equals("own", StringComparison.OrdinalIgnoreCase))
             {
                 storePath = Path.Combine(root, "own");
             }
         }
         else if (storeType.Equals(CertificateStoreType.X509Store, StringComparison.OrdinalIgnoreCase))
         {
-            storePath = root + (!OperatingSystem.IsWindows()
-                && root.StartsWith(CertificateStoreIdentifier.CurrentUser, StringComparison.OrdinalIgnoreCase)
-                    ? "My"
-                    : "UA_MachineDefault");
+            storePath = root +
+                (!OperatingSystem.IsWindows() &&
+                    root.StartsWith(CertificateStoreIdentifier.CurrentUser, StringComparison.OrdinalIgnoreCase)
+                        ? "My"
+                        : "UA_MachineDefault");
         }
         return new CertificateIdentifier
         {

@@ -80,7 +80,6 @@ namespace Opc.Ua.Pcap.Formats
                 FramesFormatted = count
             };
         }
-
     }
 
     /// <summary>
@@ -92,5 +91,4 @@ namespace Opc.Ua.Pcap.Formats
             Message = "Formatting capture as text.")]
         public static partial void FormattingCaptureAsText(this ILogger logger);
     }
-
 }

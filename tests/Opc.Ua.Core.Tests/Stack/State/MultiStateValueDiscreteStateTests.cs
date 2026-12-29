@@ -166,7 +166,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 node.ValueAsText!.Value = LocalizedText.From("eight");
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context, Attributes.Value, NumericRange.Null, new DataValue(Variant.From(4u)))
@@ -193,7 +194,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context,

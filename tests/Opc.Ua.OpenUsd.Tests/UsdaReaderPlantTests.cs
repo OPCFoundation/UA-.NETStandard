@@ -193,17 +193,20 @@ namespace Opc.Ua.OpenUsd.Tests
             "/Plant/Pumps/P101/StatusLight",
             "/Plant/Pumps/P101/StatusLight/Bulb",
             "/Plant/Pumps/P101/StatusLight/Mat",
-            "/Plant/Pumps/P101/StatusLight/Mat/Surface",
+            "/Plant/Pumps/P101/StatusLight/Mat/Surface"
         ];
+
         private static readonly long[] s_longValues1 = [0L, 0L, 1L];
         private static readonly string[] s_stringValues2 = ["xformOp:translate"];
         private static readonly string[] s_stringValues3 = ["xformOp:translate", "xformOp:rotateZ"];
         private static readonly string[] s_stringValues4 = ["MaterialBindingAPI"];
         private static readonly string[] s_stringValues5 = ["/Plant/Pumps/P101/StatusLight/Mat"];
+
         private static readonly string[] s_stringValues6 =
         [
-            "/Plant/Pumps/P101/StatusLight/Mat/Surface.outputs:surface",
+            "/Plant/Pumps/P101/StatusLight/Mat/Surface.outputs:surface"
         ];
+
         private static readonly double[] s_doubleValues1 = [0.1, 0.1, 0.1];
         private static readonly long[] s_longValues2 = [0L, 0L, 0L];
     }

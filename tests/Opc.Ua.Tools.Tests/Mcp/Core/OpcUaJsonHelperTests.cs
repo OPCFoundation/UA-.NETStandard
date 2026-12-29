@@ -298,8 +298,10 @@ namespace Opc.Ua.Tools.Tests.Mcp
             string item = "{\"UaType\":12,\"Value\":\"" + value + "\"}";
             string prefix = "[" + string.Join(",", Enumerable.Repeat(item, 511)) + ",{\"UaType\":12,\"Value\":\"";
             const string suffix = "\"}]";
-            int padding = maxBytes + byteOffset - Encoding.UTF8.GetByteCount(prefix) -
-                Encoding.UTF8.GetByteCount(value) - suffix.Length;
+            int padding = maxBytes + byteOffset -
+                Encoding.UTF8.GetByteCount(prefix) -
+                Encoding.UTF8.GetByteCount(value) -
+                suffix.Length;
             string finalValue = value + new string('x', padding);
             string json = prefix + finalValue + suffix;
             IServiceMessageContext context = ServiceMessageContext.Create(null!);

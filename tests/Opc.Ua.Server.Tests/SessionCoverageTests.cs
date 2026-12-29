@@ -543,6 +543,7 @@ namespace Opc.Ua.Server.Tests
                     CancellationToken.None).ConfigureAwait(false));
             Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
         }
+
         [Test]
         public async Task ValidateBeforeActivateWithClientCertificateAndEmptySignatureThrows()
         {
@@ -967,6 +968,7 @@ namespace Opc.Ua.Server.Tests
                 .SetECCurve(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
                 .CreateForECDsa();
         }
+
         [Test]
         public void ProcessCreateSessionAdditionalParametersReturnsNullForNullInput()
         {

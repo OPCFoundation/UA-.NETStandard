@@ -25,6 +25,7 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
         private const string kRemoteEndpoint = "10.0.0.7:51234";
         private const string kUser = "jdoe";
         private static readonly Uri s_endpointUrl = new("opc.tcp://plc-17.factory.local:4840/UA/Server");
+
         private static readonly string s_unredacted =
             $"CONNECTED via {s_endpointUrl}: {kRemoteEndpoint}, User={kUser}, ChannelId=5";
 

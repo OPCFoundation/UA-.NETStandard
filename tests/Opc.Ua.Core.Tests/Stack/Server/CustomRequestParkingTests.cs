@@ -806,6 +806,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_completionCount;
         }
 

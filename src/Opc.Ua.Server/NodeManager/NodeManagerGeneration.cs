@@ -2876,7 +2876,8 @@ namespace Opc.Ua.Server
                     {
                         return false;
                     }
-                    return !m_owners.Any(owner => !ReferenceEquals(owner, facade) && owner.WasRouted &&
+                    return !m_owners.Any(owner => !ReferenceEquals(owner, facade) &&
+                        owner.WasRouted &&
                         owner.Gate.State is NodeManagerGenerationState.Prepared or NodeManagerGenerationState.Live);
                 }
             }

@@ -311,5 +311,4 @@ namespace Opc.Ua.PubSub.Groups
             Exception exception,
             ushort writerId);
     }
-
 }

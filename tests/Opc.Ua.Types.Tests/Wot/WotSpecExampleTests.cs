@@ -97,7 +97,8 @@ namespace Opc.Ua.Types.Tests.Wot
                         result.Diagnostics.Where(IsConformanceDiagnostic).ToList(),
                         Is.Empty,
                         $"Example '{name}' should carry no conformance diagnostic:" +
-                        Environment.NewLine + DescribeErrors(result.Diagnostics));
+                        Environment.NewLine +
+                        DescribeErrors(result.Diagnostics));
 
                     if (ClaimsConversion(document))
                     {
@@ -106,7 +107,8 @@ namespace Opc.Ua.Types.Tests.Wot
                             result.Value,
                             Is.Not.Null,
                             $"Example '{name}' claims a profile that includes WoT-Modeller, so " +
-                            "it has to convert:" + Environment.NewLine +
+                            "it has to convert:" +
+                            Environment.NewLine +
                             DescribeErrors(result.Diagnostics));
                     }
 
@@ -621,7 +623,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(flags.Definition!.IsOptionSet, Is.True);
             Assert.That(
                 flags.References!.Any(r => r.ReferenceType == "HasSubtype" &&
-                    !r.IsForward && r.Value == "i=7"),
+                    !r.IsForward &&
+                    r.Value == "i=7"),
                 Is.True);
 
             // A subtyped-value kind is not expressible as an IsUnion flag, so
@@ -653,7 +656,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(linked.NodeId, Does.Not.Contain("DataTypes/"));
             Assert.That(
                 linked.References!.Any(r => r.ReferenceType == "HasEncoding" &&
-                    r.IsForward && r.Value!.Contains(
+                    r.IsForward &&
+                    r.Value!.Contains(
                         "s=DataTypes/LinkedNodeDataType/Default Binary",
                         StringComparison.Ordinal)),
                 Is.True,
@@ -877,6 +881,7 @@ namespace Opc.Ua.Types.Tests.Wot
             "18-model-group-alarms.jsonld",
             "19-model-group-management.jsonld"
         ];
+
         private static readonly string[] s_standaloneExamples =
         [
             "03-nodeset-preservation-envelope.jsonld",

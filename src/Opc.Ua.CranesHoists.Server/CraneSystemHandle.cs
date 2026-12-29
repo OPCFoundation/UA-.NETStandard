@@ -556,8 +556,10 @@ namespace Opc.Ua.CranesHoists.Server
             var staged = new Dictionary<CraneSignalAddress, DataValue>();
             foreach (CraneSample sample in report)
             {
-                if (sample == null || !m_graph.Signals.TryGetValue(sample.Address, out CraneSignalBinding? binding) ||
-                    !binding.Telemetry || staged.ContainsKey(sample.Address))
+                if (sample == null ||
+                    !m_graph.Signals.TryGetValue(sample.Address, out CraneSignalBinding? binding) ||
+                    !binding.Telemetry ||
+                    staged.ContainsKey(sample.Address))
                 {
                     throw ServiceResultException.Create(
                         StatusCodes.BadInvalidArgument,
@@ -590,8 +592,10 @@ namespace Opc.Ua.CranesHoists.Server
                 }
                 DataValue enabled = staged[new CraneSignalAddress(protection.Id, CraneSignal.Enabled)];
                 DataValue active = staged[new CraneSignalAddress(protection.Id, CraneSignal.Active)];
-                if (active.WrappedValue.TryGetValue(out bool isActive) && isActive &&
-                    (!enabled.WrappedValue.TryGetValue(out bool isEnabled) || !isEnabled ||
+                if (active.WrappedValue.TryGetValue(out bool isActive) &&
+                    isActive &&
+                    (!enabled.WrappedValue.TryGetValue(out bool isEnabled) ||
+                        !isEnabled ||
                         StatusCode.IsBad(enabled.StatusCode)))
                 {
                     throw ServiceResultException.Create(
@@ -777,8 +781,10 @@ namespace Opc.Ua.CranesHoists.Server
         private readonly CancellationTokenSource m_shutdown = new();
         private readonly AsyncLocal<int> m_operationDepth = new();
         private readonly TaskCompletionSource<bool> m_drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly TaskCompletionSource<bool> m_disposed =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly int m_telemetryCount;
         private readonly Dictionary<CraneSignalAddress, GeometryUpdater> m_geometryUpdates = [];
         private readonly List<BaseVariableState> m_geometryVariables = [];

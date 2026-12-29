@@ -55,7 +55,8 @@ namespace Opc.Ua.GMS.Tests
             GmsBuilder builder = GmsSystemTests.Builder(context, "EnvironmentalWarnings", provider)
                 .WithOptions(new GmsSystemOptions
                 {
-                    Features = GmsFeatures.AdditionalSensors | GmsFeatures.SensorWarnings |
+                    Features = GmsFeatures.AdditionalSensors |
+                        GmsFeatures.SensorWarnings |
                         (includeProbe ? GmsFeatures.Sensors : GmsFeatures.None)
                 })
                 .WithResults(new InMemoryGmsResultStore(ModelTestContext.CreateMessageContext()));

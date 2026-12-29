@@ -165,9 +165,12 @@ namespace Opc.Ua.Types.Tests.Wot
                 ? "<uax:ByteString>AQI=</uax:ByteString>"
                 : "<custom xmlns=\"urn:test:unknown\"><Identifier>ns=1;i=42</Identifier></custom>";
             string extension = "<uax:ExtensionObject><uax:TypeId><uax:Identifier>ns=1;i=200</uax:Identifier>" +
-                "</uax:TypeId><uax:Body>" + body + "</uax:Body></uax:ExtensionObject>";
+                "</uax:TypeId><uax:Body>" +
+                body +
+                "</uax:Body></uax:ExtensionObject>";
             UANodeSet b = CreateValuePartition(kind == "nested"
-                ? "<uax:ListOfVariant><uax:Variant><uax:Value>" + extension +
+                ? "<uax:ListOfVariant><uax:Variant><uax:Value>" +
+                    extension +
                     "</uax:Value></uax:Variant></uax:ListOfVariant>"
                 : extension);
             byte[] original = Serialize(b);
@@ -220,7 +223,8 @@ namespace Opc.Ua.Types.Tests.Wot
                     ParentNodeId = "Root",
                     Value = WotTestData.ParseValue(
                         "<uax:Value xmlns:uax=\"http://opcfoundation.org/UA/2008/02/Types.xsd\">" +
-                        xml + "</uax:Value>")
+                        xml +
+                        "</uax:Value>")
                 }
             ];
             return part;
@@ -276,7 +280,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 "ExpandedNodeId" => "<uax:ExpandedNodeId><uax:Identifier>ns=1;s=literal;ns=1;i=42" +
                     "</uax:Identifier></uax:ExpandedNodeId>",
                 "QualifiedName" => name,
-                "NodeIdArray" => "<uax:ListOfNodeId>" + nodeId +
+                "NodeIdArray" => "<uax:ListOfNodeId>" +
+                    nodeId +
                     "<uax:NodeId><uax:Identifier>i=33</uax:Identifier></uax:NodeId></uax:ListOfNodeId>",
                 "QualifiedNameArray" => "<uax:ListOfQualifiedName>" + name + "</uax:ListOfQualifiedName>",
                 "Argument" => "<uax:ListOfExtensionObject><uax:ExtensionObject>" +
@@ -286,22 +291,28 @@ namespace Opc.Ua.Types.Tests.Wot
                     "<uax:UInt32>3</uax:UInt32></uax:ArrayDimensions><uax:Description><uax:Locale>de</uax:Locale>" +
                     "<uax:Text>ns=1;i=20</uax:Text></uax:Description></uax:Argument></uax:Body>" +
                     "</uax:ExtensionObject></uax:ListOfExtensionObject>",
-                "DataValue" => "<uax:DataValue><uax:Value><uax:Value>" + nodeId +
+                "DataValue" => "<uax:DataValue><uax:Value><uax:Value>" +
+                    nodeId +
                     "</uax:Value></uax:Value><uax:StatusCode><uax:Code>1073741824</uax:Code>" +
                     "</uax:StatusCode></uax:DataValue>",
-                "NestedVariants" => "<uax:ListOfVariant><uax:Variant><uax:Value>" + nodeId +
-                    "</uax:Value></uax:Variant><uax:Variant><uax:Value>" + name +
+                "NestedVariants" => "<uax:ListOfVariant><uax:Variant><uax:Value>" +
+                    nodeId +
+                    "</uax:Value></uax:Variant><uax:Variant><uax:Value>" +
+                    name +
                     "</uax:Value></uax:Variant><uax:Variant><uax:Value><uax:String>ns=1;i=42</uax:String>" +
                     "</uax:Value></uax:Variant></uax:ListOfVariant>",
                 _ => "<uax:Matrix><uax:Dimensions><uax:Int32>1</uax:Int32><uax:Int32>2</uax:Int32>" +
-                    "</uax:Dimensions><uax:Elements>" + nodeId +
+                    "</uax:Dimensions><uax:Elements>" +
+                    nodeId +
                     "<uax:NodeId><uax:Identifier>i=33</uax:Identifier></uax:NodeId></uax:Elements></uax:Matrix>"
             };
         }
 
         private static string? ValueText(System.Xml.XmlElement value, string name, string? child = null)
         {
-            return value.SelectSingleNode(".//*[local-name()='" + name + "']" +
+            return value.SelectSingleNode(".//*[local-name()='" +
+                name +
+                "']" +
                 (child is null ? string.Empty : "/*[local-name()='" + child + "']"))?.InnerText;
         }
 

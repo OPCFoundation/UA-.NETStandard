@@ -422,6 +422,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         private static readonly DateTime s_notBefore =
             new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private static readonly DateTime s_notAfter =
             new(2090, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 

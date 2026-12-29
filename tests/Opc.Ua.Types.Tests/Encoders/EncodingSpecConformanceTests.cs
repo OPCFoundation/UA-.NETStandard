@@ -35,6 +35,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         private static readonly string[] s_stringElements = ["String", "String"];
         private static readonly string[] s_matrixChildren = ["Dimensions", "Elements"];
         private static readonly double[] s_sixDoubles = [1, 2, 3, 4, 5, 6];
+
         private static readonly TypeInfo s_doubleMatrix =
             TypeInfo.Create(BuiltInType.Double, ValueRanks.TwoDimensions);
 
@@ -88,7 +89,9 @@ namespace Opc.Ua.Types.Tests.Encoders
         public void XmlLegacyWrappedMatrixFieldIsAccepted([Values] bool useParser)
         {
             string xml =
-                "<Root xmlns=\"" + Namespaces.OpcUaXsd + "\"><A>7</A>" +
+                "<Root xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\"><A>7</A>" +
                 "<M><Matrix><Dimensions><Int32>2</Int32><Int32>3</Int32></Dimensions>" +
                 "<Elements><Double>1</Double><Double>2</Double><Double>3</Double>" +
                 "<Double>4</Double><Double>5</Double><Double>6</Double></Elements>" +
@@ -270,7 +273,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                         break;
                     default:
                         DecodeXml(
-                            "<Root xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+                            "<Root xmlns=\"" +
+                            Namespaces.OpcUaXsd +
+                            "\">" +
                             "<SwitchField>3</SwitchField></Root>",
                             d =>
                             {
@@ -347,7 +352,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(structure.EncodingMask, Is.EqualTo(1u));
 
             DecodeXml(
-                "<Root xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+                "<Root xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\">" +
                 "<EncodingMask>5</EncodingMask><A><Int32>1</Int32></A></Root>",
                 d =>
                 {
@@ -526,7 +533,6 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             var definition = new StructureDefinition
             {
-
                 BaseDataType = DataTypeIds.Structure,
 
                 StructureType = structureType,

@@ -650,7 +650,8 @@ namespace Opc.Ua.Wot
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     WotConversionResult<UANodeSet> result = results[index];
-                    if (result.Success && result.Value is { } part &&
+                    if (result.Success &&
+                        result.Value is { } part &&
                         archiveExtensions.TryGetValue(
                             documents.Entries[index].Document, out System.Xml.XmlElement[]? extensions))
                     {

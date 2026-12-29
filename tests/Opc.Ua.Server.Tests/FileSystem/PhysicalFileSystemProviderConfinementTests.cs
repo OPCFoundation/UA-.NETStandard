@@ -305,7 +305,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 string output = process.StandardOutput.ReadToEnd();
                 string error = process.StandardError.ReadToEnd();
                 process.WaitForExit();
-                if (!junction && process.ExitCode != 0 &&
+                if (!junction &&
+                    process.ExitCode != 0 &&
                     error.Contains("privilege", StringComparison.OrdinalIgnoreCase))
                 {
                     Assert.Ignore("Symbolic link creation requires Windows privileges: " + error);
@@ -368,7 +369,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     if (process.ExitCode != 0)
                     {
                         return "Symbolic link creation needs administrator rights or Windows " +
-                            "Developer Mode: " + (output + error).Trim();
+                            "Developer Mode: " +
+                            (output + error).Trim();
                     }
                 }
 #if !NET48

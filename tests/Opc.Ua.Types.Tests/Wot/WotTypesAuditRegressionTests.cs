@@ -363,9 +363,15 @@ namespace Opc.Ua.Types.Tests.Wot
 
             static string Definition(string name, string baseName)
             {
-                return "{\"@id\":\"urn:t#" + name + "\",\"@type\":\"uav:StructureDefinition\"," +
-                    "\"uav:dataTypeName\":\"demo:" + name + "\"," +
-                    "\"uav:dataTypeSubtypeOf\":{\"@id\":\"urn:t#" + baseName + "\"}}";
+                return "{\"@id\":\"urn:t#" +
+                    name +
+                    "\",\"@type\":\"uav:StructureDefinition\"," +
+                    "\"uav:dataTypeName\":\"demo:" +
+                    name +
+                    "\"," +
+                    "\"uav:dataTypeSubtypeOf\":{\"@id\":\"urn:t#" +
+                    baseName +
+                    "\"}}";
             }
         }
 
@@ -407,7 +413,9 @@ namespace Opc.Ua.Types.Tests.Wot
                     "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                     "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                     "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
-                    "\"properties\":{" + properties + "}}"));
+                    "\"properties\":{" +
+                    properties +
+                    "}}"));
                 var options = new WotNodeSetConverterOptions
                 {
                     MaxAffordanceCount = n + 10,
@@ -466,10 +474,14 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
-                "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"" + context + "}]," +
+                "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"" +
+                context +
+                "}]," +
                 "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
                 "\"properties\":{\"p\":{\"type\":\"number\"," +
-                "\"uav:id\":\"nsu=urn:ns" + count + ";s=x\"}}}"));
+                "\"uav:id\":\"nsu=urn:ns" +
+                count +
+                ";s=x\"}}}"));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -523,7 +535,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                 "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
-                "\"properties\":{" + properties + "}}"));
+                "\"properties\":{" +
+                properties +
+                "}}"));
             var watch = System.Diagnostics.Stopwatch.StartNew();
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
             elapsed = watch.Elapsed;
@@ -574,7 +588,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"demo\":\"http://example.com/demo/pump\"}]," +
                 "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
                 "\"uav:browseName\":\"nsu=http://example.com/demo/pump;Thing\"," +
-                "\"uav:dataTypeDefinitions\":[" + definitions + "]}"));
+                "\"uav:dataTypeDefinitions\":[" +
+                definitions +
+                "]}"));
             var watch = System.Diagnostics.Stopwatch.StartNew();
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
             elapsed = watch.Elapsed;
@@ -589,7 +605,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"demo\":\"http://example.com/demo/pump\"}]," +
                 "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
                 "\"uav:browseName\":\"nsu=http://example.com/demo/pump;Thing\"," +
-                "\"uav:dataTypeDefinitions\":[" + definitions + "]}"));
+                "\"uav:dataTypeDefinitions\":[" +
+                definitions +
+                "]}"));
             return WotNodeSetConverter.ToNodeSetResult(document);
         }
 
@@ -616,20 +634,38 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":[\"Thing\",\"uav:projection\"]," +
                 "\"id\":\"urn:view\",\"title\":\"View\"," +
                 "\"uav:scenario\":\"http://example.com/scenario/View\"," +
-                "\"securityDefinitions\":{" + securityDefinitions + "}," +
-                "\"security\":\"" + security + "\"," +
-                "\"uav:projects\":[" + projects + "]}";
+                "\"securityDefinitions\":{" +
+                securityDefinitions +
+                "}," +
+                "\"security\":\"" +
+                security +
+                "\"," +
+                "\"uav:projects\":[" +
+                projects +
+                "]}";
         }
 
         private static string Source(string id, string scheme, string definition, string property)
         {
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                "\"@type\":\"uav:object\",\"id\":\"" + id + "\",\"title\":\"Source\"," +
-                "\"securityDefinitions\":{\"" + scheme + "\":" + definition + "}," +
-                "\"security\":\"" + scheme + "\",\"base\":\"opc.tcp://host:4840\"," +
-                "\"properties\":{\"" + property + "\":{\"type\":\"number\"," +
-                "\"forms\":[{\"href\":\"/?id=nsu=urn:x;s=" + property + "\",\"op\":[\"readproperty\"]}]}}}";
+                "\"@type\":\"uav:object\",\"id\":\"" +
+                id +
+                "\",\"title\":\"Source\"," +
+                "\"securityDefinitions\":{\"" +
+                scheme +
+                "\":" +
+                definition +
+                "}," +
+                "\"security\":\"" +
+                scheme +
+                "\",\"base\":\"opc.tcp://host:4840\"," +
+                "\"properties\":{\"" +
+                property +
+                "\":{\"type\":\"number\"," +
+                "\"forms\":[{\"href\":\"/?id=nsu=urn:x;s=" +
+                property +
+                "\",\"op\":[\"readproperty\"]}]}}}";
         }
 
         private static async Task<WotConversionResult<WotDocument>> ResolveAsync(

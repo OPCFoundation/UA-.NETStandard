@@ -337,7 +337,8 @@ namespace Opc.Ua.ECM.Tests
                 DisplayName = new LocalizedText("unit", "en", "{0}", new object[] { argument })
             };
             EcmMeasurementReading unsafeReading = Float(
-                nameof(BrowseNames.AcActiveEnergyTotalExportLp), 0f, acquired) with { EngineeringUnits = units };
+                nameof(BrowseNames.AcActiveEnergyTotalExportLp), 0f, acquired) with
+            { EngineeringUnits = units };
             var provider = new StatisticsProvider(
                 E2Snapshot(10f, 100f, 200f, acquired, started),
                 new EcmStatisticsSnapshot(
@@ -838,7 +839,6 @@ namespace Opc.Ua.ECM.Tests
 
         /// <summary>
         /// Uncertain null readings are published by a reset and for an instantaneous companion.
-
         /// <summary>
         /// Uncertain null readings are published by a reset and for an instantaneous companion.
         /// </summary> and for an instantaneous companion.
@@ -1183,7 +1183,8 @@ namespace Opc.Ua.ECM.Tests
             Child(binding, context, nameof(BrowseNames.AcActiveEnergyTotalImportLp)).OnStateChangedAsync = sink;
             var next = new AcPeDataType { L1 = 7f };
             provider.Snapshot = WithCurrent(E2Snapshot(20f, 110f, 210f, second, first), next, second)
-                with { ApplicationTag = "tag2" };
+                with
+            { ApplicationTag = "tag2" };
 
             await binding.RefreshAsync(CancellationToken.None);
             next.L1 = 99f;
@@ -1475,6 +1476,8 @@ namespace Opc.Ua.ECM.Tests
                 StatisticsStartTime = (DateTimeUtc)timestamp
             };
         }
+
+
         /// <summary>
         /// Returns the D1 member names.
         /// </summary>
@@ -1562,7 +1565,6 @@ namespace Opc.Ua.ECM.Tests
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             return server;
         }
-
 
         /// <summary>
         /// A mutable format argument that counts formatting attempts.

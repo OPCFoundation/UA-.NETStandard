@@ -123,9 +123,11 @@ namespace RedundantClient
                 throw new InvalidOperationException("CLIENT_MODE must be independent, eventual or strong.");
             }
             bool unsafeDemo = noSecurity || autoAccept;
-            if (unsafeDemo && (!SampleFreshness.IsEnabled(Environment.GetEnvironmentVariable("HA_INSECURE")) ||
-                clientMode != "independent" ||
-                !Uri.TryCreate(serverUrl, UriKind.Absolute, out Uri? demoUrl) || !demoUrl.IsLoopback))
+            if (unsafeDemo &&
+                (!SampleFreshness.IsEnabled(Environment.GetEnvironmentVariable("HA_INSECURE")) ||
+                    clientMode != "independent" ||
+                    !Uri.TryCreate(serverUrl, UriKind.Absolute, out Uri? demoUrl) ||
+                !demoUrl.IsLoopback))
             {
                 throw new InvalidOperationException(
                     "--nosecurity and --autoaccept require HA_INSECURE=true and an independent loopback client.");
@@ -145,7 +147,8 @@ namespace RedundantClient
             {
                 throw new InvalidOperationException("CLIENT_SERVER_URI must be an absolute OPC UA application URI.");
             }
-            if (!enrollOnly && (history || identity || clientMode != "independent") &&
+            if (!enrollOnly &&
+                (history || identity || clientMode != "independent") &&
                 string.IsNullOrEmpty(expectedServerUri))
             {
                 throw new InvalidOperationException("Set CLIENT_SERVER_URI to the trusted initial server application URI.");
@@ -204,8 +207,9 @@ namespace RedundantClient
                 EndpointDescription selectedEndpoint = await SelectEndpointWithRetryAsync(
                         configuration, serverUrl, useSecurity: !noSecurity, telemetry, ct)
                     .ConfigureAwait(false);
-                if (unsafeDemo && (!Uri.TryCreate(selectedEndpoint.EndpointUrl, UriKind.Absolute, out Uri? selected) ||
-                    !selected.IsLoopback))
+                if (unsafeDemo &&
+                    (!Uri.TryCreate(selectedEndpoint.EndpointUrl, UriKind.Absolute, out Uri? selected) ||
+                        !selected.IsLoopback))
                 {
                     throw new InvalidOperationException("The selected endpoint is not a loopback demo endpoint.");
                 }

@@ -223,7 +223,8 @@ public sealed class CompanionInputEditorTests
         {
             picks++;
             return Task.FromResult<string?>(@"D:\not-opened.pkg");
-        } : null;
+        }
+        : null;
         var editor = new CompanionInputEditor(
             Definition(BuiltInType.String) with { IsFileSource = fileSource }, static () => { }, picker);
 

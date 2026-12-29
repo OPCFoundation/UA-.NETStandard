@@ -32,6 +32,7 @@ public sealed class EventViewPluginTests
             Assert.That(plugin.Events, Is.Empty);
         }
     }
+
     [Test]
     public async Task OpensOfflineWithoutCreatingASubscriptionOrThrowing()
     {

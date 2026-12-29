@@ -391,7 +391,8 @@ namespace Opc.Ua.History.Tests
                 BrowseResult result = await BrowseForwardAsync(current).ConfigureAwait(false);
                 foreach (ReferenceDescription r in result.References.ToArray()!)
                 {
-                    if (r.NodeClass != NodeClass.Variable || r.BrowseName.Name == null ||
+                    if (r.NodeClass != NodeClass.Variable ||
+                        r.BrowseName.Name == null ||
                         !seen.Add(r.BrowseName.Name))
                     {
                         continue;
@@ -1555,7 +1556,8 @@ namespace Opc.Ua.History.Tests
                 p => Enumerable.Range(0, classes.Length).All(i => p.Events(i).Any(e => !ConditionIdOf(e, 0).IsNull)),
                 s_cycle).ConfigureAwait(false);
             Assert.That(all, Is.True,
-                "Conditions of every class arrive; missing: " + string.Join(", ",
+                "Conditions of every class arrive; missing: " +
+                string.Join(", ",
                     Enumerable.Range(0, classes.Length).Where(i => probe.Events(i).All(e => ConditionIdOf(e, 0).IsNull)).Select(i => classes[i])));
             for (int i = 0; i < classes.Length; i++)
             {
@@ -1673,7 +1675,8 @@ namespace Opc.Ua.History.Tests
         /// </summary>
         private static bool IsRefresh(ArrayOf<Variant> e)
         {
-            return e.Count > 0 && e[0].TryGetValue(out NodeId t) &&
+            return e.Count > 0 &&
+                e[0].TryGetValue(out NodeId t) &&
                 (t == ObjectTypeIds.RefreshStartEventType || t == ObjectTypeIds.RefreshEndEventType);
         }
 

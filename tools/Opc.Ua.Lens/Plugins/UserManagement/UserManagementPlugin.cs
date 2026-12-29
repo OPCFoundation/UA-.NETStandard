@@ -97,7 +97,7 @@ internal sealed partial class UserManagementPlugin : ObservableObject, IPlugin
             CreateMenuItem("_Add User…",          AddUserCommand),
             CreateMenuItem("_Modify User…",       ModifyUserCommand),
             CreateMenuItem("Re_move User",        RemoveUserCommand),
-            CreateMenuItem("_Change Password…",   ChangePasswordCommand),
+            CreateMenuItem("_Change Password…",   ChangePasswordCommand)
         ];
     }
 
@@ -155,7 +155,8 @@ internal sealed partial class UserManagementPlugin : ObservableObject, IPlugin
             {
                 restrictions = await client
                     .ReadPasswordRestrictionsAsync(cancellationToken)
-                    .ConfigureAwait(true) ?? LocalizedText.Null;
+                    .ConfigureAwait(true) ??
+                    LocalizedText.Null;
             }
             catch (Exception ex)
             {

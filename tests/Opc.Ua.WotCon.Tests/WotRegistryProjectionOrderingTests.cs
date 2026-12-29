@@ -284,7 +284,11 @@ namespace Opc.Ua.WotCon.Tests
                 ByteString content = ByteString.From(Encoding.UTF8.GetBytes(
                     "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\"," +
                     "\"@type\":\"tm:ThingModel\",\"id\":\"urn:model-titles\"," +
-                    "\"title\":\"" + title + "\",\"version\":{\"model\":\"" + modelVersion + "\"}}"));
+                    "\"title\":\"" +
+                    title +
+                    "\",\"version\":{\"model\":\"" +
+                    modelVersion +
+                    "\"}}"));
                 ServiceResult written = await version.Write!.CallAsync(
                     m_manager.SystemContext, version.NodeId, [new Variant(handle), new Variant(content)],
                     new List<ServiceResult>(), new List<Variant>(), CancellationToken.None)
@@ -360,10 +364,13 @@ namespace Opc.Ua.WotCon.Tests
             private readonly WotRegistryReconcileQueue m_queue;
             private readonly WoTRegistryState m_registryNode;
             private readonly MonitoredItemQueueFactory m_monitoredItemQueueFactory;
+
             private readonly TaskCompletionSource<bool> m_entered = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_release = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+
             private string m_groupId = string.Empty;
             private string m_resourceId = string.Empty;
         }

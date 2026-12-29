@@ -505,7 +505,8 @@ namespace Opc.Ua.AutoID.Tests
             Assert.That(errors.ToArray(), Has.All.Matches<ServiceResult>(ServiceResult.IsGood));
             Assert.That(references.Count, Is.EqualTo(1));
             Assert.That(references[0].ToArray(), Has.Some.Matches<ReferenceDescription>(reference =>
-                reference != null && reference.BrowseName == child.BrowseName &&
+                reference != null &&
+                reference.BrowseName == child.BrowseName &&
                 ExpandedNodeId.ToNodeId(reference.NodeId, m_session.NamespaceUris) == child.NodeId),
                 () => $"Expected {parent.BrowseName}/{child.BrowseName} ({child.NodeId}); found " +
                     string.Join(", ", references[0].ToArray()!.Select(reference =>
@@ -523,6 +524,5 @@ namespace Opc.Ua.AutoID.Tests
         private AutoIdClient m_client = null!;
         private int m_sequence;
         private static readonly string[] s_codeTypeNames = ["EPC"];
-
     }
 }

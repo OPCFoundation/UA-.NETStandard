@@ -406,9 +406,10 @@ public sealed class AnimationCanvasWorkflowTests
     private static bool IsDot(GeometryDrawing drawing)
     {
         Geometry? geometry = drawing.Geometry;
-        return geometry is not null && geometry.Bounds.Size == new Size(5, 5)
-            && geometry.FillContains(geometry.Bounds.Center)
-            && !geometry.FillContains(geometry.Bounds.TopLeft);
+        return geometry is not null &&
+            geometry.Bounds.Size == new Size(5, 5) &&
+            geometry.FillContains(geometry.Bounds.Center) &&
+            !geometry.FillContains(geometry.Bounds.TopLeft);
     }
 
     private static IEnumerable<GeometryDrawing> Geometry(Drawing drawing)

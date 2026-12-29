@@ -83,9 +83,14 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string order = string.Join(",", Enumerable.Reverse(names).Select(name => "\"" + name + "\""));
             string properties = string.Join(",", names.Select(name => "\"" + name + "\":{\"type\":\"integer\"}"));
             string schema = "{\"type\":\"object\",\"uav:argumentLayout\":\"named\",\"uav:fieldOrder\":[" +
-                order + "],\"properties\":{" + properties + "}}";
-            string response = "{" + string.Join(",", names.Select((name, index) =>
-                "\"" + name + "\":" + (100 + index))) + "}";
+                order +
+                "],\"properties\":{" +
+                properties +
+                "}}";
+            string response = "{" +
+                string.Join(",", names.Select((name, index) =>
+                    "\"" + name + "\":" + (100 + index))) +
+                "}";
             using var harness = new Harness(schema, schema, response);
             await using IWotBindingChannel channel = await harness.OpenAsync().ConfigureAwait(false);
             Variant[] inputs = Enumerable.Range(0, count).Select(index => new Variant(-1L - index)).ToArray();
@@ -1239,7 +1244,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 json = "{\"Child\":" + json + "}";
             }
             string schema = "{\"type\":\"object\",\"uav:argumentLayout\":\"single\",\"uav:dataTypeId\":\"" +
-                current.TypeId + "\"}";
+                current.TypeId +
+                "\"}";
             return (context, new Variant(new ExtensionObject(current)), schema, json);
         }
 
@@ -1384,6 +1390,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
               "properties":{"Maximum":{"type":"integer"},"Minimum":{"type":"integer"}}
             }
             """;
+
         private const string PayloadNamespace = "urn:http-payload";
     }
 }

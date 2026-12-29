@@ -893,7 +893,8 @@ namespace Opc.Ua.Server.StateMachines
                 bool childHasState =
                     !(materializedChild.CurrentState?.Value.IsNullOrEmpty ?? true);
                 if (Interlocked.Exchange(ref resetOnNextActivation, 0) != 0 ||
-                    !preserveOnReentry || !childHasState)
+                    !preserveOnReentry ||
+                    !childHasState)
                 {
                     materializedChild.SetState(ctx, initialChildStateId);
                     materializedChild.ClearChangeMasks(ctx, true);
@@ -924,7 +925,8 @@ namespace Opc.Ua.Server.StateMachines
                 {
                     bool childHasState = !(materializedChild.CurrentState?.Value.IsNullOrEmpty ?? true);
                     if (Interlocked.Exchange(ref resetOnNextActivation, 0) != 0 ||
-                        !preserveOnReentry || !childHasState)
+                        !preserveOnReentry ||
+                        !childHasState)
                     {
                         selectedState = initialChildStateId;
                     }
@@ -2316,8 +2318,9 @@ namespace Opc.Ua.Server.StateMachines
                     InvokeObserved(() => handler(context, m_stateMachine), failures);
                 }
             }
-            if (from != 0 && m_exitHandlersAsync.TryGetValue(
-                from, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncExits))
+            if (from != 0 &&
+                m_exitHandlersAsync.TryGetValue(
+                    from, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncExits))
             {
                 foreach (Func<ISystemContext, TState, CancellationToken, ValueTask> handler in asyncExits)
                 {
@@ -2343,8 +2346,9 @@ namespace Opc.Ua.Server.StateMachines
                     InvokeObserved(() => handler(context, m_stateMachine), failures);
                 }
             }
-            if (to != 0 && m_enterHandlersAsync.TryGetValue(
-                to, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncEntries))
+            if (to != 0 &&
+                m_enterHandlersAsync.TryGetValue(
+                    to, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncEntries))
             {
                 foreach (Func<ISystemContext, TState, CancellationToken, ValueTask> handler in asyncEntries)
                 {

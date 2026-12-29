@@ -128,9 +128,14 @@ namespace Opc.Ua.Tools.Tests
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             }).ConfigureAwait(false);
-            GmsFeatures features = GmsFeatures.Sensors | GmsFeatures.Identification | GmsFeatures.Loading |
-                GmsFeatures.ToolMonitoring | GmsFeatures.Calibration | GmsFeatures.Production |
-                GmsFeatures.Accessories | GmsFeatures.AdditionalSensors;
+            GmsFeatures features = GmsFeatures.Sensors |
+                GmsFeatures.Identification |
+                GmsFeatures.Loading |
+                GmsFeatures.ToolMonitoring |
+                GmsFeatures.Calibration |
+                GmsFeatures.Production |
+                GmsFeatures.Accessories |
+                GmsFeatures.AdditionalSensors;
             if (warnings)
             {
                 features |= GmsFeatures.SensorWarnings;

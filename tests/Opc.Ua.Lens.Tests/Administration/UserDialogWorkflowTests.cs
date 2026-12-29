@@ -22,8 +22,10 @@ public sealed partial class UserDialogWorkflowTests
     [TestCase(UserConfigurationMask.MustChangePassword, "active", "MustChangePassword", true, false, false)]
     [TestCase(UserConfigurationMask.NoDelete, "active", "NoDelete", false, true, false)]
     [TestCase(UserConfigurationMask.NoChangeByUser, "active", "NoChangeByUser", false, false, true)]
-    [TestCase(UserConfigurationMask.Disabled | UserConfigurationMask.MustChangePassword |
-        UserConfigurationMask.NoDelete | UserConfigurationMask.NoChangeByUser,
+    [TestCase(UserConfigurationMask.Disabled |
+        UserConfigurationMask.MustChangePassword |
+        UserConfigurationMask.NoDelete |
+        UserConfigurationMask.NoChangeByUser,
         "disabled", "MustChangePassword, NoDelete, NoChangeByUser", true, true, true)]
     [TestCase((UserConfigurationMask)0x40000000, "active", "", false, false, false)]
     public void UserProjectionPreservesUnknownBitsAndFormatsKnownFlagsInTheDocumentedOrder(

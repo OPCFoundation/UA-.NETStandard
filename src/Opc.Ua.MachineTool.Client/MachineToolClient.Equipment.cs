@@ -185,9 +185,13 @@ namespace Opc.Ua.MachineTool.Client
             }
             return result with
             {
-                ControlIdentifier1 = values[0], ControlIdentifier2 = values[1],
-                ControlIdentifierInterpretation = values[2], Locked = values[3], ReasonForLocking = reason[0],
-                LastUsage = values[4], PlannedForOperating = values[5],
+                ControlIdentifier1 = values[0],
+                ControlIdentifier2 = values[1],
+                ControlIdentifierInterpretation = values[2],
+                Locked = values[3],
+                ReasonForLocking = reason[0],
+                LastUsage = values[4],
+                PlannedForOperating = values[5],
                 ToolLifeNodeId = life?.ObjectId ?? NodeId.Null,
                 Life = life == null ? [] :
                     await ReadToolLifeAsync(life.ObjectId, budget, cancellationToken).ConfigureAwait(false)
@@ -205,9 +209,11 @@ namespace Opc.Ua.MachineTool.Client
                 parent, NodeClass.Variable, cancellationToken).ConfigureAwait(false))
             {
                 NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
-                if (type.IsNull || !await Session.NodeCache.IsTypeOfAsync(type,
-                    OptionalNode(VariableTypes.ToolLifeType, Namespaces.MachineTool), cancellationToken)
-                    .ConfigureAwait(false))
+
+                if (type.IsNull ||
+                    !await Session.NodeCache.IsTypeOfAsync(type,
+                        OptionalNode(VariableTypes.ToolLifeType, Namespaces.MachineTool), cancellationToken)
+                        .ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -237,9 +243,17 @@ namespace Opc.Ua.MachineTool.Client
                 }
                 entries.Add(new MachineToolToolLifeReadSnapshot
                 {
-                    NodeId = node, BrowseName = reference.BrowseName, TypeDefinitionId = type, DataType = declared,
-                    Value = measured[0], EngineeringUnits = values[0], Indication = values[1],
-                    IsCountingUp = values[2], StartValue = values[3], WarningValue = values[4], LimitValue = values[5]
+                    NodeId = node,
+                    BrowseName = reference.BrowseName,
+                    TypeDefinitionId = type,
+                    DataType = declared,
+                    Value = measured[0],
+                    EngineeringUnits = values[0],
+                    Indication = values[1],
+                    IsCountingUp = values[2],
+                    StartValue = values[3],
+                    WarningValue = values[4],
+                    LimitValue = values[5]
                 });
             }
             if (entries.Count == 0)

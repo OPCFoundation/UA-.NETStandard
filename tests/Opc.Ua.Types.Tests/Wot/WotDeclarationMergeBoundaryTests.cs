@@ -580,10 +580,14 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"Thing\",\"uav:object\",\"pump:TankType\"]," +
                 "\"title\":\"Tank\",\"uav:browseName\":\"pump:Tank\"," +
-                "\"uav:id\":\"" + RootNodeId + "\"," +
+                "\"uav:id\":\"" +
+                RootNodeId +
+                "\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}" +
                 (properties is null ? string.Empty : ",\"properties\":{" + properties + "}") +

@@ -662,7 +662,8 @@ namespace Opc.Ua.Bindings
             {
                 lock (m_lock)
                 {
-                    if (m_closed || m_handshakeCompleted ||
+                    if (m_closed ||
+                        m_handshakeCompleted ||
                         m_owner.m_timeProvider.GetElapsedTime(m_started) < m_owner.m_handshakeTimeout)
                     {
                         return;

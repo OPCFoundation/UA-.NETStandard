@@ -992,7 +992,7 @@ namespace Opc.Ua.Bindings
             // OPC 10000-6 §6.7.2.2: OpenSecureChannel and CloseSecureChannel
             // messages are always a single final chunk.
             if ((TcpMessageType.IsType(messageType, TcpMessageType.Open) ||
-                    TcpMessageType.IsType(messageType, TcpMessageType.Close)) &&
+                TcpMessageType.IsType(messageType, TcpMessageType.Close)) &&
                 !TcpMessageType.IsFinal(messageType))
             {
                 using (await Gate.EnterAsync(ct).ConfigureAwait(false))

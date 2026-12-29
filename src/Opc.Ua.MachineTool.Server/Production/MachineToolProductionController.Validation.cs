@@ -19,7 +19,8 @@ namespace Opc.Ua.MachineTool.Server
                 throw Invalid("A production plan was supplied without enabling Production.");
             }
             if (Has(MachineToolFeatures.Production) &&
-                !Has(MachineToolFeatures.DynamicProductionPlan) && jobs.Count == 0)
+                !Has(MachineToolFeatures.DynamicProductionPlan) &&
+                jobs.Count == 0)
             {
                 throw Invalid("A static production plan requires at least one job.");
             }
@@ -41,8 +42,9 @@ namespace Opc.Ua.MachineTool.Server
                 ValidateText(job.OrderIdentifier, false);
                 ValidatePhase(job.Phase);
                 ValidateSample(job.Sample);
-                if (job.RunsPlannedIsValid && (job.RunsCompleted > job.RunsPlanned ||
-                    (job.Phase == MachineToolProductionPhase.Running && job.RunsCompleted == job.RunsPlanned)))
+                if (job.RunsPlannedIsValid &&
+                    (job.RunsCompleted > job.RunsPlanned ||
+                        (job.Phase == MachineToolProductionPhase.Running && job.RunsCompleted == job.RunsPlanned)))
                 {
                     throw Invalid("Completed runs are inconsistent with the planned job.");
                 }
@@ -107,13 +109,16 @@ namespace Opc.Ua.MachineTool.Server
             }
             foreach ((string key, JobNodes previous) in m_jobs)
             {
-                if (!keys.Contains(key) && (!Has(MachineToolFeatures.DynamicProductionPlan) ||
-                    !Terminal(previous.Observation.Phase) || HasActiveInterruption(previous.Observation)))
+                if (!keys.Contains(key) &&
+                    (!Has(MachineToolFeatures.DynamicProductionPlan) ||
+                        !Terminal(previous.Observation.Phase) ||
+                    HasActiveInterruption(previous.Observation)))
                 {
                     throw Invalid("Only a finally observed terminal job without active interruptions can be removed.");
                 }
             }
-            if (m_observation != null && !Has(MachineToolFeatures.DynamicProductionPlan) &&
+            if (m_observation != null &&
+                !Has(MachineToolFeatures.DynamicProductionPlan) &&
                 jobs.Count != m_jobs.Count)
             {
                 throw Invalid("A static plan cannot add or remove job slots.");
@@ -220,8 +225,10 @@ namespace Opc.Ua.MachineTool.Server
                 }
                 completed += set.PartsCompletedPerRun;
             }
-            if (job.PartSets.Count != 0 && (completed != job.PartsCompleted ||
-                (allPartsModeled && good != job.PartsGood) || good > job.PartsGood))
+            if (job.PartSets.Count != 0 &&
+                (completed != job.PartsCompleted ||
+                    (allPartsModeled && good != job.PartsGood) ||
+                good > job.PartsGood))
             {
                 throw Invalid("Job counters disagree with the part sets and the specified good-quality categories.");
             }
@@ -282,9 +289,12 @@ namespace Opc.Ua.MachineTool.Server
             {
                 throw Invalid("RunsCompleted must increase exactly once for RunningToRunning or RunningToEnded.");
             }
-            if (!reset && old.Phase == MachineToolProductionPhase.Ended &&
-                (job.PartsCompleted != old.PartsCompleted || job.PartsGood != old.PartsGood ||
-                    job.RunsPlanned != old.RunsPlanned || job.RunsPlannedIsValid != old.RunsPlannedIsValid ||
+            if (!reset &&
+                old.Phase == MachineToolProductionPhase.Ended &&
+                (job.PartsCompleted != old.PartsCompleted ||
+                    job.PartsGood != old.PartsGood ||
+                    job.RunsPlanned != old.RunsPlanned ||
+                    job.RunsPlannedIsValid != old.RunsPlannedIsValid ||
                     job.OrderIdentifier != old.OrderIdentifier ||
                     job.CustomerOrderIdentifier != old.CustomerOrderIdentifier ||
                     OrderChanged(old.Programs, job.Programs, static program => Key(program))))
@@ -299,8 +309,9 @@ namespace Opc.Ua.MachineTool.Server
                     throw Invalid("A new run must carry the prior run's final totals into the cumulative baseline.");
                 }
             }
-            else if (!reset && (job.PartsCompletedBeforeCurrentRun != old.PartsCompletedBeforeCurrentRun ||
-                job.PartsGoodBeforeCurrentRun != old.PartsGoodBeforeCurrentRun))
+            else if (!reset &&
+                (job.PartsCompletedBeforeCurrentRun != old.PartsCompletedBeforeCurrentRun ||
+                    job.PartsGoodBeforeCurrentRun != old.PartsGoodBeforeCurrentRun))
             {
                 throw Invalid("Historical part totals cannot change during a run.");
             }
@@ -333,8 +344,10 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     ValidateTransition(old.Observation.Phase, old.Observation.TransitionSequence,
                         program.Phase, program.TransitionSequence);
-                    if (!reset && prior.Observation.Phase == MachineToolProductionPhase.Ended &&
-                        (program.Name != old.Observation.Name || program.Phase != old.Observation.Phase ||
+                    if (!reset &&
+                        prior.Observation.Phase == MachineToolProductionPhase.Ended &&
+                        (program.Name != old.Observation.Name ||
+                            program.Phase != old.Observation.Phase ||
                             program.TransitionSequence != old.Observation.TransitionSequence))
                     {
                         throw Invalid("Programs of an ended job cannot change.");
@@ -373,7 +386,8 @@ namespace Opc.Ua.MachineTool.Server
                     }
                     continue;
                 }
-                if (!reset && prior.Observation.Phase == MachineToolProductionPhase.Ended &&
+                if (!reset &&
+                    prior.Observation.Phase == MachineToolProductionPhase.Ended &&
                     (set.Name != oldSet.Observation.Name ||
                         set.ContainsMixedParts != oldSet.Observation.ContainsMixedParts ||
                         set.PartsPlannedPerRun != oldSet.Observation.PartsPlannedPerRun ||
@@ -393,7 +407,8 @@ namespace Opc.Ua.MachineTool.Server
                         {
                             throw Invalid("A physical part identifier can change only when its slot is reinitialized.");
                         }
-                        if (!reset && prior.Observation.Phase == MachineToolProductionPhase.Ended &&
+                        if (!reset &&
+                            prior.Observation.Phase == MachineToolProductionPhase.Ended &&
                             (part with { Sample = old.Observation.Sample }) != old.Observation)
                         {
                             throw Invalid("A finished job's final part observations cannot be revised.");
@@ -406,8 +421,9 @@ namespace Opc.Ua.MachineTool.Server
                 }
                 foreach ((string key, PartNodes old) in oldSet.Parts)
                 {
-                    if (!parts.Contains(key) && (!Has(MachineToolFeatures.DynamicProductionPlan) ||
-                        !Terminal(old.Observation.Phase)))
+                    if (!parts.Contains(key) &&
+                        (!Has(MachineToolFeatures.DynamicProductionPlan) ||
+                            !Terminal(old.Observation.Phase)))
                     {
                         throw Invalid("Only finally observed terminal parts can be removed from a dynamic plan.");
                     }

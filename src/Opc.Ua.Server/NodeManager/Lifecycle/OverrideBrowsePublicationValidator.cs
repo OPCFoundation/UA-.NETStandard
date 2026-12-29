@@ -81,7 +81,6 @@ namespace Opc.Ua.Server
                             $"Node manager '{identity.GetType().FullName}' does not guarantee " +
                             "snapshot-safe override browsing.");
                     }
-
                 }
             }
         }

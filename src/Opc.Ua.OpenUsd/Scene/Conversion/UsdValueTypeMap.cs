@@ -147,7 +147,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 ["quatd"] = new Entry(
                     DataTypeIds.UsdQuatd, Opc.Ua.DataTypeIds.Double, BuiltInType.Double, 4),
                 ["matrix4d"] = new Entry(
-                    DataTypeIds.UsdMatrix4d, Opc.Ua.DataTypeIds.Double, BuiltInType.Double, 16),
+                    DataTypeIds.UsdMatrix4d, Opc.Ua.DataTypeIds.Double, BuiltInType.Double, 16)
             };
 
         /// <summary>

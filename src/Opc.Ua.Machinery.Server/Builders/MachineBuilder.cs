@@ -7,8 +7,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Machinery.ProcessValues;
 using Opc.Ua.Machinery.Server.Results;
-using Opc.Ua.PADIM;
 using Opc.Ua.Machinery.Server.StateMachines;
+using Opc.Ua.PADIM;
 using Opc.Ua.Server.Fluent;
 using MachineryBrowseNames = Opc.Ua.Machinery.BrowseNames;
 

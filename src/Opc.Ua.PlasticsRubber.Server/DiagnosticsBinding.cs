@@ -211,8 +211,10 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// </summary>
         private async ValueTask ApplyAsync(DiagnosticsSnapshot snapshot, CancellationToken ct)
         {
-            if (snapshot.SourceTimestamp == DateTimeUtc.MinValue || snapshot.Steps.Count > 256 ||
-                (int)snapshot.Status < 0 || (int)snapshot.Status > 4)
+            if (snapshot.SourceTimestamp == DateTimeUtc.MinValue ||
+                snapshot.Steps.Count > 256 ||
+                (int)snapshot.Status < 0 ||
+                (int)snapshot.Status > 4)
             {
                 throw Error("Diagnostics require a valid state, source time and at most 256 completed steps.");
             }
@@ -222,17 +224,21 @@ namespace Opc.Ua.PlasticsRubber.Server
                 {
                     throw Error("A completed step requires a component and a result description.");
                 }
-                if (!step.Succeeded && snapshot.Status is
-                    DiagnosticsStatusEnumeration.ACTIVE_OK or DiagnosticsStatusEnumeration.COMPLETE)
+                if (!step.Succeeded &&
+                    snapshot.Status is
+                        DiagnosticsStatusEnumeration.ACTIVE_OK or DiagnosticsStatusEnumeration.COMPLETE)
                 {
                     throw Error("The diagnostics state may not hide a failed step.");
                 }
             }
             if (m_last != null && snapshot.Revision <= m_last.Revision)
             {
-                if (snapshot == m_last || (snapshot.Revision == m_last.Revision &&
-                    snapshot.Status == m_last.Status && snapshot.SourceTimestamp == m_last.SourceTimestamp &&
-                    snapshot.Message == m_last.Message && snapshot.Steps == m_last.Steps))
+                if (snapshot == m_last ||
+                    (snapshot.Revision == m_last.Revision &&
+                        snapshot.Status == m_last.Status &&
+                    snapshot.SourceTimestamp == m_last.SourceTimestamp &&
+                        snapshot.Message == m_last.Message &&
+                    snapshot.Steps == m_last.Steps))
                 {
                     return;
                 }

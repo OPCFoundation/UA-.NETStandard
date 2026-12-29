@@ -127,7 +127,8 @@ public sealed class StructuredEditorDialogTests
                 .Callback((RequestHeader? _, ArrayOf<WriteValue> values, CancellationToken _) => sent = values)
                 .ReturnsAsync(new WriteResponse
                 {
-                    ResponseHeader = new ResponseHeader(), Results = [StatusCodes.Good]
+                    ResponseHeader = new ResponseHeader(),
+                    Results = [StatusCodes.Good]
                 });
             var node = new NodeViewModel(
                 host.Host.Browser, NodeId.Null, new NodeId(1234u), "Matrix", NodeClass.Variable);
@@ -180,7 +181,10 @@ public sealed class StructuredEditorDialogTests
         {
             var argument = new Argument
             {
-                Name = "Cells", DataType = DataTypeIds.Int32, ValueRank = 2, ArrayDimensions = [2u, 3u]
+                Name = "Cells",
+                DataType = DataTypeIds.Int32,
+                ValueRank = 2,
+                ArrayDimensions = [2u, 3u]
             };
             context.Session.Setup(value => value.BrowseAsync(
                 It.IsAny<RequestHeader?>(), It.IsAny<ViewDescription?>(), It.IsAny<uint>(),

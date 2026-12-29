@@ -49,11 +49,16 @@ internal static class AlarmsStateCodec
         {
             throw new JsonException($"Unsupported Alarms configuration version {state.Version}.");
         }
-        if (state.Title is null || state.Title.Length > 256 ||
-            state.SourceName is null || state.SourceName.Length > 256 ||
-            string.IsNullOrWhiteSpace(state.SourceId) || state.SourceId.Length > AlarmLimits.IdentifierLength ||
-            !ExpandedNodeId.TryParse(state.SourceId, out ExpandedNodeId source) || source.IsNull ||
-            source.ServerIndex != 0 || (source.NamespaceIndex != 0 && string.IsNullOrEmpty(source.NamespaceUri)))
+        if (state.Title is null ||
+            state.Title.Length > 256 ||
+            state.SourceName is null ||
+            state.SourceName.Length > 256 ||
+            string.IsNullOrWhiteSpace(state.SourceId) ||
+            state.SourceId.Length > AlarmLimits.IdentifierLength ||
+            !ExpandedNodeId.TryParse(state.SourceId, out ExpandedNodeId source) ||
+            source.IsNull ||
+            source.ServerIndex != 0 ||
+            (source.NamespaceIndex != 0 && string.IsNullOrEmpty(source.NamespaceUri)))
         {
             throw new JsonException(
                 "Alarms requires a bounded local source using a namespace URI (or namespace zero).");

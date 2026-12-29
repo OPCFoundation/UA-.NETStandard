@@ -152,7 +152,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 placeholders,
                 Is.Empty,
                 "Instantiated placeholder children were found:" +
-                    Environment.NewLine + string.Join(Environment.NewLine, placeholders));
+                Environment.NewLine +
+                string.Join(Environment.NewLine, placeholders));
         }
 
         /// <summary>

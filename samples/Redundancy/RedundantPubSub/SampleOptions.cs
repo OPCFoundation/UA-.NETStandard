@@ -94,8 +94,10 @@ namespace RedundantPubSub
                 ParseUShort(Read("WRITER_GROUP_ID", SampleConstants.DefaultWriterGroupId.ToString(CultureInfo.InvariantCulture))),
                 ParseUShort(Read("DATA_SET_WRITER_ID", SampleConstants.DefaultDataSetWriterId.ToString(CultureInfo.InvariantCulture))),
                 int.Parse(Read("PUBLISH_INTERVAL_MS", "1000"), CultureInfo.InvariantCulture),
-                read("HA_RAFT_ID") != null || read("HA_RAFT_MEMBERS") != null ||
-                    read("HA_RAFT_BIND") != null || read("HA_RAFT_PEERS") != null,
+                read("HA_RAFT_ID") != null ||
+                read("HA_RAFT_MEMBERS") != null ||
+                read("HA_RAFT_BIND") != null ||
+                read("HA_RAFT_PEERS") != null,
                 bool.TryParse(Read("HA_INSECURE", "false"), out bool insecure) && insecure,
                 TimeSpan.FromSeconds(double.Parse(Read("HA_LEASE_SECONDS", "15"), CultureInfo.InvariantCulture)),
                 TimeSpan.FromSeconds(double.Parse(Read("DEMO_FIRST_SECONDS", "6"), CultureInfo.InvariantCulture)),
@@ -138,7 +140,6 @@ namespace RedundantPubSub
         {
             return ushort.Parse(value, CultureInfo.InvariantCulture);
         }
-
     }
 
     /// <summary>

@@ -31,7 +31,8 @@ namespace Opc.Ua.Server.Tests.Configuration
             m_telemetry = NUnitTelemetryContext.Create();
             m_provider = new SimulatedHardwareCertificateStoreProvider();
             m_storePath = SimulatedHardwareCertificateStore.StoreScheme +
-                "token/" + Guid.NewGuid().ToString("N");
+                "token/" +
+                Guid.NewGuid().ToString("N");
         }
 
         [TearDown]

@@ -112,13 +112,18 @@ static async Task RunAsync(string[] args)
     {
         throw new InvalidOperationException("HA_INSECURE cannot be used with external Raft.");
     }
-    if (localDemo && useStrongConsistency &&
-        (Read("HA_RAFT_ID") != null || Read("HA_RAFT_MEMBERS") != null ||
-            Read("HA_RAFT_BIND") != null || Read("HA_RAFT_PEERS") != null || !redundantPeers.IsEmpty))
+    if (localDemo &&
+        useStrongConsistency &&
+        (Read("HA_RAFT_ID") != null ||
+            Read("HA_RAFT_MEMBERS") != null ||
+            Read("HA_RAFT_BIND") != null ||
+            Read("HA_RAFT_PEERS") != null ||
+            !redundantPeers.IsEmpty))
     {
         throw new InvalidOperationException("HA_LOCAL_DEMO strong mode uses one in-process Raft member and no peers.");
     }
-    if (!activeActive && !useStrongConsistency &&
+    if (!activeActive &&
+        !useStrongConsistency &&
         (redundancyMode != RedundancySupport.None || !redundantPeers.IsEmpty))
     {
         throw new InvalidOperationException("Active/passive redundancy requires HA_CONSISTENCY=strong.");
@@ -160,9 +165,11 @@ static async Task RunAsync(string[] args)
         ? SampleCluster.ReadList(Read("HA_GOSSIP_PEERS")).Select(peer => SampleCluster.ParseEndpoint(peer)).ToList()
         : [];
     if (gossipBind != null &&
-        (gossipBind.Port == 0 || ((allowInsecure || localDemo) && (!IPAddress.IsLoopback(gossipBind.Address) ||
-            localGossipPeers.Any(peer => !IPAddress.IsLoopback(peer.Address)) ||
-            gossipPeers.Any(peer => !IPAddress.IsLoopback(peer.Address.Address))))))
+        (gossipBind.Port == 0 ||
+            ((allowInsecure || localDemo) &&
+            (!IPAddress.IsLoopback(gossipBind.Address) ||
+                localGossipPeers.Any(peer => !IPAddress.IsLoopback(peer.Address)) ||
+                gossipPeers.Any(peer => !IPAddress.IsLoopback(peer.Address.Address))))))
     {
         throw new InvalidOperationException("Isolated gossip requires loopback addresses and a nonzero port.");
     }
@@ -295,8 +302,9 @@ static async Task RunAsync(string[] args)
         static _ => new HaSampleSimulationStartupTask());
     IHost application = builder.Build();
     await using var applicationLifetime = ((IAsyncDisposable)application).ConfigureAwait(false);
-    if (externalRaft && await SampleFreshness.VerifyOrEnrollAsync(application.Services, Read, "HA")
-        .ConfigureAwait(false))
+    if (externalRaft &&
+        await SampleFreshness.VerifyOrEnrollAsync(application.Services, Read, "HA")
+            .ConfigureAwait(false))
     {
         return;
     }

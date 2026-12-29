@@ -1438,7 +1438,8 @@ namespace Opc.Ua.Server.Tests
             long perNode = 12;
             foreach (ReferenceDescription reference in single.Results[0].References)
             {
-                perNode += 18 + (reference.BrowseName.Name?.Length ?? 0) +
+                perNode += 18 +
+                    (reference.BrowseName.Name?.Length ?? 0) +
                     (reference.DisplayName.Text?.Length ?? 0);
             }
             int maxMessageSize = m_server.MessageContext.MaxMessageSize;
@@ -3794,7 +3795,7 @@ namespace Opc.Ua.Server.Tests
                     {
                         Assert.That(
                             value.StatusCode == StatusCodes.BadUserAccessDenied ||
-                                value.StatusCode == StatusCodes.BadNotReadable,
+                            value.StatusCode == StatusCodes.BadNotReadable,
                             Is.True,
                             "After re-activation as anonymous, session B must only receive an access " +
                             $"error for the AuthenticatedUser-restricted node, got {value.StatusCode}.");

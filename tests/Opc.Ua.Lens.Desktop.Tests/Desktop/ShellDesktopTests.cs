@@ -553,8 +553,10 @@ public sealed class ShellDesktopTests
     }
 
     private static readonly string[] s_savedTitles = ["Saved monitor", "Saved events"];
+
     private static readonly string[] s_shellActions =
         ["EndpointBox", "ConnectButton", "AddToolButton", "ToggleDiagButton"];
+
     private static readonly (string Name, string Label)[] s_shellNames =
     [
         ("EndpointBox", "Server endpoint URL"),

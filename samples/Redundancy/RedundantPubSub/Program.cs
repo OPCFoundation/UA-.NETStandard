@@ -46,7 +46,8 @@ namespace RedundantPubSub
             Func<string, string?> read = SampleOptions.CreateSettingsReader(args, Environment.GetEnvironmentVariable);
             SampleOptions options = SampleOptions.Parse(read);
             if (!Uri.TryCreate(options.Endpoint, UriKind.Absolute, out Uri? endpoint) ||
-                !string.Equals(endpoint.Scheme, "opc.udp", StringComparison.Ordinal) || endpoint.Port <= 0)
+                !string.Equals(endpoint.Scheme, "opc.udp", StringComparison.Ordinal) ||
+                endpoint.Port <= 0)
             {
                 throw new InvalidOperationException("PUBSUB_ENDPOINT must be an opc.udp URL with an explicit port.");
             }
@@ -94,7 +95,8 @@ namespace RedundantPubSub
             ConfigureLogging(builder);
 
             bool publisher = options.Role == SampleRole.Publisher;
-            if (options.Distributed && options.HaMode != PubSubRedundancyMode.Cold &&
+            if (options.Distributed &&
+                options.HaMode != PubSubRedundancyMode.Cold &&
                 options.Election != PubSubRedundancyElection.LeaseStore)
             {
                 throw new InvalidOperationException(

@@ -207,7 +207,8 @@ namespace Opc.Ua.Fuzzing
             private static IEnumerable GetArrayOfElements(object value, Type type)
             {
                 return (IEnumerable)type.GetMethod(nameof(ArrayOf<int>.ToArray), Type.EmptyTypes)!
-                    .Invoke(value, null)! ?? Array.Empty<object>();
+                    .Invoke(value, null)! ??
+                    Array.Empty<object>();
             }
 
             private void VisitEnumerable(IEnumerable enumerable, string path)

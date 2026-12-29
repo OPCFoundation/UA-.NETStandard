@@ -31,10 +31,14 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
             "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">\r\n" +
             "  <NamespaceUris>\r\n" +
-            "    <Uri>" + kTestNamespaceUri + "</Uri>\r\n" +
+            "    <Uri>" +
+            kTestNamespaceUri +
+            "</Uri>\r\n" +
             "  </NamespaceUris>\r\n" +
             "  <Models>\r\n" +
-            "    <Model ModelUri=\"" + kTestNamespaceUri + "\" />\r\n" +
+            "    <Model ModelUri=\"" +
+            kTestNamespaceUri +
+            "\" />\r\n" +
             "  </Models>\r\n" +
             "</UANodeSet>";
 
@@ -42,7 +46,9 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
             "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">\r\n" +
             "  <NamespaceUris>\r\n" +
-            "    <Uri>" + kTestNamespaceUri + "</Uri>\r\n" +
+            "    <Uri>" +
+            kTestNamespaceUri +
+            "</Uri>\r\n" +
             "  </NamespaceUris>\r\n" +
             "</UANodeSet>";
 
@@ -424,7 +430,9 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
                 "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">\r\n" +
                 "  <Models>\r\n" +
-                "    <Model ModelUri=\"" + kTestNamespaceUri + "\" />\r\n" +
+                "    <Model ModelUri=\"" +
+                kTestNamespaceUri +
+                "\" />\r\n" +
                 "  </Models>\r\n" +
                 "  <UAVariable NodeId=\"ns=1;i=1\" BrowseName=\"1:Info\">\r\n" +
                 "    <Value>\r\n" +

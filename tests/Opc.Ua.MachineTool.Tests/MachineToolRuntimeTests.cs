@@ -187,10 +187,14 @@ namespace Opc.Ua.MachineTool.Tests
             });
             await using MachineToolRuntime<MachineToolState> runtime = await fixture.Context.AddMachineTool("Observed")
                 .WithProvider(provider).WithFeatures(
-                    MachineToolFeatures.SoftwareIdentification | MachineToolFeatures.WorkingUnits |
-                    MachineToolFeatures.LegacyPowerOnDuration | MachineToolFeatures.OperationCounters |
-                    MachineToolFeatures.PartsProducedInLifetime | MachineToolFeatures.Obligation |
-                    MachineToolFeatures.MachineryState | MachineToolFeatures.MaintenanceMode)
+                    MachineToolFeatures.SoftwareIdentification |
+                    MachineToolFeatures.WorkingUnits |
+                    MachineToolFeatures.LegacyPowerOnDuration |
+                    MachineToolFeatures.OperationCounters |
+                    MachineToolFeatures.PartsProducedInLifetime |
+                    MachineToolFeatures.Obligation |
+                    MachineToolFeatures.MachineryState |
+                    MachineToolFeatures.MaintenanceMode)
                 .WithIdentification(identity =>
                 {
                     identity.Manufacturer = new LocalizedText("Manufacturer");

@@ -334,6 +334,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                 Assert.That(error!.StatusCode, Is.AnyOf(StatusCodes.BadDecodingError, StatusCodes.BadEncodingLimitsExceeded));
             }
         }
+
         /// <summary>
         /// An IndexRange on a scalar, or outside the dimensions of a matrix, is rejected.
         /// </summary>

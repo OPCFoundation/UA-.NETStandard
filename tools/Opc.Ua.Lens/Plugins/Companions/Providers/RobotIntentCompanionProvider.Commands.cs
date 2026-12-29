@@ -109,32 +109,41 @@ internal sealed partial class RobotIntentCompanionProvider
         if (valid && command.Id is "submit-wait" or "submit-wait-mission")
         {
             valid = outputs[0].TryGetValue(out bool accepted) &&
-                outputs[1].TryGetValue(out string id) && id is { Length: <= 128 } &&
+                outputs[1].TryGetValue(out string id) &&
+                id is { Length: <= 128 } &&
                 outputs[2].TryGetValue(out NodeId operation) &&
-                outputs[3].TryGetValue(out int failure) && Enum.IsDefined((IntentFailureEnum)failure) &&
-                outputs[4].TryGetValue(out LocalizedText message) && message.Text is not { Length: > 2048 } &&
+                outputs[3].TryGetValue(out int failure) &&
+                Enum.IsDefined((IntentFailureEnum)failure) &&
+                outputs[4].TryGetValue(out LocalizedText message) &&
+                message.Text is not { Length: > 2048 } &&
                 (accepted
-                    ? id == StringInput(task.Draft.Inputs, 0) && !operation.IsNull &&
+                    ? id == StringInput(task.Draft.Inputs, 0) &&
+                        !operation.IsNull &&
                         operation.NamespaceIndex < context.Session.NamespaceUris.Count &&
                         failure == (int)IntentFailureEnum.None
                     : operation.IsNull && failure != (int)IntentFailureEnum.None);
         }
         else if (valid && command.Id == "request-control")
         {
-            valid = outputs[0].TryGetValue(out bool granted) && outputs[1].TryGetValue(out NodeId owner) &&
+            valid = outputs[0].TryGetValue(out bool granted) &&
+                outputs[1].TryGetValue(out NodeId owner) &&
                 (!granted || owner == context.Session.SessionId);
         }
         else if (valid && command.Id == "open-channel")
         {
             valid = outputs[0].TryGetValue(out bool granted) &&
-                outputs[1].TryGetValue(out string endpoint) && endpoint is { Length: <= 2048 } &&
-                outputs[2].TryGetValue(out string descriptor) && descriptor is { Length: <= 4096 } &&
+                outputs[1].TryGetValue(out string endpoint) &&
+                endpoint is { Length: <= 2048 } &&
+                outputs[2].TryGetValue(out string descriptor) &&
+                descriptor is { Length: <= 4096 } &&
                 outputs[3].TryGetValue(out DateTimeUtc expiry) &&
-                outputs[4].TryGetValue(out LocalizedText message) && message.Text is not { Length: > 2048 } &&
-                (!granted || (!expiry.IsNull &&
-                    expiry.ToDateTime() > m_time.GetUtcNow().UtcDateTime &&
-                    expiry.ToDateTime() <= m_time.GetUtcNow().AddSeconds(15).UtcDateTime &&
-                    Uri.TryCreate(endpoint, UriKind.Absolute, out _)));
+                outputs[4].TryGetValue(out LocalizedText message) &&
+                message.Text is not { Length: > 2048 } &&
+                (!granted ||
+                    (!expiry.IsNull &&
+                        expiry.ToDateTime() > m_time.GetUtcNow().UtcDateTime &&
+                        expiry.ToDateTime() <= m_time.GetUtcNow().AddSeconds(15).UtcDateTime &&
+                        Uri.TryCreate(endpoint, UriKind.Absolute, out _)));
         }
         else if (valid && command.Id is "cancel-intent" or "cancel-mission" or "close-channel")
         {

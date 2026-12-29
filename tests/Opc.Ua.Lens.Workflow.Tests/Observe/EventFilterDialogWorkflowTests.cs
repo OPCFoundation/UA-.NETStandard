@@ -547,54 +547,64 @@ public sealed class EventFilterDialogWorkflowTests
     private static readonly string[] s_filterAcceptPreservesFieldOrderAndClampsSeverityExpected =
     [
         "Message",
-        "Severity",
+        "Severity"
     ];
+
     private static readonly string[] s_filterAcceptPreservesFieldOrderAndClampsSeverityExpected2 =
     [
         "SourceName",
-        "Severity",
+        "Severity"
     ];
+
     private static readonly string[] s_filterAcceptPreservesFieldOrderAndClampsSeverityExpected3 =
     [
         "Severity",
-        "Message",
+        "Message"
     ];
+
     private static readonly string[] s_pickingTypeDiscoversInheritedCustomFieldsInOrderAndKeepsOnlyEExpected =
     [
         "Time",
         "Severity",
         "Pressure",
-        "pressure",
+        "pressure"
     ];
+
     private static readonly string[] s_pickingTypeDiscoversInheritedCustomFieldsInOrderAndKeepsOnlyEExpected2 =
     [
         "Severity",
-        "Pressure",
+        "Pressure"
     ];
+
     private static readonly string[] s_pickingTypeDiscoversInheritedCustomFieldsInOrderAndKeepsOnlyEExpected3 =
     [
-        "pressure",
+        "pressure"
     ];
+
     private static readonly string[] s_pickingTypeDiscoversInheritedCustomFieldsInOrderAndKeepsOnlyEExpected4 =
     [
         "Time",
-        "Severity",
+        "Severity"
     ];
+
     private static readonly string[] s_filterNestedClauseClearAppliesOnlyWhenNestedEditorAcceptsExpected =
     [
-        "Message",
+        "Message"
     ];
+
     private static readonly string[] s_filterCancelLeavesOriginalSelectionAndClauseUnchangedExpected =
     [
         "Time",
-        "Message",
+        "Message"
     ];
+
     private static readonly string[] s_typeDiscoveryStopsAtCycleOrHopCapAndFallsBackOnlyWhenNoFieldsExpected =
     [
         "ParentOnly",
         "Message",
-        "ChildOnly",
+        "ChildOnly"
     ];
+
     private static readonly string[] s_typeDiscoveryStopsAtCycleOrHopCapAndFallsBackOnlyWhenNoFieldsExpected2 =
     [
         "EventId",
@@ -605,6 +615,6 @@ public sealed class EventFilterDialogWorkflowTests
         "ReceiveTime",
         "LocalTime",
         "Message",
-        "Severity",
+        "Severity"
     ];
 }

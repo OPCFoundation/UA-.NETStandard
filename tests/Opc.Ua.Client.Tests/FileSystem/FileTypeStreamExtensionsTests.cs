@@ -910,6 +910,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
+
             public override long Position
             {
                 get => throw new NotSupportedException();
@@ -985,10 +986,12 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         private const uint kHandle = 23;
+
         private static readonly StatusCode[] s_badCloseStatuses =
         [
             StatusCodes.BadMethodInvalid, StatusCodes.BadUserAccessDenied
         ];
+
         private FileTypeClient m_file = null!;
         private Mock<ISessionClient> m_session = null!;
         private RecordingLogger m_logger = null!;

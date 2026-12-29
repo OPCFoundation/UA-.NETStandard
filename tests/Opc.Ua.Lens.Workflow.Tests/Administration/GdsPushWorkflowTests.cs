@@ -20,7 +20,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class GdsPushWorkflowTests
 {
-
     [Test]
     [Platform("Win,Linux")]
     [NUnit.Framework.Category("LensDesktopWorkflow")]

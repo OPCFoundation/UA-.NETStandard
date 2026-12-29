@@ -104,7 +104,8 @@ namespace Opc.Ua.LADS.Tests.Model
         public static Dictionary<uint, string> ReadDeclarations()
         {
             string prefix = "ns=" +
-                NodeSetIndexOf(LadsModel.NamespaceUri).ToString(CultureInfo.InvariantCulture) + ";i=";
+                NodeSetIndexOf(LadsModel.NamespaceUri).ToString(CultureInfo.InvariantCulture) +
+                ";i=";
             return ReadNodeSet().Elements()
                 .Where(node => ((string?)node.Attribute("NodeId"))?
                     .StartsWith(prefix, System.StringComparison.Ordinal) == true)
@@ -121,7 +122,8 @@ namespace Opc.Ua.LADS.Tests.Model
         public static XElement ReadDeclaration(uint identifier)
         {
             string nodeId = "ns=" +
-                NodeSetIndexOf(LadsModel.NamespaceUri).ToString(CultureInfo.InvariantCulture) + ";i=" +
+                NodeSetIndexOf(LadsModel.NamespaceUri).ToString(CultureInfo.InvariantCulture) +
+                ";i=" +
                 identifier.ToString(CultureInfo.InvariantCulture);
             return ReadNodeSet().Elements().Single(node => (string?)node.Attribute("NodeId") == nodeId);
         }

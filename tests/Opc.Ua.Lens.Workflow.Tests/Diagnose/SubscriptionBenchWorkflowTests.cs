@@ -31,7 +31,6 @@ namespace UaLens.Tests.Diagnose;
 [NonParallelizable]
 public sealed partial class SubscriptionBenchWorkflowTests
 {
-
     [TestCase(false)]
     [TestCase(true)]
     [Platform("Win,Linux")]

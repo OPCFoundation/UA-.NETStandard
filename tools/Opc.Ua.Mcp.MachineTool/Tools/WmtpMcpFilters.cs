@@ -111,11 +111,15 @@ namespace Opc.Ua.Mcp.Tools
                         ["selection"] = new JsonObject { ["const"] = "index" },
                         ["fromIndex"] = new JsonObject
                         {
-                            ["type"] = "integer", ["minimum"] = 0, ["maximum"] = uint.MaxValue
+                            ["type"] = "integer",
+                            ["minimum"] = 0,
+                            ["maximum"] = uint.MaxValue
                         },
                         ["toIndex"] = new JsonObject
                         {
-                            ["type"] = "integer", ["minimum"] = 0, ["maximum"] = uint.MaxValue
+                            ["type"] = "integer",
+                            ["minimum"] = 0,
+                            ["maximum"] = uint.MaxValue
                         }
                     }
                 });
@@ -154,7 +158,10 @@ namespace Opc.Ua.Mcp.Tools
         {
             return new JsonObject
             {
-                ["type"] = "string", ["format"] = "date-time", ["maxLength"] = 32, ["pattern"] = "Z$"
+                ["type"] = "string",
+                ["format"] = "date-time",
+                ["maxLength"] = 32,
+                ["pattern"] = "Z$"
             };
         }
 
@@ -189,7 +196,9 @@ namespace Opc.Ua.Mcp.Tools
                         {
                             ["offset"] = new JsonObject
                             {
-                                ["type"] = "integer", ["minimum"] = -840, ["maximum"] = 840
+                                ["type"] = "integer",
+                                ["minimum"] = -840,
+                                ["maximum"] = 840
                             },
                             ["daylightSavingInOffset"] = new JsonObject { ["type"] = "boolean" }
                         }

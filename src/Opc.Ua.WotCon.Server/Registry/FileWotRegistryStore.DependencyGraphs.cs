@@ -77,8 +77,11 @@ namespace Opc.Ua.WotCon.Server.Registry
                     WotDependency a = leftEdges[index];
                     WotDependency b = rightEdges[index];
                     if (!ReferenceEquals(a, b) &&
-                        (a.SourceXid != b.SourceXid || a.TargetHref != b.TargetHref ||
-                         a.TargetXid != b.TargetXid || a.RefType != b.RefType || a.Resolved != b.Resolved))
+                        (a.SourceXid != b.SourceXid ||
+                            a.TargetHref != b.TargetHref ||
+                            a.TargetXid != b.TargetXid ||
+                            a.RefType != b.RefType ||
+                            a.Resolved != b.Resolved))
                     {
                         return false;
                     }
@@ -88,10 +91,12 @@ namespace Opc.Ua.WotCon.Server.Registry
                     WotDependencyTargetPin a = leftTargets[index];
                     WotDependencyTargetPin b = rightTargets[index];
                     if (!ReferenceEquals(a, b) &&
-                        (a.EdgeIndex != b.EdgeIndex || a.VersionXid != b.VersionXid ||
-                         a.DocumentUri != b.DocumentUri || a.VersionNodeId != b.VersionNodeId ||
-                         !a.ContentDigest.Span.SequenceEqual(b.ContentDigest.Span) ||
-                         !SameOrigin(a.OriginRegistry, b.OriginRegistry)))
+                        (a.EdgeIndex != b.EdgeIndex ||
+                            a.VersionXid != b.VersionXid ||
+                            a.DocumentUri != b.DocumentUri ||
+                            a.VersionNodeId != b.VersionNodeId ||
+                            !a.ContentDigest.Span.SequenceEqual(b.ContentDigest.Span) ||
+                            !SameOrigin(a.OriginRegistry, b.OriginRegistry)))
                     {
                         return false;
                     }
@@ -101,9 +106,12 @@ namespace Opc.Ua.WotCon.Server.Registry
 
             private static bool SameOrigin(WotRegistryOrigin? left, WotRegistryOrigin? right)
             {
-                return ReferenceEquals(left, right) || left is not null && right is not null &&
-                    left.OriginUri == right.OriginUri && left.ServerUri == right.ServerUri &&
-                    left.RegistryNodeId == right.RegistryNodeId;
+                return ReferenceEquals(left, right) ||
+                    left is not null &&
+                    right is not null &&
+                        left.OriginUri == right.OriginUri &&
+                    left.ServerUri == right.ServerUri &&
+                        left.RegistryNodeId == right.RegistryNodeId;
             }
 
             private readonly List<WotDependencySnapshot> m_sources = [];
@@ -123,8 +131,11 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     return Parse(observation.Edges, observation.Targets);
                 }
-                if (observation.Edges is not null || observation.Targets is not null ||
-                    graphs is null || index < 0 || index >= graphs.Length)
+                if (observation.Edges is not null ||
+                    observation.Targets is not null ||
+                    graphs is null ||
+                    index < 0 ||
+                    index >= graphs.Length)
                 {
                     throw new InvalidDataException("A dependency observation has an invalid shared graph reference.");
                 }

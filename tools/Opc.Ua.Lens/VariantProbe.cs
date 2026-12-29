@@ -53,7 +53,9 @@ internal static class VariantProbe
 
         // VariantParser scalar round-trip.
         if (!VariantParser.TryParse(DataTypeIds.Int32, ValueRanks.Scalar, "42",
-            out Variant pv, out string? perr) || !pv.TryGetValue(out int parsedI) || parsedI != 42)
+            out Variant pv, out string? perr) ||
+            !pv.TryGetValue(out int parsedI) ||
+            parsedI != 42)
         { Fail("VariantParser Int32 '42' failed: " + perr); rc = 1; }
         // VariantParser unsupported (Structure) → false.
         if (VariantParser.TryParse(DataTypeIds.Structure, ValueRanks.Scalar, "x",

@@ -247,10 +247,11 @@ namespace Opc.Ua.Server
         /// </exception>
         internal static SubscriptionManager Require(ISubscriptionManager? manager)
         {
-            return Resolve(manager) ?? throw ServiceResultException.Create(
-                StatusCodes.BadInternalError,
-                "The subscription manager {0} does not derive from SubscriptionManager.",
-                manager?.GetType().Name ?? "null");
+            return Resolve(manager) ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInternalError,
+                    "The subscription manager {0} does not derive from SubscriptionManager.",
+                    manager?.GetType().Name ?? "null");
         }
 
         /// <inheritdoc/>
@@ -1327,7 +1328,6 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-
                     bool moreNotifications = false;
 
                     // publish notifications.
@@ -2272,7 +2272,6 @@ namespace Opc.Ua.Server
         private readonly Lock m_eventLock = new();
         private event SubscriptionEventHandler? m_SubscriptionCreated;
         private event SubscriptionEventHandler? m_SubscriptionDeleted;
-
     }
 
     /// <summary>

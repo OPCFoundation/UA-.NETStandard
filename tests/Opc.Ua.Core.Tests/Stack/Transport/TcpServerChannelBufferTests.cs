@@ -2992,6 +2992,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         private sealed class RecordingIsolation : IServerResourceIsolationProvider
         {
             public bool UseFairScheduling { get; set; } = true;
+
             public event Action<ResourceIsolationStage>? CapacityAvailable
             {
                 add { }
@@ -3054,6 +3055,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                         owner.OutstandingBytes -= amount;
                     }
                 }
+
                 private int m_released;
             }
         }

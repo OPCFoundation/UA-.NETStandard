@@ -75,7 +75,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             string? applicationUri = snapshot.ApplicationUri;
             ByteString expected = ByteString.From(expectedCertificate.Span);
             DeviceRegistrarPushTarget target = await m_selectTarget(snapshot, cancellationToken)
-                .ConfigureAwait(false) ?? throw new ServiceResultException(StatusCodes.BadConfigurationError);
+                .ConfigureAwait(false) ??
+                throw new ServiceResultException(StatusCodes.BadConfigurationError);
             if (m_configuration.SecurityConfiguration.AutoAcceptUntrustedCertificates)
             {
                 throw new ServiceResultException(
@@ -89,7 +90,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 null, CoreUtils.Clone(target.Endpoint.Description)!, CoreUtils.Clone(target.Endpoint.Configuration)!);
             EndpointDescription offered = endpoint.Description;
             if (offered.SecurityMode != MessageSecurityMode.SignAndEncrypt ||
-                string.IsNullOrEmpty(offered.SecurityPolicyUri) || offered.SecurityPolicyUri == SecurityPolicies.None ||
+                string.IsNullOrEmpty(offered.SecurityPolicyUri) ||
+                offered.SecurityPolicyUri == SecurityPolicies.None ||
                 string.IsNullOrEmpty(applicationUri) ||
                 !string.Equals(offered.Server?.ApplicationUri, applicationUri, StringComparison.Ordinal))
             {
@@ -160,7 +162,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// </summary>
         private static NodeId Resolve(ExpandedNodeId address, NamespaceTable namespaces)
         {
-            if (address.IsNull || address.ServerIndex != 0 ||
+            if (address.IsNull ||
+                address.ServerIndex != 0 ||
                 (address.NamespaceIndex != 0 && string.IsNullOrEmpty(address.NamespaceUri)))
             {
                 throw new ServiceResultException(

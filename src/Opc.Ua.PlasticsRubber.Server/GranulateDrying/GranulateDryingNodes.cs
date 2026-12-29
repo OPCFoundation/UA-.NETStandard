@@ -4,9 +4,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Opc.Ua.Di.Server;
 using Opc.Ua.Machinery;
 using Opc.Ua.PlasticsRubber;
-using Opc.Ua.Di.Server;
 using Opc.Ua.Server;
 
 namespace Opc.Ua.GranulateDrying.Server
@@ -104,9 +104,11 @@ namespace Opc.Ua.GranulateDrying.Server
         internal static T Require<T>(ISystemContext context, NodeState root, string path)
             where T : BaseInstanceState
         {
-            return Find(context, root, path) as T ?? throw ServiceResultException.Create(
-                StatusCodes.BadConfigurationError,
-                "The selected standard member '{0}' is missing or has an unexpected state type.", path);
+
+            return Find(context, root, path) as T ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The selected standard member '{0}' is missing or has an unexpected state type.", path);
         }
 
         /// <summary>
@@ -700,8 +702,11 @@ namespace Opc.Ua.GranulateDrying.Server
             string[] names = path.Split('/');
             foreach (string name in names)
             {
-                if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || name.Contains(':',
-                    StringComparison.Ordinal))
+
+                if (string.IsNullOrWhiteSpace(name) ||
+                    name is "." or ".." ||
+                    name.Contains(':',
+                        StringComparison.Ordinal))
                 {
                     throw new ArgumentException("Use unqualified, slash-separated standard browse names.",
                         nameof(path));

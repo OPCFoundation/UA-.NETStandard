@@ -75,7 +75,9 @@ namespace Opc.Ua.Di.Tests
                         Opc.Ua.Identity.AuthenticationResult.NotHandled);
                 }
                 byte[]? password = handler.DecryptedPassword;
-                if (handler.UserName != UserName || password == null ||
+
+                if (handler.UserName != UserName ||
+                    password == null ||
                     System.Text.Encoding.UTF8.GetString(password) != Password)
                 {
                     return new ValueTask<Opc.Ua.Identity.AuthenticationResult>(
@@ -114,7 +116,7 @@ namespace Opc.Ua.Di.Tests
             hostBuilder.Logging.SetMinimumLevel(LogLevel.Warning);
             hostBuilder.Services.AddOptions<global::Robotics.MobileRobotPositionOptions>();
             hostBuilder.Services.AddSingleton<global::Robotics.RobotPositioningScenario>();
-        hostBuilder.Services.AddSingleton<global::Robotics.CellChoreographer>();
+            hostBuilder.Services.AddSingleton<global::Robotics.CellChoreographer>();
             IPositioningServerBuilder positioning = hostBuilder.Services
                 .AddOpcUa()
                 .AddServer(o =>

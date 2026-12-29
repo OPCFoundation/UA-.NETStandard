@@ -363,8 +363,10 @@ namespace Opc.Ua.Wot
             }
 
             Dictionary<string, WotArgumentProperty>? resolvedArguments = null;
-            if (nodeResolver is not null && documentSet?.DeferPreservedFactValidation != true &&
-                TakesRestorePath(document) && HasMethodArgumentSchemas(document))
+            if (nodeResolver is not null &&
+                documentSet?.DeferPreservedFactValidation != true &&
+                TakesRestorePath(document) &&
+                HasMethodArgumentSchemas(document))
             {
                 UANodeSet? native = GetProvidedArchiveContext(thingResolver, document) ??
                     ReadAuthoritativeTypeContext(document).Value;
@@ -465,7 +467,8 @@ namespace Opc.Ua.Wot
             {
                 capturedBytes = checked(capturedBytes + owner.Utf8Json.Length);
             }
-            if (documents.Count > options.MaxResolverDocuments || captured.Count > options.MaxNodeCount ||
+            if (documents.Count > options.MaxResolverDocuments ||
+                captured.Count > options.MaxNodeCount ||
                 capturedBytes > options.MaxResolverTotalBytes)
             {
                 Report(document.Id ?? string.Empty, "The captured DataType definitions exceed the configured limits.");
@@ -2119,8 +2122,11 @@ namespace Opc.Ua.Wot
             }
             foreach (UANode node in items)
             {
-                if (node.NodeId is { } nodeId && NodeId.TryParse(nodeId, out NodeId identity) && identity.NamespaceIndex > 0 &&
-                    nodeSet.NamespaceUris is { } namespaces && identity.NamespaceIndex <= namespaces.Length)
+                if (node.NodeId is { } nodeId &&
+                    NodeId.TryParse(nodeId, out NodeId identity) &&
+                    identity.NamespaceIndex > 0 &&
+                    nodeSet.NamespaceUris is { } namespaces &&
+                    identity.NamespaceIndex <= namespaces.Length)
                 {
                     string namespaceUri = namespaces[identity.NamespaceIndex - 1];
                     if (ownedNamespaces.Add(namespaceUri))
@@ -2534,8 +2540,10 @@ namespace Opc.Ua.Wot
 
             private readonly List<UANode> m_items;
             private readonly Dictionary<string, UANode> m_byId = new(StringComparer.Ordinal);
+
             private readonly Dictionary<string, List<Reference>> m_pending =
                 new(StringComparer.Ordinal);
+
             private readonly List<KeyValuePair<UANode, List<Reference>>> m_owners = [];
             private int m_indexed;
         }
@@ -2890,8 +2898,11 @@ namespace Opc.Ua.Wot
                     diagnostics.Add(new WotDiagnostic(
                         WotDiagnosticSeverity.Error,
                         WotDiagnosticCode.ValidationError,
-                        "Two actions name the Condition Method '" + conditionAction +
-                        "' on event '" + actsOn + "'.",
+                        "Two actions name the Condition Method '" +
+                        conditionAction +
+                        "' on event '" +
+                        actsOn +
+                        "'.",
                         WotLocation.FromPointer(
                             "/actions/" + EscapeJsonPointerToken(key))));
                     return;
@@ -3091,7 +3102,9 @@ namespace Opc.Ua.Wot
             carrier.NodeId = GenerateNodeId(nodeSet, new ArrayOf<WotBrowsePathElement>(
                 [new WotBrowsePathElement(modelUri, typeLocal)]));
             carrier.BrowseName = GetOrAppendNamespaceUri(nodeSet, modelUri)
-                .ToString(CultureInfo.InvariantCulture) + ":" + typeLocal;
+                .ToString(CultureInfo.InvariantCulture) +
+                ":" +
+                typeLocal;
             carrier.DisplayName = MakeText(typeLocal);
             var references = new List<Reference>(undeclared.Count + 1)
             {

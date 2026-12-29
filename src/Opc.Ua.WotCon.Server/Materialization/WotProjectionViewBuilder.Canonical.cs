@@ -137,7 +137,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             if (expected is not null &&
                 (!string.Equals(expected.LogicalServerUri, context.LogicalServerUri, StringComparison.Ordinal) ||
-                !string.Equals(expected.AllocationNamespaceUri, context.AllocationNamespaceUri, StringComparison.Ordinal)))
+                    !string.Equals(expected.AllocationNamespaceUri, context.AllocationNamespaceUri, StringComparison.Ordinal)))
             {
                 throw new ArgumentException("The expected canonical graph belongs to another logical server or namespace.");
             }
@@ -164,15 +164,16 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 string resourceId = context.Portable(request.ResourceNodeId);
                 definitions.TryGetValue(request.ResourceXid, out CanonicalViewDefinition? previous);
                 string viewId = request.ViewNodeId.IsNull
-                    ? previous?.ViewNodeId ?? WotPortableIdentity.GenerateNodeId(context.AllocationNamespaceUri,
-                        [
-                            new WotBrowsePathElement(Namespaces.WotCon, "View"),
-                            new WotBrowsePathElement(Namespaces.WotCon, request.ResourceXid)
-                        ])
+                    ? previous?.ViewNodeId ??
+                        WotPortableIdentity.GenerateNodeId(context.AllocationNamespaceUri,
+                            [
+                                new WotBrowsePathElement(Namespaces.WotCon, "View"),
+                                new WotBrowsePathElement(Namespaces.WotCon, request.ResourceXid)
+                            ])
                     : context.Portable(request.ViewNodeId);
                 if (previous is not null &&
                     (!string.Equals(previous.ResourceNodeId, resourceId, StringComparison.Ordinal) ||
-                    !string.Equals(previous.ViewNodeId, viewId, StringComparison.Ordinal)))
+                        !string.Equals(previous.ViewNodeId, viewId, StringComparison.Ordinal)))
                 {
                     throw new ArgumentException("A retained canonical Resource or View identity cannot be reassigned.");
                 }
@@ -211,7 +212,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             var removed = new HashSet<string>(StringComparer.Ordinal);
             foreach (string resource in removals)
             {
-                if (!removed.Add(resource) || updated.Contains(resource) ||
+                if (!removed.Add(resource) ||
+                    updated.Contains(resource) ||
                     !definitions.TryGetValue(resource, out CanonicalViewDefinition? previous))
                 {
                     throw new ArgumentException("A removal must name one known Resource without a simultaneous update.");
@@ -244,14 +246,16 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 WotCanonicalViewPublication? previousView = FindCanonicalView(expected, view.ResourceXid);
                 CanonicalViewDefinition? previousDefinition = FindCanonicalDefinition(expected, view.ResourceXid);
-                if (previousView is null || previousDefinition is null ||
+                if (previousView is null ||
+                    previousDefinition is null ||
                     !SameCanonicalPublication(previousView, view) ||
                     !SameCanonicalDefinition(previousDefinition, definitions[view.ResourceXid]))
                 {
                     affected.Add(view.ResourceXid);
                 }
             }
-            bool changed = expected is null || affected.Count > 0 ||
+            bool changed = expected is null ||
+                affected.Count > 0 ||
                 sources.Count != expected.SourceFacts.Count;
             if (!changed && expected is not null)
             {
@@ -539,7 +543,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <param name="elements">The key elements encoded into the identifier.</param>
         internal static string CanonicalRoleId(string namespaceUri, string role, params string[] elements)
         {
-            return "nsu=" + CoreUtils.EscapeUri(namespaceUri) + ";s=WoT/" + role + "/" +
+            return "nsu=" +
+                CoreUtils.EscapeUri(namespaceUri) +
+                ";s=WoT/" +
+                role +
+                "/" +
                 string.Join(".", elements.Select(element =>
                     Convert.ToBase64String(Encoding.UTF8.GetBytes(element))
                         .TrimEnd('=').Replace('+', '-').Replace('/', '_')));
@@ -603,10 +611,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private static bool SameCanonicalPublication(WotCanonicalViewPublication left, WotCanonicalViewPublication right)
         {
-            if (left.Active != right.Active || left.Requested != right.Requested ||
-                left.ViewVersion != right.ViewVersion || left.MaterializedNodeCount != right.MaterializedNodeCount ||
-                left.ViewNodeId != right.ViewNodeId || left.ResourceNodeId != right.ResourceNodeId ||
-                left.MembershipDigest != right.MembershipDigest || left.Omissions.Count != right.Omissions.Count)
+            if (left.Active != right.Active ||
+                left.Requested != right.Requested ||
+                left.ViewVersion != right.ViewVersion ||
+                left.MaterializedNodeCount != right.MaterializedNodeCount ||
+                left.ViewNodeId != right.ViewNodeId ||
+                left.ResourceNodeId != right.ResourceNodeId ||
+                left.MembershipDigest != right.MembershipDigest ||
+                left.Omissions.Count != right.Omissions.Count)
             {
                 return false;
             }
@@ -622,8 +634,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private static bool SameCanonicalDefinition(CanonicalViewDefinition left, CanonicalViewDefinition right)
         {
-            return left.ResourceNodeId == right.ResourceNodeId && left.ViewNodeId == right.ViewNodeId &&
-                left.DocumentKind == right.DocumentKind && left.Scenario == right.Scenario &&
+            return left.ResourceNodeId == right.ResourceNodeId &&
+                left.ViewNodeId == right.ViewNodeId &&
+                left.DocumentKind == right.DocumentKind &&
+                left.Scenario == right.Scenario &&
                 left.Requested == right.Requested &&
                 left.Members.SequenceEqual(right.Members, StringComparer.Ordinal) &&
                 left.Links.SequenceEqual(right.Links) &&

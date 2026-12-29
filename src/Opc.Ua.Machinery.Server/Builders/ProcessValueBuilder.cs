@@ -937,8 +937,10 @@ namespace Opc.Ua.Machinery.Server.Builders
 
         private void EvaluateDeviation(ISystemContext context)
         {
-            if (m_deviationAlarm == null || !m_setpoint.HasValue ||
-                Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
+            if (m_deviationAlarm == null ||
+                !m_setpoint.HasValue ||
+                Signal.WrappedValue.IsNull ||
+                StatusCode.IsBad(Signal.StatusCode))
             {
                 return;
             }

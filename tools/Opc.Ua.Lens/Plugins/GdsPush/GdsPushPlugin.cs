@@ -307,6 +307,7 @@ internal sealed partial class GdsPushPlugin : ObservableObject, IPlugin
     public void OnActivated()
     {
     }
+
     public void OnDeactivated()
     {
     }

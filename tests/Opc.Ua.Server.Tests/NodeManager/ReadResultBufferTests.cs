@@ -171,6 +171,7 @@ namespace Opc.Ua.Server.Tests
                 buffer.Return();
             }
         }
+
         /// <summary>
         /// The operation results and the attribute cache are cleared once the dispatch is
         /// done, while the values stay for the response.

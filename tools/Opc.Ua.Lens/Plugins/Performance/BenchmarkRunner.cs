@@ -96,7 +96,8 @@ internal sealed class BenchmarkRunner : IAsyncDisposable
     {
         m_session = session ?? throw new ArgumentNullException(nameof(session));
         m_target = target ?? throw new ArgumentNullException(nameof(target));
-        if (!Enum.IsDefined(target.Mode) || target.NodeId.IsNull ||
+        if (!Enum.IsDefined(target.Mode) ||
+            target.NodeId.IsNull ||
             (target.Mode == BenchmarkMode.Call && target.ObjectId.IsNull))
         {
             throw new ArgumentException("The benchmark target is incomplete or invalid.", nameof(target));
@@ -254,8 +255,8 @@ internal sealed class BenchmarkRunner : IAsyncDisposable
 
         try
         {
-            while (!scheduleToken.IsCancellationRequested
-                && Stopwatch.GetElapsedTime(startTicks) < m_duration)
+            while (!scheduleToken.IsCancellationRequested &&
+                Stopwatch.GetElapsedTime(startTicks) < m_duration)
             {
                 for (int i = pending.Count - 1; i >= 0; i--)
                 {
@@ -283,8 +284,8 @@ internal sealed class BenchmarkRunner : IAsyncDisposable
                         {
                             await Task.Delay(sleepMs, scheduleToken).ConfigureAwait(false);
                         }
-                        while (Stopwatch.GetTimestamp() < nextOpTicks
-                            && !scheduleToken.IsCancellationRequested)
+                        while (Stopwatch.GetTimestamp() < nextOpTicks &&
+                            !scheduleToken.IsCancellationRequested)
                         {
                             Thread.Yield();
                         }
@@ -391,7 +392,8 @@ internal sealed class BenchmarkRunner : IAsyncDisposable
                 ];
                 WriteResponse resp = await m_session.WriteAsync(null, wvs, ct).ConfigureAwait(false);
                 ok = StatusCode.IsGood(resp.ResponseHeader.ServiceResult) &&
-                    resp.Results.Count == 1 && StatusCode.IsGood(resp.Results[0]);
+                    resp.Results.Count == 1 &&
+                    StatusCode.IsGood(resp.Results[0]);
             }
             else
             {
@@ -412,7 +414,8 @@ internal sealed class BenchmarkRunner : IAsyncDisposable
                 ];
                 CallResponse resp = await m_session.CallAsync(null, calls, ct).ConfigureAwait(false);
                 ok = StatusCode.IsGood(resp.ResponseHeader.ServiceResult) &&
-                    resp.Results.Count == 1 && StatusCode.IsGood(resp.Results[0].StatusCode);
+                    resp.Results.Count == 1 &&
+                    StatusCode.IsGood(resp.Results[0].StatusCode);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

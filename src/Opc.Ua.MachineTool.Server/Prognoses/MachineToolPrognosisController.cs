@@ -105,8 +105,9 @@ namespace Opc.Ua.MachineTool.Server
             {
                 return;
             }
-            PrognosisListState list = State ?? m_context.Context.CreateInstanceOfPrognosisListType(
-                m_notification, ModelName(BrowseNames.Prognoses));
+            PrognosisListState list = State ??
+                m_context.Context.CreateInstanceOfPrognosisListType(
+                    m_notification, ModelName(BrowseNames.Prognoses));
             batch.Root = list;
             batch.ReportChanges = Has(MachineToolFeatures.DynamicPrognoses);
             if (State == null)

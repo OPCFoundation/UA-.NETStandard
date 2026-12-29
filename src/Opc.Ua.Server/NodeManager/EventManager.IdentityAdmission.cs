@@ -418,7 +418,8 @@ namespace Opc.Ua.Server
         /// <returns>The admission stamp to queue with the fields, or <c>null</c>.</returns>
         internal object? RegisterEventFields(ArrayOf<Variant> fields, IFilterTarget occurrence, object? sharedStamp)
         {
-            if (sharedStamp is EventFieldsStamp stamp && ReferenceEquals(stamp.Owner, this) &&
+            if (sharedStamp is EventFieldsStamp stamp &&
+                ReferenceEquals(stamp.Owner, this) &&
                 stamp.Fields.Span == fields.Span)
             {
                 ThrowIfIdentityDisposed();
@@ -510,10 +511,12 @@ namespace Opc.Ua.Server
             {
                 claim.Reservations--;
                 EndPendingReservation(reservation);
-                if (claim.Reservations == 0 && !claim.Attached &&
+                if (claim.Reservations == 0 &&
+                    !claim.Attached &&
                     m_eventIdentities.TryGetValue(claim.EventId, out IdentityEntry? entry) &&
                     entry is NativeIdentityEntry &&
-                    entry.TryGetClaim(out IdentityClaim? current) && ReferenceEquals(current, claim))
+                    entry.TryGetClaim(out IdentityClaim? current) &&
+                    ReferenceEquals(current, claim))
                 {
                     m_eventIdentities.Remove(claim.EventId);
                 }
@@ -621,7 +624,8 @@ namespace Opc.Ua.Server
         /// </summary>
         private void RemoveUnusedIdentity(SharedIdentityEntry entry)
         {
-            if (entry.Pending == 0 && !entry.IsListed &&
+            if (entry.Pending == 0 &&
+                !entry.IsListed &&
                 m_eventIdentities.TryGetValue(entry.Claim.EventId, out IdentityEntry? current) &&
                 ReferenceEquals(current, entry))
             {
@@ -659,7 +663,8 @@ namespace Opc.Ua.Server
                 return true;
             }
             if (occurrence is InstanceStateSnapshot { Handle: IFilterTarget owner } &&
-                m_eventIdentityTargets.TryGetValue(owner, out stamp) && stamp.Snapshot.Equals(snapshot))
+                m_eventIdentityTargets.TryGetValue(owner, out stamp) &&
+                stamp.Snapshot.Equals(snapshot))
             {
                 return true;
             }
@@ -742,8 +747,10 @@ namespace Opc.Ua.Server
                 context.NamespaceUris, context.TypeTable, context.PreferredLocales, context.Telemetry);
             Variant id = ReadIdentityField(occurrence, filter, s_eventIdPath);
             Variant time = ReadIdentityField(occurrence, filter, s_timePath);
-            if (!id.TryGetValue(out ByteString eventId) || eventId.IsEmpty ||
-                !time.TryGetValue(out DateTimeUtc occurrenceTime) || occurrenceTime.IsNull)
+            if (!id.TryGetValue(out ByteString eventId) ||
+                eventId.IsEmpty ||
+                !time.TryGetValue(out DateTimeUtc occurrenceTime) ||
+                occurrenceTime.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported,
                     "A native occurrence must expose its original EventId and Time for identity admission.");
@@ -1158,6 +1165,7 @@ namespace Opc.Ua.Server
         private bool m_identityDisposed;
         private static readonly ArrayOf<QualifiedName> s_eventIdPath = [QualifiedName.From(Ua.BrowseNames.EventId)];
         private static readonly ArrayOf<QualifiedName> s_timePath = [QualifiedName.From(Ua.BrowseNames.Time)];
+
         private static readonly ArrayOf<ArrayOf<QualifiedName>> s_identityFields =
         [
             [QualifiedName.From(Ua.BrowseNames.EventType)],
@@ -1167,6 +1175,7 @@ namespace Opc.Ua.Server
             [QualifiedName.From(Ua.BrowseNames.Message)],
             [QualifiedName.From(Ua.BrowseNames.Severity)]
         ];
+
         private static readonly ArrayOf<ArrayOf<QualifiedName>> s_conditionIdentityFields =
         [
             [QualifiedName.From(Ua.BrowseNames.BranchId)],

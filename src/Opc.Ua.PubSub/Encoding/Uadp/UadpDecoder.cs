@@ -637,7 +637,8 @@ namespace Opc.Ua.PubSub.Encoding.Uadp
                 }
                 else
                 {
-                    if (!reader.TryReadByte(out byte count) || count == 0 ||
+                    if (!reader.TryReadByte(out byte count) ||
+                        count == 0 ||
                         count * sizeof(ushort) > reader.Remaining)
                     {
                         return false;

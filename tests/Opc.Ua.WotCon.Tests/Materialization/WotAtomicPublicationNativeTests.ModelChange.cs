@@ -73,7 +73,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     .ConfigureAwait(false);
                 Assert.That(changed.NotificationMessage.NotificationData.Count, Is.EqualTo(1));
                 if (!changed.NotificationMessage.NotificationData[0]
-                    .TryGetValue(out EventNotificationList? events) || events is null)
+                    .TryGetValue(out EventNotificationList? events) ||
+                    events is null)
                 {
                     throw new InvalidOperationException("The structural notification is not an event list.");
                 }

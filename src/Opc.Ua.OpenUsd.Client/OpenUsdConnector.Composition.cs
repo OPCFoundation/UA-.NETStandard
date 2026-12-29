@@ -401,9 +401,9 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     foreach (ComponentInfo c in rep.Components)
                     {
-                        if (c.Dynamic
-                            && string.IsNullOrEmpty(c.ComponentServerUri)
-                            && string.IsNullOrEmpty(c.ComponentEndpointUrl))
+                        if (c.Dynamic &&
+                            string.IsNullOrEmpty(c.ComponentServerUri) &&
+                            string.IsNullOrEmpty(c.ComponentEndpointUrl))
                         {
                             await ComposeComponentAsync(rep, c, ct).ConfigureAwait(false);
                         }

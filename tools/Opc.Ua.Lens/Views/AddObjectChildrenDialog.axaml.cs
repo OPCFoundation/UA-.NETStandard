@@ -44,11 +44,11 @@ internal sealed partial class AddObjectChildrenDialog : Window
         this.RequiredControl<TextBlock>("EventInfoLabel").Text = eventNotifier.HasValue
             ? $"0x{eventNotifier.Value:X2} (SubscribeToEvents={(eventNotifier.Value & Opc.Ua.EventNotifiers.SubscribeToEvents) != 0})"
             : "(unread)";
-        this.RequiredControl<TextBlock>("VariablesInfoLabel").Text = childVariableCount.ToString(CultureInfo.InvariantCulture)
-            + " HasComponent variable(s) (HasProperty children excluded)";
+        this.RequiredControl<TextBlock>("VariablesInfoLabel").Text = childVariableCount.ToString(CultureInfo.InvariantCulture) +
+            " HasComponent variable(s) (HasProperty children excluded)";
 
-        bool hasEvents = eventNotifier.HasValue
-            && (eventNotifier.Value & Opc.Ua.EventNotifiers.SubscribeToEvents) != 0;
+        bool hasEvents = eventNotifier.HasValue &&
+            (eventNotifier.Value & Opc.Ua.EventNotifiers.SubscribeToEvents) != 0;
         bool hasVars = childVariableCount > 0;
 
         var eventsRadio = this.RequiredControl<RadioButton>("EventsRadio");

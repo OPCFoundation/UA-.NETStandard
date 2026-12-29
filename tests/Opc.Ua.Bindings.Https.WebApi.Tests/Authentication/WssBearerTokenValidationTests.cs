@@ -1309,7 +1309,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                     AuthenticateResult result = await context.HttpContext
                         .AuthenticateAsync(useDefault ? null : nested).ConfigureAwait(false);
                     principalRestored = ReferenceEquals(context.HttpContext.User, caller) &&
-                        caller.HasClaim("source", "outer") && !caller.HasClaim("source", "nested");
+                        caller.HasClaim("source", "outer") &&
+                        !caller.HasClaim("source", "nested");
                     if (result.Succeeded != succeeds)
                     {
                         context.Fail("Unexpected result from the nested authentication query.");
@@ -1347,7 +1348,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                         options => options.DefaultAuthenticateScheme = nested);
                     services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
                         .RequireAssertion(authorization => authorization.Resource is HttpContext request &&
-                            request.Items.ContainsKey("outer") && request.Items.ContainsKey("original") &&
+                            request.Items.ContainsKey("outer") &&
+                            request.Items.ContainsKey("original") &&
                             !request.Items.ContainsKey("nested")).Build());
                 });
             using IServiceScope scope = root.CreateScope();
@@ -1670,7 +1672,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                             .GetHandlerAsync(request, unrelated).ConfigureAwait(false);
                         AuthenticateResult direct = await handler!.AuthenticateAsync().ConfigureAwait(false);
                         checks.Add(selected.Principal?.HasClaim(ClaimTypes.NameIdentifier, "member") == true &&
-                            request.User.HasClaim(ClaimTypes.NameIdentifier, "member") && other.None && direct.None);
+                            request.User.HasClaim(ClaimTypes.NameIdentifier, "member") &&
+                            other.None &&
+                            direct.None);
                     }
                     context.Response.OnStarting(QueryAsync);
                     context.Response.OnCompleted(QueryAsync);
@@ -2431,7 +2435,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                             .RequireAssertion(context =>
                                 context.Resource is HttpContext request &&
                                 request.Items.TryGetValue(rolesKey, out object? value) &&
-                                value is List<string> roles && roles.SequenceEqual(s_readerOnlyRoles))
+                                value is List<string> roles &&
+                                roles.SequenceEqual(s_readerOnlyRoles))
                             .Build());
                 });
             using IServiceScope requestScope = rootProvider.CreateScope();

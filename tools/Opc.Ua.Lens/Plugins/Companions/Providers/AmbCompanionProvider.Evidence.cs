@@ -10,10 +10,10 @@ using Opc.Ua.AMB;
 using Opc.Ua.AMB.Client;
 using UaLens.Connection;
 using UaLens.Plugins.Alarms;
+using static UaLens.Plugins.Companions.CompanionMethodMetadata;
 using AmbNames = Opc.Ua.AMB.BrowseNames;
 using UaNames = Opc.Ua.BrowseNames;
 using UaTypes = Opc.Ua.DataTypeIds;
-using static UaLens.Plugins.Companions.CompanionMethodMetadata;
 
 namespace UaLens.Plugins.Companions.Providers
 {

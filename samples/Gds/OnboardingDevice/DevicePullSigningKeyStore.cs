@@ -76,7 +76,8 @@ namespace OnboardingDevice
             }
             applicationId = CopyNodeId(applicationId);
             profile = CopyProfile(profile);
-            if (applicationId.IsNull || profile.CertificateGroupId.IsNull ||
+            if (applicationId.IsNull ||
+                profile.CertificateGroupId.IsNull ||
                 profile.CertificateTypeId != ObjectTypeIds.RsaSha256ApplicationCertificateType)
             {
                 throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
@@ -103,7 +104,8 @@ namespace OnboardingDevice
                     await DeleteKeyAsync(old.Certificate, cancellationToken).ConfigureAwait(false);
                 }
                 using CertificateEntry identity = m_certificates.AcquireApplicationCertificateByType(
-                    profile.CertificateTypeId) ?? throw new ServiceResultException(StatusCodes.BadConfigurationError);
+                    profile.CertificateTypeId) ??
+                    throw new ServiceResultException(StatusCodes.BadConfigurationError);
                 using Certificate key = CertificateBuilder.Create(identity.Certificate.SubjectName)
                     .AddExtension(new X509SubjectAltNameExtension(
                         m_applicationUri, X509Utils.GetDomainsFromCertificate(identity.Certificate).ToArray() ?? []))
@@ -137,7 +139,8 @@ namespace OnboardingDevice
                         using Certificate? persisted = await store.LoadPrivateKeyAsync(
                             key.Thumbprint, null, m_applicationUri, profile.CertificateTypeId, password,
                             cancellationToken).ConfigureAwait(false);
-                        if (persisted == null || !persisted.HasPrivateKey ||
+                        if (persisted == null ||
+                            !persisted.HasPrivateKey ||
                             !persisted.RawData.AsSpan().SequenceEqual(key.RawData) ||
                             !X509Utils.VerifyKeyPair(key, persisted))
                         {
@@ -191,7 +194,8 @@ namespace OnboardingDevice
             {
                 ActiveRequest active = m_active ??
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
-                if (active.ApplicationId != applicationId || active.Profile != profile ||
+                if (active.ApplicationId != applicationId ||
+                    active.Profile != profile ||
                     active.SigningRequest != signingRequest)
                 {
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
@@ -222,7 +226,9 @@ namespace OnboardingDevice
                 throw new ArgumentNullException(nameof(binding));
             }
             binding = CopyBinding(binding);
-            if (!binding.RequestId.IsNull || certificateTypes.IsNull || certificates.IsNull ||
+            if (!binding.RequestId.IsNull ||
+                certificateTypes.IsNull ||
+                certificates.IsNull ||
                 certificateTypes.Count != certificates.Count)
             {
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
@@ -247,7 +253,8 @@ namespace OnboardingDevice
             try
             {
                 ActiveRequest active = m_active ?? throw new ServiceResultException(StatusCodes.BadInvalidState);
-                if (active.ApplicationId != binding.ApplicationId || active.Profile != binding.Profile ||
+                if (active.ApplicationId != binding.ApplicationId ||
+                    active.Profile != binding.Profile ||
                     active.Certificate != binding.SigningKeyCertificate ||
                     active.SigningRequest != binding.SigningRequest)
                 {
@@ -427,7 +434,8 @@ namespace OnboardingDevice
             {
                 DevicePullJournalCheckpoint checkpoint = await RequireAttemptAsync(attemptId, cancellationToken)
                     .ConfigureAwait(false);
-                if (checkpoint.Stage != DevicePullJournalStage.Received || checkpoint.Credentials == null ||
+                if (checkpoint.Stage != DevicePullJournalStage.Received ||
+                    checkpoint.Credentials == null ||
                     checkpoint.Credentials.Certificate != issuedCertificate)
                 {
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
@@ -682,7 +690,8 @@ namespace OnboardingDevice
             }
             try
             {
-                if (retained == null || !retained.HasPrivateKey ||
+                if (retained == null ||
+                    !retained.HasPrivateKey ||
                     !retained.RawData.AsSpan().SequenceEqual(certificate.Span) ||
                     !X509Utils.VerifyKeyPair(expected, retained))
                 {
@@ -862,9 +871,12 @@ namespace OnboardingDevice
                 ArrayOf<string> namespaceUris = CopyStringArray(decoder.ReadStringArray(null));
                 var baseline = new AssignmentBaseline(
                     bindingDigest, namespaceUris, decoder.ReadNodeIdArray(null), decoder.ReadByteStringArray(null));
-                if (baseline.BindingDigest.Length != 32 || baseline.NamespaceUris.IsNull ||
-                    baseline.NamespaceUris.Count == 0 || baseline.CertificateTypes.IsNull ||
-                    baseline.Certificates.IsNull || baseline.CertificateTypes.Count != baseline.Certificates.Count ||
+                if (baseline.BindingDigest.Length != 32 ||
+                    baseline.NamespaceUris.IsNull ||
+                    baseline.NamespaceUris.Count == 0 ||
+                    baseline.CertificateTypes.IsNull ||
+                    baseline.Certificates.IsNull ||
+                    baseline.CertificateTypes.Count != baseline.Certificates.Count ||
                     decoder.Position != buffer.Length)
                 {
                     throw new InvalidDataException("The assignment baseline is incomplete.");
@@ -942,7 +954,8 @@ namespace OnboardingDevice
                 var staged = new StagedKey(
                     decoder.ReadBoolean(null), decoder.ReadByteString(null), decoder.ReadByteString(null),
                     decoder.ReadByteString(null));
-                if (staged.Certificate.IsEmpty || staged.SigningRequest.IsEmpty ||
+                if (staged.Certificate.IsEmpty ||
+                    staged.SigningRequest.IsEmpty ||
                     (!staged.Generation.IsNull && staged.Generation.Length != 32) ||
                     decoder.Position != buffer.Length)
                 {

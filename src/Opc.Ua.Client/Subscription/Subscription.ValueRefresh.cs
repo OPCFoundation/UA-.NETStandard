@@ -123,8 +123,11 @@ namespace Opc.Ua.Client.Subscriptions
             await DispatchValueSnapshotsAsync(() => refresh.Registration.DispatchAsync(DeliverAsync, ct), ct)
                 .ConfigureAwait(false);
 
-            bool IsCurrent() => !IsShuttingDown && CurrentPublishingEnabled && Id == request.Id &&
-                MessageGeneration == request.Generation && request.IsCurrent();
+            bool IsCurrent() => !IsShuttingDown &&
+                CurrentPublishingEnabled &&
+                Id == request.Id &&
+                MessageGeneration == request.Generation &&
+                request.IsCurrent();
 
             async ValueTask DeliverAsync()
             {
@@ -257,7 +260,8 @@ namespace Opc.Ua.Client.Subscriptions
                 foreach (ref readonly DataValueChange change in changes)
                 {
                     if (change.MonitoredItem is ManagedMonitoredItem item &&
-                        m_items.TryGetValue(item, out ItemState? state) && IsReporting(item, state.ServerId))
+                        m_items.TryGetValue(item, out ItemState? state) &&
+                        IsReporting(item, state.ServerId))
                     {
                         state.Revision++;
                         state.ValueEpoch = epoch;
@@ -301,9 +305,11 @@ namespace Opc.Ua.Client.Subscriptions
                 ManagedMonitoredItem item = candidate.Item;
                 if (epoch != Registration.RecoveryEpoch ||
                     !m_items.TryGetValue(item, out ItemState? state) ||
-                    !IsReporting(item, candidate.ServerId) || item.ClientHandle != candidate.ClientHandle ||
+                    !IsReporting(item, candidate.ServerId) ||
+                    item.ClientHandle != candidate.ClientHandle ||
                     !ReferenceEquals(item.OptionsRevision, candidate.Options) ||
-                    !ReferenceEquals(state, candidate.Binding) || state.Revision != candidate.Revision)
+                    !ReferenceEquals(state, candidate.Binding) ||
+                    state.Revision != candidate.Revision)
                 {
                     return false;
                 }
@@ -362,7 +368,8 @@ namespace Opc.Ua.Client.Subscriptions
                     return Source > previous.Source ||
                         (Source == previous.Source && SourcePicoseconds > previous.SourcePicoseconds);
                 }
-                return Server != DateTimeUtc.MinValue && previous.Server != DateTimeUtc.MinValue &&
+                return Server != DateTimeUtc.MinValue &&
+                    previous.Server != DateTimeUtc.MinValue &&
                     (Server > previous.Server ||
                         (Server == previous.Server && ServerPicoseconds > previous.ServerPicoseconds));
             }

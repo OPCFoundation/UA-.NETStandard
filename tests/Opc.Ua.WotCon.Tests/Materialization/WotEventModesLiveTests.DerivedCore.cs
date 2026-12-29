@@ -134,7 +134,6 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await host.RemoveAsync(handle, CancellationToken.None).ConfigureAwait(false);
             }
         }
-
     }
 }
 #endif

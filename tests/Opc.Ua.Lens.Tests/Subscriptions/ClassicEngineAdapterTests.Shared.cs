@@ -18,7 +18,6 @@ namespace UaLens.Tests.Subscriptions;
 
 public sealed partial class ClassicEngineAdapterTests
 {
-
     internal sealed class ClassicProtocol : IDisposable
     {
         public ClassicProtocol()

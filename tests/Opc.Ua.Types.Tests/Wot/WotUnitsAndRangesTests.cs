@@ -733,7 +733,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 : string.Empty;
             WotConversionResult<UANodeSet> result = Convert(
                 "\"properties\":{\"speed\":{\"type\":\"number\"," +
-                "\"uav:euRange\":{\"minimum\":10,\"maximum\":0}" + instrumentRange + "}}");
+                "\"uav:euRange\":{\"minimum\":10,\"maximum\":0}" +
+                instrumentRange +
+                "}}");
 
             Assert.That(result.Diagnostics.Any(diagnostic =>
                 diagnostic.Code == WotDiagnosticCode.InvalidRangeValue &&

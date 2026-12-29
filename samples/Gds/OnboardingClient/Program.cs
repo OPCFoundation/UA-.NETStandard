@@ -11,15 +11,15 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OnboardingClientSample;
+using OnboardingDevice;
+using OnboardingRegistrar;
 using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
 using Opc.Ua.Gds.Client;
 using Opc.Ua.Identity;
 using Opc.Ua.Security.Certificates;
-using OnboardingDevice;
-using OnboardingRegistrar;
-using OnboardingClientSample;
 using DeviceRegistrarTypeClient = Opc.Ua.Onboarding.DeviceRegistrarTypeClient;
 
 try
@@ -48,7 +48,9 @@ try
             "client-pki");
     bool useAnonymous = bool.TryParse(
         builder.Configuration["anonymous"],
-        out bool anonymous) && anonymous;
+
+        out bool anonymous) &&
+        anonymous;
     bool runPull = bool.TryParse(builder.Configuration["pull"], out bool pull) && pull;
     OnboardingSoftwareStatus? softwareStatus =
         OnboardingSoftwareStatus.FromConfiguration(builder.Configuration);
@@ -89,15 +91,17 @@ try
         throw new ArgumentException("Build with -p:EnableFdoOnboarding=true to use FDO.");
 #endif
     }
-    if (runExternalAuthentication && (!runPull ||
-        builder.Configuration["signingJournal"] != null ||
-        builder.Configuration["resumeApplicationId"] != null ||
-        builder.Configuration["resumeRequestId"] != null ||
-        builder.Configuration["resumeSigningKeyCertificate"] != null ||
-        builder.Configuration["exportSigningKeyCertificate"] != null ||
-        builder.Configuration["deviceTicket"] != null ||
-        builder.Configuration["compositeTicket"] != null ||
-        (bool.TryParse(builder.Configuration["prepareTickets"], out bool prepare) && prepare)))
+
+    if (runExternalAuthentication &&
+        (!runPull ||
+            builder.Configuration["signingJournal"] != null ||
+            builder.Configuration["resumeApplicationId"] != null ||
+            builder.Configuration["resumeRequestId"] != null ||
+            builder.Configuration["resumeSigningKeyCertificate"] != null ||
+            builder.Configuration["exportSigningKeyCertificate"] != null ||
+            builder.Configuration["deviceTicket"] != null ||
+            builder.Configuration["compositeTicket"] != null ||
+            (bool.TryParse(builder.Configuration["prepareTickets"], out bool prepare) && prepare)))
     {
         throw new ArgumentException(
             "External authentication requires --pull and installed DCA credentials; " +
@@ -214,8 +218,9 @@ try
             builder.Services.AddSingleton(services => new DevicePullJournal(
                 services.GetRequiredService<PushRegistrarCheckpointFiles>(),
                 services.GetRequiredService<IOpcUaApplicationConfigurationProvider>().Configuration.ApplicationUri ??
-                    throw new ServiceResultException(
-                        StatusCodes.BadConfigurationError, "The DCA application URI is missing."),
+
+                throw new ServiceResultException(
+                    StatusCodes.BadConfigurationError, "The DCA application URI is missing."),
                 builder.Configuration["registrarApplicationUri"],
                 services.GetRequiredService<ITelemetryContext>()));
             builder.Services.AddSingleton<IPullDcaSigningJournal>(services =>

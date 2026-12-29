@@ -43,7 +43,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(ITicketStore) ||
-                    descriptor.ServiceType == typeof(FileSystemTicketStore)))
+                        descriptor.ServiceType == typeof(FileSystemTicketStore)))
                 {
                     throw new InvalidOperationException("Select only one onboarding ticket store.");
                 }

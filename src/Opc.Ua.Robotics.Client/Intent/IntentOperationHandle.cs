@@ -273,13 +273,14 @@ namespace Opc.Ua.Robotics.Client.Intent
                         snapshot = new IntentOperationSnapshot { Operation = Operation, Result = directResult };
                         resultObserved = true;
                     }
-                    if (snapshot != null && Apply(
-                        snapshot,
-                        stateObserved,
-                        progressObserved,
-                        poseObserved,
-                        resultObserved,
-                        fullyObserved: false))
+                    if (snapshot != null &&
+                        Apply(
+                            snapshot,
+                            stateObserved,
+                            progressObserved,
+                            poseObserved,
+                            resultObserved,
+                            fullyObserved: false))
                     {
                         await RefreshAsync(cancellationToken).ConfigureAwait(false);
                     }

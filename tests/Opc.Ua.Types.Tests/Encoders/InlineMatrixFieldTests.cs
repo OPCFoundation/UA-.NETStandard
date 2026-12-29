@@ -39,14 +39,19 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             /// <summary>Variant.From(default(MatrixOf&lt;T&gt;)).</summary>
             Null,
+
             /// <summary>A null value that keeps the matrix type info.</summary>
             TypedNull,
+
             /// <summary>MatrixOf&lt;T&gt;.Empty, a single zero dimension.</summary>
             Empty,
+
             /// <summary>An empty matrix with a zero dimension.</summary>
             EmptyRows,
+
             /// <summary>A 2 x 3 matrix.</summary>
             Full,
+
             /// <summary>A 2 x 1 x 2 matrix.</summary>
             Cube
         }
@@ -644,7 +649,9 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             // What earlier versions wrote (an empty matrix is now nil).
             string legacy =
-                "<E xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+                "<E xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\">" +
                 "<Dimensions><Int32>0</Int32></Dimensions></E>";
 
             using (var parser = new XmlParser(legacy, context))

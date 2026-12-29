@@ -138,8 +138,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var historyId = Guid.NewGuid();
 
             // A record of the removed history kind (1), in the key format of an earlier version.
-            string legacyHistoryKey = "continuation-point/" + Uri.EscapeDataString(sessionId.ToString()) +
-                "/1/" + historyId.ToString("N", System.Globalization.CultureInfo.InvariantCulture);
+            string legacyHistoryKey = "continuation-point/" +
+                Uri.EscapeDataString(sessionId.ToString()) +
+                "/1/" +
+                historyId.ToString("N", System.Globalization.CultureInfo.InvariantCulture);
             await kv.SetAsync(legacyHistoryKey, ByteString.From(new byte[] { 1, 2, 3 })).ConfigureAwait(false);
             primary.StoreContinuationPoint(CreateBrowseEnvelope(sessionId, browseId));
             await primary.FlushAsync().ConfigureAwait(false);

@@ -289,11 +289,11 @@ internal static class EndpointCredentialsPicker
         {
             return false;
         }
-        return ConnectionProfile.EndpointUrlsMatch(a.EndpointUrl, b.EndpointUrl)
-               && a.SecurityMode == b.SecurityMode
-               && string.Equals(
-                   a.SecurityPolicyUri ?? string.Empty,
-                   b.SecurityPolicyUri ?? string.Empty,
-                   StringComparison.Ordinal);
+        return ConnectionProfile.EndpointUrlsMatch(a.EndpointUrl, b.EndpointUrl) &&
+            a.SecurityMode == b.SecurityMode &&
+            string.Equals(
+                a.SecurityPolicyUri ?? string.Empty,
+                b.SecurityPolicyUri ?? string.Empty,
+                StringComparison.Ordinal);
     }
 }

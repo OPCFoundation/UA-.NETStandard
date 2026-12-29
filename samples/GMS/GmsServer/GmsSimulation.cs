@@ -126,9 +126,15 @@ namespace GmsSample.Server
                     builder.WithMachineToolFeatures(MachineToolFeatures.ProductionStatistics)
                         .WithOptions(new GmsSystemOptions
                         {
-                            Features = GmsFeatures.Identification | GmsFeatures.Sensors | GmsFeatures.Loading |
-                                GmsFeatures.ToolMonitoring | GmsFeatures.Accessories | GmsFeatures.AdditionalSensors |
-                                GmsFeatures.Calibration | GmsFeatures.Production | GmsFeatures.SensorWarnings,
+                            Features = GmsFeatures.Identification |
+                                GmsFeatures.Sensors |
+                                GmsFeatures.Loading |
+                                GmsFeatures.ToolMonitoring |
+                                GmsFeatures.Accessories |
+                                GmsFeatures.AdditionalSensors |
+                                GmsFeatures.Calibration |
+                                GmsFeatures.Production |
+                                GmsFeatures.SensorWarnings,
                             MaximumSensors = 1,
                             MaximumEquipment = 2,
                             MaximumSensorWarnings = 1,

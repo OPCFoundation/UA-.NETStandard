@@ -790,14 +790,27 @@ namespace Opc.Ua.Types.Tests.Wot
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"," +
-                "\"valve\":\"" + ValveNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"," +
+                "\"valve\":\"" +
+                ValveNamespace +
+                "\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"PumpType\"," +
-                "\"uav:browseName\":\"nsu=" + PumpNamespace + ";PumpType\"," +
-                "\"uav:id\":\"nsu=" + PumpNamespace + ";i=1001\"," +
-                "\"links\":[{\"rel\":\"" + rel + "\",\"href\":\"" + LinkTarget + "\"" +
-                (extra is null ? ",\"uav:refName\":\"Material\"" : "," + extra) + "}]}";
+                "\"uav:browseName\":\"nsu=" +
+                PumpNamespace +
+                ";PumpType\"," +
+                "\"uav:id\":\"nsu=" +
+                PumpNamespace +
+                ";i=1001\"," +
+                "\"links\":[{\"rel\":\"" +
+                rel +
+                "\",\"href\":\"" +
+                LinkTarget +
+                "\"" +
+                (extra is null ? ",\"uav:refName\":\"Material\"" : "," + extra) +
+                "}]}";
         }
 
         /// <summary>

@@ -2729,7 +2729,8 @@ namespace Opc.Ua
             // identifier) is omitted. It is only unencodable when there is no body either,
             // because then the envelope would collapse to {} and the type identity would be
             // lost entirely.
-            if (!hasTypeId && !typeId.IsNull &&
+            if (!hasTypeId &&
+                !typeId.IsNull &&
                 (value.CapturePolicy != null ||
                     (value.Encoding == ExtensionObjectEncoding.None && encodeable == null)))
             {

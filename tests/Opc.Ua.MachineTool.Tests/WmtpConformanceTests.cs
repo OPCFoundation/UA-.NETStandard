@@ -160,8 +160,12 @@ namespace Opc.Ua.MachineTool.Tests
                 .BuildAsync().ConfigureAwait(false);
             await using WmtpPeripheral second = await secondEquipment.Builder(fixture.Context, "Second")
                 .AddMeasurement(WmtpTestEquipment.Definition(WmtpMeasurementKind.Force))
-                .WithWorkRecords(secondStore, WmtpRecordFeatures.DeleteIndex | WmtpRecordFeatures.DeleteTime |
-                    WmtpRecordFeatures.ReportTime | WmtpRecordFeatures.ReportFirst | WmtpRecordFeatures.ReportLast)
+
+                .WithWorkRecords(secondStore, WmtpRecordFeatures.DeleteIndex |
+                    WmtpRecordFeatures.DeleteTime |
+                    WmtpRecordFeatures.ReportTime |
+                    WmtpRecordFeatures.ReportFirst |
+                    WmtpRecordFeatures.ReportLast)
                 .BuildAsync().ConfigureAwait(false);
             await using (first.ConfigureAwait(false))
             {
@@ -326,7 +330,7 @@ namespace Opc.Ua.MachineTool.Tests
         private static ValueTask PublishAsync(WmtpTestFixture fixture)
         {
             return fixture.Context.Manager.Context.Services.GetService<IConformanceUnitsManagerProvider>() is
-                { ConformanceUnitsManager: { } catalog }
+            { ConformanceUnitsManager: { } catalog }
                 ? catalog.PublishAsync()
                 : throw new InvalidOperationException("The fixture requires the standard conformance catalog.");
         }

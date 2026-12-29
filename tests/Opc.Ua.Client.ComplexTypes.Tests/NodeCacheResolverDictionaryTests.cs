@@ -346,6 +346,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             private readonly NodeId m_system = ObjectIds.OPCBinarySchema_TypeSystem;
             private readonly NodeId m_type;
             private readonly Dictionary<NodeId, List<ReferenceDescription>> m_edges = [];
+
             private static readonly ByteString s_schema = ByteString.From("""
                 <opc:TypeDictionary xmlns:opc="http://opcfoundation.org/BinarySchema/"
                     TargetNamespace="urn:test:legacy" DefaultByteOrder="LittleEndian">

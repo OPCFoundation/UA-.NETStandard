@@ -297,8 +297,10 @@ namespace Opc.Ua.AI.Tests
         private sealed class BlockingInferenceBackend : IInferenceBackend
         {
             private readonly FakeInferenceBackend m_inner = new("primary");
+
             private readonly TaskCompletionSource m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 

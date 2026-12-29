@@ -660,6 +660,7 @@ namespace Opc.Ua
 
         private static readonly BigInteger s_ten = new(10);
         private const long kResiduePrime = int.MaxValue;
+
         private static readonly BigInteger s_tenInverse =
             BigInteger.ModPow(s_ten, kResiduePrime - 2, kResiduePrime);
 

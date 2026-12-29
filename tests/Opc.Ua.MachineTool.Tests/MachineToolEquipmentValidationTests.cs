@@ -93,7 +93,8 @@ namespace Opc.Ua.MachineTool.Tests
             await using var controller = new MachineToolEquipmentController(m_fixture.Context, state,
                 new MachineToolEquipmentOptions
                 {
-                    Features = MachineToolFeatures.Tools | MachineToolFeatures.ToolLife |
+                    Features = MachineToolFeatures.Tools |
+                        MachineToolFeatures.ToolLife |
                         (violation == "StaticRemoval" ? MachineToolFeatures.None : MachineToolFeatures.DynamicTools),
                     PublishFinalObservationsAsync = m_fixture.Context.Manager.WaitForValuePublicationAsync,
                     MaximumTextLength = 64,

@@ -134,7 +134,8 @@ namespace Opc.Ua.Redundancy.Server
                 throw new ArgumentNullException(nameof(eventState));
             }
             if (eventState is ConditionState ||
-                eventState.Clone() is not BaseEventState snapshot || snapshot.GetType() != eventState.GetType())
+                eventState.Clone() is not BaseEventState snapshot ||
+                snapshot.GetType() != eventState.GetType())
             {
                 throw new ArgumentException("Expected a cloneable ordinary event.", nameof(eventState));
             }
@@ -383,7 +384,8 @@ namespace Opc.Ua.Redundancy.Server
                 Grant? grant = m_fences.TryCaptureWriteFence(
                     m_store, out string key, out Func<SharedStoreWriteGrant>? read) ? new Grant(key, read) : null;
                 await ReplayAsync(publish, cancellationToken).ConfigureAwait(false);
-                Volatile.Write(ref m_readyGrant, m_next <= kMaxEntries && grant != null &&
+                Volatile.Write(ref m_readyGrant, m_next <= kMaxEntries &&
+                    grant != null &&
                     !grant.Read().Value.IsNull ? grant : null);
             }
             catch
@@ -443,8 +445,9 @@ namespace Opc.Ua.Redundancy.Server
             {
                 Entry committed = Decode(encoded);
                 SharedStoreWriteGrant bound = grant.Read();
-                if (bound.Value.IsNull || !await m_store.CompareAndSwapBeforeAsync(
-                    NextKey(), default, encoded, grant.Key, bound.Value, bound.Deadline, ct).ConfigureAwait(false))
+                if (bound.Value.IsNull ||
+                    !await m_store.CompareAndSwapBeforeAsync(
+                        NextKey(), default, encoded, grant.Key, bound.Value, bound.Deadline, ct).ConfigureAwait(false))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNotWritable, "The event feed lost its writer fence.");
@@ -715,7 +718,8 @@ namespace Opc.Ua.Redundancy.Server
             var entry = new Entry(type, id, decoder.ReadNodeId(null), decoder.ReadNodeId(null),
                 decoder.ReadVariant(null), decoder.ReadLocalizedText(null), decoder.ReadString(null),
                 decoder.ReadDateTime(null));
-            if (entry.SourceId.IsNull || decoder.Position != value.Length ||
+            if (entry.SourceId.IsNull ||
+                decoder.Position != value.Length ||
                 (type == Kind.Retire && entry.BranchId.IsNull))
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError);

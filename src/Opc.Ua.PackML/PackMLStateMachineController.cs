@@ -135,12 +135,14 @@ namespace Opc.Ua.PackML
         {
             m_context = context ?? throw new ArgumentNullException(nameof(context));
             StateMachine = stateMachine ?? throw new ArgumentNullException(nameof(stateMachine));
-            m_machine = stateMachine.MachineState ?? throw new ArgumentException(
-                "The PackML base state machine has no MachineState.",
-                nameof(stateMachine));
-            m_execute = m_machine.ExecuteState ?? throw new ArgumentException(
-                "The PackML machine state machine has no ExecuteState.",
-                nameof(stateMachine));
+            m_machine = stateMachine.MachineState ??
+                throw new ArgumentException(
+                    "The PackML base state machine has no MachineState.",
+                    nameof(stateMachine));
+            m_execute = m_machine.ExecuteState ??
+                throw new ArgumentException(
+                    "The PackML machine state machine has no ExecuteState.",
+                    nameof(stateMachine));
             m_namespaceIndex = (ushort)context.NamespaceUris.GetIndexOrAppend(Namespaces.PackML);
             BindMethods();
         }

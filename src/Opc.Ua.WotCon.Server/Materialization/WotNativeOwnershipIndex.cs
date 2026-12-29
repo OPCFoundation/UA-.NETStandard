@@ -170,7 +170,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             while (pending.Count > 0)
             {
                 ExpandedNodeId current = pending.Pop();
-                if (!seen.Add(current) || !m_nodes.TryGetValue(current, out NodeEvidence? node) ||
+                if (!seen.Add(current) ||
+                    !m_nodes.TryGetValue(current, out NodeEvidence? node) ||
                     node.NodeClass is not (NodeClass.Object or NodeClass.ObjectType))
                 {
                     continue;
@@ -351,6 +352,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
             private readonly NamespaceTable m_namespaces = new();
             private readonly Dictionary<string, string> m_aliases = new(StringComparer.Ordinal);
+
             private static readonly Dictionary<string, NodeId> s_referenceAliases = new(StringComparer.Ordinal)
             {
                 ["HasComponent"] = Ua.ReferenceTypeIds.HasComponent,

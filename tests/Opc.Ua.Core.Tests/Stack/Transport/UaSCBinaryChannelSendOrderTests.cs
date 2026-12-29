@@ -1544,8 +1544,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             private readonly Lock m_lock = new();
             private readonly List<byte> m_sent = [];
             private readonly Queue<Func<ArraySegment<byte>>> m_incoming = new();
+
             private readonly TaskCompletionSource<bool> m_firstSendStarted =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private TaskCompletionSource<bool>? m_hold;
             private int m_sends;
             private int m_recorded;

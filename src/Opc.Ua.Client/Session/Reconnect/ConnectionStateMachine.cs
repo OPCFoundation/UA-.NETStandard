@@ -395,8 +395,9 @@ namespace Opc.Ua.Client
                     return false;
                 }
                 if (m_state != ConnectionState.Connected &&
-                    (!IsWorkerFlow || m_state is not (ConnectionState.Connecting or
-                        ConnectionState.Reconnecting or ConnectionState.Failover)))
+                    (!IsWorkerFlow ||
+                        m_state is not (ConnectionState.Connecting or
+                            ConnectionState.Reconnecting or ConnectionState.Failover)))
                 {
                     return false;
                 }

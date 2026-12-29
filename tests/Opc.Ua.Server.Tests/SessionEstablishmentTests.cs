@@ -519,6 +519,7 @@ namespace Opc.Ua.Server.Tests
             public Session Session { get; }
             public ServerDiagnosticsSummaryDataType Diagnostics { get; } = new();
             public List<AuditEventState> Audits { get; } = [];
+
             public bool Started
             {
                 get => m_started;

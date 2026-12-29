@@ -177,13 +177,15 @@ namespace Opc.Ua.IA.Client
                         NodeId implemented = interfaces[j];
                         if (!implemented.IsNull &&
                             await Session.NodeCache.IsTypeOfAsync(implemented, aggregate,
-                                cancellationToken).ConfigureAwait(false) && concepts.Add(IaConcept.AggregateStatistics))
+                                cancellationToken).ConfigureAwait(false) &&
+                            concepts.Add(IaConcept.AggregateStatistics))
                         {
                             yield return new IaEntry(node, child.BrowseName, IaConcept.AggregateStatistics);
                         }
                         if (!implemented.IsNull &&
                             await Session.NodeCache.IsTypeOfAsync(implemented, rolling,
-                                cancellationToken).ConfigureAwait(false) && concepts.Add(IaConcept.RollingStatistics))
+                                cancellationToken).ConfigureAwait(false) &&
+                            concepts.Add(IaConcept.RollingStatistics))
                         {
                             yield return new IaEntry(node, child.BrowseName, IaConcept.RollingStatistics);
                         }

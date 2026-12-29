@@ -122,9 +122,10 @@ namespace Opc.Ua.LADS.Server
             {
                 lock (m_lock)
                 {
-                    return m_pauseTime + (m_pauseStarted.HasValue
-                        ? TimeProvider.GetElapsedTime(m_pauseStarted.Value)
-                        : TimeSpan.Zero);
+                    return m_pauseTime +
+                        (m_pauseStarted.HasValue
+                            ? TimeProvider.GetElapsedTime(m_pauseStarted.Value)
+                            : TimeSpan.Zero);
                 }
             }
         }

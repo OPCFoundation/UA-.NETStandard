@@ -365,7 +365,8 @@ namespace Opc.Ua.PADIM.Client
                     factory.TryGetEncodeableType(id, out IEncodeableType? actualStructure) &&
                     actualStructure.Type == structure.Type &&
                     factory.TryGetType(structure.XmlName, out IType? xmlStructure) &&
-                    xmlStructure is IEncodeableType && xmlStructure.Type == structure.Type)
+                    xmlStructure is IEncodeableType &&
+                    xmlStructure.Type == structure.Type)
                 {
                     continue;
                 }
@@ -373,7 +374,8 @@ namespace Opc.Ua.PADIM.Client
                     factory.TryGetEnumeratedType(id, out IEnumeratedType? actualEnumeration) &&
                     actualEnumeration.Type == enumeration.Type &&
                     factory.TryGetType(enumeration.XmlName, out IType? xmlEnumeration) &&
-                    xmlEnumeration is IEnumeratedType && xmlEnumeration.Type == enumeration.Type)
+                    xmlEnumeration is IEnumeratedType &&
+                    xmlEnumeration.Type == enumeration.Type)
                 {
                     continue;
                 }
@@ -392,12 +394,13 @@ namespace Opc.Ua.PADIM.Client
         /// </summary>
         private static bool IsCompatibleType(IType expected, IType actual)
         {
-            return actual.Type == expected.Type && (expected switch
-            {
-                IEncodeableType => actual is IEncodeableType,
-                IEnumeratedType => actual is IEnumeratedType,
-                _ => false
-            });
+            return actual.Type == expected.Type &&
+                (expected switch
+                    {
+                        IEncodeableType => actual is IEncodeableType,
+                        IEnumeratedType => actual is IEnumeratedType,
+                        _ => false
+                    });
         }
 
         /// <summary>The per-discovery and per-browse node bound.</summary>

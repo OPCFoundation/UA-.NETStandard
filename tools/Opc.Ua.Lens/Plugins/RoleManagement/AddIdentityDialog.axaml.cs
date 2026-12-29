@@ -55,8 +55,8 @@ internal sealed partial class AddIdentityDialog : Window
             // Anonymous / AuthenticatedUser don't need a criteria string
             // (Part 18 §4.4.4); all other types do.
             bool criteriaRequired =
-                type != IdentityCriteriaType.Anonymous
-                && type != IdentityCriteriaType.AuthenticatedUser;
+                type != IdentityCriteriaType.Anonymous &&
+                type != IdentityCriteriaType.AuthenticatedUser;
             if (criteriaRequired && criteria.Length == 0)
             {
                 err.Text = $"Criteria is required for {type}.";

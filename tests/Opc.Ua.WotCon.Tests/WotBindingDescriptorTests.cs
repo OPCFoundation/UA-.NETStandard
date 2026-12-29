@@ -825,8 +825,9 @@ namespace Opc.Ua.WotCon.Tests
                 preparedStorage = new PreparedWotTestStorage(Path.Combine(directory, "registry"));
                 store = preparedStorage.OpenStore();
                 registry = new WotRegistryService(store);
-                IWotBinderRegistry binders = registeredBinders ?? new WotProtocolBinderRegistry([new MemoryWotBinder()],
-                    executable ? [new MemoryWotBindingExecutor(new MemoryWotStore())] : null);
+                IWotBinderRegistry binders = registeredBinders ??
+                    new WotProtocolBinderRegistry([new MemoryWotBinder()],
+                        executable ? [new MemoryWotBindingExecutor(new MemoryWotStore())] : null);
                 coordinator = new WotMaterializationCoordinator(
                     registry, new LifecycleWotProjectionHost(server.NodeManagerLifecycle), binders);
                 LifecycleResult publication = await server.NodeManagerLifecycle.ApplyAsync(

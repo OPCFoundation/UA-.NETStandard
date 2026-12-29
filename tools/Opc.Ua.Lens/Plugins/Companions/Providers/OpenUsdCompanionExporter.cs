@@ -130,8 +130,11 @@ internal sealed class OpenUsdCompanionExporter : IOpenUsdCompanionExporter
 
     internal static string ValidateDestination(string? input)
     {
-        if (string.IsNullOrWhiteSpace(input) || input.Length > 240 || !Path.IsPathFullyQualified(input) ||
-            input.StartsWith(@"\\", StringComparison.Ordinal) || input.StartsWith("//", StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(input) ||
+            input.Length > 240 ||
+            !Path.IsPathFullyQualified(input) ||
+            input.StartsWith(@"\\", StringComparison.Ordinal) ||
+            input.StartsWith("//", StringComparison.Ordinal))
         {
             throw new ArgumentException(
                 "An absolute local directory path is required; UNC and device paths are refused.", nameof(input));
@@ -161,7 +164,8 @@ internal sealed class OpenUsdCompanionExporter : IOpenUsdCompanionExporter
 
     internal static void ValidateAssetIdentifier(string? identifier)
     {
-        if (string.IsNullOrEmpty(identifier) || identifier.Length > 200 ||
+        if (string.IsNullOrEmpty(identifier) ||
+            identifier.Length > 200 ||
             identifier.StartsWith('/') ||
             identifier.Contains('\\', StringComparison.Ordinal))
         {
@@ -171,7 +175,8 @@ internal sealed class OpenUsdCompanionExporter : IOpenUsdCompanionExporter
         string[] segments = identifier.Split('/');
         foreach (string segment in segments)
         {
-            if (string.IsNullOrEmpty(segment) || segment is "." or ".." ||
+            if (string.IsNullOrEmpty(segment) ||
+                segment is "." or ".." ||
                 segment.EndsWith('.') ||
                 string.Equals(segment, SnapshotFileName, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(segment, StageFileName, StringComparison.OrdinalIgnoreCase))
@@ -193,7 +198,8 @@ internal sealed class OpenUsdCompanionExporter : IOpenUsdCompanionExporter
                 device.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
                 device.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
                 device.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
-                (device.Length == 4 && device[3] is >= '0' and <= '9' &&
+                (device.Length == 4 &&
+                    device[3] is >= '0' and <= '9' &&
                     (device.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
                         device.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))))
             {

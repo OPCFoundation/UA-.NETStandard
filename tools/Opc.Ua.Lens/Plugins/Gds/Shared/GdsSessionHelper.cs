@@ -46,9 +46,9 @@ internal static class GdsSessionHelper
     /// </summary>
     public static bool IsOuterSuitable(ISession? session)
     {
-        return session is { Connected: true }
-            && session.ConfiguredEndpoint?.Description is { } d
-            && d.SecurityMode == MessageSecurityMode.SignAndEncrypt;
+        return session is { Connected: true } &&
+            session.ConfiguredEndpoint?.Description is { } d &&
+            d.SecurityMode == MessageSecurityMode.SignAndEncrypt;
     }
 
     /// <summary>
@@ -61,9 +61,9 @@ internal static class GdsSessionHelper
     /// </summary>
     public static bool IsOuterInsecure(ISession? session)
     {
-        return session is { Connected: true }
-            && session.ConfiguredEndpoint?.Description is { } d
-            && d.SecurityMode != MessageSecurityMode.SignAndEncrypt;
+        return session is { Connected: true } &&
+            session.ConfiguredEndpoint?.Description is { } d &&
+            d.SecurityMode != MessageSecurityMode.SignAndEncrypt;
     }
 
     /// <summary>

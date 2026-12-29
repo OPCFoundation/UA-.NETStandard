@@ -366,6 +366,7 @@ public sealed class VariablePoolPickerDialogWorkflowTests
 
         public Mock<ISession> Session { get; } = new(MockBehavior.Strict);
         public List<BrowseDescription> Requests { get; } = [];
+
         public Func<NodeId, ValueTask<BrowseResponse>> Browse { get; set; } =
             _ => throw new InvalidOperationException("Unexpected pool browse.");
     }
@@ -374,6 +375,6 @@ public sealed class VariablePoolPickerDialogWorkflowTests
     [
         "/Temperature",
         "/Folder/Pressure",
-        "/Folder/i=5",
+        "/Folder/i=5"
     ];
 }

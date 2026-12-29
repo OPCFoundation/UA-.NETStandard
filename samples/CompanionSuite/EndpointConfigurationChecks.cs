@@ -97,8 +97,9 @@ namespace CompanionSuite
             if (endpoint.Scheme != "opc.tcp" ||
                 !string.Equals(endpoint.DnsSafeHost, host, StringComparison.OrdinalIgnoreCase) ||
                 (port == 0 ? endpoint.Port <= 0 : endpoint.Port != port) ||
-                (numericLoopback && (!IPAddress.TryParse(endpoint.DnsSafeHost, out IPAddress? address) ||
-                    !IPAddress.IsLoopback(address))))
+                (numericLoopback &&
+                    (!IPAddress.TryParse(endpoint.DnsSafeHost, out IPAddress? address) ||
+                        !IPAddress.IsLoopback(address))))
             {
                 string expectedPort = port == 0 ? "automatic" : port.ToString(CultureInfo.InvariantCulture);
                 throw new InvalidOperationException(

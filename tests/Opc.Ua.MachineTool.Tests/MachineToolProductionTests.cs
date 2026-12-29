@@ -161,7 +161,8 @@ namespace Opc.Ua.MachineTool.Tests
             await using var production = new MachineToolProductionController(fixture.Context, machine,
                 new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
                         MachineToolFeatures.ProductionStatistics
                 }, TimeProvider.System);
             MachineToolSnapshot initial = Example();
@@ -264,8 +265,10 @@ namespace Opc.Ua.MachineTool.Tests
             await using var production = new MachineToolProductionController(fixture.Context, machine,
                 new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
-                        MachineToolFeatures.ProductionStatistics | MachineToolFeatures.ProductionInterruptions
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
+                        MachineToolFeatures.ProductionStatistics |
+                        MachineToolFeatures.ProductionInterruptions
                 }, TimeProvider.System);
             MachineToolSnapshot initial = Example();
             await production.InitializeAsync(initial).ConfigureAwait(false);

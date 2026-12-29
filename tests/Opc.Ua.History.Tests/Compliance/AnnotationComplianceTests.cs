@@ -7,8 +7,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
-using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Client.Historian;
+using Opc.Ua.Client.TestFramework;
 
 namespace Opc.Ua.History.Tests.Compliance
 {

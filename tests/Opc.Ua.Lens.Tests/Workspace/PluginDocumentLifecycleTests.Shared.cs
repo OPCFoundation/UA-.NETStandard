@@ -21,7 +21,6 @@ namespace UaLens.Tests.Workspace;
 
 public sealed partial class PluginDocumentLifecycleTests
 {
-
     private static MonitoredItemConfig Item(int id, string name)
     {
         return new MonitoredItemConfig

@@ -4,11 +4,11 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Di.Server;
 using Opc.Ua.Machinery.Jobs;
 using Opc.Ua.Machinery.ProcessValues;
 using Opc.Ua.Machinery.Result;
 using Opc.Ua.Machinery.Server.Results;
-using Opc.Ua.Di.Server;
 
 namespace Opc.Ua.Machinery.Server.Builders
 {

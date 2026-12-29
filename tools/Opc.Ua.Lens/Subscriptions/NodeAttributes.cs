@@ -33,12 +33,12 @@ internal static class NodeAttributeSets
         new(Attributes.UserWriteMask,       "UserWriteMask"),
         new(Attributes.RolePermissions,     "RolePermissions"),
         new(Attributes.UserRolePermissions, "UserRolePermissions"),
-        new(Attributes.AccessRestrictions,  "AccessRestrictions"),
+        new(Attributes.AccessRestrictions,  "AccessRestrictions")
     ];
 
     private static readonly Entry[] s_object =
     [
-        new(Attributes.EventNotifier,       "EventNotifier"),
+        new(Attributes.EventNotifier,       "EventNotifier")
     ];
 
     private static readonly Entry[] s_variable =
@@ -51,18 +51,18 @@ internal static class NodeAttributeSets
         new(Attributes.UserAccessLevel,         "UserAccessLevel"),
         new(Attributes.MinimumSamplingInterval, "MinimumSamplingInterval"),
         new(Attributes.Historizing,             "Historizing"),
-        new(Attributes.AccessLevelEx,           "AccessLevelEx"),
+        new(Attributes.AccessLevelEx,           "AccessLevelEx")
     ];
 
     private static readonly Entry[] s_method =
     [
         new(Attributes.Executable,      "Executable"),
-        new(Attributes.UserExecutable,  "UserExecutable"),
+        new(Attributes.UserExecutable,  "UserExecutable")
     ];
 
     private static readonly Entry[] s_objectType =
     [
-        new(Attributes.IsAbstract, "IsAbstract"),
+        new(Attributes.IsAbstract, "IsAbstract")
     ];
 
     private static readonly Entry[] s_variableType =
@@ -71,26 +71,26 @@ internal static class NodeAttributeSets
         new(Attributes.DataType,        "DataType"),
         new(Attributes.ValueRank,       "ValueRank"),
         new(Attributes.ArrayDimensions, "ArrayDimensions"),
-        new(Attributes.IsAbstract,      "IsAbstract"),
+        new(Attributes.IsAbstract,      "IsAbstract")
     ];
 
     private static readonly Entry[] s_referenceType =
     [
         new(Attributes.IsAbstract,  "IsAbstract"),
         new(Attributes.Symmetric,   "Symmetric"),
-        new(Attributes.InverseName, "InverseName"),
+        new(Attributes.InverseName, "InverseName")
     ];
 
     private static readonly Entry[] s_dataType =
     [
         new(Attributes.IsAbstract,         "IsAbstract"),
-        new(Attributes.DataTypeDefinition, "DataTypeDefinition"),
+        new(Attributes.DataTypeDefinition, "DataTypeDefinition")
     ];
 
     private static readonly Entry[] s_view =
     [
         new(Attributes.ContainsNoLoops, "ContainsNoLoops"),
-        new(Attributes.EventNotifier,   "EventNotifier"),
+        new(Attributes.EventNotifier,   "EventNotifier")
     ];
 
     /// <summary>

@@ -35,11 +35,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             return new WotProtocolBinderRegistry(
                 [new HttpBindingPlanner()],
-                [new HttpWotBindingExecutor(options ?? new HttpWotBindingOptions
-                {
-                    ClientFactory = () => new HttpClient(),
-                    CallerClientHandlesRedirectSafety = true
-                })],
+                [new HttpWotBindingExecutor(options ??
+                    new HttpWotBindingOptions
+                        {
+                            ClientFactory = () => new HttpClient(),
+                            CallerClientHandlesRedirectSafety = true
+                        })],
                 bounds: bounds,
                 endpointPolicy: new WotEndpointPolicy { AllowLoopback = true });
         }
@@ -54,14 +55,20 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"title\":\"t\"," +
                 "\"properties\":{\"p\":{\"type\":\"number\",\"forms\":[{\"href\":\"" +
-                baseUrl + "/prop\",\"contentType\":\"" + contentType + "\"}]}}}";
+                baseUrl +
+                "/prop\",\"contentType\":\"" +
+                contentType +
+                "\"}]}}}";
         }
 
         private static string ActionTd(string baseUrl, string contentType = "application/json")
         {
             return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"title\":\"t\"," +
                 "\"actions\":{\"act\":{\"forms\":[{\"href\":\"" +
-                baseUrl + "/action\",\"contentType\":\"" + contentType + "\"}]}}}";
+                baseUrl +
+                "/action\",\"contentType\":\"" +
+                contentType +
+                "\"}]}}}";
         }
 
         /// <summary>

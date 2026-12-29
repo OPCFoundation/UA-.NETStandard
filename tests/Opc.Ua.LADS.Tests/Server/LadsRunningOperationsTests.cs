@@ -2637,11 +2637,15 @@ namespace Opc.Ua.LADS.Tests.Server
         private const string UnitName = "Controlled";
         private const string TemplateName = "TwoSteps";
         private static readonly TimeSpan s_timeout = TimeSpan.FromSeconds(30);
+
         private static readonly string[] s_methods =
             ["Hold", "Unhold", "Suspend", "Unsuspend", "Reset", "ToComplete"];
+
         private static readonly string[] s_expectedRunningStateObservations =
             ["typed:Holding", "raw:Holding", "typed:Held", "raw:Held", "typed:Execute", "raw:Execute"];
+
         private static readonly bool[] s_expectedControlFunctionAvailability = [false, true];
+
         private static readonly string[] s_expectedAvailabilityNotificationFailures =
             ["availability notification 1 failed", "availability notification 2 failed"];
     }

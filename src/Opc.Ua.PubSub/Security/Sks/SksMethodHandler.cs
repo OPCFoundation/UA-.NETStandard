@@ -220,5 +220,4 @@ namespace Opc.Ua.PubSub.Security.Sks
             Exception exception,
             string groupId);
     }
-
 }

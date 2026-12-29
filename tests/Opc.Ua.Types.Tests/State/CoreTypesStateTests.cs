@@ -250,7 +250,6 @@ namespace Opc.Ua.Types.Tests.State
                 0), Is.Null);
         }
 
-
         private sealed class TestFolderState : FolderState
         {
             public TestFolderState(NodeState parent)

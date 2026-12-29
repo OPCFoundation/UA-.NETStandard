@@ -56,20 +56,20 @@ internal sealed class GdsIssuanceTarget
             throw new InvalidOperationException(
                 "Register the selected application with this GDS and configure its delivery destinations first.");
         }
-        if (application.ApplicationId.IsNull
-            || application.ApplicationId != context.ApplicationId
-            || !string.Equals(application.ApplicationUri, context.ApplicationUri, StringComparison.Ordinal))
+        if (application.ApplicationId.IsNull ||
+            application.ApplicationId != context.ApplicationId ||
+            !string.Equals(application.ApplicationUri, context.ApplicationUri, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                "The delivery configuration belongs to another application. Select that application or register "
-                + "the selected application with its own delivery destinations.");
+                "The delivery configuration belongs to another application. Select that application or register " +
+                "the selected application with its own delivery destinations.");
         }
-        if (!SameEndpoint(application.GdsEndpointUrl, context.GdsEndpointUrl)
-            || !SameEndpoint(currentGdsEndpointUrl, context.GdsEndpointUrl))
+        if (!SameEndpoint(application.GdsEndpointUrl, context.GdsEndpointUrl) ||
+            !SameEndpoint(currentGdsEndpointUrl, context.GdsEndpointUrl))
         {
             throw new InvalidOperationException(
-                "The application and delivery configuration do not belong to this GDS endpoint. "
-                + "Reconnect to the registering GDS, refresh, or register the application with this GDS.");
+                "The application and delivery configuration do not belong to this GDS endpoint. " +
+                "Reconnect to the registering GDS, refresh, or register the application with this GDS.");
         }
         return new GdsIssuanceTarget(context, certificateTypeId, https);
     }
@@ -79,18 +79,18 @@ internal sealed class GdsIssuanceTarget
         if (!SameEndpoint(GdsEndpointUrl, endpointUrl))
         {
             throw new InvalidOperationException(
-                "The GDS endpoint changed. Refresh and select the application registered with this GDS "
-                + "before issuing.");
+                "The GDS endpoint changed. Refresh and select the application registered with this GDS " +
+                "before issuing.");
         }
     }
 
     private static bool SameEndpoint(string left, string right)
     {
-        return !string.IsNullOrWhiteSpace(left)
-            && !string.IsNullOrWhiteSpace(right)
-            && Uri.TryCreate(left, UriKind.Absolute, out Uri? leftUri)
-            && Uri.TryCreate(right, UriKind.Absolute, out Uri? rightUri)
-            && leftUri.Equals(rightUri);
+        return !string.IsNullOrWhiteSpace(left) &&
+            !string.IsNullOrWhiteSpace(right) &&
+            Uri.TryCreate(left, UriKind.Absolute, out Uri? leftUri) &&
+            Uri.TryCreate(right, UriKind.Absolute, out Uri? rightUri) &&
+            leftUri.Equals(rightUri);
     }
 
     private static RegisteredApplicationContext Snapshot(RegisteredApplicationContext context)

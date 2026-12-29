@@ -81,9 +81,10 @@ namespace Opc.Ua.WotCon.Bindings
                 throw new ArgumentException(
                     "The policy must be a complete standard policy URI.", nameof(securityPolicyUri));
             }
-            if (userIdentityToken.HasValue && userIdentityToken.Value is not (
-                UserTokenType.Anonymous or UserTokenType.UserName or
-                UserTokenType.Certificate or UserTokenType.IssuedToken))
+            if (userIdentityToken.HasValue &&
+                userIdentityToken.Value is not (
+                    UserTokenType.Anonymous or UserTokenType.UserName or
+                    UserTokenType.Certificate or UserTokenType.IssuedToken))
             {
                 throw new ArgumentOutOfRangeException(nameof(userIdentityToken));
             }
@@ -124,12 +125,14 @@ namespace Opc.Ua.WotCon.Bindings
         /// Gets whether the security mode, policy, and minimum security requirement are mutually compatible.
         /// </summary>
         internal bool IsConsistent =>
-            (!SecurityMode.HasValue || SecurityPolicyUri is null ||
-             ((SecurityMode == MessageSecurityMode.None) ==
-              (SecurityPolicyUri == PolicyPrefix + "None"))) &&
-            (MinimumSecurity is null || MinimumSecurity.Permits(
-                SecurityMode?.ToString() ?? MinimumSecurity.SecurityMode,
-                SecurityPolicyUri is null ? MinimumSecurity.SecurityPolicy : GetSecurityPolicyName(SecurityPolicyUri)));
+            (!SecurityMode.HasValue ||
+                SecurityPolicyUri is null ||
+                ((SecurityMode == MessageSecurityMode.None) ==
+                    (SecurityPolicyUri == PolicyPrefix + "None"))) &&
+            (MinimumSecurity is null ||
+                MinimumSecurity.Permits(
+                    SecurityMode?.ToString() ?? MinimumSecurity.SecurityMode,
+                    SecurityPolicyUri is null ? MinimumSecurity.SecurityPolicy : GetSecurityPolicyName(SecurityPolicyUri)));
 
         /// <summary>
         /// Determines whether an endpoint satisfies every exact channel constraint.
@@ -141,11 +144,13 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 throw new ArgumentNullException(nameof(endpoint));
             }
-            return IsConsistent && (!SecurityMode.HasValue || endpoint.SecurityMode == SecurityMode.Value) &&
+            return IsConsistent &&
+                (!SecurityMode.HasValue || endpoint.SecurityMode == SecurityMode.Value) &&
                 (SecurityPolicyUri is null ||
-                 string.Equals(endpoint.SecurityPolicyUri, SecurityPolicyUri, StringComparison.Ordinal)) &&
-                (MinimumSecurity is null || MinimumSecurity.Permits(
-                    endpoint.SecurityMode.ToString(), GetSecurityPolicyName(endpoint.SecurityPolicyUri)));
+                    string.Equals(endpoint.SecurityPolicyUri, SecurityPolicyUri, StringComparison.Ordinal)) &&
+                (MinimumSecurity is null ||
+                    MinimumSecurity.Permits(
+                        endpoint.SecurityMode.ToString(), GetSecurityPolicyName(endpoint.SecurityPolicyUri)));
         }
 
         /// <summary>

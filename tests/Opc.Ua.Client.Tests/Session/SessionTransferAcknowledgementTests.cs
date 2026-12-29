@@ -9,8 +9,8 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
-using Opc.Ua.Client.Tests.Stack.Client.Fakes;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Client.Tests.Stack.Client.Fakes;
 using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
 using SubscriptionNotificationMessage = Opc.Ua.Client.Subscriptions.SubscriptionNotificationMessage;
 
@@ -535,6 +535,8 @@ namespace Opc.Ua.Client.Tests
             }
 
             private readonly ConcurrentQueue<AcknowledgementOutcome> m_outcomes = new();
+
+
             private readonly TaskCompletionSource<bool> m_completed = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
         }

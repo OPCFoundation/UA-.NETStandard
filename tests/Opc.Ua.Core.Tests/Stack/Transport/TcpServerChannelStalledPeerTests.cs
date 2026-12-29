@@ -398,8 +398,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             private readonly ByteString m_payload;
             private readonly bool m_holdResponses;
+
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_requestCount;
         }
 

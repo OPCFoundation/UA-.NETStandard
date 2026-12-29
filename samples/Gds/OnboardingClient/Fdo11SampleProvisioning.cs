@@ -47,9 +47,12 @@ namespace OnboardingClientSample
                 Fdo11SampleRecord record = await JsonSerializer.DeserializeAsync(
                     input, Fdo11SampleRecordJsonContext.Default.Fdo11SampleRecord, ct).ConfigureAwait(false)
                     ?? throw new InvalidDataException("The initial provisioning record is missing.");
-                if (record.RecordId != recordId || record.State != "initial-installed" ||
-                    string.IsNullOrWhiteSpace(record.Provenance) || !record.AuthorizeReuse ||
-                    record.SecretId == Guid.Empty || !Path.IsPathFullyQualified(record.AttestationStore) ||
+                if (record.RecordId != recordId ||
+                    record.State != "initial-installed" ||
+                    string.IsNullOrWhiteSpace(record.Provenance) ||
+                    !record.AuthorizeReuse ||
+                    record.SecretId == Guid.Empty ||
+                    !Path.IsPathFullyQualified(record.AttestationStore) ||
                     string.IsNullOrWhiteSpace(record.AttestationThumbprint))
                 {
                     throw new InvalidDataException(

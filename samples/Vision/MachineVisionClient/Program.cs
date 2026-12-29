@@ -50,9 +50,10 @@ builder.Services.AddOpcUa().AddClient(options =>
 {
     options.ApplicationName = "MachineVisionClient";
     options.ApplicationUri = "urn:localhost:OPCFoundation:MachineVisionClient";
-    options.PkiRoot = builder.Configuration["pki"] ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "OPCFoundation", "MachineVisionClient", "pki");
+    options.PkiRoot = builder.Configuration["pki"] ??
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OPCFoundation", "MachineVisionClient", "pki");
     options.AutoAcceptUntrustedCertificates = insecure;
     options.Session = new ManagedSessionOptions
     {

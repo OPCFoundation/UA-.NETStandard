@@ -176,10 +176,10 @@ internal sealed class CommandRegistry : ObservableObject
     {
         command = null;
         string gesture = NormalizeShortcut(shortcut);
-        if (IsTextEditingShortcut(gesture)
-            || !m_shortcuts.TryGetValue(gesture, out CommandDescriptor? candidate)
-            || (isTextInput && !candidate.AllowInTextInput)
-            || !candidate.IsApplicable)
+        if (IsTextEditingShortcut(gesture) ||
+            !m_shortcuts.TryGetValue(gesture, out CommandDescriptor? candidate) ||
+            (isTextInput && !candidate.AllowInTextInput) ||
+            !candidate.IsApplicable)
         {
             return false;
         }

@@ -3,8 +3,8 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,7 +24,6 @@ namespace Opc.Ua.InformationModel.Tests
     [Category("BaseInfoCoreStructure")]
     public class BaseInfoCoreStructureComplianceTests : BaseInfoComplianceTestBase
     {
-
         private static readonly string[] s_keyValueFields = ["Key", "Value"];
 
         private List<ReferenceDescription>? m_instances;
@@ -162,8 +161,9 @@ namespace Opc.Ua.InformationModel.Tests
                 .And.Contain(ObjectIds.TypesFolder)
                 .And.Contain(ObjectIds.ViewsFolder));
             Assert.That(references.Any(r => r.IsForward &&
-                    r.ReferenceTypeId == ReferenceTypeIds.HasTypeDefinition &&
-                    ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris) == ObjectTypeIds.FolderType),
+
+                r.ReferenceTypeId == ReferenceTypeIds.HasTypeDefinition &&
+                ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris) == ObjectTypeIds.FolderType),
                 Is.True, "Root is a FolderType object.");
             Assert.That(references.Where(r => r.IsForward && r.NodeClass == NodeClass.Variable), Is.Empty,
                 "No Variables are present under Root.");
@@ -412,6 +412,8 @@ namespace Opc.Ua.InformationModel.Tests
             }
             return null;
         }
+
+
         [TestCase(DataTypes.Structure, DataTypes.StructureField)]
         [TestCase(DataTypes.Structure, DataTypes.DataTypeDefinition)]
         [Property("Compliance", "Base Info Type System | 003")]
@@ -793,7 +795,9 @@ namespace Opc.Ua.InformationModel.Tests
                 }
                 for (int i = 0; i < parentFields.Length; i++)
                 {
-                    if (fields[i].Name != parentFields[i].Name || fields[i].DataType != parentFields[i].DataType ||
+
+                    if (fields[i].Name != parentFields[i].Name ||
+                        fields[i].DataType != parentFields[i].DataType ||
                         fields[i].ValueRank != parentFields[i].ValueRank)
                     {
                         problems.Add($"{entry.Key} field {i} ({fields[i].Name}) differs from the supertype field {parentFields[i].Name}.");
@@ -1185,7 +1189,9 @@ namespace Opc.Ua.InformationModel.Tests
         {
             Dictionary<NodeId, NodeId> supertypes = await GetSupertypesAsync().ConfigureAwait(false);
             var structures = supertypes.Keys
-                .Where(t => t != DataTypeIds.Structure && t != DataTypeIds.Union &&
+
+                .Where(t => t != DataTypeIds.Structure &&
+                    t != DataTypeIds.Union &&
                     IsSubtypeOf(t, DataTypeIds.Structure, supertypes) &&
                     (t == DataTypeIds.OptionSet || !IsSubtypeOf(t, DataTypeIds.OptionSet, supertypes)))
                 .ToList();

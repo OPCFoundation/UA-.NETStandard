@@ -19,6 +19,7 @@ namespace UaLens.Views;
 internal sealed partial class RemoveItemDialog : Window
 {
     private readonly IReadOnlyList<MonitoredItemConfig> m_items;
+
     /// <summary>Suppresses the SelectAll ↔ List feedback loop.</summary>
     private bool m_syncing;
 

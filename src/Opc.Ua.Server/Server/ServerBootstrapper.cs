@@ -806,9 +806,13 @@ namespace Opc.Ua.Server
                 }
             }).ConfigureAwait(false);
 
-            const ShutdownStage consumers = ShutdownStage.RequestQueue | ShutdownStage.RoleBinding |
-                ShutdownStage.LifecyclePreparation | ShutdownStage.Subscriptions | ShutdownStage.Sessions |
-                ShutdownStage.ConfigurationWatcher | ShutdownStage.CertificateSubscription;
+            const ShutdownStage consumers = ShutdownStage.RequestQueue |
+                ShutdownStage.RoleBinding |
+                ShutdownStage.LifecyclePreparation |
+                ShutdownStage.Subscriptions |
+                ShutdownStage.Sessions |
+                ShutdownStage.ConfigurationWatcher |
+                ShutdownStage.CertificateSubscription;
             if ((progress.CompletedStages & consumers) != consumers)
             {
                 // Application registrations do not depend on session or subscription teardown; system managers,
@@ -843,7 +847,8 @@ namespace Opc.Ua.Server
                         }
                     }
                 }
-                const ShutdownStage internals = ShutdownStage.NodeManagers | ShutdownStage.Registration |
+                const ShutdownStage internals = ShutdownStage.NodeManagers |
+                    ShutdownStage.Registration |
                     ShutdownStage.Discovery;
                 if ((progress.CompletedStages & internals) == internals)
                 {

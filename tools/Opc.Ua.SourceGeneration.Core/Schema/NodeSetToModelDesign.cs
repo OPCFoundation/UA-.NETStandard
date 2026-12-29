@@ -533,7 +533,7 @@ namespace Opc.Ua.Schema.Model
         {
             return locale != null &&
                 (string.Equals(locale, "en", StringComparison.OrdinalIgnoreCase) ||
-                locale.StartsWith("en-", StringComparison.OrdinalIgnoreCase));
+                    locale.StartsWith("en-", StringComparison.OrdinalIgnoreCase));
         }
 
         private ReferenceTypeDesign? FindReferenceType(ExpandedNodeId targetId)
@@ -1969,8 +1969,8 @@ namespace Opc.Ua.Schema.Model
                     }
 
                     bool explicitReference = (ii.IsForward &&
-                            referenceTypeId == ReferenceTypeIds.Organizes &&
-                            target is ViewDesign) ||
+                        referenceTypeId == ReferenceTypeIds.Organizes &&
+                        target is ViewDesign) ||
                         targetId.NamespaceIndex != nodeId.NamespaceIndex ||
                         IsTypeOf(referenceTypeId, ReferenceTypeIds.NonHierarchicalReferences);
                     if (!explicitReference)
@@ -2901,8 +2901,8 @@ namespace Opc.Ua.Schema.Model
                                 : preferredName;
                         name = new XmlQualifiedName(
                             stem +
-                                suffix.ToString(CultureInfo.InvariantCulture) +
-                                "MethodType",
+                            suffix.ToString(CultureInfo.InvariantCulture) +
+                            "MethodType",
                             representative.SymbolicId.Namespace);
                         suffix++;
                     }
@@ -3585,7 +3585,6 @@ namespace Opc.Ua.Schema.Model
         /// Placeholder for the (unknown) local server at index 0 of the server
         /// table. The converter has no running server.
         /// </summary>
-
         private const string kLocalServerUri = "urn:opcfoundation.org:SourceGeneration:LocalServer";
 
         private static readonly string[] s_keywords =

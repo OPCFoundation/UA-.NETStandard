@@ -106,7 +106,6 @@ namespace Quickstarts.ReferenceServer
             AddressSpaceActivationContext activation,
             CancellationToken cancellationToken)
         {
-
             await m_semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {

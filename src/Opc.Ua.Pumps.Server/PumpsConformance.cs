@@ -51,7 +51,8 @@ namespace Opc.Ua.Pumps.Server
                 Add(units, pumps.TrueForAll(IsComplete), "Pump PumpType Mandatory Nodes");
                 Add(units, pumps.TrueForAll(pump =>
                     pump.Identification is { } identification &&
-                        IsComplete(identification) && HasReadAccess(identification)),
+                    IsComplete(identification) &&
+                    HasReadAccess(identification)),
                     "Pump Identification");
                 Add(units, pumps.TrueForAll(HasLegalPumpClass), "PumpClass Data");
                 Add(units, nodes.Exists(node => IsPumpType(node, ObjectTypes.InletConnectionPortType) ||
@@ -76,8 +77,9 @@ namespace Opc.Ua.Pumps.Server
                 }
                 NodeId diagnosticType = ExpandedNodeId.ToNodeId(
                     Di.ObjectTypeIds.DeviceHealthDiagnosticAlarmType, m_runtime.SystemContext.NamespaceUris);
-                Add(units, supervision.Count > 0 && supervision.TrueForAll(node =>
-                    HasAlarm(node, diagnosticType) && HasBoundAlarm(node, diagnosticType)),
+                Add(units, supervision.Count > 0 &&
+                    supervision.TrueForAll(node =>
+                        HasAlarm(node, diagnosticType) && HasBoundAlarm(node, diagnosticType)),
                     "Supervision Health Status");
                 return units.ToArrayOf();
             }
@@ -169,10 +171,12 @@ namespace Opc.Ua.Pumps.Server
                     }
                     continue;
                 }
-                if (!IsRegistered(actual) || actual.NodeClass != child.NodeClass ||
+                if (!IsRegistered(actual) ||
+                    actual.NodeClass != child.NodeClass ||
                     (!child.TypeDefinitionId.IsNull &&
                         !m_runtime.SystemContext.TypeTable.IsTypeOf(actual.TypeDefinitionId, child.TypeDefinitionId)) ||
-                    (child is BaseVariableState expected && actual is BaseVariableState variable &&
+                    (child is BaseVariableState expected &&
+                        actual is BaseVariableState variable &&
                         (!m_runtime.SystemContext.TypeTable.IsTypeOf(variable.DataType, expected.DataType) ||
                             !ValueRanks.IsValid(variable.ValueRank, expected.ValueRank))) ||
                     !HasMandatoryChildren(child, actual))
@@ -194,9 +198,11 @@ namespace Opc.Ua.Pumps.Server
                 new QualifiedName(BrowseNames.Design, m_runtime.NamespaceIndices.Pumps));
             return design?.FindChild(m_runtime.SystemContext,
                 new QualifiedName(BrowseNames.PumpClass, m_runtime.NamespaceIndices.Pumps))
-                is BaseVariableState variable && IsRegistered(variable) &&
+                is BaseVariableState variable &&
+                IsRegistered(variable) &&
                 StatusCode.IsGood(variable.StatusCode) &&
-                variable.WrappedValue.TryGetValue(out DeviceTypeEnum value) && (int)value is >= 0 and <= 6;
+                variable.WrappedValue.TryGetValue(out DeviceTypeEnum value) &&
+                (int)value is >= 0 and <= 6;
         }
 
         /// <summary>
@@ -223,7 +229,8 @@ namespace Opc.Ua.Pumps.Server
         private bool HasPumpBaseProfile()
         {
             ArrayOf<PumpState> pumps = m_runtime.Pumps;
-            if (m_runtime.IsDisposed || pumps.IsEmpty ||
+            if (m_runtime.IsDisposed ||
+                pumps.IsEmpty ||
                 !HasServerProfiles(PumpBaseServerProfilePrerequisites))
             {
                 return false;
@@ -462,7 +469,8 @@ namespace Opc.Ua.Pumps.Server
                 }
                 NodeId target = ExpandedNodeId.ToNodeId(reference.TargetId, m_runtime.SystemContext.NamespaceUris);
                 if (m_runtime.Manager.FindPredefinedNode(target) is AlarmConditionState alarm &&
-                    alarm.InputNode is { } input && input.Value == source.NodeId &&
+                    alarm.InputNode is { } input &&
+                    input.Value == source.NodeId &&
                     m_runtime.SystemContext.TypeTable.IsTypeOf(alarm.TypeDefinitionId, requiredType))
                 {
                     return true;

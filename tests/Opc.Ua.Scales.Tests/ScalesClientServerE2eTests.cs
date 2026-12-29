@@ -2050,7 +2050,9 @@ namespace Opc.Ua.Scales.Tests
             options.IncludeUnsecurePolicyNone = true;
             options.EndpointUrls.Clear();
             s_endpointUrl = "opc.tcp://localhost:" +
-                GetAvailablePort().ToString(CultureInfo.InvariantCulture) + "/" + applicationName;
+                GetAvailablePort().ToString(CultureInfo.InvariantCulture) +
+                "/" +
+                applicationName;
             options.EndpointUrls.Add(s_endpointUrl);
         }
 

@@ -479,7 +479,8 @@ namespace Opc.Ua.Interop.Tests
                 return;
             }
             StatusCode status = added.Results[0].StatusCode;
-            if (status == StatusCodes.BadServiceUnsupported || status == StatusCodes.BadNotSupported ||
+            if (status == StatusCodes.BadServiceUnsupported ||
+                status == StatusCodes.BadNotSupported ||
                 status == StatusCodes.BadNotImplemented)
             {
                 Assert.Inconclusive("The server does not support NodeManagement: " + status);

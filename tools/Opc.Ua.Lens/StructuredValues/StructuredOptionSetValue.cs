@@ -105,7 +105,8 @@ internal sealed class StructuredOptionSetValue
             bool set = m_structure is null
                 ? (m_number & (1UL << index)) != 0
                 : GetBit(m_structure.Value, index);
-            bool valid = m_structure is null || m_structure.ValidBits.IsEmpty ||
+            bool valid = m_structure is null ||
+                m_structure.ValidBits.IsEmpty ||
                 GetBit(m_structure.ValidBits, index);
             return new StructuredOptionBit(
                 index, field.Name ?? field.DisplayName.Text ?? $"Bit {index}", set, valid);

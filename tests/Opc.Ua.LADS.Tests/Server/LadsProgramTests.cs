@@ -546,11 +546,20 @@ namespace Opc.Ua.LADS.Tests.Server
         [TestCase(" \t")]
         public void TemplateContentPreservesTrailingRecordWhitespace(string ending)
         {
-            string text = "step; Spin ;1" + ending + "\n"
-                + "set; Door ;true" + ending + "\n"
-                + "set;Other;false" + ending + "\n"
-                + "set;Mode;u2" + ending + "\n"
-                + "set;Speed;1.5" + ending;
+            string text = "step; Spin ;1" +
+                ending +
+                "\n" +
+                "set; Door ;true" +
+                ending +
+                "\n" +
+                "set;Other;false" +
+                ending +
+                "\n" +
+                "set;Mode;u2" +
+                ending +
+                "\n" +
+                "set;Speed;1.5" +
+                ending;
             LadsProgramTemplate parsed = LadsProgramTemplate.Parse(
                 "Legacy", ByteString.From(Encoding.UTF8.GetBytes(text)));
 

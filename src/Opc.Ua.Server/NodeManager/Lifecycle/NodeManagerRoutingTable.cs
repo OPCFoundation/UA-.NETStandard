@@ -1323,7 +1323,7 @@ namespace Opc.Ua.Server
                     {
                         RoutingOwner entry = entries[ii];
                         if ((registered.TryGetValue(entry.Generation, out RoutingOwner? owner) ||
-                                (entry.IsRouteOnly && registeredKeys.TryGetValue(entry.LookupKey, out owner))) &&
+                            (entry.IsRouteOnly && registeredKeys.TryGetValue(entry.LookupKey, out owner))) &&
                             !ReferenceEquals(owner, entry))
                         {
                             normalized ??= (RoutingOwner[])entries.Clone();

@@ -334,7 +334,7 @@ namespace Opc.Ua.Encoders
                     }
                     if (variant.IsNull &&
                         (encoder.EncodingType == EncodingType.Binary ||
-                        (encoder.EncodingType == EncodingType.Xml && !property.TypeInfo.IsMatrix)))
+                            (encoder.EncodingType == EncodingType.Xml && !property.TypeInfo.IsMatrix)))
                     {
                         variant = Variant.CreateDefault(property.TypeInfo);
                     }

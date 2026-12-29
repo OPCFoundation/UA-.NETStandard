@@ -871,7 +871,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 async () => await receive.ConfigureAwait(false)))!;
             Assert.That(
                 ex is SocketException ||
-                    (ex is ServiceResultException sre && sre.StatusCode == StatusCodes.BadConnectionClosed),
+                (ex is ServiceResultException sre && sre.StatusCode == StatusCodes.BadConnectionClosed),
                 Is.True,
                 ex.ToString());
 

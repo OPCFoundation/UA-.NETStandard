@@ -317,7 +317,8 @@ namespace Opc.Ua.Server.Historian
             lock (m_lock)
             {
                 if (m_disposed ||
-                    (attemptedOwner is not null && m_sessionOwner is not null &&
+                    (attemptedOwner is not null &&
+                        m_sessionOwner is not null &&
                         !ReferenceEquals(attemptedOwner, m_sessionOwner)))
                 {
                     return;

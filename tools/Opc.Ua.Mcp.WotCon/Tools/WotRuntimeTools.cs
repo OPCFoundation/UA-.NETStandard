@@ -759,9 +759,12 @@ namespace Opc.Ua.Mcp.Tools
                         JsonValue.Create(step.IncludeSubtypes));
                     steps.Add(canonicalStep);
                 }
-                string resource = "object=" + receiverId +
-                    ";browsePath=" + Uri.EscapeDataString(path.AnchorId) +
-                    "|" + Uri.EscapeDataString(steps.ToJsonString());
+                string resource = "object=" +
+                    receiverId +
+                    ";browsePath=" +
+                    Uri.EscapeDataString(path.AnchorId) +
+                    "|" +
+                    Uri.EscapeDataString(steps.ToJsonString());
                 WotRuntimeJson.Text(resource, 2048);
                 return resource;
             }

@@ -221,7 +221,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ArrayOf<NodeState> extended = extendedNodes.ToArrayOf();
             _ = new DeviceRegistrarAuditReporter(new Mock<IServerInternal>().Object, context, extended);
             BaseObjectTypeState[] restricted = extendedNodes.OfType<BaseObjectTypeState>()
-                .Where(t => t.NodeId == baseId || t.SuperTypeId == baseId ||
+                .Where(t => t.NodeId == baseId ||
+                    t.SuperTypeId == baseId ||
                     t.NodeId == customType.NodeId).ToArray();
             Assert.That(restricted, Has.Length.GreaterThanOrEqualTo(4));
             foreach (BaseObjectTypeState type in restricted)

@@ -507,7 +507,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 ? ["urn:B", "urn:A"]
                 : ["urn:A", "urn:B"];
             ushort receiverNamespaceIndex = checked((ushort)(Array.IndexOf(
-                sessionNamespaces, "urn:B") + 1));
+                sessionNamespaces, "urn:B") +
+                1));
             Mock<ISession> session = CreatePublishedReceiverSession(
                 [ownerA, ownerB],
                 namespaceUris: sessionNamespaces,

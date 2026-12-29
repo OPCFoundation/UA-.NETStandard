@@ -238,7 +238,8 @@ namespace Opc.Ua.Redundancy.Server
             {
                 throw new ArgumentNullException(nameof(condition));
             }
-            if (condition.NodeId.IsNull || condition.BranchId is not { Value.IsNull: true } ||
+            if (condition.NodeId.IsNull ||
+                condition.BranchId is not { Value.IsNull: true } ||
                 condition.Acknowledge is not { } acknowledge)
             {
                 throw new ArgumentException("Expected an initialized, addressable condition trunk.", nameof(condition));

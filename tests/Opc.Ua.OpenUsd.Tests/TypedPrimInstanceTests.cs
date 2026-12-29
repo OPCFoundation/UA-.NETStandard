@@ -187,13 +187,14 @@ namespace Opc.Ua.OpenUsd.Tests
         }
 
         private static readonly string[] s_stringValues1 = ["points"];
+
         private static readonly string[] s_stringValues2 =
         [
             "/World",
             "/World/Ball",
             "/World/Box",
             "/World/Mat",
-            "/World/Mat/Surface",
+            "/World/Mat/Surface"
         ];
     }
 }

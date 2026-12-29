@@ -442,7 +442,8 @@ namespace Opc.Ua.Types.Tests.Wot
                             ["type"] = "number",
                             ["forms"] = new JsonArray(new JsonObject
                             {
-                                ["href"] = "https://example.test/value", ["op"] = "readproperty"
+                                ["href"] = "https://example.test/value",
+                                ["op"] = "readproperty"
                             })
                         }
                     }

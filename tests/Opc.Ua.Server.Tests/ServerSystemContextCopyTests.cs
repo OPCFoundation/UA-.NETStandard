@@ -272,7 +272,6 @@ namespace Opc.Ua.Server.Tests
             foreach (FieldInfo field in values.GetType().GetFields(
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
             {
-
                 Assert.That(
                     field.GetValue(values),
                     Is.Not.Null.And.Not.EqualTo(DefaultOf(field.FieldType)),

@@ -63,7 +63,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             for (int i = 0; i < matchingTicket.Authorities.Count; i++)
             {
                 CertificateAuthorityType? authority = matchingTicket.Authorities[i];
-                if (authority == null || authority.AuthorityCertificate.IsEmpty ||
+                if (authority == null ||
+                    authority.AuthorityCertificate.IsEmpty ||
                     !IsExactCertificateDer(authority.AuthorityCertificate))
                 {
                     return false;

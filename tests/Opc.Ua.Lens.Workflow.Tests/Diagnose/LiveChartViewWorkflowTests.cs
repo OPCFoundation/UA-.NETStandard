@@ -87,8 +87,9 @@ public sealed class LiveChartViewWorkflowTests
     [
         "p50",
         "p95",
-        "p99",
+        "p99"
     ];
+
     private static readonly string[] s_performanceHistogramConfiguresFiniteOverflowSlotAndDistinctPeExpected2 =
     [
         "1µs",
@@ -98,8 +99,9 @@ public sealed class LiveChartViewWorkflowTests
         "10ms",
         "100ms",
         "1s",
-        "10s+",
+        "10s+"
     ];
+
     private static readonly string[] s_benchChartPlacesOnlyCpuAndMemoryOnResourceAxisAndKeepsAllThroExpected =
     [
         "1s rate",
@@ -107,6 +109,6 @@ public sealed class LiveChartViewWorkflowTests
         "30s rate",
         "60s rate",
         "CPU %",
-        "Mem MB",
+        "Mem MB"
     ];
 }

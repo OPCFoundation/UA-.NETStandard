@@ -4,8 +4,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Tests
 {
@@ -29,7 +29,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 ")",
                 string.Empty,
                 "def Xform \"P\"",
-                "{",
+                "{"
             };
             lines.AddRange(bodyLines);
             lines.Add("}");

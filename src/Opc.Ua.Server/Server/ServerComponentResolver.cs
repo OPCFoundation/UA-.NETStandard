@@ -78,7 +78,9 @@ namespace Opc.Ua.Server
             IPushConfigurationAuthorization? pushAuthorization =
                 services.GetService<IPushConfigurationAuthorization>();
 
-            if (options == null && resetProvider == null && configurationFileProvider == null &&
+            if (options == null &&
+                resetProvider == null &&
+                configurationFileProvider == null &&
                 pushAuthorization == null)
             {
                 return null;
@@ -286,9 +288,12 @@ namespace Opc.Ua.Server
                 m_services.GetService<AliasNameServerOptions>() ??
                 m_services.GetService<IOptions<AliasNameServerOptions>>()?.Value;
 
-            return coordinator != null || pendingKeyStore != null || keyGenerator != null ||
-                    trustListEffectHandler != null || serverConfigurationOptions != null ||
-                    aliasNameOptions != null
+            return coordinator != null ||
+                pendingKeyStore != null ||
+                keyGenerator != null ||
+                trustListEffectHandler != null ||
+                serverConfigurationOptions != null ||
+                aliasNameOptions != null
                 ? new MainNodeManagerFactory(
                     configuration,
                     server,

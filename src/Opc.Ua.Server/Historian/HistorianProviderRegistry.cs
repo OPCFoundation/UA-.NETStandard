@@ -1535,13 +1535,18 @@ namespace Opc.Ua.Server.Historian
         private readonly NodeIdDictionary<long> m_nodeRegistrationOrder = [];
         private readonly Dictionary<string, long> m_namespaceRegistrationOrder = new(StringComparer.Ordinal);
         private readonly NodeIdDictionary<List<OwnedProviderBinding>> m_ownedNodes = [];
+
         private readonly Dictionary<string, List<OwnedProviderBinding>> m_ownedNamespaces =
             new(StringComparer.Ordinal);
+
         private readonly List<OwnedProviderBinding> m_ownedDefaults = [];
+
         private readonly Dictionary<object, OwnedRegistrationSet> m_ownedRegistrations =
             new(RefEqualityComparer.Default);
+
         private readonly Dictionary<IHistorianProvider, HashSet<object>> m_stagedProviderOwners =
             new(RefEqualityComparer.Default);
+
         private readonly HashSet<IHistorianProvider> m_providers = new(RefEqualityComparer.Default);
         private readonly HashSet<IHistorianProvider> m_ownedProviders = new(RefEqualityComparer.Default);
         private IHistorianProvider? m_default;

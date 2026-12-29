@@ -619,6 +619,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
               "Time":"2026-08-01T12:00:00Z","ReceiveTime":"2026-08-01T12:00:01Z","Message":"Hot","Severity":700
             }
             """;
+
         private static readonly TimeSpan s_timeout = TimeSpan.FromSeconds(10);
     }
 }

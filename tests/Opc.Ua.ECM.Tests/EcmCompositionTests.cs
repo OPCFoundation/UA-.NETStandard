@@ -10,8 +10,8 @@ using NUnit.Framework;
 using Opc.Ua.Di;
 using Opc.Ua.Di.Server;
 using Opc.Ua.Di.Server.Hosting;
-using Opc.Ua.ECM.Server;
 using Opc.Ua.ECM.Client;
+using Opc.Ua.ECM.Server;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Tests;
 

@@ -119,7 +119,8 @@ namespace Opc.Ua.Server
         {
             m_failure = null;
             return await ContainsNodeAsync(context, source.NodeId, source, true, cancellationToken)
-                .ConfigureAwait(false) || NotFound();
+                .ConfigureAwait(false) ||
+                NotFound();
         }
 
         private async ValueTask<bool> ContainsTargetAsync(
@@ -143,7 +144,8 @@ namespace Opc.Ua.Server
             await ExpandSourceAsync(context, source, cancellationToken).ConfigureAwait(false);
             m_failure = null;
             return await ContainsNodeAsync(context, targetId, target, false, cancellationToken)
-                .ConfigureAwait(false) || NotFound();
+                .ConfigureAwait(false) ||
+                NotFound();
         }
 
         /// <summary>

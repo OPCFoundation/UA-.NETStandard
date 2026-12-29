@@ -74,9 +74,12 @@ namespace Opc.Ua.XRegistry.Client
                 FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result))
             {
                 ArrayOf<Variant> outputs = result.OutputArguments;
-                if (outputs.Count > nodeIndex && outputs.Count > handleIndex &&
-                    outputs[nodeIndex].TryGetValue(out NodeId id) && !id.IsNull &&
-                    outputs[handleIndex].TryGetValue(out uint handle) && handle != 0)
+                if (outputs.Count > nodeIndex &&
+                    outputs.Count > handleIndex &&
+                    outputs[nodeIndex].TryGetValue(out NodeId id) &&
+                    !id.IsNull &&
+                    outputs[handleIndex].TryGetValue(out uint handle) &&
+                    handle != 0)
                 {
                     await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(Owner, id, handle, failure)
                         .ConfigureAwait(false);

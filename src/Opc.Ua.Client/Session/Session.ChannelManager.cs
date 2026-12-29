@@ -326,7 +326,8 @@ namespace Opc.Ua.Client
             // one used for the original SecureChannel; a rotated certificate would
             // make ActivateSession transfer fail (Bad_SecurityChecksFailed), so the
             // Session must be recreated instead of reactivated.
-            return !sessionClientCertificate.IsEmpty && !certificate.IsEmpty &&
+            return !sessionClientCertificate.IsEmpty &&
+                !certificate.IsEmpty &&
                 !sessionClientCertificate.Span.SequenceEqual(certificate);
         }
 

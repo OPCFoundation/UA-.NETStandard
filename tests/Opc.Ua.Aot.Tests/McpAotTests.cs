@@ -127,7 +127,8 @@ namespace Opc.Ua.Aot.Tests
         {
             return AppContext.TryGetSwitch(
                 "System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault",
-                out bool enabled) && enabled;
+                out bool enabled) &&
+                enabled;
         }
 
         private static IReadOnlyList<McpServerTool> ResolveTools(IServiceCollection services)

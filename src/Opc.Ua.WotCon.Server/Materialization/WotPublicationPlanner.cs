@@ -69,7 +69,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             var edges = closures.ToList().SelectMany(closure => closure.Dependencies).ToImmutableArray();
             foreach (WotDependencyClosure closure in closures)
             {
-                if (atomicity == WoTAtomicityEnum.PerClosure || closure.HasCycle ||
+                if (atomicity == WoTAtomicityEnum.PerClosure ||
+                    closure.HasCycle ||
                     previous.Contains(owner => owner.ActivationXids.Contains(xid =>
                         closure.ActivationMembers.Contains(member => member.Xid == xid))))
                 {
@@ -160,8 +161,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ImmutableArray<WotResource> roots = members.Where(member => partition.Root(member.Xid) == member.Xid)
                 .ToImmutableArray();
             ImmutableArray<WotDependency> condensed = edges
-                .Where(edge => edge.Resolved && edge.TargetXid is { } target &&
-                    partition.Contains(edge.SourceXid) && partition.Contains(target) &&
+                .Where(edge => edge.Resolved &&
+                    edge.TargetXid is { } target &&
+                    partition.Contains(edge.SourceXid) &&
+                    partition.Contains(target) &&
                     partition.Root(edge.SourceXid) != partition.Root(target))
                 .Select(edge => new WotDependency(
                     partition.Root(edge.SourceXid), edge.TargetHref, partition.Root(edge.TargetXid!),

@@ -50,8 +50,11 @@ public sealed class CommissioningDialogTests
                 var view = new PubSubView { DataContext = plugin };
                 var owner = new Window
                 {
-                    Title = "UaLens - Commissioning regression", Width = 1000, Height = 750,
-                    ShowInTaskbar = false, Content = view
+                    Title = "UaLens - Commissioning regression",
+                    Width = 1000,
+                    Height = 750,
+                    ShowInTaskbar = false,
+                    Content = view
                 };
                 owner.Show();
                 try

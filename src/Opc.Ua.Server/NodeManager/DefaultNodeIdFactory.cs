@@ -541,8 +541,8 @@ namespace Opc.Ua.Server
                 return false;
             }
 
-            return node is not BaseInstanceState { Parent: { } parent }
-                || !parent.NodeId.IsNull;
+            return node is not BaseInstanceState { Parent: { } parent } ||
+                !parent.NodeId.IsNull;
         }
 
         /// <summary>
@@ -1252,10 +1252,10 @@ namespace Opc.Ua.Server
         /// </summary>
         private static uint ToIdentifier(ReadOnlySpan<byte> hash)
         {
-            uint identifier = ((uint)hash[0] << 24)
-                | ((uint)hash[1] << 16)
-                | ((uint)hash[2] << 8)
-                | hash[3];
+            uint identifier = ((uint)hash[0] << 24) |
+                ((uint)hash[1] << 16) |
+                ((uint)hash[2] << 8) |
+                hash[3];
 
             // identifier 0 is the null NodeId, so it can never be minted.
             return identifier != 0 ? identifier : uint.MaxValue;

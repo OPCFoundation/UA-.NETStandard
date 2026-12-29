@@ -215,7 +215,8 @@ namespace Opc.Ua.PubSub.Redundancy
         {
             lock (m_grantGate)
             {
-                return m_grants.TryGetValue(lease.LeaseKey, out PubSubLease held) && held == lease &&
+                return m_grants.TryGetValue(lease.LeaseKey, out PubSubLease held) &&
+                    held == lease &&
                     m_grants.Remove(lease.LeaseKey);
             }
         }
@@ -321,7 +322,8 @@ namespace Opc.Ua.PubSub.Redundancy
 
             int version = BinaryPrimitives.ReadInt32LittleEndian(span[..4]);
             int ownerLength = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(4, 4));
-            if (ownerLength < 0 || ownerLength > s_maxOwnerLength ||
+            if (ownerLength < 0 ||
+                ownerLength > s_maxOwnerLength ||
                 version is not (s_legacyEncodingVersion or s_encodingVersion))
             {
                 throw InvalidLease();

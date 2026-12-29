@@ -345,8 +345,13 @@ namespace Opc.Ua.MachineTool.Server
             };
             WmtpFeatures features = resolved.Features;
             bool commands = m_definitions.Count != 0 ||
-                (features & (WmtpFeatures.Calibration | WmtpFeatures.DeviceTime | WmtpFeatures.Firmware |
-                    WmtpFeatures.License | WmtpFeatures.WorkRecords | WmtpFeatures.ServiceRecords)) != 0;
+                (features &
+                    (WmtpFeatures.Calibration |
+                    WmtpFeatures.DeviceTime |
+                    WmtpFeatures.Firmware |
+                        WmtpFeatures.License |
+                    WmtpFeatures.WorkRecords |
+                    WmtpFeatures.ServiceRecords)) != 0;
             if ((commands && resolved.Authorization == null) ||
                 (m_definitions.Count != 0 && resolved.Measurements == null) ||
                 ((features & WmtpFeatures.Calibration) != 0 && resolved.Calibration == null) ||

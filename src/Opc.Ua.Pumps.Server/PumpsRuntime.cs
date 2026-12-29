@@ -225,8 +225,9 @@ namespace Opc.Ua.Pumps.Server
                     throw;
                 }
 
-                if (m_options.OrganizeIntoMachinesFolder && !Manager.TryOrganizeUnder(
-                    ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, SystemContext.NamespaceUris), pump))
+                if (m_options.OrganizeIntoMachinesFolder &&
+                    !Manager.TryOrganizeUnder(
+                        ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, SystemContext.NamespaceUris), pump))
                 {
                     m_logger.MachinesFolderUnavailable(browseName.Name);
                 }
@@ -418,9 +419,10 @@ namespace Opc.Ua.Pumps.Server
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNodeManager.DiNamespaceUri,
                 SystemContext.NamespaceUris));
-            return deviceSet ?? throw ServiceResultException.Create(
-                StatusCodes.BadConfigurationError,
-                "The Device Integration DeviceSet is not available.");
+            return deviceSet ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The Device Integration DeviceSet is not available.");
         }
 
         /// <summary>

@@ -193,8 +193,8 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 result.Errors.Any(error =>
                     error.StatusCode == StatusCodes.BadCertificateIssuerTimeInvalid ||
                     error.StatusCode == StatusCodes.BadCertificateTimeInvalid) ||
-                    result.StatusCode == StatusCodes.BadCertificateIssuerTimeInvalid ||
-                    result.StatusCode == StatusCodes.BadCertificateTimeInvalid,
+                result.StatusCode == StatusCodes.BadCertificateIssuerTimeInvalid ||
+                result.StatusCode == StatusCodes.BadCertificateTimeInvalid,
                 Is.True,
                 "An expired authority must not be accepted without valid signing-timestamp evidence.");
         }
@@ -366,8 +366,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
 
         private static readonly DateTime s_validFrom =
             new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private static readonly DateTime s_validTo =
             new(2090, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private ITelemetryContext m_telemetry = null!;
     }
 }

@@ -477,7 +477,9 @@ namespace UaLens.Diagnostics.Capture
             {
                 await replay.StartAsync(new StartCaptureRequest
                 {
-                    Source = CaptureSourceKind.Replay, PcapFilePath = path, RequireCompleteReplay = true
+                    Source = CaptureSourceKind.Replay,
+                    PcapFilePath = path,
+                    RequireCompleteReplay = true
                 }, token).ConfigureAwait(false);
                 await foreach (CaptureFrame frame in replay.ReadCapturedFramesAsync(limits.MaxFrames + 1L, token)
                     .ConfigureAwait(false))
@@ -626,7 +628,9 @@ namespace UaLens.Diagnostics.Capture
         {
             return DiagnosticCaptureSnapshot.Empty with
             {
-                Id = Guid.NewGuid(), Kind = kind, Phase = DiagnosticCapturePhase.Starting,
+                Id = Guid.NewGuid(),
+                Kind = kind,
+                Phase = DiagnosticCapturePhase.Starting,
                 Status = "Starting the explicitly authorized recording or offline replay."
             };
         }

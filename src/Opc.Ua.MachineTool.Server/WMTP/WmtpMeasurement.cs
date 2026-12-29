@@ -140,7 +140,8 @@ namespace Opc.Ua.MachineTool.Server
                     return new DataValue(Variant.Null, StatusCodes.BadWaitingForInitialData);
                 }
                 DataValue sample = reading.Value;
-                if (StatusCode.IsGood(sample.StatusCode) && !sample.SourceTimestamp.IsNull &&
+                if (StatusCode.IsGood(sample.StatusCode) &&
+                    !sample.SourceTimestamp.IsNull &&
                     DateTimeUtc.From(m_peripheral.TimeProvider.GetUtcNow()) - sample.SourceTimestamp >
                         m_definition.StaleAfter)
                 {

@@ -47,7 +47,8 @@ namespace Opc.Ua.Extrusion.Client
                 throw new ArgumentNullException(nameof(device));
             }
             var blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw Missing("MachineryBuildingBlocks");
+                .ConfigureAwait(false) ??
+                throw Missing("MachineryBuildingBlocks");
             NodeId node = await ClientModelAccess.ResolveAsync(
                 blocks, Machinery.Namespaces.Machinery, Machinery.BrowseNames.MachineryItemState, cancellationToken)
                 .ConfigureAwait(false);
@@ -68,7 +69,8 @@ namespace Opc.Ua.Extrusion.Client
                 throw new ArgumentNullException(nameof(device));
             }
             var blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw Missing("MachineryBuildingBlocks");
+                .ConfigureAwait(false) ??
+                throw Missing("MachineryBuildingBlocks");
             NodeId node = await ClientModelAccess.ResolveAsync(
                 blocks, Machinery.Namespaces.Machinery, Machinery.BrowseNames.MachineryOperationMode, cancellationToken)
                 .ConfigureAwait(false);
@@ -90,7 +92,7 @@ namespace Opc.Ua.Extrusion.Client
             }
             ProductionDatasetManagementTypeClient management = await device.GetProductionDatasetManagementAsync(
                 device.Telemetry, cancellationToken).ConfigureAwait(false)
-                    ?? throw Missing("ProductionDatasetManagement");
+                ?? throw Missing("ProductionDatasetManagement");
             return new ProductionDatasetClient(
                 ClientModelAccess.RequireSession(device), management.ObjectId);
         }
@@ -107,7 +109,8 @@ namespace Opc.Ua.Extrusion.Client
                 throw new ArgumentNullException(nameof(device));
             }
             MaintenanceTypeClient maintenance = await device.GetMaintenanceAsync(
-                device.Telemetry, cancellationToken).ConfigureAwait(false) ?? throw Missing("Maintenance");
+                device.Telemetry, cancellationToken).ConfigureAwait(false) ??
+                throw Missing("Maintenance");
             await maintenance.ResetAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -133,8 +136,9 @@ namespace Opc.Ua.Extrusion.Client
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Require(notifier);
-            IStreamingSubscription effective = streaming ?? (Session as ManagedSession)?.DefaultStreaming ??
-                throw new InvalidOperationException("Supply a streaming subscription or use a ManagedSession.");
+            IStreamingSubscription effective = streaming ??
+                (Session as ManagedSession)?.DefaultStreaming ??
+                    throw new InvalidOperationException("Supply a streaming subscription or use a ManagedSession.");
             var registry = new EventRecordDecoderRegistry();
             registry.TryRegister(Opc.Ua.ObjectTypeIds.BaseEventType,
                 BaseEventTypeRecord.Decoder.StandardFields, BaseEventTypeRecord.Decoder.Decode);
@@ -160,7 +164,9 @@ namespace Opc.Ua.Extrusion.Client
             {
                 Variant[] fields = notification.Fields.Span.ToArray();
                 EventRecord? decoded = registry.Decode(fields);
-                if (decoded == null && eventTypeIndex >= 0 && eventTypeIndex < fields.Length &&
+                if (decoded == null &&
+                    eventTypeIndex >= 0 &&
+                    eventTypeIndex < fields.Length &&
                     fields[eventTypeIndex].TryGetValue(out NodeId type))
                 {
                     var visited = new HashSet<NodeId>();

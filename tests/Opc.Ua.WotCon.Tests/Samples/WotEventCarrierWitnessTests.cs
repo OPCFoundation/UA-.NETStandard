@@ -117,8 +117,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     "Pump2.CavitationAlarm",
                     StringComparison.Ordinal)),
                 Is.True,
-                "A diagnostic must name the identity the carrier states: "
-                + string.Join("; ", result.Diagnostics.Select(d => d.ToString())));
+                "A diagnostic must name the identity the carrier states: " +
+                string.Join("; ", result.Diagnostics.Select(d => d.ToString())));
         }
 
         /// <summary>

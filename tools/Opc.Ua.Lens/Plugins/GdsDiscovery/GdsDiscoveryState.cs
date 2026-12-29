@@ -43,8 +43,9 @@ internal sealed partial class GdsDiscoveryPlugin : IWorkspaceState
         {
             foreach (DiscoveryNode child in custom.Children)
             {
-                if (!child.IsFavorite && child.Endpoint is not null
-                    && !string.IsNullOrEmpty(child.EndpointUrl))
+                if (!child.IsFavorite &&
+                    child.Endpoint is not null &&
+                    !string.IsNullOrEmpty(child.EndpointUrl))
                 {
                     state.CustomUrls.Add(child.EndpointUrl);
                 }

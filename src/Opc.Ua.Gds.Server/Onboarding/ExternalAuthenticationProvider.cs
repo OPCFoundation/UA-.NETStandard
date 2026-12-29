@@ -181,7 +181,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             DeviceRegistrarExternalAuthenticationResult result,
             ArrayOf<string> certificateUris)
         {
-            if (result == null || result.Decision?.Application == null ||
+            if (result == null ||
+                result.Decision?.Application == null ||
                 string.IsNullOrEmpty(result.ProductInstanceUri) ||
                 !certificateUris.Contains(result.ProductInstanceUri) ||
                 !certificateUris.Contains(result.Decision.Application.ApplicationUri ?? string.Empty) ||

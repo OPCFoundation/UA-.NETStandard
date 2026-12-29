@@ -182,8 +182,10 @@ namespace Opc.Ua.Server
                 {
                     groupNode = groups.DefaultApplicationGroup;
                 }
-                if (groupNode?.TrustList == null || groupNode.NodeId.IsNull ||
-                    groupNode.NodeId.NamespaceIndex == 0 || !groupIds.Add(groupNode.NodeId) ||
+                if (groupNode?.TrustList == null ||
+                    groupNode.NodeId.IsNull ||
+                    groupNode.NodeId.NamespaceIndex == 0 ||
+                    !groupIds.Add(groupNode.NodeId) ||
                     groupNode.TrustList.NodeId.NamespaceIndex == 0)
                 {
                     throw new ArgumentException("Application certificate groups require distinct own-namespace ids.",
@@ -443,7 +445,8 @@ namespace Opc.Ua.Server
         internal bool IsServing => binding.IsServing;
 
         internal bool HasOutstandingWork =>
-            engine.Coordinator.IsTransactionActive || engine.Coordinator.HasOpenTrustListWriter ||
+            engine.Coordinator.IsTransactionActive ||
+            engine.Coordinator.HasOpenTrustListWriter ||
             File?.HasOutstandingAttachmentWork == true ||
             groups.Any(pair => pair.Node.TrustList?.Handle is TrustList { HasOpenHandles: true });
 

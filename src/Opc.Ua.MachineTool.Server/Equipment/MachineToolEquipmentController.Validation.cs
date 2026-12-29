@@ -49,7 +49,8 @@ namespace Opc.Ua.MachineTool.Server
             }
             MachineToolEquipmentObservation equipment = snapshot.Equipment ??
                 throw Invalid("The enabled equipment inventory requires an explicit provider observation.");
-            if (Observation != null && !Has(MachineToolFeatures.DynamicTools) &&
+            if (Observation != null &&
+                !Has(MachineToolFeatures.DynamicTools) &&
                 !SameOrder(Observation.Equipment!.Tools, equipment.Tools))
             {
                 throw Invalid("A static tool inventory cannot add, remove or reorder tool slots.");
@@ -78,7 +79,8 @@ namespace Opc.Ua.MachineTool.Server
             Text(tool.Key, true);
             Text(tool.Name, false);
             Text(tool.Identifier, false);
-            if (!keys.Add(tool.Key) || keys.Count > m_options.MaximumTools ||
+            if (!keys.Add(tool.Key) ||
+                keys.Count > m_options.MaximumTools ||
                 ++elements > m_options.MaximumElements)
             {
                 throw Invalid("The tool inventory contains duplicate keys or exceeds its configured bounds.");
@@ -103,7 +105,8 @@ namespace Opc.Ua.MachineTool.Server
             if (tool.Kind == MachineToolToolKind.Companion)
             {
                 NodeId type = ExpandedNodeId.ToNodeId(tool.CompanionTypeId, m_context.Context.NamespaceUris);
-                if (m_options.CreateCompanionToolAsync == null || type.IsNull ||
+                if (m_options.CreateCompanionToolAsync == null ||
+                    type.IsNull ||
                     !m_context.Context.TypeTable.IsTypeOf(type,
                         ExpandedNodeId.ToNodeId(ObjectTypeIds.BaseToolType, m_context.Context.NamespaceUris)) ||
                     m_context.Context.TypeTable.IsTypeOf(type,
@@ -118,7 +121,8 @@ namespace Opc.Ua.MachineTool.Server
             {
                 MachineToolToolControl control = tool.Control ??
                     throw Invalid("A single tool requires controller data.");
-                if ((int)control.Interpretation is < 0 or > 2 || (int)control.ReasonForLocking is < 0 or > 5 ||
+                if ((int)control.Interpretation is < 0 or > 2 ||
+                    (int)control.ReasonForLocking is < 0 or > 5 ||
                     (control.Interpretation == ToolManagement.GroupBased && !control.ControlIdentifier2.HasValue) ||
                     (control.Interpretation == ToolManagement.NumberBased && control.ControlIdentifier2.HasValue))
                 {
@@ -137,7 +141,8 @@ namespace Opc.Ua.MachineTool.Server
                     {
                         throw Invalid("LastUsage must be a UtcTime sample.");
                     }
-                    if (control.LastUsage.WrappedValue.TryGetValue(out DateTimeUtc last) && last == default &&
+                    if (control.LastUsage.WrappedValue.TryGetValue(out DateTimeUtc last) &&
+                        last == default &&
                         !StatusCode.IsBad(control.LastUsage.StatusCode))
                     {
                         throw Invalid("A usable LastUsage cannot be an unspecified time.");
@@ -171,7 +176,8 @@ namespace Opc.Ua.MachineTool.Server
             }
             else
             {
-                if (tool.Control != null || tool.Life.Count != 0 ||
+                if (tool.Control != null ||
+                    tool.Life.Count != 0 ||
                     (tool.Kind != MachineToolToolKind.MultiTool && tool.Tools.Count != 0))
                 {
                     throw Invalid("Only a ToolType can carry controller and tool-life observations.");
@@ -267,7 +273,8 @@ namespace Opc.Ua.MachineTool.Server
             }
             BinaryNumber number = Number(value.WrappedValue);
             if (indication is ToolLifeIndication.NumberOfParts or ToolLifeIndication.NumberOfUsages &&
-                number.Exponent < 0 && number.Mantissa % (BigInteger.One << -number.Exponent) != BigInteger.Zero)
+                number.Exponent < 0 &&
+                number.Mantissa % (BigInteger.One << -number.Exponent) != BigInteger.Zero)
             {
                 throw Invalid("A part or usage count cannot be fractional.");
             }
@@ -359,7 +366,8 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private static void ValidateShape(MachineToolTool previous, MachineToolTool next)
         {
-            if (previous.Kind != next.Kind || previous.CompanionTypeId != next.CompanionTypeId ||
+            if (previous.Kind != next.Kind ||
+                previous.CompanionTypeId != next.CompanionTypeId ||
                 (previous.Identifier == null) != (next.Identifier == null) ||
                 (previous.Name == null) != (next.Name == null) ||
                 (previous.Location == null) != (next.Location == null) ||
@@ -367,7 +375,8 @@ namespace Opc.Ua.MachineTool.Server
             {
                 throw Invalid("An existing tool slot cannot change its selected schema.");
             }
-            if (previous.Control != null && next.Control != null &&
+            if (previous.Control != null &&
+                next.Control != null &&
                 (previous.Control.ControlIdentifier2.HasValue != next.Control.ControlIdentifier2.HasValue ||
                     previous.Control.PlannedForOperating.HasValue != next.Control.PlannedForOperating.HasValue ||
                     previous.Control.LastUsage.IsNull != next.Control.LastUsage.IsNull))
@@ -378,7 +387,8 @@ namespace Opc.Ua.MachineTool.Server
             {
                 MachineToolToolLife before = previous.Life[i];
                 MachineToolToolLife after = next.Life[i];
-                if (before.Name != after.Name || before.NamespaceUri != after.NamespaceUri ||
+                if (before.Name != after.Name ||
+                    before.NamespaceUri != after.NamespaceUri ||
                     before.StartValue.IsNull != after.StartValue.IsNull ||
                     before.WarningValue.IsNull != after.WarningValue.IsNull ||
                     before.LimitValue.IsNull != after.LimitValue.IsNull)
@@ -399,7 +409,9 @@ namespace Opc.Ua.MachineTool.Server
             }
             for (int i = 0; i < first.Count; i++)
             {
-                if (first[i] == null || second[i] == null || first[i].Key != second[i].Key ||
+                if (first[i] == null ||
+                    second[i] == null ||
+                    first[i].Key != second[i].Key ||
                     !SameOrder(first[i].Tools, second[i].Tools))
                 {
                     return false;

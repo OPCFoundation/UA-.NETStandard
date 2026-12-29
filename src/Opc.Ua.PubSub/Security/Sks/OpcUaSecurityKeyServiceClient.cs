@@ -482,5 +482,4 @@ namespace Opc.Ua.PubSub.Security.Sks
             Message = "Error disposing stale SKS session.")]
         public static partial void ErrorDisposingStaleSksSession(this ILogger logger, Exception exception);
     }
-
 }

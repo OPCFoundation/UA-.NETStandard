@@ -141,11 +141,12 @@ public sealed class AvaloniaWorkspaceDispatcherTests
 
     private static readonly string[] s_invokeAsyncExecutesInlineOrMarshalsToSameUiOwnerAndAwaitsCompExpected =
     [
-        "entered",
+        "entered"
     ];
+
     private static readonly string[] s_invokeAsyncExecutesInlineOrMarshalsToSameUiOwnerAndAwaitsCompExpected2 =
     [
         "entered",
-        "finished",
+        "finished"
     ];
 }

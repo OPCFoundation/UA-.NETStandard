@@ -1225,7 +1225,8 @@ namespace Opc.Ua.Server
                 // parent: default it, as the parent references of the 2.0 path did. A
                 // child the parent already references explicitly (for example with
                 // HasHistoricalConfiguration) keeps that reference only.
-                if (instance?.Parent != null && instance.ReferenceTypeId.IsNull &&
+                if (instance?.Parent != null &&
+                    instance.ReferenceTypeId.IsNull &&
                     !HasForwardReferenceTo(context, instance.Parent, instance.NodeId))
                 {
                     instance.ReferenceTypeId = referenceTypeId;
@@ -1483,10 +1484,11 @@ namespace Opc.Ua.Server
 
             IDictionary<NodeId, IList<IReference>>? externalReferences = m_activationExternalReferences;
             bool staging = ChangePreparer.GetServer(this)?.IsStaging == true;
-            if (source != null && target != null &&
+            if (source != null &&
+                target != null &&
                 (staging ||
-                 (await Server.NodeManager.GetManagerHandleAsync(sourceId, cancellationToken)
-                    .ConfigureAwait(false)).handle is not null))
+                    (await Server.NodeManager.GetManagerHandleAsync(sourceId, cancellationToken)
+                        .ConfigureAwait(false)).handle is not null))
             {
                 if (externalReferences != null && !staging)
                 {
@@ -1766,11 +1768,13 @@ namespace Opc.Ua.Server
         }
 
         private static readonly AsyncLocal<EditCallback?> s_editCallback = new();
+
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Usage",
             "CA2213:Disposable fields should be disposed",
             Justification = "No wait handle is created; an edit may still be leaving the gate on dispose.")]
         private readonly SemaphoreSlim m_editGate = new(1, 1);
+
         private readonly object m_definitionLock = new();
         private AddressSpaceDefinition? m_definition;
         private bool m_definingAddressSpace;

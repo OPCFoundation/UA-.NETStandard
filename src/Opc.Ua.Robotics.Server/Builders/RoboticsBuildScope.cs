@@ -493,7 +493,8 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             try
             {
-                if (m_publicationStarted && !Root.NodeId.IsNull &&
+                if (m_publicationStarted &&
+                    !Root.NodeId.IsNull &&
                     ReferenceEquals(BuildContext.Manager.FindPredefinedNode(Root.NodeId), Root))
                 {
                     await BuildContext.Manager.AddressSpace.RemoveNodeAsync(Root.NodeId,

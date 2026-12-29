@@ -59,8 +59,10 @@ namespace Opc.Ua.Extrusion.Server
             {
                 throw new ArgumentNullException(nameof(commit));
             }
-            if (string.IsNullOrWhiteSpace(commit.ProductId) || string.IsNullOrWhiteSpace(commit.ActiveProductId) ||
-                commit.SourceTimestamp == DateTimeUtc.MinValue || commit.ActualOutput > commit.TotalOutput)
+            if (string.IsNullOrWhiteSpace(commit.ProductId) ||
+                string.IsNullOrWhiteSpace(commit.ActiveProductId) ||
+                commit.SourceTimestamp == DateTimeUtc.MinValue ||
+                commit.ActualOutput > commit.TotalOutput)
             {
                 throw ServiceResultException.Create(StatusCodes.BadInvalidArgument, "Invalid committed cutting state.");
             }

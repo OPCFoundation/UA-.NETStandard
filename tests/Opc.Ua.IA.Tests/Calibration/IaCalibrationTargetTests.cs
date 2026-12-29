@@ -159,7 +159,7 @@ namespace Opc.Ua.IA.Tests.Calibration
             IaCalibrationTargetConfiguration configuration =
                 Configuration(IaCalibrationTargetCategory.Reusable, feature)
                 with
-            { OptionalFields = IaCalibrationTargetFields.Quality | IaCalibrationTargetFields.CertificateUri };
+                { OptionalFields = IaCalibrationTargetFields.Quality | IaCalibrationTargetFields.CertificateUri };
             var sourceRange = new Range { Low = 10, High = 40 };
             var reading = new DataValue(Variant.FromStructure(sourceRange),
                 StatusCodes.UncertainLastUsableValue, IaTestContext.Timestamp);
@@ -314,7 +314,7 @@ namespace Opc.Ua.IA.Tests.Calibration
             IaCalibrationTargetConfiguration configuration =
                 Configuration(IaCalibrationTargetCategory.Reusable, feature)
                 with
-            { OptionalFields = IaCalibrationTargetFields.Quality };
+                { OptionalFields = IaCalibrationTargetFields.Quality };
             IaCalibrationTargetSnapshot snapshot = Snapshot(feature, 10) with
             {
                 LastValidationDate = DateSample(),

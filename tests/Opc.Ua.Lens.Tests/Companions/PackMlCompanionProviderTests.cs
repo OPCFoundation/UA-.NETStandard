@@ -13,9 +13,9 @@ using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
 using PackObjects = Opc.Ua.PackML.Objects;
 using PackTypes = Opc.Ua.PackML.ObjectTypeIds;
-using UaTypes = Opc.Ua.ObjectTypeIds;
 using UaNames = Opc.Ua.BrowseNames;
 using UaRefs = Opc.Ua.ReferenceTypeIds;
+using UaTypes = Opc.Ua.ObjectTypeIds;
 
 namespace UaLens.Tests.Companions
 {

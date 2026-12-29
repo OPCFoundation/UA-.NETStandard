@@ -65,13 +65,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     WotResourceVersion? version = member.DefaultVersion;
-                    if (version is null || !contents.TryGetValue(version.DigestHex, out ByteString content) ||
+                    if (version is null ||
+                        !contents.TryGetValue(version.DigestHex, out ByteString content) ||
                         !indexed.Add(version.DigestHex))
                     {
                         continue;
                     }
                     bytes = checked(bytes + content.Length);
-                    if (indexed.Count > options.MaxResolverDocuments || bytes > options.MaxResolverTotalBytes ||
+                    if (indexed.Count > options.MaxResolverDocuments ||
+                        bytes > options.MaxResolverTotalBytes ||
                         content.Length > options.MaxJsonDocumentSize)
                     {
                         throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,

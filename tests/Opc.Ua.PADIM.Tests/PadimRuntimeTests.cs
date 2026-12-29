@@ -1074,7 +1074,8 @@ namespace Opc.Ua.PADIM.Tests
             int nextReports = 0;
             failure.OnReportEventAsync = (_, _, _, token) =>
             {
-                reconciledBeforeReport = !failure.ActiveState!.Id!.Value && next.ActiveState!.Id!.Value &&
+                reconciledBeforeReport = !failure.ActiveState!.Id!.Value &&
+                    next.ActiveState!.Id!.Value &&
                     next.Severity!.Value == (ushort)EventSeverity.High &&
                     failure.Severity!.Value == (ushort)EventSeverity.Low;
                 cancellation.Cancel();
@@ -1413,8 +1414,8 @@ namespace Opc.Ua.PADIM.Tests
             var slope = first.FindChild(device.Context, ModelName("SensorSlope")) as BaseVariableState;
             var secondSlope = second.FindChild(device.Context, ModelName("SensorSlope")) as BaseVariableState;
             var timestamp = first.FindChild(device.Context, ModelName("CalibrationTimestamp")) as BaseVariableState;
-            var impedance = conditions.FindChild(device.Context, ModelName("SensingElementImpedance"))
-                as BaseVariableState;
+            var impedance = conditions.FindChild(device.Context, ModelName("SensingElementImpedance")) as
+                BaseVariableState;
             Assert.Multiple(() =>
             {
                 Assert.That(slope, Is.Not.Null);

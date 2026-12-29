@@ -22,7 +22,6 @@ namespace UaLens.Tests.ViewModels;
 
 public sealed partial class SubscriptionViewModelLifecycleTests
 {
-
     private static MonitoredItemConfig Item(int id, string name)
     {
         return new MonitoredItemConfig
@@ -44,5 +43,4 @@ public sealed partial class SubscriptionViewModelLifecycleTests
     {
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
     }
-
 }

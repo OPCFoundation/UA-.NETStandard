@@ -63,7 +63,8 @@ namespace Opc.Ua.Client
             {
                 if (!candidate.TryGetType(id, out IType? type) ||
                     initial.Registry.TryGetType(type.XmlName, out _) ||
-                    !candidate.TryGetType(type.XmlName, out IType? named) || !ReferenceEquals(type, named))
+                    !candidate.TryGetType(type.XmlName, out IType? named) ||
+                    !ReferenceEquals(type, named))
                 {
                     throw InvalidAlias();
                 }
@@ -86,8 +87,10 @@ namespace Opc.Ua.Client
                         ComplexTypeSystem.GetLocalTypeId(id, session.NamespaceUris)));
                 foreach (ExpandedNodeId alias in registration.Ids())
                 {
-                    if (initial.Factory.ContainsType(alias) || !aliases.TryAdd(alias, registration) ||
-                        !candidate.TryGetType(alias, out IType? registered) || !ReferenceEquals(type, registered))
+                    if (initial.Factory.ContainsType(alias) ||
+                        !aliases.TryAdd(alias, registration) ||
+                        !candidate.TryGetType(alias, out IType? registered) ||
+                        !ReferenceEquals(type, registered))
                     {
                         throw InvalidAlias();
                     }
@@ -114,7 +117,8 @@ namespace Opc.Ua.Client
             {
                 if (!speculative &&
                     (!aliases.TryGetValue(ids[i], out Registration? registration) ||
-                    registration.Id != owners[i] || !registration.Matches(new Key(ids[i], encoding))))
+                        registration.Id != owners[i] ||
+                        !registration.Matches(new Key(ids[i], encoding))))
                 {
                     throw InvalidAlias();
                 }
@@ -302,13 +306,14 @@ namespace Opc.Ua.Client
         {
             public bool Matches(Key key)
             {
-                return Type is IEncodeableType && key.Encoding switch
-                {
-                    EncodingType.Binary => key.Id == Binary,
-                    EncodingType.Xml => key.Id == Id || key.Id == Xml,
-                    EncodingType.Json => key.Id == Id,
-                    _ => false
-                };
+                return Type is IEncodeableType &&
+                    key.Encoding switch
+                        {
+                            EncodingType.Binary => key.Id == Binary,
+                            EncodingType.Xml => key.Id == Id || key.Id == Xml,
+                            EncodingType.Json => key.Id == Id,
+                            _ => false
+                        };
             }
 
             public IEnumerable<ExpandedNodeId> Ids()

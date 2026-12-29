@@ -506,5 +506,4 @@ namespace Opc.Ua.PubSub.Adapter.Publisher
             int count,
             double interval);
     }
-
 }

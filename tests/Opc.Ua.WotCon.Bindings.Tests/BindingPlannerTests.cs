@@ -44,7 +44,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             WotBindingCompilation result = new OpcUaBindingPlanner().Compile(
                 MakePropertyForm(
-                    /*lang=json,strict*/
+                                         /*lang=json,strict*/
                                          """
                 {
                   "href": "opc.tcp://server.example.com:4840",
@@ -68,7 +68,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             WotBindingCompilation result = new OpcUaBindingPlanner().Compile(
                 MakePropertyForm(
-                    /*lang=json,strict*/
+                                         /*lang=json,strict*/
                                          """
                 {
                   "href": "opc.tcp://server.example.com:4840",
@@ -93,7 +93,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             WotBindingCompilation result = new OpcUaBindingPlanner().Compile(
                 MakePropertyForm(
-                    /*lang=json,strict*/
+                                         /*lang=json,strict*/
                                          """
                 {
                   "href": "opc.tcp://server.example.com:4840",
@@ -300,7 +300,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtt://broker.example.com:1883/sensors/temp","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -357,7 +357,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtt://broker.example.com:1883/my/topic","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -375,7 +375,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtt://broker.example.com:1883","mqv:topic":"custom/topic","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -393,7 +393,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -411,7 +411,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"http://broker.example.com/topic","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -428,7 +428,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtt://broker.example.com:1883","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -447,7 +447,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtt://broker.example.com:1883/topic","mqv:qos":3,"op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -506,7 +506,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtt://broker.example.com:1883","mqv:topic":"tenant/+","op":"observeproperty"}""",
                 ops: ["observeproperty"]);
             var context = new WotBindingPlanContext(bounds: new WotBindingBounds { AllowMqttWildcardTopics = true });
@@ -525,7 +525,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtt://broker.example.com:1883/topic","mqv:controlPacket":"unknown","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -545,7 +545,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtts://broker.example.com:8883/topic","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -562,7 +562,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new MqttBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"mqtt://broker.example.com:1883/topic","mqv:retain":true,"op":"writeproperty"}""",
                 ops: ["writeproperty"]);
 
@@ -593,7 +593,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new HttpBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"http://example.com/p","contentType":"application/json\r\nX-Injected: pwned"}""",
                 ops: ["writeproperty"]);
 
@@ -612,7 +612,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new HttpBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"http://example.com/p","contentType":"application/json; charset=utf-8"}""",
                 ops: ["writeproperty"]);
 
@@ -630,7 +630,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new CoapBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"coap://sensor.example.com:5683/temp","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -648,7 +648,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new CoapBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"coaps://sensor.example.com:5684/temp","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -665,7 +665,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new CoapBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"http://example.com/temp","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -682,7 +682,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new CoapBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"coap://sensor.example.com:5683/temp","cov:method":"INVALID","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -701,7 +701,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new CoapBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"coap://sensor.example.com:5683/temp","cov:method":"PUT","op":"writeproperty"}""",
                 ops: ["writeproperty"]);
 
@@ -719,7 +719,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new CoapBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -746,7 +746,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new BacnetBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"bacv:objectType":"analog-input","bacv:instanceNumber":1,"bacv:propertyIdentifier":"present-value"}""",
                 ops: ["readproperty"]);
 
@@ -763,7 +763,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new BacnetBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"bacv:instanceNumber":1,"bacv:propertyIdentifier":"present-value"}""",
                 ops: ["readproperty"]);
 
@@ -782,7 +782,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new BacnetBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"bacv:objectType":"analog-input","bacv:propertyIdentifier":"present-value"}""",
                 ops: ["readproperty"]);
 
@@ -799,7 +799,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new BacnetBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"bacv:objectType":"analog-input","bacv:instanceNumber":0}""",
                 ops: ["readproperty"]);
 
@@ -862,7 +862,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new LoRaWanBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"lorawan:DevEUI":"0102030405060708"}""",
                 ops: ["readproperty"]);
 
@@ -880,7 +880,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new LoRaWanBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"lorawan:fPort":1}""",
                 ops: ["readproperty"]);
 
@@ -899,7 +899,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new LoRaWanBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"lorawan:DevEUI":"ZZZZZZZZZZZZZZZZ"}""",
                 ops: ["readproperty"]);
 
@@ -918,7 +918,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new LoRaWanBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"lorawan:DevEUI":"01020304"}""",
                 ops: ["readproperty"]);
 
@@ -935,7 +935,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new LoRaWanBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"lorawan:DevEUI":"0102030405060708","lorawan:fPort":0}""",
                 ops: ["readproperty"]);
 
@@ -954,7 +954,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new LoRaWanBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"lorawan:DevEUI":"0102030405060708","lorawan:fPort":224}""",
                 ops: ["readproperty"]);
 
@@ -971,7 +971,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new LoRaWanBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"lorawan:DevEUI":"0102030405060708","lorawan:fPort":223}""",
                 ops: ["readproperty"]);
 
@@ -998,7 +998,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"opc.tcp://server.example.com:4840","uav:id":"ns=2;i=1001","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -1016,7 +1016,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"opc.tcp://server.example.com:4840/ns=2;i=1002","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -1034,7 +1034,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"http://server.example.com/p","uav:id":"ns=2;i=1001","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -1053,7 +1053,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"opc.tcp://server.example.com:4840/somenode","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -1071,7 +1071,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"uav:id":"ns=2;i=2000","op":"readproperty"}""",
                 ops: ["readproperty"]);
             var context = new WotBindingPlanContext(
@@ -1091,7 +1091,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"uav:id":"ns=2;i=2000","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -1108,7 +1108,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"opc.https://server.example.com:443","uav:id":"ns=2;i=1001","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -1125,7 +1125,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"opc.wss://server.example.com:443","uav:id":"ns=2;i=1001","op":"readproperty"}""",
                 ops: ["readproperty"]);
 
@@ -1161,7 +1161,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakeActionForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """
                 {
                   "href": "opc.tcp://source:4840",
@@ -1217,7 +1217,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakeActionForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """
                 {
                   "href": "opc.tcp://source:4840",
@@ -1269,7 +1269,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var planner = new OpcUaBindingPlanner();
             WotAffordanceForm form = MakePropertyForm(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """{"href":"opc.tcp://server.example.com:4840?id=ns%3D2%3Bi%3D1003","op":"readproperty"}""",
                 ops: ["readproperty"]);
 

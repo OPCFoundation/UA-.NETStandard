@@ -281,7 +281,8 @@ namespace Opc.Ua.Client.Programs
         /// </summary>
         private void ValidateArguments(ProgramValue value)
         {
-            if (value.IsAvailable && !StatusCode.IsBad(value.DataValue.StatusCode) &&
+            if (value.IsAvailable &&
+                !StatusCode.IsBad(value.DataValue.StatusCode) &&
                 !value.DataValue.WrappedValue.TryGetStructure(Session.MessageContext, out ArrayOf<Argument> _))
             {
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch,

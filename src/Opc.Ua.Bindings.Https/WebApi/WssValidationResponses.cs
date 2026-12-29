@@ -188,7 +188,8 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 if (ReferenceEquals(context.RequestServices, this) &&
                     typeof(IAuthenticationHandler).IsAssignableFrom(serviceType) &&
-                    m_handler == null && ShouldDiscardHeaderResponse(context))
+                    m_handler == null &&
+                    ShouldDiscardHeaderResponse(context))
                 {
                     WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
                     BeginDenial();
@@ -414,6 +415,7 @@ namespace Opc.Ua.Bindings.WebApi
 
         private readonly ConcurrentStack<(ScratchResponse Response, Func<object, Task> Callback, object State)>
             m_starting = new();
+
         private readonly ConcurrentStack<(HttpContext Context, IFeatureCollection Features,
             ScratchResponse? Response, Func<object, Task> Callback, object State)> m_completions = new();
 
@@ -608,7 +610,8 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 foreach (string? value in Headers.SetCookie)
                 {
-                    if (value != null && m_cookies != null &&
+                    if (value != null &&
+                        m_cookies != null &&
                         m_cookies.TryGetValue(value, out Action<IResponseCookies>? write))
                     {
                         operations.Add(response => write(response.Cookies));

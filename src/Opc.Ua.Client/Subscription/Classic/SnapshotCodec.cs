@@ -312,6 +312,7 @@ namespace Opc.Ua.Client
             public override bool CanSeek => m_source.CanSeek;
             public override bool CanWrite => false;
             public override long Length => CanSeek ? m_source.Length - m_origin : throw new NotSupportedException();
+
             public override long Position
             {
                 get => m_position;

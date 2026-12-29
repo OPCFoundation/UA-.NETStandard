@@ -2119,6 +2119,5 @@ namespace Opc.Ua.Server.Tests
             return new OperationContext(
                 new RequestHeader(), null!, RequestType.Read, RequestLifetime.None, session.Object);
         }
-
     }
 }

@@ -117,6 +117,7 @@ public sealed partial class ClassicEngineAdapterTests
         adapter.OnPublishStatus(subscription, PublishStateChangedMask.KeepAlive);
         Assert.That(adapter.Counters.KeepAlives, Is.EqualTo(1));
     }
+
     [Test]
     public async Task ClassicCallbacksPreserveItemIdentityValuesAndEventCounters()
     {

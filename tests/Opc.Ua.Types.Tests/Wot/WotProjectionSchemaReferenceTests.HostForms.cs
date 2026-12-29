@@ -709,10 +709,12 @@ namespace Opc.Ua.Types.Tests.Wot
         private static readonly string[] s_hostPropertyOrder = ["Alpha", "Value"];
         private static readonly string[] s_hostActionOrder = ["Operate"];
         private static readonly string[] s_hostEventOrder = ["State"];
+
         private static readonly string[] s_hostFormOrder =
         [
             "https://host.test/runtime/primary/Value", "https://host.test/runtime/secondary/Value"
         ];
+
         private static readonly string[] s_hostSupportingPointers = ["/properties/Value"];
         private static readonly string[] s_hostSupportingOrder = ["reading", "Value"];
     }

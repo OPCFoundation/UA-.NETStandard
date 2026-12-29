@@ -429,7 +429,7 @@ namespace Opc.Ua
                 m_locale,
                 m_text,
                 translation?.WithTranslationInfo(info) ??
-                    LocalizedTextFormatAndTranslation.Create(null!, info));
+                LocalizedTextFormatAndTranslation.Create(null!, info));
         }
 
         /// <summary>
@@ -974,8 +974,8 @@ namespace Opc.Ua
                 foreach (KeyValuePair<string, string> kvp in Translations)
                 {
                     if ((kvp.Key.Length > language.Length &&
-                            kvp.Key[language.Length] == '-' &&
-                            kvp.Key.StartsWith(language, StringComparison.OrdinalIgnoreCase)) ||
+                        kvp.Key[language.Length] == '-' &&
+                        kvp.Key.StartsWith(language, StringComparison.OrdinalIgnoreCase)) ||
                         string.Equals(kvp.Key, language, StringComparison.OrdinalIgnoreCase))
                     {
                         key = kvp.Key;

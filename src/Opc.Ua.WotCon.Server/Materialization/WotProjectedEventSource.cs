@@ -206,9 +206,12 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 left.SecurityFloor?.SecurityPolicy == right.SecurityFloor?.SecurityPolicy &&
                 left.Security.Length == right.Security.Length &&
                 left.Security.Zip(right.Security, static (a, b) =>
-                    a.Scheme == b.Scheme && a.SchemeName == b.SchemeName &&
-                    a.BindingUri == b.BindingUri && a.Endpoint == b.Endpoint &&
-                    a.In == b.In && a.ParameterName == b.ParameterName).All(static equal => equal);
+                    a.Scheme == b.Scheme &&
+                    a.SchemeName == b.SchemeName &&
+                    a.BindingUri == b.BindingUri &&
+                    a.Endpoint == b.Endpoint &&
+                    a.In == b.In &&
+                    a.ParameterName == b.ParameterName).All(static equal => equal);
         }
 
         private static bool SameMetadata(
@@ -228,7 +231,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 Wot.WotResolvedEventSelectClause a = left.Clauses[index];
                 Wot.WotResolvedEventSelectClause b = right.Clauses[index];
-                if (!a.Equals(b) || a.ResolvedBrowsePath != b.ResolvedBrowsePath ||
+                if (!a.Equals(b) ||
+                    a.ResolvedBrowsePath != b.ResolvedBrowsePath ||
                     !SamePayloadSchema(a.PayloadSchema, b.PayloadSchema))
                 {
                     return false;
@@ -251,7 +255,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             foreach (Wot.WotPayloadTypeBinding binding in left.TypeBindings)
             {
                 if (!right.TryGetTypeBinding(binding.JsonPointer, out Wot.WotPayloadTypeBinding? other) ||
-                    other.DataTypeId != binding.DataTypeId || other.TypeInfo != binding.TypeInfo ||
+                    other.DataTypeId != binding.DataTypeId ||
+                    other.TypeInfo != binding.TypeInfo ||
                     other.ResolvedBrowseName != binding.ResolvedBrowseName)
                 {
                     return false;

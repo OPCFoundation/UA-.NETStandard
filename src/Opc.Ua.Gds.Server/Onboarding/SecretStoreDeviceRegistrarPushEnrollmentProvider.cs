@@ -61,8 +61,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 throw new ArgumentException("An exclusive durable enrollment scope is required.", nameof(scope));
             }
-            if (certificateGroupId.IsNull || certificateGroupId.ServerIndex != 0 ||
-                string.IsNullOrEmpty(certificateGroupId.NamespaceUri) || certificateTypeId.IsNull ||
+            if (certificateGroupId.IsNull ||
+                certificateGroupId.ServerIndex != 0 ||
+                string.IsNullOrEmpty(certificateGroupId.NamespaceUri) ||
+                certificateTypeId.IsNull ||
                 certificateTypeId.NamespaceIndex != 0)
             {
                 throw new ArgumentException(
@@ -214,7 +216,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             if (!identity.IsExternalAuthentication &&
                 (string.IsNullOrEmpty(identity.EncodedTicket) ||
-                identity.MatchingTicket is not (DeviceIdentityTicketType or CompositeIdentityTicketType)))
+                    identity.MatchingTicket is not (DeviceIdentityTicketType or CompositeIdentityTicketType)))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed,
@@ -430,13 +432,15 @@ namespace Opc.Ua.Gds.Server.Onboarding
             using var stream = new MemoryStream(bytes.ToArray(), writable: false);
             using var decoder = new BinaryDecoder(stream, m_context);
             uint version = decoder.ReadUInt32(null);
-            if ((version != 1 && version != 2) || decoder.ReadString(null) != m_scope ||
+            if ((version != 1 && version != 2) ||
+                decoder.ReadString(null) != m_scope ||
                 decoder.ReadString(null) != m_groupId.ToString())
             {
                 throw new InvalidDataException("The push enrollment checkpoint belongs to another scope or profile.");
             }
             NodeId certificateTypeId = decoder.ReadNodeId(null);
-            if (certificateTypeId.IsNull || certificateTypeId.NamespaceIndex != 0 ||
+            if (certificateTypeId.IsNull ||
+                certificateTypeId.NamespaceIndex != 0 ||
                 decoder.ReadString(null) != EncodeId(applicationId))
             {
                 throw new InvalidDataException(
@@ -480,7 +484,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     identity, applicationId, requestId, decoder.ReadString(null)!, decoder.ReadString(null)!,
                     decoder.ReadEncodeable<TrustListDataType>(null), csr);
             }
-            if (product != productInstanceUri || (version == 1 && string.IsNullOrEmpty(ticketEnvelope)) ||
+            if (product != productInstanceUri ||
+                (version == 1 && string.IsNullOrEmpty(ticketEnvelope)) ||
                 stageCode > (byte)Stage.Completed ||
                 (stageCode >= (byte)Stage.CsrRetained && csr.IsEmpty) ||
                 (stageCode >= (byte)Stage.RequestRetained && requestId.IsNull) ||
@@ -489,8 +494,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 decoder.Position != stream.Length ||
                 (enrollment != null &&
                     (string.IsNullOrEmpty(enrollment.CertificateGroupId) ||
-                    string.IsNullOrEmpty(enrollment.CertificateTypeId) ||
-                    enrollment.TrustList.SpecifiedLists != (uint)TrustListMasks.All)))
+                        string.IsNullOrEmpty(enrollment.CertificateTypeId) ||
+                        enrollment.TrustList.SpecifiedLists != (uint)TrustListMasks.All)))
             {
                 throw new InvalidDataException("The push enrollment checkpoint is inconsistent.");
             }
@@ -537,8 +542,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// </summary>
         private ApplicationsNodeManager RequireManager()
         {
-            return Volatile.Read(ref m_manager) ?? throw new ServiceResultException(
-                StatusCodes.BadServerHalted, "The push enrollment provider has not been attached to its GDS.");
+            return Volatile.Read(ref m_manager) ??
+                throw new ServiceResultException(
+                    StatusCodes.BadServerHalted, "The push enrollment provider has not been attached to its GDS.");
         }
 
         /// <summary>

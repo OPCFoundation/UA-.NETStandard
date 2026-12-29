@@ -105,7 +105,8 @@ namespace Opc.Ua.Client.Tests
                 noPrivateKeys: false);
             using ICertificateStore store = storeIdentifier.OpenStore(Telemetry);
             char[] password = ClientFixture.Config.SecurityConfiguration.CertificatePasswordProvider?
-                .GetPassword(identifier) ?? [];
+                .GetPassword(identifier) ??
+                [];
             try
             {
                 await store.AddAsync(replacement, password, timeout.Token).ConfigureAwait(false);

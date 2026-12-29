@@ -9,9 +9,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.Bindings;
-using Opc.Ua.Pcap.Bindings;
 using Opc.Ua.Client;
 using Opc.Ua.Client.WebApi;
+using Opc.Ua.Pcap.Bindings;
 using Opc.Ua.Security.Certificates;
 
 namespace UaLens.Connection;
@@ -38,16 +38,24 @@ internal sealed record ReverseConnectionProfile
     public void Validate(string? endpointUrl = null, string? serverUri = null)
     {
         ConnectionReference.ValidateUri(ServerUri);
-        if (ListenerUrl is null || ListenerUrl.Length > 2048 ||
-            EndpointUrl is null || EndpointUrl.Length > 2048 ||
+        if (ListenerUrl is null ||
+            ListenerUrl.Length > 2048 ||
+            EndpointUrl is null ||
+            EndpointUrl.Length > 2048 ||
             !Uri.TryCreate(ListenerUrl, UriKind.Absolute, out Uri? listener) ||
             !Uri.TryCreate(EndpointUrl, UriKind.Absolute, out Uri? endpoint) ||
-            !listener.IsWellFormedOriginalString() || !endpoint.IsWellFormedOriginalString() ||
-            string.IsNullOrEmpty(listener.Host) || string.IsNullOrEmpty(endpoint.Host) ||
-            !string.IsNullOrEmpty(listener.UserInfo) || !string.IsNullOrEmpty(endpoint.UserInfo) ||
-            !string.IsNullOrEmpty(listener.Query) || !string.IsNullOrEmpty(endpoint.Query) ||
-            !string.IsNullOrEmpty(listener.Fragment) || !string.IsNullOrEmpty(endpoint.Fragment) ||
-            listener.Port <= 0 || endpoint.Port <= 0 ||
+            !listener.IsWellFormedOriginalString() ||
+            !endpoint.IsWellFormedOriginalString() ||
+            string.IsNullOrEmpty(listener.Host) ||
+            string.IsNullOrEmpty(endpoint.Host) ||
+            !string.IsNullOrEmpty(listener.UserInfo) ||
+            !string.IsNullOrEmpty(endpoint.UserInfo) ||
+            !string.IsNullOrEmpty(listener.Query) ||
+            !string.IsNullOrEmpty(endpoint.Query) ||
+            !string.IsNullOrEmpty(listener.Fragment) ||
+            !string.IsNullOrEmpty(endpoint.Fragment) ||
+            listener.Port <= 0 ||
+            endpoint.Port <= 0 ||
             listener.Scheme != endpoint.Scheme ||
             listener.Scheme is not ("opc.tcp" or "wss" or "opc.wss"))
         {
@@ -77,9 +85,12 @@ internal sealed record ReverseConnectionProfile
 
     public bool MatchesPeer(string serverUri, Uri endpointUrl)
     {
-        return endpointUrl is not null && endpointUrl.IsAbsoluteUri &&
-            endpointUrl.IsWellFormedOriginalString() && endpointUrl.AbsoluteUri.Length <= 2048 &&
-            string.IsNullOrEmpty(endpointUrl.UserInfo) && string.IsNullOrEmpty(endpointUrl.Query) &&
+        return endpointUrl is not null &&
+            endpointUrl.IsAbsoluteUri &&
+            endpointUrl.IsWellFormedOriginalString() &&
+            endpointUrl.AbsoluteUri.Length <= 2048 &&
+            string.IsNullOrEmpty(endpointUrl.UserInfo) &&
+            string.IsNullOrEmpty(endpointUrl.Query) &&
             string.IsNullOrEmpty(endpointUrl.Fragment) &&
             string.Equals(ServerUri, serverUri, StringComparison.Ordinal) &&
             ConnectionProfile.EndpointUrlsMatch(EndpointUrl, endpointUrl.AbsoluteUri);
@@ -198,7 +209,8 @@ internal sealed class ConnectionTransportCatalog : ITransportChannelBindings
         scheme = ValidateScheme(scheme);
         bool forward = Bindings.HasChannelFactory(scheme);
         bool reverse = scheme is "opc.tcp" or "wss" or "opc.wss" &&
-            forward && Bindings.HasListenerFactory(scheme);
+            forward &&
+            Bindings.HasListenerFactory(scheme);
         return new ConnectionTransportCapability(
             scheme,
             forward,
@@ -249,8 +261,10 @@ internal sealed class ConnectionTransportCatalog : ITransportChannelBindings
             endpointUrl.AsSpan().IndexOfAny('\r', '\n', '\t') >= 0 ||
             !Uri.TryCreate(TrimEndpointDisplayPadding(endpointUrl), UriKind.Absolute, out Uri? endpoint) ||
             !endpoint.IsWellFormedOriginalString() ||
-            string.IsNullOrEmpty(endpoint.Host) || endpoint.Port == 0 ||
-            !string.IsNullOrEmpty(endpoint.UserInfo) || !string.IsNullOrEmpty(endpoint.Query) ||
+            string.IsNullOrEmpty(endpoint.Host) ||
+            endpoint.Port == 0 ||
+            !string.IsNullOrEmpty(endpoint.UserInfo) ||
+            !string.IsNullOrEmpty(endpoint.Query) ||
             !string.IsNullOrEmpty(endpoint.Fragment))
         {
             throw new ArgumentException("Enter a bounded endpoint URL without embedded credentials or query strings.");
@@ -282,7 +296,7 @@ internal sealed class ConnectionTransportCatalog : ITransportChannelBindings
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         if ((Profiles.IsHttpsOpenApi(endpoint.TransportProfileUri) ||
-                Profiles.IsWssOpenApi(endpoint.TransportProfileUri)) &&
+            Profiles.IsWssOpenApi(endpoint.TransportProfileUri)) &&
             (endpoint.SecurityMode != MessageSecurityMode.None ||
                 endpoint.SecurityPolicyUri != SecurityPolicies.None))
         {
@@ -463,7 +477,7 @@ internal sealed class ConfiguredApplicationIdentity
         {
             throw new ConnectionIdentityException(
                 error.StatusCode == StatusCodes.BadUserAccessDenied ||
-                    error.StatusCode == StatusCodes.BadCertificateUseNotAllowed
+                error.StatusCode == StatusCodes.BadCertificateUseNotAllowed
                     ? ConnectionIdentityFailure.Denied
                     : ConnectionIdentityFailure.Unavailable,
                 "The application-key provider could not load the selected key. " +

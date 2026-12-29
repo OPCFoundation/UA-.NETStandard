@@ -391,11 +391,13 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(ResponseSizeEstimator.GetHistoryReadResponseBudget(0, 10), Is.Zero);
             Assert.That(
                 ResponseSizeEstimator.GetHistoryReadResponseBudget(65536, 2),
-                Is.EqualTo(65536 - ResponseSizeEstimator.HistoryReadResponseFramingSize -
+                Is.EqualTo(65536 -
+                    ResponseSizeEstimator.HistoryReadResponseFramingSize -
                     (2 * ResponseSizeEstimator.HistoryReadResultFramingSize)));
             Assert.That(
                 ResponseSizeEstimator.GetHistoryReadResponseBudget(65536, 2, returnsOperationDiagnostics: true),
-                Is.EqualTo(65536 - ResponseSizeEstimator.HistoryReadResponseFramingSize -
+                Is.EqualTo(65536 -
+                    ResponseSizeEstimator.HistoryReadResponseFramingSize -
                     (2 * (ResponseSizeEstimator.HistoryReadResultFramingSize + 1))));
             // the framing alone exceeds the limit: the deficit is not clamped away.
             Assert.That(ResponseSizeEstimator.GetHistoryReadResponseBudget(100, 1000), Is.EqualTo(-1));

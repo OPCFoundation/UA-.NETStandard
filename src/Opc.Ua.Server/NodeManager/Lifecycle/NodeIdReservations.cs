@@ -118,8 +118,9 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 bool allowReplacement = serviceReservation.IsNull;
-                if (uri is not null && m_claims.TryGetValue(
-                    (uri, node.NodeId.WithNamespaceIndex(0)), out List<Claim>? owners))
+                if (uri is not null &&
+                    m_claims.TryGetValue(
+                        (uri, node.NodeId.WithNamespaceIndex(0)), out List<Claim>? owners))
                 {
                     if (!owners.Exists(claim => ReferenceEquals(claim.Node, node) &&
                         ReferenceEquals(claim.Resource, resource) &&

@@ -391,7 +391,6 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(await restarted.GetSigningRequestStateAsync().ConfigureAwait(false),
                 Is.EqualTo(OnboardingSigningRequestState.None));
             Assert.That(await CountRetainedKeysAsync().ConfigureAwait(false), Is.Zero);
-
         }
 
         /// <summary>

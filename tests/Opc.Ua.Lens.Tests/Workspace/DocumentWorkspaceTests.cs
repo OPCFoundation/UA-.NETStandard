@@ -102,8 +102,8 @@ public sealed class DocumentWorkspaceTests
         bool selectionWasValid = true;
         m_workspace.Documents.CollectionChanged += (_, _) =>
         {
-            selectionWasValid &= m_workspace.ActiveDocument is null
-                || m_workspace.Documents.Contains(m_workspace.ActiveDocument);
+            selectionWasValid &= m_workspace.ActiveDocument is null ||
+                m_workspace.Documents.Contains(m_workspace.ActiveDocument);
         };
 
         await m_workspace.CloseAsync(middle).ConfigureAwait(false);

@@ -11,12 +11,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using AggregationClient;
+using FlatTagServer;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.WotCon.Client;
-using AggregationClient;
-using FlatTagServer;
 
 namespace Opc.Ua.WotCon.Samples.Tests
 {
@@ -1277,20 +1277,27 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
         private static readonly string[] s_controlPairs =
             ["Pump1/SourceA", "Pump1/SourceB", "Pump2/SourceA", "Pump2/SourceB"];
+
         private static readonly string[] s_pumpNames = ["Pump1", "Pump2"];
+
         private static readonly string[] s_identityProperties =
             ["Manufacturer", "SerialNumber", "ProductInstanceUri"];
+
         private static readonly string[] s_pumpAlarmTypes =
             ["CavitationAlarm", "MotorOverheatAlarm"];
+
         private static readonly string[] s_processMeasurements =
             ["DifferentialPressure", "FluidTemperature", "Level", "MassFlow"];
+
         private static readonly string[] s_conditionMeasurements =
             ["BearingTemperature", "PumpPowerInput", "PumpEfficiency", "NumberOfStarts"];
+
         private static readonly string[] s_supervisionMembers =
         [
             "Events.SupervisionProcessFluid.Cavitation", "Events.SupervisionPumpOperation.MotorOverheat",
             "CavitationAlarm", "MotorOverheatAlarm"
         ];
+
         private static readonly string[] s_managementMembers =
         [
             "SourceARunning", "SourceBRunning",

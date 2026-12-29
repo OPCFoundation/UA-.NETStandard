@@ -128,7 +128,8 @@ namespace Opc.Ua.OpenUsd.Server.Tests
             second.Assets!.GetReferences(context, references);
             Assert.That(references.Exists(reference =>
                 reference.ReferenceTypeId == ReferenceTypeIds.Organizes &&
-                !reference.IsInverse && reference.TargetId == firstAsset.NodeId), Is.True);
+                !reference.IsInverse &&
+                reference.TargetId == firstAsset.NodeId), Is.True);
         }
 
         [Test]

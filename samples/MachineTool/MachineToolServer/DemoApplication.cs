@@ -178,7 +178,8 @@ namespace MachineToolSample.Server
                 builder.WithProvider(jobs)
                     .WithProduction(new MachineToolProductionOptions
                     {
-                        Features = MachineToolFeatures.Production | MachineToolFeatures.DynamicProductionPlan |
+                        Features = MachineToolFeatures.Production |
+                            MachineToolFeatures.DynamicProductionPlan |
                             MachineToolFeatures.ProductionParts
                     })
                     .WithJobManagement(new MachineToolJobManagementOptions

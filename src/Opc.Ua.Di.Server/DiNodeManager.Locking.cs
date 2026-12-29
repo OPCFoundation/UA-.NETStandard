@@ -34,7 +34,8 @@ namespace Opc.Ua.Di.Server
             {
                 throw new ArgumentNullException(nameof(service));
             }
-            if (element.NodeId.IsNull || element.Lock == null ||
+            if (element.NodeId.IsNull ||
+                element.Lock == null ||
                 service.LockDuration <= TimeSpan.Zero)
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);

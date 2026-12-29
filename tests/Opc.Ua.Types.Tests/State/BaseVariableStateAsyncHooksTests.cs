@@ -422,7 +422,8 @@ namespace Opc.Ua.Types.Tests.State
                 observedValue = request.Value.GetDouble();
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             var dv = new DataValue(
                 new Variant(99.5),
@@ -817,7 +818,8 @@ namespace Opc.Ua.Types.Tests.State
                         }
                     }
                 });
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -867,7 +869,8 @@ namespace Opc.Ua.Types.Tests.State
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -937,7 +940,8 @@ namespace Opc.Ua.Types.Tests.State
                 observedRange = request.IndexRange;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             var sourceTimestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 4);
             var dv = new DataValue(
@@ -1152,6 +1156,8 @@ namespace Opc.Ua.Types.Tests.State
             Assert.That(accessChecks, Is.EqualTo(2));
             Assert.That(variable.Value.GetDouble(), Is.EqualTo(3.0));
         }
+
+
         /// <summary>
         /// A custom core calling base commits through the stored value or a callback source and
         /// releases admission after every write.
@@ -1189,6 +1195,8 @@ namespace Opc.Ua.Types.Tests.State
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(variable.Value.GetDouble(), Is.EqualTo(4.0));
         }
+
+
         /// <summary>
         /// Unbound writes continue invoking synchronous handlers and committing their result.
         /// </summary>

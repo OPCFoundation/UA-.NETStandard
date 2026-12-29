@@ -413,7 +413,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 DataType = "i=18",
                 Value = WotTestData.ParseValue(
                     "<Value xmlns=\"http://opcfoundation.org/UA/2008/02/Types.xsd\">" +
-                    "<ExpandedNodeId><Identifier>" + identifier + "</Identifier></ExpandedNodeId></Value>")
+                    "<ExpandedNodeId><Identifier>" +
+                    identifier +
+                    "</Identifier></ExpandedNodeId></Value>")
             };
         }
 

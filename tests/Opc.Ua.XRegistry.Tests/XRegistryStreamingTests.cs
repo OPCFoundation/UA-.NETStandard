@@ -377,10 +377,12 @@ namespace Opc.Ua.XRegistry.Tests
 
         private const uint kHandle = 67;
         private const string kRegistryNamespace = "urn:test:streaming-registry";
+
         private static readonly StatusCode[] s_badReadStatuses =
         [
             StatusCodes.BadNodeIdUnknown, StatusCodes.BadUserAccessDenied
         ];
+
         private static readonly string[] s_resolveRanges = ["0:3", "1:4", "3:6"];
         private static readonly string[] s_initialRange = ["0:3"];
         private static readonly string[] s_limitRanges = ["0:3", "2:5"];

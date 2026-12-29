@@ -2075,7 +2075,7 @@ namespace Opc.Ua.Export
                     StatusCodes.BadNodeIdInvalid,
                     exception,
                     "'{0}' is neither a NodeId nor a declared alias. A NodeSet that " +
-                        "uses an alias shall declare it in <Aliases>.",
+                    "uses an alias shall declare it in <Aliases>.",
                     source!);
             }
 
@@ -2396,9 +2396,10 @@ namespace Opc.Ua.Export
             if (source.Field != null)
             {
                 // check if definition is for enumeration or structure.
-                bool isEnumeration = isEnumerationBySuperType ?? Array.Exists(
-                    source.Field,
-                    fieldLookup => fieldLookup.Value != -1);
+                bool isEnumeration = isEnumerationBySuperType ??
+                    Array.Exists(
+                        source.Field,
+                        fieldLookup => fieldLookup.Value != -1);
 
                 if (!isEnumeration)
                 {

@@ -2132,7 +2132,8 @@ namespace Opc.Ua.Server
                 null, cancellationToken).ConfigureAwait(false))
             {
                 ApplyDeferredReferencePrunes();
-                if (!IsPublishedNodeManager(registeredFacade) || owner.IsRootNotifier(notifierId) ||
+                if (!IsPublishedNodeManager(registeredFacade) ||
+                    owner.IsRootNotifier(notifierId) ||
                     HasOtherRootNotifierContribution(registeredFacade, notifierId))
                 {
                     return;
@@ -2926,6 +2927,7 @@ namespace Opc.Ua.Server
 
         private volatile Dictionary<IAsyncNodeManager, Dictionary<NodeId, IList<IReference>>>
             m_dynamicExternalReferences = new(RefEqualityComparer.Default);
+
         private Dictionary<NodeId, IList<IReference>>? m_foundationExternalReferences;
         private volatile Dictionary<IAsyncNodeManager, ExternalReferences>? m_foundationContributions;
 

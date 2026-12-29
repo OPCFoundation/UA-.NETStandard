@@ -125,10 +125,13 @@ namespace UaLens.Tests.Companions
             public int Disposals { get; private set; }
             public int Captures { get; private set; }
             public UsdViewportStatistics Statistics { get; private set; } = new(2, 1, 2, 3, 1, 1, 1, 2);
+
             public TaskCompletionSource CaptureStarted { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public Func<CancellationToken, ValueTask<RetainedSceneFrame>> Capture { get; set; } =
                 static _ => ValueTask.FromResult(Frame());
+
             public event EventHandler<Exception>? Failed;
 
             public Task StartAsync(

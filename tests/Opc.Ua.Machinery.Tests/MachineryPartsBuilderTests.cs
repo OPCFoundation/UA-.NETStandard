@@ -226,16 +226,16 @@ namespace Opc.Ua.Machinery.Tests
             ushort ecmNamespaceIndex = NamespaceIndex(Opc.Ua.ECM.Namespaces.ECM);
             var import = main.FindChild(
                 context,
-                new QualifiedName("NeEnergyImportHp", ecmNamespaceIndex))
-                as Opc.Ua.ECM.EnergyMeasurementValueState;
+                new QualifiedName("NeEnergyImportHp", ecmNamespaceIndex)) as
+                Opc.Ua.ECM.EnergyMeasurementValueState;
             Assert.That(import, Is.Not.Null);
             Assert.That(import!.WrappedValue.TryGetValue(out double importValue), Is.True);
             Assert.That(importValue, Is.EqualTo(1234.5));
 
             var activePower = main.FindChild(
                 context,
-                new QualifiedName("AcActivePowerTotal", ecmNamespaceIndex))
-                as Opc.Ua.ECM.EnergyMeasurementValueState;
+                new QualifiedName("AcActivePowerTotal", ecmNamespaceIndex)) as
+                Opc.Ua.ECM.EnergyMeasurementValueState;
             Assert.That(activePower, Is.Not.Null);
             Opc.Ua.ECM.EnergyMeasurementValueState publishedPower = activePower!;
             Assert.That(publishedPower.DataType, Is.EqualTo(Opc.Ua.DataTypeIds.Float));
@@ -248,8 +248,8 @@ namespace Opc.Ua.Machinery.Tests
 
             var phaseCurrent = main.FindChild(
                 context,
-                new QualifiedName("AcCurrentPe", ecmNamespaceIndex))
-                as Opc.Ua.ECM.EnergyMeasurementValueState;
+                new QualifiedName("AcCurrentPe", ecmNamespaceIndex)) as
+                Opc.Ua.ECM.EnergyMeasurementValueState;
             Assert.That(phaseCurrent, Is.Not.Null);
             Assert.That(
                 phaseCurrent!.DataType,
@@ -264,8 +264,8 @@ namespace Opc.Ua.Machinery.Tests
 
             var lineVoltage = main.FindChild(
                 context,
-                new QualifiedName("AcVoltagePp", ecmNamespaceIndex))
-                as Opc.Ua.ECM.EnergyMeasurementValueState;
+                new QualifiedName("AcVoltagePp", ecmNamespaceIndex)) as
+                Opc.Ua.ECM.EnergyMeasurementValueState;
             Assert.That(lineVoltage, Is.Not.Null);
             Assert.That(
                 lineVoltage!.DataType,
@@ -651,8 +651,8 @@ namespace Opc.Ua.Machinery.Tests
             var children = new List<BaseInstanceState>();
             machine.State.GetChildren(context, children);
             var identification = children.Find(
-                child => child.BrowseName.Name == Opc.Ua.Di.BrowseNames.Identification)
-                as MachineIdentificationState;
+                child => child.BrowseName.Name == Opc.Ua.Di.BrowseNames.Identification) as
+                MachineIdentificationState;
             Assert.That(identification, Is.Not.Null);
 
             Assert.That(
@@ -775,16 +775,16 @@ namespace Opc.Ua.Machinery.Tests
 
             var mass = main.FindChild(
                 context,
-                new QualifiedName("Mass", ecmNamespaceIndex))
-                as Opc.Ua.ECM.EnergyMeasurementValueState;
+                new QualifiedName("Mass", ecmNamespaceIndex)) as
+                Opc.Ua.ECM.EnergyMeasurementValueState;
             Assert.That(mass, Is.Not.Null);
             Assert.That(mass!.WrappedValue.TryGetValue(out float massValue), Is.True);
             Assert.That(massValue, Is.EqualTo(48.5f));
 
             var rate = main.FindChild(
                 context,
-                new QualifiedName("MassFlowRate", ecmNamespaceIndex))
-                as Opc.Ua.ECM.EnergyMeasurementValueState;
+                new QualifiedName("MassFlowRate", ecmNamespaceIndex)) as
+                Opc.Ua.ECM.EnergyMeasurementValueState;
             Assert.That(rate, Is.Not.Null);
             Assert.That(rate!.WrappedValue.TryGetValue(out float rateValue), Is.True);
             Assert.That(rateValue, Is.EqualTo(1.25f));

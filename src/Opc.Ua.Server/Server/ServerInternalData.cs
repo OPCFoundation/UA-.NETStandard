@@ -2544,6 +2544,7 @@ namespace Opc.Ua.Server
                 owner.PublishServiceLevel(this, level);
             }
         }
+
         private RoleStateBinding? m_roleStateBinding;
         private volatile IReadOnlyList<ITransportListener>? m_transportListeners;
         private ArrayOf<EndpointDescription> m_serverEndpoints;

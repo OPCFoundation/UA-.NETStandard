@@ -75,9 +75,11 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 Source.Validate();
                 occurrence.Source.Validate();
-                if (!Source.IsAuthenticated || !occurrence.Source.IsAuthenticated ||
+                if (!Source.IsAuthenticated ||
+                    !occurrence.Source.IsAuthenticated ||
                     !Source.HasSameAuthority(occurrence.Source) ||
-                    !occurrence.HasConditionId || occurrence.ConditionId != Receiver)
+                    !occurrence.HasConditionId ||
+                    occurrence.ConditionId != Receiver)
                 {
                     return new WotInvokeResult(
                         StatusCodes.BadSecurityChecksFailed,

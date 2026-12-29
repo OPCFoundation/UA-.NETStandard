@@ -114,8 +114,12 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
-                "\"@type\":[\"Thing\",\"" + typeToken + "\"]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
+                "\"@type\":[\"Thing\",\"" +
+                typeToken +
+                "\"]," +
                 "\"id\":\"urn:test:thing\"," +
                 "\"title\":\"Tank\",\"uav:browseName\":\"pump:Tank\"," +
                 idTerm +

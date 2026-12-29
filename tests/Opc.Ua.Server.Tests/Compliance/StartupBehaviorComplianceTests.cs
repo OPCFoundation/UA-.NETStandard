@@ -40,7 +40,6 @@ namespace Opc.Ua.Server.Tests.Compliance
     [SetUICulture("en-us")]
     public class StartupBehaviorComplianceTests
     {
-
         private ITelemetryContext m_telemetry = null!;
         private string m_root = null!;
         private readonly List<Func<Task>> m_cleanup = [];

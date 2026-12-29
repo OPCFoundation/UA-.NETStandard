@@ -290,8 +290,9 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
                 start.ArgumentList.Add("-TERM");
                 start.ArgumentList.Add(id);
             }
-            using Process signal = Process.Start(start) ?? throw new InvalidOperationException(
-                "The operating-system signal helper did not start.");
+            using Process signal = Process.Start(start) ??
+                throw new InvalidOperationException(
+                    "The operating-system signal helper did not start.");
             Task<string> output = signal.StandardOutput.ReadToEndAsync(cancellationToken);
             Task<string> error = signal.StandardError.ReadToEndAsync(cancellationToken);
             try

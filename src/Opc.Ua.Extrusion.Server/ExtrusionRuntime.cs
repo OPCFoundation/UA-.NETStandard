@@ -326,15 +326,17 @@ namespace Opc.Ua.Extrusion.Server
                 {
                     ExtrusionNodeAccess.Set(variable, new DataValue(value, StatusCodes.Good, now));
                 }
-                if (variable.BrowseName.Name == "Id" && variable.DataType == Opc.Ua.DataTypeIds.String &&
+                if (variable.BrowseName.Name == "Id" &&
+                    variable.DataType == Opc.Ua.DataTypeIds.String &&
                     (!variable.WrappedValue.TryGetValue(out string? id) || string.IsNullOrEmpty(id)))
                 {
                     ExtrusionNodeAccess.Set(variable, new DataValue(
                         Variant.From(variable.Parent?.BrowseName.Name ?? string.Empty), StatusCodes.Good, now));
                 }
-                if (variable.BrowseName.Name == "Name" && variable.DataType == Opc.Ua.DataTypeIds.LocalizedText &&
-                    (!variable.WrappedValue.TryGetValue(out LocalizedText display)
-                        || string.IsNullOrEmpty(display.Text)))
+                if (variable.BrowseName.Name == "Name" &&
+                    variable.DataType == Opc.Ua.DataTypeIds.LocalizedText &&
+                    (!variable.WrappedValue.TryGetValue(out LocalizedText display) ||
+                        string.IsNullOrEmpty(display.Text)))
                 {
                     ExtrusionNodeAccess.Set(variable, new DataValue(
                         Variant.From(new LocalizedText(variable.Parent?.BrowseName.Name)), StatusCodes.Good, now));

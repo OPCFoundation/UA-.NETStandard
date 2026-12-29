@@ -1619,7 +1619,8 @@ namespace Opc.Ua.Types.Tests.Encoders
                 .Returns(false);
 
             string xml = "<CustomElement xmlns=\"http://test.namespace\"><Value>" +
-                new string('x', 1024) + "</Value></CustomElement>";
+                new string('x', 1024) +
+                "</Value></CustomElement>";
             using var reader = XmlReader.Create(new StringReader(xml));
             using var decoder = new XmlDecoder(reader, messageContext);
 
@@ -1672,8 +1673,12 @@ namespace Opc.Ua.Types.Tests.Encoders
             messageContext.MaxEncodingNestingLevels = 5;
 
             // the root element and five nested levels are accepted.
-            string xml = "<Root xmlns=\"urn:test\"><Field>" + CreateNestedXml(6) + "</Field>" +
-                "<Field>" + CreateNestedXml(7) + "</Field><Next>1</Next></Root>";
+            string xml = "<Root xmlns=\"urn:test\"><Field>" +
+                CreateNestedXml(6) +
+                "</Field>" +
+                "<Field>" +
+                CreateNestedXml(7) +
+                "</Field><Next>1</Next></Root>";
             using var reader = XmlReader.Create(new StringReader(xml));
             using var decoder = new XmlDecoder(reader, messageContext);
             decoder.PushNamespace("urn:test");
@@ -1862,7 +1867,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             messageContext.MaxArrayLength = 2;
 
             // the third element is malformed: the limit must trip before it is read.
-            string xml = "<ListOfInt32 xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+            string xml = "<ListOfInt32 xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\">" +
                 "<Int32>1</Int32><Int32>2</Int32><Int32>x</Int32></ListOfInt32>";
             using var reader = XmlReader.Create(new StringReader(xml));
             using var decoder = new XmlDecoder(reader, messageContext);
@@ -1878,7 +1885,9 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             ServiceMessageContext messageContext = CreateMockContext();
             messageContext.MaxArrayLength = 2;
-            string xml = "<ListOfInt32 xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+            string xml = "<ListOfInt32 xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\">" +
                 "<Int32>1</Int32><Int32>2</Int32></ListOfInt32>";
             using var reader = XmlReader.Create(new StringReader(xml));
             using var decoder = new XmlDecoder(reader, messageContext);
@@ -1927,7 +1936,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             // the reader left inside the Value element.
             ServiceMessageContext messageContext = CreateMockContext();
             messageContext.Factory.AddEncodeableType(typeof(TestEncodeableThatThrows));
-            string xml = "<Root xmlns=\"" + Namespaces.OpcUaXsd + "\"><Value><ExtensionObject>" +
+            string xml = "<Root xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\"><Value><ExtensionObject>" +
                 "<TypeId><Identifier>i=99998</Identifier></TypeId>" +
                 "<Body><TestEncodeableThatThrows><Value>1</Value></TestEncodeableThatThrows></Body>" +
                 "</ExtensionObject></Value></Root>";

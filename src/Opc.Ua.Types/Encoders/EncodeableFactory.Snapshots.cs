@@ -286,7 +286,8 @@ namespace Opc.Ua
                 (existing is IEncodeableType) != (candidate is IEncodeableType) ||
                 (existing is IEnumeratedType) != (candidate is IEnumeratedType) ||
                 (existing is IDataTypeDefinitionSource) != (candidate is IDataTypeDefinitionSource) ||
-                (existing is IDataTypeDefinitionSource current && candidate is IDataTypeDefinitionSource next &&
+                (existing is IDataTypeDefinitionSource current &&
+                    candidate is IDataTypeDefinitionSource next &&
                     !current.GetDataTypeDefinition(namespaceUris).IsEqual(next.GetDataTypeDefinition(namespaceUris))))
             {
                 throw new InvalidOperationException(
@@ -362,6 +363,7 @@ namespace Opc.Ua
                     : !current.ContainsKey(key);
             }
         }
+
         private long m_revision
         {
             get => m_storage.Revision;

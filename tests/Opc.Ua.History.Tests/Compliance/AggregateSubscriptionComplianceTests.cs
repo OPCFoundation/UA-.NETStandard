@@ -290,7 +290,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 DateTime.MaxValue,
                 revised.RevisedProcessingInterval,
                 false,
-                configuration) ?? throw new AssertionException($"No calculator for {aggregateId}.");
+                configuration) ??
+                throw new AssertionException($"No calculator for {aggregateId}.");
             var values = new List<DataValue>();
             foreach (DataValue raw in m_raw)
             {

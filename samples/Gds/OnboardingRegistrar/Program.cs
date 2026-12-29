@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OnboardingRegistrar;
 using Opc.Ua;
 using Opc.Ua.Configuration;
 using Opc.Ua.Gds.Server;
@@ -20,7 +21,6 @@ using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Server.UserDatabase;
 using Opc.Ua.Server.UserManagement;
-using OnboardingRegistrar;
 
 try
 {
@@ -71,8 +71,9 @@ try
     {
         throw new ArgumentException("Select only one of --pullRegistrar and --pushRegistrar.");
     }
-    if (runPushRegistrar && (string.IsNullOrWhiteSpace(builder.Configuration["pkiRoot"]) ||
-        !Path.IsPathFullyQualified(pkiRoot)))
+    if (runPushRegistrar &&
+        (string.IsNullOrWhiteSpace(builder.Configuration["pkiRoot"]) ||
+            !Path.IsPathFullyQualified(pkiRoot)))
     {
         throw new ArgumentException("Push registrar mode requires an absolute, operator-controlled --pkiRoot.");
     }

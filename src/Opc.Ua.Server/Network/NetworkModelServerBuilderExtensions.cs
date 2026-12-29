@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.Network
             [
                 new NetworkModelNodeManagerFactory(
                     providerFactory(services) ??
-                        throw new InvalidOperationException("The network model provider factory returned null."),
+                    throw new InvalidOperationException("The network model provider factory returned null."),
                     authorizeMappingEdits ?? (static _ => false))
             ]);
         }

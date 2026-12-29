@@ -95,7 +95,7 @@ namespace Opc.Ua.Server.Hosting
             // Application tasks may populate source registries used by address-space materialization.
             server.AddPreStartupTask(
                 services.GetService<OpcUaServerAliasNameStartupTask>() ??
-                    new OpcUaServerAliasNameStartupTask(services));
+                new OpcUaServerAliasNameStartupTask(services));
         }
     }
 

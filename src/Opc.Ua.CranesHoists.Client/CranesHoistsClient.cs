@@ -106,7 +106,9 @@ namespace Opc.Ua.CranesHoists.Client
                 ReferenceDescription reference = references[i];
                 NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
                 NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
-                if (!node.IsNull && seen.Add(node) &&
+
+                if (!node.IsNull &&
+                    seen.Add(node) &&
                     await IsTypeAsync(type, CraneElementKind.System, cancellationToken).ConfigureAwait(false))
                 {
                     entries.Add(new CraneEntry(node, reference.BrowseName, reference.DisplayName, type,
@@ -358,7 +360,9 @@ namespace Opc.Ua.CranesHoists.Client
                 [new QualifiedName(Di.BrowseNames.Model, ns)],
                 [new QualifiedName(Di.BrowseNames.ProductCode, ns)]
             ], cancellationToken).ConfigureAwait(false);
-            if (fields[0].IsNull || fields[1].IsNull ||
+
+            if (fields[0].IsNull ||
+                fields[1].IsNull ||
                 (entry.Kind is CraneElementKind.System or CraneElementKind.MotionDevice && fields[2].IsNull))
             {
                 throw ServiceResultException.Create(StatusCodes.BadNoData, "A required nameplate field is absent.");
@@ -470,10 +474,14 @@ namespace Opc.Ua.CranesHoists.Client
                         IncludeSubtypes = true
                     });
                 }
-                requests.Add(new BrowsePath { StartingNode = root, RelativePath = new RelativePath
+                requests.Add(new BrowsePath
                 {
-                    Elements = elements.ToArrayOf()
-                } });
+                    StartingNode = root,
+                    RelativePath = new RelativePath
+                    {
+                        Elements = elements.ToArrayOf()
+                    }
+                });
             }
             TranslateBrowsePathsToNodeIdsResponse response = await Session.TranslateBrowsePathsToNodeIdsAsync(
                 null, requests.ToArrayOf(), cancellationToken).ConfigureAwait(false);

@@ -19,7 +19,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class RoleDialogWorkflowTests
 {
-
     [Test]
     public void RoleUpdateReplacesRulesInPlaceButKeepsTheOriginalRoleIdentity()
     {
@@ -119,15 +118,17 @@ public sealed partial class RoleDialogWorkflowTests
     private static readonly string[] s_roleUpdateReplacesRulesInPlaceButKeepsTheOriginalRoleIdentityExpected =
     [
         "urn:new:one",
-        "urn:new:two",
+        "urn:new:two"
     ];
+
     private static readonly string[] s_roleUpdateReplacesRulesInPlaceButKeepsTheOriginalRoleIdentityExpected2 =
     [
         "urn:old:one",
-        "urn:old:two",
+        "urn:old:two"
     ];
+
     private static readonly string[] s_roleSelectionDrivesCommandAvailabilityAndDisconnectClearsTheSExpected =
     [
-        "urn:operator",
+        "urn:operator"
     ];
 }

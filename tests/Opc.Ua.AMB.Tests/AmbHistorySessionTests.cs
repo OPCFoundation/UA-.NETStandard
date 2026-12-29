@@ -814,8 +814,8 @@ namespace Opc.Ua.AMB.Tests
                 .Returns((NodeId node, CancellationToken ct) =>
                 {
                     attemptedConfiguration = device.DeviceHealth.FindChild(
-                        handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration))
-                        as HistoricalDataConfigurationState;
+                        handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration)) as
+                        HistoricalDataConfigurationState;
                     return storage.GetCapabilitiesAsync(node, ct);
                 });
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -931,13 +931,15 @@ namespace Opc.Ua.AMB.Tests
             if (kind == AssetHistoryKinds.DeviceHealth)
             {
                 device.DeviceHealth!.Historizing = true;
-                device.DeviceHealth.AccessLevel = AccessLevels.CurrentRead | AccessLevels.HistoryRead |
+                device.DeviceHealth.AccessLevel = AccessLevels.CurrentRead |
+                    AccessLevels.HistoryRead |
                     AccessLevels.HistoryWrite;
                 device.DeviceHealth.UserAccessLevel = AccessLevels.HistoryRead | AccessLevels.HistoryWrite;
             }
             else
             {
-                device.EventNotifier = EventNotifiers.SubscribeToEvents | EventNotifiers.HistoryRead |
+                device.EventNotifier = EventNotifiers.SubscribeToEvents |
+                    EventNotifiers.HistoryRead |
                     EventNotifiers.HistoryWrite;
             }
             await binding.DisposeAsync().ConfigureAwait(false);
@@ -2246,7 +2248,8 @@ namespace Opc.Ua.AMB.Tests
                 for (int i = 0; i < page.Values.Count; i++)
                 {
                     if (page.Values[i].TryGetField(Opc.Ua.BrowseNames.Message, out Variant field) &&
-                        field.TryGetValue(out LocalizedText text) && text.Text == message)
+                        field.TryGetValue(out LocalizedText text) &&
+                        text.Text == message)
                     {
                         return true;
                     }

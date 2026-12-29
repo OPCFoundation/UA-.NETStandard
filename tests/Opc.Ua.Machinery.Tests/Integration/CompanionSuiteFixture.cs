@@ -267,7 +267,9 @@ namespace Opc.Ua.Machinery.Tests.Integration
                             {
                                 InitiallyReady = true,
                                 InitiallySimulated = true,
-                                Features = MachineVisionFeatures.Results | MachineVisionFeatures.Folders |
+
+                                Features = MachineVisionFeatures.Results |
+                                    MachineVisionFeatures.Folders |
                                     MachineVisionFeatures.FileTransfer
                             }, cancellationToken: ct).ConfigureAwait(false);
                         Inspections.Add(system);
@@ -300,7 +302,8 @@ namespace Opc.Ua.Machinery.Tests.Integration
                 var server = new CompositionServer(telemetry, reordered);
                 server.AddNodeManager(owner);
                 return server;
-            }) { AutoAccept = true, SecurityNone = false };
+            })
+            { AutoAccept = true, SecurityNone = false };
             await m_fixture.LoadConfigurationAsync(m_root).ConfigureAwait(false);
             await m_fixture.StartAsync().ConfigureAwait(false);
             m_liveContext = NewContext(Contexts[0], wirelessOnly);
@@ -338,7 +341,9 @@ namespace Opc.Ua.Machinery.Tests.Integration
             Machines.Add(await context.AddMachineTool("Mill" + number)
                 .WithProvider(provider.Object)
                 .WithIdentification(identity => CompanionSuiteData.Identify(identity, "Mill" + number))
-                .WithFeatures(MachineToolFeatures.Production | MachineToolFeatures.Tools |
+
+                .WithFeatures(MachineToolFeatures.Production |
+                    MachineToolFeatures.Tools |
                     MachineToolFeatures.MachineryState)
                 .BuildAsync(ct).ConfigureAwait(false));
         }
@@ -388,7 +393,8 @@ namespace Opc.Ua.Machinery.Tests.Integration
             sensor.Setup(value => value.ReadAsync("Temperature", It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<WmtpMeasurementSample>(new WmtpMeasurementSample
                 {
-                    Value = CompanionSuiteData.Value(Variant.From(20.0 + number)), Index = (uint)number
+                    Value = CompanionSuiteData.Value(Variant.From(20.0 + number)),
+                    Index = (uint)number
                 }));
             var authorization = new Mock<IWmtpAuthorization>(MockBehavior.Strict);
             authorization.Setup(value => value.AuthorizeAsync(
@@ -628,7 +634,10 @@ namespace Opc.Ua.Machinery.Tests.Integration
 
         /// <summary>The exact union needed by the real family model providers.</summary>
         internal const MachineryParts RequiredParts = MachineryParts.BuildingBlocks |
-            MachineryParts.ProcessValues | MachineryParts.Jobs | MachineryParts.Result;
+
+            MachineryParts.ProcessValues |
+            MachineryParts.Jobs |
+            MachineryParts.Result;
 
         /// <summary>The fixture-owned, short worktree-local certificate store.</summary>
         private readonly string m_root = Path.GetFullPath(Path.Combine(".csuite", Guid.NewGuid().ToString("N")[..8]));

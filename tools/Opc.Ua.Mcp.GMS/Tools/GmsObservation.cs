@@ -76,7 +76,8 @@ namespace Opc.Ua.Mcp.Tools
                         "The observation window expired before the event item was ready.", error);
                 }
             }
-            catch (ServiceResultException error) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested &&
+            catch (ServiceResultException error) when (timeout.IsCancellationRequested &&
+                !ct.IsCancellationRequested &&
                 (error.StatusCode == StatusCodes.BadRequestInterrupted ||
                     error.StatusCode == StatusCodes.BadRequestCancelledByClient))
             {

@@ -37,7 +37,8 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public override uint GetStateId(NodeId stateNodeId)
         {
-            return stateNodeId.NamespaceIndex == 0 && stateNodeId.TryGetValue(out uint id) &&
+            return stateNodeId.NamespaceIndex == 0 &&
+                stateNodeId.TryGetValue(out uint id) &&
                 ContainsElement(s_stateTable, id)
                     ? id
                     : base.GetStateId(stateNodeId);
@@ -54,7 +55,8 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public override uint GetTransitionId(NodeId transitionNodeId)
         {
-            return transitionNodeId.NamespaceIndex == 0 && transitionNodeId.TryGetValue(out uint id) &&
+            return transitionNodeId.NamespaceIndex == 0 &&
+                transitionNodeId.TryGetValue(out uint id) &&
                 ContainsElement(s_transitionTable, id)
                     ? id
                     : base.GetTransitionId(transitionNodeId);

@@ -12,17 +12,17 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
-using Opc.Ua.Wot;
+using AggregationClient;
+using AggregationServer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NUnit.Framework;
 using Opc.Ua.Export;
 using Opc.Ua.Server.Hosting;
+using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Server.Materialization;
 using Opc.Ua.WotCon.Server.Registry;
 using Opc.Ua.WotCon.Tests.Registry;
-using AggregationClient;
-using AggregationServer;
 
 namespace Opc.Ua.WotCon.Samples.Tests
 {
@@ -228,13 +228,19 @@ namespace Opc.Ua.WotCon.Samples.Tests
                         Assert.That(restored.Edges.Count, Is.EqualTo(edges.Count));
                         Assert.That(restored.Targets.Count, Is.EqualTo(pins.Count));
                         Assert.That(restored.Edges.ToList().Zip(edges.ToList(), (a, b) =>
-                            a.SourceXid == b.SourceXid && a.TargetHref == b.TargetHref &&
-                            a.TargetXid == b.TargetXid && a.RefType == b.RefType && a.Resolved == b.Resolved).All(
+                            a.SourceXid == b.SourceXid &&
+                            a.TargetHref == b.TargetHref &&
+                            a.TargetXid == b.TargetXid &&
+                            a.RefType == b.RefType &&
+                            a.Resolved == b.Resolved).All(
                             equal => equal), Is.True);
                         Assert.That(restored.Targets.ToList().Zip(pins, (a, b) =>
-                            a.EdgeIndex == b.EdgeIndex && a.DocumentUri == b.DocumentUri &&
-                            a.VersionXid == b.VersionXid && a.VersionNodeId == b.VersionNodeId &&
-                            a.ContentDigest == b.ContentDigest && a.OriginRegistry is null).All(
+                            a.EdgeIndex == b.EdgeIndex &&
+                            a.DocumentUri == b.DocumentUri &&
+                            a.VersionXid == b.VersionXid &&
+                            a.VersionNodeId == b.VersionNodeId &&
+                            a.ContentDigest == b.ContentDigest &&
+                            a.OriginRegistry is null).All(
                             equal => equal), Is.True);
                     });
                 }

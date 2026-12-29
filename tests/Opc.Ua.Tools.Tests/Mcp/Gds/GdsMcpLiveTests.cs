@@ -401,6 +401,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         private CertificateGroup? m_certificateGroups;
         private ServiceProvider? m_services;
         private OpcUaSessionManager? m_sessions;
+
         /// <summary>The fixture-owned client configuration and application certificates.</summary>
         private ClientFixture? m_client;
         private const string kAudience = "urn:test:mcp:gds:token-audience";

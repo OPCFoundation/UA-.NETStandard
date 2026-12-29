@@ -968,6 +968,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private static readonly string[] s_expectedSignedEnvelopeIds =
             ["signed-envelope-first", "signed-envelope-second"];
+
         /// <summary>
         /// The discovery URL expected on the copied registrar description.
         /// </summary>
@@ -975,6 +976,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         /// <summary>The authorization sequence preceding legacy candidate publication.</summary>
         private static readonly string[] s_expectedLegacyPublicationCalls = ["authorize", "authorized", "replace"];
+
         /// <summary>
         /// The ticket identifier returned by the generated request-tickets method.
         /// </summary>

@@ -132,7 +132,7 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
             CreateMenuItem("Re_ject",             RejectCommand),
             CreateMenuItem("_Delete",             DeleteCommand),
             CreateMenuItem("_Export…",            ExportCommand),
-            CreateMenuItem("I_mport…",            ImportCommand),
+            CreateMenuItem("I_mport…",            ImportCommand)
         ];
     }
 
@@ -183,8 +183,8 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
 
             // ApplicationCertificate exposes StorePath/StoreType but not
             // a direct OpenStore call; wrap it so we can list its certs.
-            if (sec.ApplicationCertificate is { } appId
-                && !string.IsNullOrEmpty(appId.StorePath))
+            if (sec.ApplicationCertificate is { } appId &&
+                !string.IsNullOrEmpty(appId.StorePath))
             {
                 CertificateStoreIdentifier id = string.IsNullOrEmpty(appId.StoreType)
                     ? new CertificateStoreIdentifier(appId.StorePath!, noPrivateKeys: false)
@@ -192,20 +192,20 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
                 Stores.Add(new CertStoreNode(CertStoreRole.Application, "Application", id));
             }
 
-            if (sec.TrustedPeerCertificates is { } peer
-                && !string.IsNullOrEmpty(peer.StorePath))
+            if (sec.TrustedPeerCertificates is { } peer &&
+                !string.IsNullOrEmpty(peer.StorePath))
             {
                 Stores.Add(new CertStoreNode(CertStoreRole.TrustedPeer, "Trusted Peers", peer));
             }
 
-            if (sec.TrustedIssuerCertificates is { } issuer
-                && !string.IsNullOrEmpty(issuer.StorePath))
+            if (sec.TrustedIssuerCertificates is { } issuer &&
+                !string.IsNullOrEmpty(issuer.StorePath))
             {
                 Stores.Add(new CertStoreNode(CertStoreRole.TrustedIssuer, "Trusted Issuers", issuer));
             }
 
-            if (sec.RejectedCertificateStore is { } rej
-                && !string.IsNullOrEmpty(rej.StorePath))
+            if (sec.RejectedCertificateStore is { } rej &&
+                !string.IsNullOrEmpty(rej.StorePath))
             {
                 Stores.Add(new CertStoreNode(CertStoreRole.Rejected, "Rejected", rej));
             }
@@ -486,8 +486,8 @@ internal sealed partial class CertificateManagerPlugin : ObservableObject, IPlug
             Status = $"● {target} store not configured.";
             return;
         }
-        if (dst.Identifier == src.Identifier
-            || string.Equals(dst.Identifier.StorePath, src.Identifier.StorePath, StringComparison.OrdinalIgnoreCase))
+        if (dst.Identifier == src.Identifier ||
+            string.Equals(dst.Identifier.StorePath, src.Identifier.StorePath, StringComparison.OrdinalIgnoreCase))
         {
             Status = $"● Already in {dst.DisplayName}.";
             return;

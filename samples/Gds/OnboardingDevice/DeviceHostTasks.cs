@@ -33,7 +33,8 @@ namespace OnboardingDevice
             CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            if (m_administrator == null || context.TokenHandler is not UserNameIdentityTokenHandler token ||
+            if (m_administrator == null ||
+                context.TokenHandler is not UserNameIdentityTokenHandler token ||
                 !string.Equals(token.UserName, m_administrator, StringComparison.Ordinal))
             {
                 return ValueTask.FromResult(AuthenticationResult.NotHandled);

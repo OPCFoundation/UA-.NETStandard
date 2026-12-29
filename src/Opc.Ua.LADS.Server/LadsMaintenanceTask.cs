@@ -232,7 +232,8 @@ namespace Opc.Ua.LADS.Server
                 void RecordPlannedDate(LadsMaintenanceStateValue state)
                 {
                     if (state == LadsMaintenanceStateValue.Planned &&
-                        m_options.RecurrencePeriod is TimeSpan recurrence && Node.PlannedDate != null)
+                        m_options.RecurrencePeriod is TimeSpan recurrence &&
+                        Node.PlannedDate != null)
                     {
                         DateTime next = LastExecutionDate.ToDateTime() + recurrence;
                         LadsRuntime.AssignValue(Node.PlannedDate, Variant.From((DateTimeUtc)next));

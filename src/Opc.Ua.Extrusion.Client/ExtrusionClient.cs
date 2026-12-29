@@ -143,7 +143,8 @@ namespace Opc.Ua.Extrusion.Client
                     if (!actualType.IsNull &&
                         await Session.NodeCache.IsTypeOfAsync(actualType, expected,
                             cancellationToken).ConfigureAwait(false) &&
-                        actualType != expected && found.Add(node))
+                        actualType != expected &&
+                        found.Add(node))
                     {
                         yield return new ExtrusionDeviceEntry(node, reference.BrowseName, reference.DisplayName,
                             NodeId.ToExpandedNodeId(actualType, Session.NamespaceUris));

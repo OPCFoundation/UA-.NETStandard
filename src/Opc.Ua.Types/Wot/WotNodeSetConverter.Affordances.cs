@@ -65,7 +65,8 @@ namespace Opc.Ua.Wot
             {
                 string? portable = ToPortableNodeId(identity, nodeSet.NamespaceUris);
                 if (string.IsNullOrEmpty(portable) ||
-                    !ExpandedNodeId.TryParse(portable, out ExpandedNodeId result) || result.IsNull ||
+                    !ExpandedNodeId.TryParse(portable, out ExpandedNodeId result) ||
+                    result.IsNull ||
                     result.ServerIndex != 0)
                 {
                     throw new FormatException("A converted Node has no valid local identity.");
@@ -162,7 +163,8 @@ namespace Opc.Ua.Wot
                 ExpandedNodeId identity = ReadIdentity(node.NodeId);
                 foreach (Reference reference in references.GetReferences(root))
                 {
-                    if (reference.IsForward && ReadIdentity(reference.Value) == identity &&
+                    if (reference.IsForward &&
+                        ReadIdentity(reference.Value) == identity &&
                         (kind == WotAffordanceKind.Event
                             ? references.TryGetIdentifier(reference.ReferenceType, out string referenceId) &&
                                 referenceId == WotVocabulary.GeneratesEvent

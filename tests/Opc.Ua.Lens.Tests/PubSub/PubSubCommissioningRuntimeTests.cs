@@ -131,7 +131,9 @@ public sealed class PubSubCommissioningRuntimeTests
         {
             var field = new DataSetField
             {
-                Name = "Temperature", Value = Variant.From(42.5), StatusCode = StatusCodes.Good
+                Name = "Temperature",
+                Value = Variant.From(42.5),
+                StatusCode = StatusCodes.Good
             };
             field = fault switch
             {

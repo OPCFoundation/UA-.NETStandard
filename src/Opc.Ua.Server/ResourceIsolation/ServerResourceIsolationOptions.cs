@@ -254,8 +254,10 @@ namespace Opc.Ua.Server
                 throw new ArgumentException("Isolation requires finite positive message and buffer limits.");
             }
             long footprint = MaxRetainedMessageBytes ??
-                checked(4L * (quotas.MaxMessageSize + (long)Math.Max(
-                    TcpMessageLimits.MinBufferSize, Math.Min(quotas.MaxBufferSize, TcpMessageLimits.MaxBufferSize))));
+                checked(4L *
+                    (quotas.MaxMessageSize +
+                    (long)Math.Max(
+                        TcpMessageLimits.MinBufferSize, Math.Min(quotas.MaxBufferSize, TcpMessageLimits.MaxBufferSize))));
             if (footprint <= 0)
             {
                 throw new ArgumentException("MaxRetainedMessageBytes must be positive.");
@@ -363,7 +365,9 @@ namespace Opc.Ua.Server
                     // MaxQueuedRequestCount is what established Sessions can queue: the protected
                     // floors of the decoded-request admission stages are added on top of it.
                     // Negative floors are rejected by ValidateFloor below.
-                    total = checked(total + Math.Max(0, bootstrapFloor) + Math.Max(0, reconnectFloor) +
+                    total = checked(total +
+                        Math.Max(0, bootstrapFloor) +
+                        Math.Max(0, reconnectFloor) +
                         Math.Max(0, controlFloor));
                     foreach (TrustedOwnerPlan owner in trusted.Values)
                     {
@@ -372,7 +376,8 @@ namespace Opc.Ua.Server
                 }
                 long capacity = item?.Capacity ?? total;
                 long? explicitHardLimit = item?.OwnerHardLimit;
-                if (capacity <= 0 || capacity > total ||
+                if (capacity <= 0 ||
+                    capacity > total ||
                     explicitHardLimit.HasValue && (explicitHardLimit < unit || explicitHardLimit > capacity))
                 {
                     throw new ArgumentException($"Invalid capacity or owner ceiling for {(ResourceIsolationStage)ii}.");
@@ -407,9 +412,10 @@ namespace Opc.Ua.Server
                         "bootstrap, reconnect, control and trusted owners. Increase MaxRequestThreadCount or " +
                         "reduce the RequestExecution reservations.");
                 }
-                long hardLimit = explicitHardLimit ?? GetDefaultOwnerHardLimit(
-                    (ResourceIsolationStage)ii, capacity, remaining, unit,
-                    Math.Max(Math.Max(bootstrapFloor, reconnectFloor), controlFloor));
+                long hardLimit = explicitHardLimit ??
+                    GetDefaultOwnerHardLimit(
+                        (ResourceIsolationStage)ii, capacity, remaining, unit,
+                        Math.Max(Math.Max(bootstrapFloor, reconnectFloor), controlFloor));
                 if (remaining < unit || hardLimit < Math.Max(Math.Max(bootstrapFloor, reconnectFloor), controlFloor))
                 {
                     throw new ArgumentException($"The {(ResourceIsolationStage)ii} pools cannot hold an operation.");
@@ -421,8 +427,11 @@ namespace Opc.Ua.Server
                 hasReconnect |= reconnectFloor > 0;
                 hasControl |= controlFloor > 0;
             }
-            long requiredOwners = (long)TrustedOwners.Count + 1 + (hasBootstrap ? 1 : 0) +
-                (hasReconnect ? 1 : 0) + (hasControl ? 1 : 0);
+            long requiredOwners = (long)TrustedOwners.Count +
+                1 +
+                (hasBootstrap ? 1 : 0) +
+                (hasReconnect ? 1 : 0) +
+                (hasControl ? 1 : 0);
             if (requiredOwners > MaxTrackedOwners)
             {
                 throw new ArgumentException("The owner table needs slots for shared and each protected class.");
@@ -466,8 +475,11 @@ namespace Opc.Ua.Server
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (TrustedResourceOwnerOptions owner in TrustedOwners)
             {
-                if (owner == null || string.IsNullOrEmpty(owner.Key) || owner.Key.Length > MaxOwnerKeyLength ||
-                    owner.Weight <= 0 || !keys.Add(owner.Key))
+                if (owner == null ||
+                    string.IsNullOrEmpty(owner.Key) ||
+                    owner.Key.Length > MaxOwnerKeyLength ||
+                    owner.Weight <= 0 ||
+                    !keys.Add(owner.Key))
                 {
                     throw new ArgumentException("Trusted owners require unique bounded keys and positive weights.");
                 }
@@ -497,7 +509,8 @@ namespace Opc.Ua.Server
             long largestFloor)
         {
             if (stage is not (ResourceIsolationStage.RequestQueue or ResourceIsolationStage.RequestQueueBytes or
-                ResourceIsolationStage.RequestExecution) || DefaultOwnerShare >= 1)
+                ResourceIsolationStage.RequestExecution) ||
+                DefaultOwnerShare >= 1)
             {
                 return capacity;
             }

@@ -202,13 +202,15 @@ namespace Opc.Ua.Redundancy.Server
             }
             try
             {
-                if (seedEpoch != null && HasAuthoritativeReads &&
+                if (seedEpoch != null &&
+                    HasAuthoritativeReads &&
                     !await TryBindWriterFenceAsync(seedEpoch, ct).ConfigureAwait(false))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNotWritable, "The address-space writer grant is not available.");
                 }
-                if (seedEpoch != null && RequiresCommitFence &&
+                if (seedEpoch != null &&
+                    RequiresCommitFence &&
                     await ((InMemoryNodeStateStore)m_store).HasPendingPublicationsAsync(ct).ConfigureAwait(false))
                 {
                     throw new ServiceResultException(
@@ -635,7 +637,9 @@ namespace Opc.Ua.Redundancy.Server
 
         private void FinishHydrationLocked()
         {
-            if (m_hydrated.TrySetResult(true) && CanInitializeWriter && HasAuthoritativeReads &&
+            if (m_hydrated.TrySetResult(true) &&
+                CanInitializeWriter &&
+                HasAuthoritativeReads &&
                 (!RequiresCommitFence || m_writeView != null))
             {
                 SetRole(ReplicationRole.Writer);
@@ -1030,7 +1034,8 @@ namespace Opc.Ua.Redundancy.Server
         private void MaybeTriggerSnapshotPublish(Task epoch)
         {
             if (!ReferenceEquals(GetWriterEpoch(), epoch) ||
-                !SupportsSnapshots || m_store is not INodeStateSnapshotStore snapshotStore)
+                !SupportsSnapshots ||
+                m_store is not INodeStateSnapshotStore snapshotStore)
             {
                 return;
             }
@@ -1109,7 +1114,8 @@ namespace Opc.Ua.Redundancy.Server
                         Task? promotionEpoch = await ConsumeInboundAsync(started, ct).ConfigureAwait(false);
                         lock (m_lock)
                         {
-                            if (!m_disposed && m_writerRequested &&
+                            if (!m_disposed &&
+                                m_writerRequested &&
                                 ReferenceEquals(promotionEpoch, m_roleChanged.Task))
                             {
                                 SetRole(ReplicationRole.Writer);
@@ -1185,7 +1191,9 @@ namespace Opc.Ua.Redundancy.Server
                             verified = (!writerRequested ||
                                 await TryBindWriterFenceAsync(roleEpoch, watchToken).ConfigureAwait(false)) &&
                                 await VerifyStandbyCheckpointAsync(watchToken).ConfigureAwait(false);
-                            if (verified && writerRequested && RequiresCommitFence &&
+                            if (verified &&
+                                writerRequested &&
+                                RequiresCommitFence &&
                                 await ((InMemoryNodeStateStore)m_store)
                                     .HasPendingPublicationsAsync(watchToken).ConfigureAwait(false))
                             {
@@ -1490,13 +1498,15 @@ namespace Opc.Ua.Redundancy.Server
         private bool IsTopologyApplicable(NodeId nodeId, ulong sequence)
         {
             return !m_topologyState.TryGetValue(nodeId, out TopologyState state) ||
-                sequence > state.Sequence || (sequence == 0 && state.Sequence == 0);
+                sequence > state.Sequence ||
+                (sequence == 0 && state.Sequence == 0);
         }
 
         private bool IsValueApplicable(NodeId nodeId, ulong sequence)
         {
             return !m_valueSequence.TryGetValue(nodeId, out ulong last) ||
-                sequence > last || (sequence == 0 && last == 0);
+                sequence > last ||
+                (sequence == 0 && last == 0);
         }
 
         private void RecordTopology(NodeId nodeId, ulong sequence, bool exists)

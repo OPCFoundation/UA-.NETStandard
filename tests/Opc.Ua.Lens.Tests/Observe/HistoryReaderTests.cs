@@ -940,36 +940,42 @@ public sealed class HistoryReaderTests
     private static readonly string[] s_annotationChangesNotifyBothProjectionsOnlyWhenReferenceChangeExpected =
     [
         "Annotation",
-        "DisplayAnnotation",
+        "DisplayAnnotation"
     ];
+
     private static readonly string[] s_annotationChangesNotifyBothProjectionsOnlyWhenReferenceChangeExpected2 =
     [
         "Annotation",
         "DisplayAnnotation",
         "Annotation",
-        "DisplayAnnotation",
+        "DisplayAnnotation"
     ];
+
     private static readonly string[] s_annotationLookupUsesMappedPropertyAndPaddedRangeExpected =
     [
         "late point  —  A",
-        "early point  —  B",
+        "early point  —  B"
     ];
+
     private static readonly double[] s_annotationLookupUsesMappedPropertyAndPaddedRangeExpected2 =
     [
         11d,
-        7d,
+        7d
     ];
+
     private static readonly double[] s_annotationsMatchDataValueSourceTimestampNotAnnotationTimeExpected =
     [
         10d,
-        20d,
+        20d
     ];
+
     private static readonly double[] s_annotationsUseExactSourceTicksAndLastDuplicateRowAndValueWinExpected =
     [
         10d,
         11d,
-        12d,
+        12d
     ];
+
     private static readonly NodeId s_variable = new("variable", 2);
     private static readonly ArrayOf<int> s_numericArray = [1, 2];
     private static readonly NodeId s_annotations = new("annotations", 2);

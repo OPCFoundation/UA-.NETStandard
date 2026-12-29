@@ -88,8 +88,10 @@ namespace Opc.Ua.AutoID.Server
             {
                 throw new ArgumentNullException(nameof(parameters));
             }
-            if (double.IsNaN(parameters.Duration) || double.IsInfinity(parameters.Duration) ||
-                parameters.Duration < 0 || parameters.Cycles < 0)
+            if (double.IsNaN(parameters.Duration) ||
+                double.IsInfinity(parameters.Duration) ||
+                parameters.Duration < 0 ||
+                parameters.Cycles < 0)
             {
                 throw ServiceResultException.Create(StatusCodes.BadOutOfRange, "Invalid scan duration or cycles.");
             }
@@ -260,7 +262,8 @@ namespace Opc.Ua.AutoID.Server
                     try
                     {
                         if (variable.BrowseName.Name == "EnableAntennas" &&
-                            value.TryGetValue(out uint antennaMask) && antennaMask == 0)
+                            value.TryGetValue(out uint antennaMask) &&
+                            antennaMask == 0)
                         {
                             return ServiceResult.Good;
                         }

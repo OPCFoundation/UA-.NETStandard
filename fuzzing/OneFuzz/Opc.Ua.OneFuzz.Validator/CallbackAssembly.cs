@@ -113,7 +113,8 @@ namespace Opc.Ua.OneFuzz
                 using (var stream = File.OpenRead(assembly.Location))
                 using (var pe = new PEReader(stream))
                 {
-                    if (!pe.HasMetadata || pe.PEHeaders.CorHeader is null ||
+                    if (!pe.HasMetadata ||
+                        pe.PEHeaders.CorHeader is null ||
                         (pe.PEHeaders.CorHeader.Flags & CorFlags.ILOnly) == 0)
                     {
                         throw new InvalidDataException($"A managed, non-AOT assembly is required: {relative}");
@@ -148,8 +149,11 @@ namespace Opc.Ua.OneFuzz
         private static bool IsCallback(MethodInfo method)
         {
             ParameterInfo[] parameters = method.GetParameters();
-            return method.IsPublic && method.IsStatic && !method.ContainsGenericParameters &&
-                method.ReturnType == typeof(void) && parameters.Length == 1 &&
+            return method.IsPublic &&
+                method.IsStatic &&
+                !method.ContainsGenericParameters &&
+                method.ReturnType == typeof(void) &&
+                parameters.Length == 1 &&
                 parameters[0].ParameterType == typeof(ReadOnlySpan<byte>);
         }
 

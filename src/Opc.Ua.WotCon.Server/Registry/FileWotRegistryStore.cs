@@ -244,10 +244,11 @@ namespace Opc.Ua.WotCon.Server.Registry
             PreparedFileCommit? prepared = null)
         {
             snapshot ??= WotRegistrySnapshot.Empty;
-            ValidatedCommit intended = prepared?.Validated ?? await ValidateIntendedSnapshotAsync(
+            ValidatedCommit intended = prepared?.Validated ??
+                await ValidateIntendedSnapshotAsync(
                     snapshot,
                     cancellationToken)
-                .ConfigureAwait(false);
+                    .ConfigureAwait(false);
             using StorageLock storageLock = await AcquireStorageLockAsync(cancellationToken)
                 .ConfigureAwait(false);
             if (m_expectedManifest is not { } expected ||
@@ -1069,7 +1070,8 @@ namespace Opc.Ua.WotCon.Server.Registry
                     };
                     if (committed)
                     {
-                        if (version.VersionId != dto.ActiveVersionId || !restoredVersion.HasContent ||
+                        if (version.VersionId != dto.ActiveVersionId ||
+                            !restoredVersion.HasContent ||
                             !versionIds.Contains(version.VersionId))
                         {
                             throw new InvalidDataException("The committed input has no matching active Version.");
@@ -1159,8 +1161,12 @@ namespace Opc.Ua.WotCon.Server.Registry
                 var inputs = new List<WotResource>(dto.CommittedInputs.Length);
                 foreach (ResourceDto input in dto.CommittedInputs)
                 {
-                    if (input is null || input.CommittedInputs is not null || input.CommittedVersion is not null ||
-                        input.ActiveVersionId is not null || input.Enabled || input.Versions?.Length != 1)
+                    if (input is null ||
+                        input.CommittedInputs is not null ||
+                        input.CommittedVersion is not null ||
+                        input.ActiveVersionId is not null ||
+                        input.Enabled ||
+                        input.Versions?.Length != 1)
                     {
                         throw new InvalidDataException(
                             "A retained resolution input is not a flat exact-Version record.");
@@ -1354,8 +1360,11 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 return null;
             }
-            if (dto.ContentDigest != digestHex || dto.References is null ||
-                dto.OwnedModelUris is null || dto.RequiredModelUris is null || dto.DefinedNodeIds is null ||
+            if (dto.ContentDigest != digestHex ||
+                dto.References is null ||
+                dto.OwnedModelUris is null ||
+                dto.RequiredModelUris is null ||
+                dto.DefinedNodeIds is null ||
                 dto.Error is null)
             {
                 throw new InvalidDataException("Dependency metadata does not identify the exact Version content.");
@@ -1364,8 +1373,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 return null;
             }
-            if (dto.IndexVersion != WotResourceDependencies.CurrentIndexVersion || dto.DataTypeDefinitionIds is null ||
-                dto.DataTypeDefinitionNames is null || dto.References.Any(reference =>
+            if (dto.IndexVersion != WotResourceDependencies.CurrentIndexVersion ||
+                dto.DataTypeDefinitionIds is null ||
+                dto.DataTypeDefinitionNames is null ||
+                dto.References.Any(reference =>
                     reference.Lookup is not (WotResourceReferenceLookup.Document or
                         WotResourceReferenceLookup.DataTypeName or WotResourceReferenceLookup.DataTypeNodeId)))
             {
@@ -1440,8 +1451,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 return null;
             }
-            if (dto.SourceVersionId != versionId || dto.RequestId is null ||
-                string.IsNullOrEmpty(dto.ResolvedAt) || dto.IsCommitted != committed ||
+            if (dto.SourceVersionId != versionId ||
+                dto.RequestId is null ||
+                string.IsNullOrEmpty(dto.ResolvedAt) ||
+                dto.IsCommitted != committed ||
                 dto.EffectiveInputDigest is null ||
                 ((committed || dto.EffectiveInputDigest.Length != 0) && !IsSha256Hex(dto.EffectiveInputDigest)))
             {
@@ -1463,8 +1476,10 @@ namespace Opc.Ua.WotCon.Server.Registry
 
         private static WotDependencyTargetPin FromDto(DependencyTargetDto dto)
         {
-            if (dto.VersionXid is null || dto.DocumentUri is null ||
-                dto.ContentDigest is null || !IsSha256Hex(dto.ContentDigest))
+            if (dto.VersionXid is null ||
+                dto.DocumentUri is null ||
+                dto.ContentDigest is null ||
+                !IsSha256Hex(dto.ContentDigest))
             {
                 throw new InvalidDataException("A dependency target is missing its exact content pin.");
             }

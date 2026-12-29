@@ -76,7 +76,8 @@ namespace Opc.Ua.PubSub.Redundancy
                 return true;
             }
             if (TryDecodeEnvelope(span, out long token, out int offset, out int length) &&
-                token > 0 && length == payloadLength)
+                token > 0 &&
+                length == payloadLength)
             {
                 payload = ByteString.From(span.Slice(offset, length).ToArray());
                 fencingToken = token;

@@ -95,13 +95,17 @@ namespace Opc.Ua.Recycling
                     ElectricalDemandWatts = 0,
                     ThermalDemandWatts = 0,
                     JamAlarm = faults.Any(window => window.Kind == RecyclingEquipmentFault.Jam &&
-                        window.StartTick <= m_tick && m_tick < window.EndTick),
-                    JamEvents = checked(m_stages[stage].JamEvents + faults.Count(window =>
-                        window.Kind == RecyclingEquipmentFault.Jam && window.StartTick == m_tick)),
+                        window.StartTick <= m_tick &&
+                        m_tick < window.EndTick),
+                    JamEvents = checked(m_stages[stage].JamEvents +
+                        faults.Count(window =>
+                            window.Kind == RecyclingEquipmentFault.Jam && window.StartTick == m_tick)),
                     StrandBreakAlarm = faults.Any(window => window.Kind == RecyclingEquipmentFault.StrandBreak &&
-                        window.StartTick <= m_tick && m_tick < window.EndTick),
-                    StrandBreakEvents = checked(m_stages[stage].StrandBreakEvents + faults.Count(window =>
-                        window.Kind == RecyclingEquipmentFault.StrandBreak && window.StartTick == m_tick))
+                        window.StartTick <= m_tick &&
+                        m_tick < window.EndTick),
+                    StrandBreakEvents = checked(m_stages[stage].StrandBreakEvents +
+                        faults.Count(window =>
+                            window.Kind == RecyclingEquipmentFault.StrandBreak && window.StartTick == m_tick))
                 };
                 List<MaterialParcel> queue = m_parcels.Where(parcel => parcel.Stage == stage)
                     .OrderBy(static parcel => parcel.Id).ToList();
@@ -381,7 +385,8 @@ namespace Opc.Ua.Recycling
             private void AdmitSource()
             {
                 if (m_sourceBatches >= m_configuration.PlannedSourceBatches ||
-                    !m_available.Contains(RecyclingProcess.Collection) || !m_stages[0].Enabled)
+                    !m_available.Contains(RecyclingProcess.Collection) ||
+                    !m_stages[0].Enabled)
                 {
                     return;
                 }

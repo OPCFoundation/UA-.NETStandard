@@ -1502,6 +1502,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
+
         private async Task<WebApiWssTransportChannel> OpenChannelAsync(
             WebApiClientOptions? options = null,
             EndpointConfiguration? configuration = null,

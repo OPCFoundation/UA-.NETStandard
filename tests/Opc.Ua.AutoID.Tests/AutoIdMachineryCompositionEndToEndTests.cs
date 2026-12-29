@@ -298,8 +298,10 @@ namespace Opc.Ua.AutoID.Tests
         private const string OpticalName = "Optical1";
 
         private readonly InMemoryRfidReaderProvider m_rfid = new(TimeSpan.FromMilliseconds(5));
+
         private readonly InMemoryScanReaderProvider m_optical =
             new(AutoIdReaderKind.Optical, TimeSpan.FromMilliseconds(5));
+
         private ServiceProvider? m_provider;
         private IHostedService? m_host;
         private ManagedSession? m_session;

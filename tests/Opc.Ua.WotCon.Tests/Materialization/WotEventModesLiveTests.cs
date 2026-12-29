@@ -342,15 +342,18 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 AutoAccept = true
             };
+
             private readonly ClientFixture m_client = new(NUnitTelemetryContext.Create());
 
             // Endpoints of one test authenticate as different authorities, as
             // they would with freshly generated certificates.
             private readonly int m_identity = s_endpointsPerTest.AddOrUpdate(
                 TestContext.CurrentContext.Test.ID, 0, (_, count) => count + 1);
+
             private readonly string m_root = Path.Combine(
                 Environment.GetEnvironmentVariable("WOT_EVENT_TEST_ROOT") ?? Path.GetTempPath(),
                 "wem-" + Guid.NewGuid().ToString("N")[..8]);
+
             private ISession? m_session;
             private ManagedSession? m_managed;
         }

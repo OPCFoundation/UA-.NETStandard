@@ -121,8 +121,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 IProvisionableDeviceSecurity? security, IProvisionableDeviceSoftwareUpdatePolicy? softwareUpdates)
             {
                 return ReferenceEquals(configuration, m_managementConfiguration) &&
-                    ReferenceEquals(runtime, m_runtime) && ReferenceEquals(applications, m_applicationsProvider) &&
-                    ReferenceEquals(security, m_security) && ReferenceEquals(softwareUpdates, m_softwareUpdates);
+                    ReferenceEquals(runtime, m_runtime) &&
+                    ReferenceEquals(applications, m_applicationsProvider) &&
+                    ReferenceEquals(security, m_security) &&
+                    ReferenceEquals(softwareUpdates, m_softwareUpdates);
             }
 
             /// <summary>

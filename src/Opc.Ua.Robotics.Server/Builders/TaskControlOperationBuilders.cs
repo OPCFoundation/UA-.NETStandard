@@ -61,10 +61,10 @@ namespace Opc.Ua.Robotics.Server.Builders
                 scope,
                 state,
                 state.TaskControlStateMachine ??
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadConfigurationError,
-                        "Generated TaskControlStateMachine is missing below '{0}'.",
-                        state.BrowseName),
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "Generated TaskControlStateMachine is missing below '{0}'.",
+                    state.BrowseName),
                 s_states,
                 s_transitions)
         {

@@ -1599,6 +1599,7 @@ namespace Opc.Ua.Gds.Server
 
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> s_crlLocks =
             new(StringComparer.OrdinalIgnoreCase);
+
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
     }

@@ -931,8 +931,10 @@ namespace Opc.Ua.Recycling.Samples.Tests
         private static readonly RecyclingPrincipal s_administrator =
             new("administrator", RecyclingAccess.SimulatorAdministrator,
                 RecyclingProcess.Collection, "administrator-session");
+
         private static readonly RecyclingPrincipal s_operator =
             new("operator", RecyclingAccess.Operator, RecyclingProcess.Collection, "operator-session");
+
         private string m_root = string.Empty;
         private PhysicalFileSystemProvider m_files = null!;
         private TestClock m_clock = null!;

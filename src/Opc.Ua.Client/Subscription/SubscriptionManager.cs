@@ -3842,7 +3842,8 @@ namespace Opc.Ua.Client.Subscriptions
                             // first, but only while another worker stays free; else
                             // leave the message unacknowledged for Republish.
                             //
-                            bool sessionSubscriptionRoom = deletedBefore || creationPending ||
+                            bool sessionSubscriptionRoom = deletedBefore ||
+                                creationPending ||
                                 await m_outer.m_session.WaitForSessionSubscriptionRoomAsync(
                                     subscriptionId,
                                     m_outer.m_ingressWaitPolicy,

@@ -230,7 +230,8 @@ namespace Opc.Ua.Server.Network
                 }
                 foreach (NetworkSrClassSnapshot srClass in networkInterface.SrClasses)
                 {
-                    if (srClass is null || srClass.Id > 7 ||
+                    if (srClass is null ||
+                        srClass.Id > 7 ||
                         srClass.Priority > 7)
                     {
                         throw new ArgumentException(

@@ -402,8 +402,9 @@ namespace Opc.Ua.Types.Tests.Wot
 
             UAVariable speed = nodeSet.Items!.OfType<UAVariable>()
                 .Single(v => string.Equals(v.BrowseName, "1:Speed", StringComparison.Ordinal));
-            string expected = "ns=1;s=" + WotPortableIdentity.GenerateBrowsePath(
-                Path(("Tank", ModelNamespace), ("Speed", ModelNamespace)));
+            string expected = "ns=1;s=" +
+                WotPortableIdentity.GenerateBrowsePath(
+                    Path(("Tank", ModelNamespace), ("Speed", ModelNamespace)));
 
             Assert.That(speed.NodeId, Is.EqualTo(expected));
         }
@@ -451,11 +452,12 @@ namespace Opc.Ua.Types.Tests.Wot
 
             Assert.That(
                 arguments.NodeId,
-                Is.EqualTo("ns=1;s=" + WotPortableIdentity.GenerateBrowsePath(
-                    Path(
-                        ("Tank", ModelNamespace),
-                        ("Reset", ModelNamespace),
-                        ("InputArguments", null)))));
+                Is.EqualTo("ns=1;s=" +
+                    WotPortableIdentity.GenerateBrowsePath(
+                        Path(
+                            ("Tank", ModelNamespace),
+                            ("Reset", ModelNamespace),
+                            ("InputArguments", null)))));
         }
 
         /// <summary>
@@ -648,12 +650,16 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                "\"@type\":\"uav:object\",\"id\":\"" + ModelNamespace + "\"," +
+                "\"@type\":\"uav:object\",\"id\":\"" +
+                ModelNamespace +
+                "\"," +
                 "\"title\":\"Tank\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"properties\":{\"Speed\":{\"type\":\"number\"," +
-                "\"" + term + "\":{\"uav:id\":\"ns=1;i=5\"}}}}"));
+                "\"" +
+                term +
+                "\":{\"uav:id\":\"ns=1;i=5\"}}}}"));
 
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
@@ -677,12 +683,16 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                "\"@type\":\"uav:object\",\"id\":\"" + ModelNamespace + "\"," +
+                "\"@type\":\"uav:object\",\"id\":\"" +
+                ModelNamespace +
+                "\"," +
                 "\"title\":\"Tank\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"properties\":{\"Speed\":{\"type\":\"number\"," +
-                "\"uav:mapToNodeId\":\"" + value + "\"}}}"));
+                "\"uav:mapToNodeId\":\"" +
+                value +
+                "\"}}}"));
 
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
@@ -987,9 +997,13 @@ namespace Opc.Ua.Types.Tests.Wot
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
-                "\"id\":\"" + ModelNamespace + "\"," +
+                "\"id\":\"" +
+                ModelNamespace +
+                "\"," +
                 "\"title\":\"TankType\"," +
-                "\"uav:browseName\":\"nsu=" + ModelNamespace + ";TankType\"," +
+                "\"uav:browseName\":\"nsu=" +
+                ModelNamespace +
+                ";TankType\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"actions\":{\"Reset\":{\"uav:modellingRule\":\"Mandatory\"}}}";

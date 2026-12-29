@@ -80,8 +80,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             var captured = new List<WotViewProjectionRequest>();
             foreach (WotViewProjectionRequest request in updates)
             {
-                if (request is null || string.IsNullOrWhiteSpace(request.ResourceXid) ||
-                    !request.Plan.IsCanonical || !requested.Add(request.ResourceXid))
+                if (request is null ||
+                    string.IsNullOrWhiteSpace(request.ResourceXid) ||
+                    !request.Plan.IsCanonical ||
+                    !requested.Add(request.ResourceXid))
                 {
                     throw new ArgumentException("Distinct canonical View requests are required.", nameof(updates));
                 }
@@ -124,7 +126,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 var removed = new HashSet<string>(StringComparer.Ordinal);
                 foreach (WotViewProjectionHandle handle in removals)
                 {
-                    if (handle is null || previous is null ||
+                    if (handle is null ||
+                        previous is null ||
                         !previous.Graph.Views.Contains(current => ReferenceEquals(current, handle)) ||
                         !removed.Add(handle.ResourceXid))
                     {
@@ -160,11 +163,12 @@ namespace Opc.Ua.WotCon.Server.Materialization
             try
             {
                 CanonicalPublication? previous = m_canonicalPublication;
-                if (m_manager is not null || (previous is null
-                    ? !committedPublication.Views.IsEmpty
-                    : !previous.Graph.Views.ToList().SequenceEqual(committedPublication.Views.ToList()) ||
-                        !m_lifecycle.Registrations.Contains(registration =>
-                            ReferenceEquals(registration, previous.Registration))))
+                if (m_manager is not null ||
+                    (previous is null
+                        ? !committedPublication.Views.IsEmpty
+                        : !previous.Graph.Views.ToList().SequenceEqual(committedPublication.Views.ToList()) ||
+                            !m_lifecycle.Registrations.Contains(registration =>
+                                ReferenceEquals(registration, previous.Registration))))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadInvalidState, "Recovery does not identify this host's current View owners.");
@@ -208,7 +212,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     if (previous is not null &&
                         (!previous.Registration.Slot.TryGetCurrent(out NodeManagerSlotSnapshot current) ||
-                         !ReferenceEquals(current.NodeManager, previous.Registration.NodeManager)))
+                            !ReferenceEquals(current.NodeManager, previous.Registration.NodeManager)))
                     {
                         throw new InvalidOperationException("The canonical View owner is stale.");
                     }
@@ -400,10 +404,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     return new WotPreparedViewGraphState(ByteString.Empty, [],
                         previous!.Graph.Views.ConvertAll(view => view.ResourceXid));
                 }
-                if (registrations.Count != 1 || !ReferenceEquals(registrations[0].NodeManager, m_created) ||
-                    m_created is null || m_preparation is null || m_namespaces is null || m_disposed != 0 ||
-                    (previous is not null && (registrations[0].Id != previous.Registration.Id ||
-                        registrations[0].Generation != previous.Registration.Generation + 1)))
+                if (registrations.Count != 1 ||
+                    !ReferenceEquals(registrations[0].NodeManager, m_created) ||
+                    m_created is null ||
+                    m_preparation is null ||
+                    m_namespaces is null ||
+                    m_disposed != 0 ||
+                    (previous is not null &&
+                        (registrations[0].Id != previous.Registration.Id ||
+                            registrations[0].Generation != previous.Registration.Generation + 1)))
                 {
                     throw new ArgumentException(
                         "The registration is not this exact prepared View candidate.", nameof(registrations));

@@ -127,9 +127,9 @@ internal sealed partial class NodeAttributesViewModel : ObservableObject, IDispo
                     // even when the server reports them as not-applicable, so
                     // the user knows whether the node advertises role-based
                     // access control at all.
-                    if (entry.AttributeId == Attributes.RolePermissions
-                        || entry.AttributeId == Attributes.UserRolePermissions
-                        || entry.AttributeId == Attributes.AccessRestrictions)
+                    if (entry.AttributeId == Attributes.RolePermissions ||
+                        entry.AttributeId == Attributes.UserRolePermissions ||
+                        entry.AttributeId == Attributes.AccessRestrictions)
                     {
                         rows.Add(new AttributeRow(entry.Name, $"(not supported: {dv.StatusCode})"));
                     }

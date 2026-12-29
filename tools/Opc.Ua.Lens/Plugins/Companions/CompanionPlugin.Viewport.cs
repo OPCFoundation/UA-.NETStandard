@@ -288,7 +288,9 @@ namespace UaLens.Plugins.Companions
 
         private void OnViewportPointerPressed(object? sender, PointerPressedEventArgs args)
         {
-            if (ViewportSurface is not { } surface || !CanUseViewport() || !m_viewportPickWork.IsCompleted ||
+            if (ViewportSurface is not { } surface ||
+                !CanUseViewport() ||
+                !m_viewportPickWork.IsCompleted ||
                 !args.GetCurrentPoint(surface).Properties.IsLeftButtonPressed)
             {
                 return;
@@ -339,8 +341,10 @@ namespace UaLens.Plugins.Companions
 
         private CompanionContext CurrentViewportContext()
         {
-            if (m_host.Session is not { } session || m_valueBinding is null ||
-                !m_valueBinding.MatchesSession(session) || !ReferenceEquals(session, m_valueSession))
+            if (m_host.Session is not { } session ||
+                m_valueBinding is null ||
+                !m_valueBinding.MatchesSession(session) ||
+                !ReferenceEquals(session, m_valueSession))
             {
                 throw new InvalidOperationException("Inspect the current primary-session representation first.");
             }
@@ -349,7 +353,9 @@ namespace UaLens.Plugins.Companions
 
         private void RequireViewportOwner(OpenUsdViewportSession owned, CompanionContext context, int version)
         {
-            if (m_closing || version != m_selectionVersion || !ReferenceEquals(m_viewport, owned) ||
+            if (m_closing ||
+                version != m_selectionVersion ||
+                !ReferenceEquals(m_viewport, owned) ||
                 !ReferenceEquals(context.Session, m_host.Session))
             {
                 throw new OperationCanceledException("The viewport selection or primary session changed.");

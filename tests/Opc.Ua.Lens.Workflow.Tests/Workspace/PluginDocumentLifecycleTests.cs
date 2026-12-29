@@ -23,7 +23,6 @@ namespace UaLens.Tests.Workspace;
 [NonParallelizable]
 public sealed partial class PluginDocumentLifecycleTests
 {
-
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(3)]
@@ -102,6 +101,6 @@ public sealed partial class PluginDocumentLifecycleTests
     [
         "ns=2;s=Temperature",
         "ns=2;s=Pressure",
-        "ns=2;s=Events",
+        "ns=2;s=Events"
     ];
 }

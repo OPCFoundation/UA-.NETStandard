@@ -47,7 +47,8 @@ namespace Opc.Ua.MachineTool.Server
             {
                 Require(IsFinite(definition.HighHigh.Value), "The high-high threshold must be finite.");
             }
-            Require(!definition.High.HasValue || !definition.HighHigh.HasValue ||
+            Require(!definition.High.HasValue ||
+                !definition.HighHigh.HasValue ||
                 definition.High.Value <= definition.HighHigh.Value, "High must not exceed high-high.");
             _ = Delta(definition.Delta, definition.DataType, definition.TriggerMilliseconds);
             return definition with
@@ -63,7 +64,9 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         internal static uint Trigger(double duration, double delta)
         {
-            Require(IsFinite(duration) && duration >= 0 && duration <= uint.MaxValue &&
+            Require(IsFinite(duration) &&
+                duration >= 0 &&
+                duration <= uint.MaxValue &&
                 Math.Truncate(duration) == duration, "TriggerDuration must be whole UInt32 milliseconds.");
             Require(duration != 0 || delta != 0, "TriggerSettings and DeltaCondition must not both be zero.");
             return checked((uint)duration);
@@ -145,7 +148,8 @@ namespace Opc.Ua.MachineTool.Server
             if ((features & (WmtpFeatures.ServiceInformation | WmtpFeatures.AdvancedServiceInformation)) != 0)
             {
                 Require(snapshot.LifeCycleStatus is <= 2, "Lifecycle requires the released green/yellow/red code.");
-                Require(!snapshot.NextServiceDate.IsNull && !snapshot.LastService.IsNull &&
+                Require(!snapshot.NextServiceDate.IsNull &&
+                    !snapshot.LastService.IsNull &&
                     snapshot.NextServiceDate >= snapshot.LastService, "Service dates are missing or reversed.");
             }
             if ((features & WmtpFeatures.AdvancedServiceInformation) != 0)
@@ -206,8 +210,10 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         internal static double Numeric(Variant value, BuiltInType type)
         {
-            if (value.IsNull || value.TypeInfo.ValueRank != ValueRanks.Scalar ||
-                value.TypeInfo.BuiltInType != type || !IsNumeric(type))
+            if (value.IsNull ||
+                value.TypeInfo.ValueRank != ValueRanks.Scalar ||
+                value.TypeInfo.BuiltInType != type ||
+                !IsNumeric(type))
             {
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch,
                     "The exact scalar numeric type is required.");
@@ -241,9 +247,13 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private static void Units(EUInformation units)
         {
-            Require(units != null && !string.IsNullOrWhiteSpace(units.NamespaceUri) &&
-                units.NamespaceUri.Length <= 2048 && !units.DisplayName.IsNull && units.UnitId >= 0 &&
-                (units.DisplayName.Text?.Length ?? 0) <= 256 && (units.Description.Text?.Length ?? 0) <= 4096,
+            Require(units != null &&
+                !string.IsNullOrWhiteSpace(units.NamespaceUri) &&
+                units.NamespaceUri.Length <= 2048 &&
+                !units.DisplayName.IsNull &&
+                units.UnitId >= 0 &&
+                (units.DisplayName.Text?.Length ?? 0) <= 256 &&
+                (units.Description.Text?.Length ?? 0) <= 4096,
                 "An explicit bounded engineering unit is required.");
         }
 

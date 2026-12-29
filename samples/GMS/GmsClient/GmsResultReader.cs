@@ -224,7 +224,8 @@ namespace GmsSample.Client
                     throw new InvalidOperationException("The transfer cancellation was not delivered.");
                 }
                 catch (OperationCanceledException) when (destination.AttemptedBytes > 0 &&
-                    cancelTransfer.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                    cancelTransfer.IsCancellationRequested &&
+                    !cancellationToken.IsCancellationRequested)
                 {
                     Console.WriteLine(
                         $"EXPECTED_DOWNLOAD_CANCELLATION afterServerReadBytes={destination.AttemptedBytes}");

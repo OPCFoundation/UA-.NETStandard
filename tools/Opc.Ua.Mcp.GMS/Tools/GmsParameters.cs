@@ -145,9 +145,11 @@ namespace Opc.Ua.Mcp.Tools
             foreach (JsonElement element in input.EnumerateArray())
             {
                 if (element.ValueKind != JsonValueKind.Object ||
-                    !element.TryGetProperty("name", out JsonElement name) || name.ValueKind != JsonValueKind.String ||
+                    !element.TryGetProperty("name", out JsonElement name) ||
+                    name.ValueKind != JsonValueKind.String ||
                     !element.TryGetProperty("namespaceIndex", out JsonElement index) ||
-                    index.ValueKind != JsonValueKind.Number || !index.TryGetUInt16(out ushort ns))
+                    index.ValueKind != JsonValueKind.Number ||
+                    !index.TryGetUInt16(out ushort ns))
                 {
                     throw new ArgumentException("Each characteristic needs name and UInt16 namespaceIndex.",
                         nameof(input));

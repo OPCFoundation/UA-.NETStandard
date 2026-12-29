@@ -103,8 +103,10 @@ namespace OnboardingDevice
             if (original.Stage != DevicePullJournalStage.Receiving ||
                 current.Stage != DevicePullJournalStage.Receiving ||
                 original.Binding.AttemptId != binding.AttemptId ||
-                binding.Registrar != registrar || binding.ApplicationId != applicationId ||
-                binding.RequestId != requestId || binding.Profile != profile)
+                binding.Registrar != registrar ||
+                binding.ApplicationId != applicationId ||
+                binding.RequestId != requestId ||
+                binding.Profile != profile)
             {
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
             }

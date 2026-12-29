@@ -42,7 +42,8 @@ internal sealed partial class NodeAttributesView : UserControl
 
     private async void OnAttributesKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.C || !IsCopyGesture(e.KeyModifiers) ||
+        if (e.Key != Key.C ||
+            !IsCopyGesture(e.KeyModifiers) ||
             AttributeListControl.SelectedItem is not AttributeRow row)
         {
             return;

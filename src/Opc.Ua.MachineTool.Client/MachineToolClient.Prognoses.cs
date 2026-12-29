@@ -27,7 +27,9 @@ namespace Opc.Ua.MachineTool.Client
                 ct.ThrowIfCancellationRequested();
                 MachineToolTypeClient machine = GetMachineProxy(machineId);
                 NotificationTypeClient notification = await machine.GetNotificationAsync(Telemetry, ct)
-                    .ConfigureAwait(false) ?? throw MissingMandatory(BrowseNames.Notification);
+
+                    .ConfigureAwait(false) ??
+                    throw MissingMandatory(BrowseNames.Notification);
                 PrognosisListTypeClient? list = await notification.GetPrognosesAsync(Telemetry, ct)
                     .ConfigureAwait(false);
                 if (list == null)
@@ -58,7 +60,9 @@ namespace Opc.Ua.MachineTool.Client
                 await CheckInventoryVersionAsync(list.ObjectId, version, ct).ConfigureAwait(false);
                 return new MachineToolPrognosisReadSnapshot
                 {
-                    MachineId = machineId, ListNodeId = list.ObjectId, NodeVersion = version,
+                    MachineId = machineId,
+                    ListNodeId = list.ObjectId,
+                    NodeVersion = version,
                     Entries = entries.ToArrayOf()
                 };
             }
@@ -74,9 +78,11 @@ namespace Opc.Ua.MachineTool.Client
         private async ValueTask<MachineToolPrognosisKind?> ClassifyPrognosisAsync(
             NodeId type, CancellationToken cancellationToken)
         {
-            if (type.IsNull || !await Session.NodeCache.IsTypeOfAsync(
-                type, OptionalNode(ObjectTypes.PrognosisType, Namespaces.MachineTool), cancellationToken)
-                .ConfigureAwait(false))
+
+            if (type.IsNull ||
+                !await Session.NodeCache.IsTypeOfAsync(
+                    type, OptionalNode(ObjectTypes.PrognosisType, Namespaces.MachineTool), cancellationToken)
+                    .ConfigureAwait(false))
             {
                 return null;
             }
@@ -108,29 +114,42 @@ namespace Opc.Ua.MachineTool.Client
                     ModelName(BrowseNames.PartNodeId), ModelName(BrowseNames.SourceIdentifier),
                     ModelName(BrowseNames.JobNodeId), ModelName(BrowseNames.UtilityName)
                 ], cancellationToken).ConfigureAwait(false);
-            bool missing = values[0].IsNull || kind switch
-            {
-                MachineToolPrognosisKind.Maintenance or MachineToolPrognosisKind.ManualActivity => values[1].IsNull,
-                MachineToolPrognosisKind.ProcessChangeover => values[1].IsNull || values[2].IsNull,
-                MachineToolPrognosisKind.PartLoad or MachineToolPrognosisKind.PartUnload =>
-                    values[2].IsNull || values[7].IsNull,
-                MachineToolPrognosisKind.ToolLoad or MachineToolPrognosisKind.ToolUnload or
-                    MachineToolPrognosisKind.ToolChange => values[2].IsNull,
-                MachineToolPrognosisKind.ProductionJobEnd => values[9].IsNull,
-                MachineToolPrognosisKind.UtilityChange => values[11].IsNull,
-                _ => false
-            };
+
+            bool missing = values[0].IsNull ||
+                kind switch
+                    {
+                        MachineToolPrognosisKind.Maintenance or MachineToolPrognosisKind.ManualActivity => values[1].IsNull,
+                        MachineToolPrognosisKind.ProcessChangeover => values[1].IsNull || values[2].IsNull,
+                        MachineToolPrognosisKind.PartLoad or MachineToolPrognosisKind.PartUnload =>
+                            values[2].IsNull || values[7].IsNull,
+                        MachineToolPrognosisKind.ToolLoad or MachineToolPrognosisKind.ToolUnload or
+                            MachineToolPrognosisKind.ToolChange => values[2].IsNull,
+                        MachineToolPrognosisKind.ProductionJobEnd => values[9].IsNull,
+                        MachineToolPrognosisKind.UtilityChange => values[11].IsNull,
+                        _ => false
+                    };
             if (missing)
             {
                 throw MissingMandatory("a declared prognosis component");
             }
             return new MachineToolPrognosisReadEntry
             {
-                NodeId = node, BrowseName = browseName, TypeDefinitionId = type, Kind = kind,
-                PredictedTime = values[0], Activity = values[1], Location = values[2],
-                ToolIdentifier = values[3], ToolName = values[4], ToolNodeId = values[5],
-                PartIdentifier = values[6], PartName = values[7], PartNodeId = values[8],
-                SourceIdentifier = values[9], JobNodeId = values[10], UtilityName = values[11]
+                NodeId = node,
+                BrowseName = browseName,
+                TypeDefinitionId = type,
+                Kind = kind,
+                PredictedTime = values[0],
+                Activity = values[1],
+                Location = values[2],
+                ToolIdentifier = values[3],
+                ToolName = values[4],
+                ToolNodeId = values[5],
+                PartIdentifier = values[6],
+                PartName = values[7],
+                PartNodeId = values[8],
+                SourceIdentifier = values[9],
+                JobNodeId = values[10],
+                UtilityName = values[11]
             };
         }
 

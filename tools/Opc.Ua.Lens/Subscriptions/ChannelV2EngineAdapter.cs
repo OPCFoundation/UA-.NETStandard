@@ -311,8 +311,10 @@ namespace UaLens.Subscriptions
         private readonly PublishLogObserver? m_publishLog;
         private readonly ConcurrentDictionary<int, ItemEntry> m_items = new();
         private readonly ConcurrentDictionary<int, MonitoredItemLiveStats> m_stats = new();
+
         private readonly ConcurrentDictionary<IMonitoredItem, MonitoredItemConfig> m_attribution
             = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+
         private readonly HashSet<int> m_usedItemIds = [];
         private readonly Lock m_lock = new();
         private OptionsMonitor<V2SubscriptionOptions>? m_subscriptionOptions;
@@ -438,7 +440,6 @@ namespace UaLens.Subscriptions
             }
 
             private readonly ChannelV2EngineAdapter m_owner;
-
         }
     }
 

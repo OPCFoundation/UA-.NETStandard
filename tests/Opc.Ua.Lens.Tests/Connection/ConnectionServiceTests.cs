@@ -319,6 +319,7 @@ public sealed class ConnectionServiceTests
         public TaskCompletionSource Entered { get; } = NewSignal();
         public TaskCompletionSource Release { get; } = NewSignal();
         public void VerifyAccess() { }
+
         public async Task InvokeAsync(Func<Task> action, CancellationToken cancellationToken = default)
         {
             if (Pause)
@@ -395,6 +396,7 @@ public sealed class ConnectionServiceTests
         public void OnActivated() { }
         public void OnDeactivated() { }
         public Exception? DisposeFailure { get; set; }
+
         public ValueTask DisposeAsync() => DisposeFailure is { } error
             ? ValueTask.FromException(error) : ValueTask.CompletedTask;
     }

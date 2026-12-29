@@ -14,10 +14,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Bindings;
 using Opc.Ua.Client.FileSystem;
 using Opc.Ua.Client.Tests.FileSystem;
 using Opc.Ua.Client.WebApi;
-using Opc.Ua.Bindings;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Client.Tests.AuditRegressions

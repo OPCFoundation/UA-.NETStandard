@@ -376,7 +376,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(IPullDcaCertificateReceiptStore) ||
-                    descriptor.ServiceType == typeof(SecretStorePullDcaCertificateReceiptStore)))
+                        descriptor.ServiceType == typeof(SecretStorePullDcaCertificateReceiptStore)))
                 {
                     throw new InvalidOperationException("Select only one pull certificate receipt store.");
                 }

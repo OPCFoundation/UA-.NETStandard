@@ -468,7 +468,6 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 throw new FormatException("The captured image violates canonical publication identities.", exception);
             }
         }
-
     }
 
     /// <summary>

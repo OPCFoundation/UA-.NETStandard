@@ -6,6 +6,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.AMB.Client;
 using Opc.Ua.AMB.Server.Assets;
@@ -14,8 +16,6 @@ using Opc.Ua.GranulateDrying.Client;
 using Opc.Ua.GranulateDrying.Server;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.PlasticsRubber;
-using Microsoft.Extensions.DependencyInjection;
-using Moq;
 
 namespace Opc.Ua.GranulateDrying.Tests
 {
@@ -965,11 +965,20 @@ namespace Opc.Ua.GranulateDrying.Tests
             {
                 switch (missing)
                 {
-                    case "Dryer": await device.BinsAsync().ConfigureAwait(false); break;
-                    case "Operation": await device.MaintenanceAsync().ConfigureAwait(false); break;
-                    case "Identification": await device.IdentificationValuesAsync().ConfigureAwait(false); break;
-                    case "MachineConfiguration": await device.ConfigurationAsync().ConfigureAwait(false); break;
-                    default: throw new ArgumentOutOfRangeException(nameof(missing));
+                    case "Dryer":
+                        await device.BinsAsync().ConfigureAwait(false);
+                        break;
+                    case "Operation":
+                        await device.MaintenanceAsync().ConfigureAwait(false);
+                        break;
+                    case "Identification":
+                        await device.IdentificationValuesAsync().ConfigureAwait(false);
+                        break;
+                    case "MachineConfiguration":
+                        await device.ConfigurationAsync().ConfigureAwait(false);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(missing));
                 }
             }, StatusCodes.BadNotSupported);
             Assert.That(peer.Cache.Invocations, Is.Empty);

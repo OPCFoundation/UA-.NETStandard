@@ -88,7 +88,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 await RemoveAndRetireAsync(lifecycle, current, ct).ConfigureAwait(false);
             }
-
         }
 
         /// <summary>

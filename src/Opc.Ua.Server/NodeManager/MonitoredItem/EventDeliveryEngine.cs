@@ -302,7 +302,9 @@ namespace Opc.Ua.Server
                 }
                 (MonitoredNode2? current, bool denied, RootRestrictionSnapshot? roots) = await ResolveNotifierAsync(
                     monitoredItem, nodeManager, cancellationToken).ConfigureAwait(false);
-                if (current == null || denied || roots != null ||
+                if (current == null ||
+                    denied ||
+                    roots != null ||
                     (notifier != null && !ReferenceEquals(current, notifier)))
                 {
                     single = false;

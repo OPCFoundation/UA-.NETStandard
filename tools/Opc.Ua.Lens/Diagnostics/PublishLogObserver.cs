@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.ObjectModel;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Threading;
 using Avalonia.Threading;
@@ -23,14 +23,20 @@ internal enum PublishLogKind
     /// Notification carried a data change.
     /// </summary>
     Data,
+
+
     /// <summary>
     /// Notification carried an event list.
     /// </summary>
     Event,
+
+
     /// <summary>
     /// Notification was a keep-alive without notification data.
     /// </summary>
     KeepAlive,
+
+
     /// <summary>
     /// Single publish message carried both data and event notifications.
     /// Detected by merging consecutive entries that share
@@ -197,13 +203,14 @@ internal sealed class PublishLogObserver
         {
             int lastIndex = Entries.Count - 1;
             PublishLogEntry last = Entries[lastIndex];
-            if (last.SubscriptionId == entry.SubscriptionId
-                && last.ClientSubscriptionId == entry.ClientSubscriptionId
-                && last.ClientSessionId == entry.ClientSessionId
-                && last.SequenceNumber == entry.SequenceNumber
-                && last.PublishTimeUtc == entry.PublishTimeUtc
-                && last.Kind != PublishLogKind.KeepAlive
-                && entry.Kind != PublishLogKind.KeepAlive)
+
+            if (last.SubscriptionId == entry.SubscriptionId &&
+                last.ClientSubscriptionId == entry.ClientSubscriptionId &&
+                last.ClientSessionId == entry.ClientSessionId &&
+                last.SequenceNumber == entry.SequenceNumber &&
+                last.PublishTimeUtc == entry.PublishTimeUtc &&
+                last.Kind != PublishLogKind.KeepAlive &&
+                entry.Kind != PublishLogKind.KeepAlive)
             {
                 PublishLogKind merged = MergeKind(last.Kind, entry.Kind);
                 Entries[lastIndex] = last with
@@ -283,8 +290,9 @@ internal sealed class PublishLogObserver
         {
             return PublishLogKind.Mixed;
         }
-        if ((a == PublishLogKind.Data && b == PublishLogKind.Event)
-            || (a == PublishLogKind.Event && b == PublishLogKind.Data))
+
+        if ((a == PublishLogKind.Data && b == PublishLogKind.Event) ||
+            (a == PublishLogKind.Event && b == PublishLogKind.Data))
         {
             return PublishLogKind.Mixed;
         }

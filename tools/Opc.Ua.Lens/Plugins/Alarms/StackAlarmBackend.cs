@@ -119,8 +119,11 @@ internal sealed class StackAlarmObservation : IAlarmObservation, ISubscriptionNo
             ISubscription? subscription = m_subscription;
             IMonitoredItem? item = m_item;
             bool ready = Volatile.Read(ref m_disposed) == 0 &&
-                Volatile.Read(ref m_unavailable) == 0 && m_session.Connected &&
-                subscription is { Created: true } && item is { Created: true } && !ServiceResult.IsBad(item.Error);
+                Volatile.Read(ref m_unavailable) == 0 &&
+                m_session.Connected &&
+                subscription is { Created: true } &&
+                item is { Created: true } &&
+                !ServiceResult.IsBad(item.Error);
             string detail = ready
                 ? "V2 event source created."
                 : item is not null && ServiceResult.IsBad(item.Error)

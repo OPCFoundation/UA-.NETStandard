@@ -543,7 +543,8 @@ namespace Opc.Ua
                     INode? node = nodes.IsNull
                         ? await m_complexTypeResolver.FindAsync(id, ct).ConfigureAwait(false)
                         : nodes[i];
-                    if (node is not DataTypeNode type || type.NodeId != id ||
+                    if (node is not DataTypeNode type ||
+                        type.NodeId != id ||
                         string.IsNullOrEmpty(type.BrowseName.Name))
                     {
                         throw new ServiceResultException(StatusCodes.BadNodeIdUnknown, $"DataType {id} unavailable.");
@@ -585,7 +586,8 @@ namespace Opc.Ua
             await load.PrefetchEncodingsAsync(structures, ct).ConfigureAwait(false);
             _ = await LoadBaseEnumDataTypesAsync(enums, ct).ConfigureAwait(false);
             _ = await LoadBaseStructureDataTypesAsync(load, structures, ct).ConfigureAwait(false);
-            if (allowDictionaryFallback && !DisableDataTypeDictionary &&
+            if (allowDictionaryFallback &&
+                !DisableDataTypeDictionary &&
                 (enums.Exists(NeedsDictionary) || structures.Exists(NeedsDictionary)))
             {
                 ct.ThrowIfCancellationRequested();
@@ -635,7 +637,8 @@ namespace Opc.Ua
         internal static NodeId GetLocalTypeId(ExpandedNodeId id, NamespaceTable namespaces)
         {
             var localId = ExpandedNodeId.ToNodeId(id, namespaces);
-            if (id.ServerIndex != 0 || localId.IsNull ||
+            if (id.ServerIndex != 0 ||
+                localId.IsNull ||
                 string.IsNullOrEmpty(namespaces.GetString(localId.NamespaceIndex)))
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid, $"Invalid local type identifier {id}.");
@@ -671,8 +674,9 @@ namespace Opc.Ua
                     "The legacy data type dictionaries exceed the type discovery limit.");
             }
 
-            if (!load.Exact || typeSystem.Values.Any(d =>
-                d.TypeDictionary?.Items?.Any(item => item is Schema.Binary.EnumeratedType) == true))
+            if (!load.Exact ||
+                typeSystem.Values.Any(d =>
+                    d.TypeDictionary?.Items?.Any(item => item is Schema.Binary.EnumeratedType) == true))
             {
                 allEnumTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
                     .ConfigureAwait(false)).ToList();
@@ -2292,7 +2296,8 @@ namespace Opc.Ua
             public bool IsDiscoveryFailure(Exception exception)
             {
                 return exception is UnstableTypeDiscoveryException ||
-                    (Exact && exception is ServiceResultException error &&
+                    (Exact &&
+                        exception is ServiceResultException error &&
                         error.StatusCode == StatusCodes.BadEncodingLimitsExceeded);
             }
 

@@ -2236,9 +2236,9 @@ namespace Opc.Ua
                     ApplyBinaryDefaults(
                         child,
                         attributesToLoad |
-                            AttributesToSave.NodeClass |
-                            AttributesToSave.SymbolicName |
-                            AttributesToSave.BrowseName);
+                        AttributesToSave.NodeClass |
+                        AttributesToSave.SymbolicName |
+                        AttributesToSave.BrowseName);
                     child.Update(context, decoder, attributesToLoad);
 
                     // update any references.

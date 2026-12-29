@@ -57,8 +57,9 @@ namespace Opc.Ua.Robotics.Tests
                 .Callback<NodeStateCollection, ISystemContext>((nodes, context) =>
                 {
                     int diIndex = context.NamespaceUris.GetIndex(Di.Namespaces.OpcUaDi);
-                    bool hasDeviceSet = diIndex >= 0 && nodes.Any(node =>
-                        node.NodeId == new NodeId(Di.Objects.DeviceSet, (ushort)diIndex));
+                    bool hasDeviceSet = diIndex >= 0 &&
+                        nodes.Any(node =>
+                            node.NodeId == new NodeId(Di.Objects.DeviceSet, (ushort)diIndex));
                     Assert.That(nodes.Any(node => node.SymbolicName == "NeutralProvider"), Is.EqualTo(hasDeviceSet));
                 });
             services.AddSingleton(family.Object);
@@ -521,7 +522,8 @@ namespace Opc.Ua.Robotics.Tests
                 {
                     await manager.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 }
-                catch (AggregateException ex) when (cleanupFails && ex.InnerExceptions.Count == 1 &&
+                catch (AggregateException ex) when (cleanupFails &&
+                    ex.InnerExceptions.Count == 1 &&
                     ReferenceEquals(ex.InnerExceptions[0], failure))
                 {
                     // The expected cleanup failure is replayed by repeated disposal during test teardown.
@@ -848,7 +850,8 @@ namespace Opc.Ua.Robotics.Tests
 
             Assert.That(
                 exception.StatusCode,
-                Is.EqualTo(scenario == "WrongTcpFrameRole" || scenario == "DuplicateFittedTool" ||
+                Is.EqualTo(scenario == "WrongTcpFrameRole" ||
+                    scenario == "DuplicateFittedTool" ||
                     scenario == "UnsupportedBufferModes"
                         ? StatusCodes.BadInvalidArgument
                         : StatusCodes.BadConfigurationError).Or.EqualTo(StatusCodes.BadInvalidState));

@@ -440,8 +440,10 @@ namespace Opc.Ua
                 ClientBase.ValidateResponse(response.Results, requests);
                 ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
             }
-            catch (ServiceResultException ex) when (requests.Count == 1 && response.Results.Count > 0 &&
-                response.Results[0] is { } first && StatusCode.IsNotBad(first.StatusCode))
+            catch (ServiceResultException ex) when (requests.Count == 1 &&
+                response.Results.Count > 0 &&
+                response.Results[0] is { } first &&
+                StatusCode.IsNotBad(first.StatusCode))
             {
                 throw new MethodOutputException(response, ex);
             }
@@ -539,7 +541,8 @@ namespace Opc.Ua
 
             ArrayOf<CallMethodRequest> requests = [request];
 
-            if (!handleOwner && !ReferenceEquals(session, Session) &&
+            if (!handleOwner &&
+                !ReferenceEquals(session, Session) &&
                 !ReferenceEquals(session, EnsureTypedOutputsSupported()))
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidState, "The selected session has changed.");

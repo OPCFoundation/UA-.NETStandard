@@ -461,7 +461,6 @@ namespace Opc.Ua.Gds.Client
             await m_lock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-
                 ISession? session = Session;
                 Session = null;
                 m_serverConfiguration = null;
@@ -856,7 +855,8 @@ namespace Opc.Ua.Gds.Client
             double restartDelayTime,
             CancellationToken ct = default)
         {
-            if (applicationConfigurationId.IsNull || applicationConfigurationId.ServerIndex != 0 ||
+            if (applicationConfigurationId.IsNull ||
+                applicationConfigurationId.ServerIndex != 0 ||
                 string.IsNullOrEmpty(applicationConfigurationId.NamespaceUri) ||
                 applicationConfigurationId.NamespaceUri == Namespaces.OpcUa)
             {
@@ -929,8 +929,10 @@ namespace Opc.Ua.Gds.Client
                     StatusCodes.BadInvalidArgument,
                     "At least one update target is required.");
             }
-            if (!revertAfterTime.IsFinite() || revertAfterTime < 0 ||
-                !restartDelayTime.IsFinite() || restartDelayTime < 0)
+            if (!revertAfterTime.IsFinite() ||
+                revertAfterTime < 0 ||
+                !restartDelayTime.IsFinite() ||
+                restartDelayTime < 0)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidArgument,
@@ -1048,8 +1050,10 @@ namespace Opc.Ua.Gds.Client
 
                 CallMethodResult update = response.Results[0];
                 ArrayOf<Variant> outputs = update.OutputArguments;
-                if (outputs.Count < 3 || !outputs[0].TryGetValue(out ArrayOf<StatusCode> updateResults) ||
-                    !outputs[1].TryGetValue(out uint newVersion) || !outputs[2].TryGetValue(out Uuid updateId))
+                if (outputs.Count < 3 ||
+                    !outputs[0].TryGetValue(out ArrayOf<StatusCode> updateResults) ||
+                    !outputs[1].TryGetValue(out uint newVersion) ||
+                    !outputs[2].TryGetValue(out Uuid updateId))
                 {
                     throw new MethodOutputException(response, new ServiceResultException(
                         StatusCodes.BadDecodingError, "CloseAndUpdate returned invalid configuration outputs."));
@@ -1293,22 +1297,25 @@ namespace Opc.Ua.Gds.Client
             // is browsed like any other group.
             bool isNamespaceZero = certificateGroupId.NamespaceIndex == 0;
             if (certificateGroupId.IsNull ||
-                (isNamespaceZero && certificateGroupId ==
-                    Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup))
+                (isNamespaceZero &&
+                    certificateGroupId ==
+                        Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup))
             {
                 return new ValueTask<NodeId>(ExpandedNodeId.ToNodeId(Ua.ObjectIds
                     .ServerConfiguration_CertificateGroups_DefaultApplicationGroup_TrustList, Session!.NamespaceUris));
             }
 
-            if (isNamespaceZero && certificateGroupId ==
-                Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultHttpsGroup)
+            if (isNamespaceZero &&
+                certificateGroupId ==
+                    Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultHttpsGroup)
             {
                 return new ValueTask<NodeId>(ExpandedNodeId.ToNodeId(Ua.ObjectIds
                     .ServerConfiguration_CertificateGroups_DefaultHttpsGroup_TrustList, Session!.NamespaceUris));
             }
 
-            if (isNamespaceZero && certificateGroupId ==
-                Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultUserTokenGroup)
+            if (isNamespaceZero &&
+                certificateGroupId ==
+                    Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultUserTokenGroup)
             {
                 return new ValueTask<NodeId>(ExpandedNodeId.ToNodeId(Ua.ObjectIds
                     .ServerConfiguration_CertificateGroups_DefaultUserTokenGroup_TrustList, Session!.NamespaceUris));
@@ -1536,7 +1543,8 @@ namespace Opc.Ua.Gds.Client
             if (translated.Results.Count == 1)
             {
                 BrowsePathResult result = translated.Results[0];
-                if (StatusCode.IsGood(result.StatusCode) && result.Targets.Count == 1 &&
+                if (StatusCode.IsGood(result.StatusCode) &&
+                    result.Targets.Count == 1 &&
                     result.Targets[0].RemainingPathIndex == uint.MaxValue)
                 {
                     NodeId id = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, session.NamespaceUris);
@@ -1780,8 +1788,10 @@ namespace Opc.Ua.Gds.Client
                 return await file.CallFileMethodAsync(methodId, browseName, arguments, ct).ConfigureAwait(false);
             }
             catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse response &&
-                response.ResponseHeader != null && StatusCode.IsGood(response.ResponseHeader.ServiceResult) &&
-                response.Results.Count > 0 && response.Results[0] != null)
+                response.ResponseHeader != null &&
+                StatusCode.IsGood(response.ResponseHeader.ServiceResult) &&
+                response.Results.Count > 0 &&
+                response.Results[0] != null)
             {
                 m_logger.ConfigurationFileHeaderDeliveryFailed(ex);
                 StatusCode status = response.Results[0].StatusCode;

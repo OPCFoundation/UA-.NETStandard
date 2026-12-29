@@ -238,7 +238,8 @@ namespace Opc.Ua.Lds.Tests
             File.WriteAllText(m_storePath,
                 "{\"registrations\":[" +
                 "{\"serverUri\":\"urn:test:old\",\"serverType\":0,\"semaphoreFilePath\":\"" +
-                semaphore.Replace("\\", "\\\\", StringComparison.Ordinal) + "\",\"hasMdnsConfiguration\":false}," +
+                semaphore.Replace("\\", "\\\\", StringComparison.Ordinal) +
+                "\",\"hasMdnsConfiguration\":false}," +
                 "{\"serverUri\":\"urn:test:notime\",\"serverType\":0,\"hasMdnsConfiguration\":false}]}");
 
             using RegisteredServerStore store = CreateStore();

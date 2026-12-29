@@ -284,8 +284,8 @@ internal sealed partial class RegisterApplicationDialog : Window
             {
                 throw new ArgumentException("Product URI is required.");
             }
-            if (regType == GdsRegistrationType.ServerPush
-                && string.IsNullOrWhiteSpace(pushUrl.Text))
+            if (regType == GdsRegistrationType.ServerPush &&
+                string.IsNullOrWhiteSpace(pushUrl.Text))
             {
                 throw new ArgumentException("Push endpoint URL is required for ServerPush mode.");
             }
@@ -300,8 +300,8 @@ internal sealed partial class RegisterApplicationDialog : Window
             string url = (pushUrl.Text ?? string.Empty).Trim();
             if (!string.IsNullOrEmpty(url))
             {
-                if (m_pickedPushEndpoint is { } picked
-                    && string.Equals(picked.EndpointUrl, url, StringComparison.OrdinalIgnoreCase))
+                if (m_pickedPushEndpoint is { } picked &&
+                    string.Equals(picked.EndpointUrl, url, StringComparison.OrdinalIgnoreCase))
                 {
                     pushEndpoint = picked;
                 }

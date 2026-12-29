@@ -234,8 +234,11 @@ namespace AggregationServer
                 cancellationToken.ThrowIfCancellationRequested();
                 image.Add(entry.Key, WotContentDigest.Compute(entry.Value));
             }
-            if (ReferenceEquals(m_snapshot, snapshot) && m_image is not null &&
-                image.Count == m_image.Count && image.All(entry =>
+
+            if (ReferenceEquals(m_snapshot, snapshot) &&
+                m_image is not null &&
+                image.Count == m_image.Count &&
+                image.All(entry =>
                     m_image.TryGetValue(entry.Key, out ByteString digest) && digest == entry.Value))
             {
                 return;
@@ -297,14 +300,19 @@ namespace AggregationServer
         {
             root = default;
             return document.TryGetUav("id", out JsonElement value) &&
-                value.ValueKind == JsonValueKind.String && value.GetString() is { } identity &&
-                ExpandedNodeId.TryParse(identity, out root) && !root.IsNull;
+
+                value.ValueKind == JsonValueKind.String &&
+                value.GetString() is { } identity &&
+                ExpandedNodeId.TryParse(identity, out root) &&
+                !root.IsNull;
         }
 
         private static bool HasDocumentParent(WotDocument document)
         {
             return document.RootElement.TryGetProperty("links", out JsonElement links) &&
-                links.ValueKind == JsonValueKind.Array && links.EnumerateArray().Any(link =>
+
+                links.ValueKind == JsonValueKind.Array &&
+                links.EnumerateArray().Any(link =>
                     link.TryGetProperty("rel", out JsonElement relation) &&
                     relation.GetString() == "uav:componentOf");
         }
@@ -332,18 +340,18 @@ namespace AggregationServer
             /// <param name="key">The resource key to look up in the captured contents.</param>
             public ByteString this[string key] => contents[key];
 
-                        /// <summary>
-                        /// Gets the keys for <c>ReadableDefinitions</c>.
+            /// <summary>
+            /// Gets the keys for <c>ReadableDefinitions</c>.
             /// </summary>
             public IEnumerable<string> Keys => contents.Keys;
 
-                        /// <summary>
-                        /// Gets the captured document content values.
+            /// <summary>
+            /// Gets the captured document content values.
             /// </summary>
             public IEnumerable<ByteString> Values => contents.Values;
 
-                        /// <summary>
-                        /// Gets the count for <c>ReadableDefinitions</c>.
+            /// <summary>
+            /// Gets the count for <c>ReadableDefinitions</c>.
             /// </summary>
             public int Count => contents.Count;
 

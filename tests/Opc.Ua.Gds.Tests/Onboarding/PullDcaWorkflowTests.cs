@@ -3253,11 +3253,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
             public PullDcaIdentitySelection Selection { get; set; } =
                 new(kIdentity, new DeviceIdentityTicketType(), kDcaId, null);
+
             public PullDcaIdentityOffer? Offer { get; private set; }
             public PullDcaManagedApplication? RegisteredApplication { get; private set; }
             public TrustListDataType TrustList { get; } = new() { SpecifiedLists = (uint)TrustListMasks.All };
+
             public ArrayOf<ManagerDescription> Managers { get; } =
                 [new ManagerDescription { Name = new LocalizedText("manager") }];
+
             /// <summary>
             /// Gets the certificate supplied for the installed channel.
             /// </summary>
@@ -3290,7 +3293,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             public ByteString LastReturnedPrivateKeyPfx { get; private set; }
 
             public Func<PullDcaNewKeyPairRecoveryScope, PullDcaNewKeyPairRecoveryScope>?
-                RecoveryScopeTransform { get; set; }
+                RecoveryScopeTransform
+            { get; set; }
 
             public bool LoseAcceptedFinishResponse { get; set; }
             public int LostAcceptedFinishResponses { get; private set; }
@@ -3578,6 +3582,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             public ManagerDescription? SoftwareManager { get; private set; }
             public PullDcaRegistrar? SoftwareRegistrar { get; private set; }
             public ByteString SigningRequest { get; set; } = kCsr;
+
             /// <summary>
             /// Gets or sets an action invoked with the identity selected for activation.
             /// </summary>
@@ -3586,11 +3591,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             /// <summary>
             /// Gets or sets an action invoked with the software-update binding.
             /// </summary>
-            public Action<PullDcaRegistrar, PullDcaIdentitySelection,             ManagerDescription>? OnSoftwareUpdate { get; set; }
+            public Action<PullDcaRegistrar, PullDcaIdentitySelection, ManagerDescription>? OnSoftwareUpdate { get; set; }
             public Action<NodeId, PullDcaCertificateProfile>? OnCreateSigningRequest { get; set; }
             public Action<NodeId, PullDcaCertificateProfile, ByteString>? OnKeyEvidence { get; set; }
             public Action<NodeId>? OnInstall { get; set; }
             public Action<NodeId, PullDcaCertificateProfile>? OnInstallNewKeyPair { get; set; }
+
             /// <summary>
             /// Gets or sets an action invoked with credentials passed to the installer.
             /// </summary>
@@ -3695,26 +3701,33 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             "reconnect", "managers", "register", "csr:managed", "start:managed",
             "finish:managed", "trust:managed", "install:managed"
         ];
+
         private static readonly string[] s_identityCalls = ["connect", "provide", "identity", "reconnect"];
+
         private static readonly string[] s_resumedKeyPairCalls =
         [
             "connect", "provide", "identity", "reconnect", "trust:dca", "install-keypair:dca",
             "reconnect", "managers"
         ];
+
         private static readonly string[] s_provideCalls = ["connect", "provide"];
+
         private static readonly string[] s_finishAndInstallCalls =
             ["connect", "finish:dca", "trust:dca", "install:dca"];
+
         private static readonly string[] s_pendingFinishCalls = ["connect", "finish:dca", "finish:dca"];
         private static readonly string[] s_installCalls = ["connect", "trust:dca", "install:dca"];
         private static readonly string[] s_finishCalls = ["connect", "finish:dca"];
         private static readonly string[] s_connectCalls = ["connect"];
         private static readonly string[] s_connectManagersCalls = ["connect", "managers"];
         private static readonly string[] s_connectProvideCalls = ["connect", "provide"];
+
         private static readonly string[] s_recoveryCalls =
         [
             "connect", "finish:dca", "certificates:dca", "trust:dca", "validate-recovery",
             "trust:dca", "install:dca"
         ];
+
         private static readonly string[] s_discoveryCalls = ["discover"];
 
         /// <summary>The calls made by an initial DCA new-key-pair request.</summary>
@@ -3746,14 +3759,18 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         private static readonly ArrayOf<string> s_expectedTickets = ["ticket"];
         private static readonly ArrayOf<string> s_expectedDiscoveryUrls = ["opc.tcp://managed:4840"];
         private static readonly ArrayOf<string> s_expectedCapabilities = ["DA"];
+
         private static readonly PullDcaRegistrar kRegistrar = new(
             new Uri("opc.tcp://registrar:4840"), new NodeId("registrar", 2), new NodeId("directory", 2));
+
         private static readonly NodeId kDcaId = new("dca", 2);
         private static readonly NodeId kManagedId = new("managed", 2);
         private static readonly NodeId kRequestId = new("request", 2);
         private static readonly NodeId kRestartedRequestId = new("restarted-request", 2);
+
         private static readonly PullDcaCertificateProfile kProfile = new(
             new NodeId("group", 2), Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType);
+
         private static readonly ByteString kIdentity = ByteString.From(new byte[] { 1, 2, 3 });
         private static readonly ByteString kIssuer = ByteString.From(new byte[] { 4, 5, 6 });
         private static readonly ByteString kCsr = ByteString.From(new byte[] { 7, 8, 9 });
@@ -4578,6 +4595,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         private static readonly PullDcaRegistrar kRegistrar = new(
             new Uri("opc.tcp://registrar:4840"), new NodeId("registrar", 2), new NodeId("directory", 2));
+
         private static readonly PullDcaCertificateProfile kProfile = new(
             new NodeId("group", 2), Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType);
     }

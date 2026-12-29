@@ -250,10 +250,12 @@ namespace Opc.Ua.WotCon.Bindings.Http
             {
                 return codec.EncodeArguments(request, Form.Payload, m_context.Bounds);
             }
-            if (request.Inputs.Count > 1 || input?.Kind == WotMethodArgumentLayoutKind.Named ||
+            if (request.Inputs.Count > 1 ||
+                input?.Kind == WotMethodArgumentLayoutKind.Named ||
                 output?.Kind == WotMethodArgumentLayoutKind.Named ||
                 (request.Inputs.Count == 1 && WotBindingValueMapper.RequiresContext(request.Inputs[0])) ||
-                IsCompoundSchema(input, "input") || IsCompoundSchema(output, "output"))
+                IsCompoundSchema(input, "input") ||
+                IsCompoundSchema(output, "output"))
             {
                 return WotEncodeResult.Fail(
                     "The selected legacy codec cannot preserve this action's complete payload and context.",
@@ -426,7 +428,8 @@ namespace Opc.Ua.WotCon.Bindings.Http
                 return false;
             }
             if (Form.Payload.Schema?.TryGetTypeBinding("/" + member, out WotPayloadTypeBinding? binding) == true &&
-                (binding.TypeInfo.ValueRank >= 0 || binding.TypeInfo.BuiltInType == BuiltInType.ExtensionObject ||
+                (binding.TypeInfo.ValueRank >= 0 ||
+                    binding.TypeInfo.BuiltInType == BuiltInType.ExtensionObject ||
                     (binding.TypeInfo.BuiltInType == BuiltInType.Null && !binding.DataTypeId.IsNull)))
             {
                 return true;

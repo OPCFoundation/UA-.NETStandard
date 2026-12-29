@@ -46,7 +46,8 @@ namespace Opc.Ua.Recycling
             {
                 IUserIdentity identity = m_session.Identity;
                 if (identity.TokenType != UserTokenType.Certificate ||
-                    identity.TokenHandler.Token is not X509IdentityToken token || token.CertificateData.IsEmpty)
+                    identity.TokenHandler.Token is not X509IdentityToken token ||
+                    token.CertificateData.IsEmpty)
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadUserAccessDenied, "A trusted X.509 user identity is required.");
@@ -160,7 +161,8 @@ namespace Opc.Ua.Recycling
                 };
             }
             if (!value.WrappedValue.TryGetValue<SnapshotDataType>(
-                out SnapshotDataType? snapshotValue, messageContext) || snapshotValue == null)
+                out SnapshotDataType? snapshotValue, messageContext) ||
+                snapshotValue == null)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadDecodingError, "Expected a typed recycling snapshot.");

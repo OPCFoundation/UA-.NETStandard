@@ -71,7 +71,8 @@ namespace Opc.Ua.AutoID.Server
                 throw new ArgumentNullException(nameof(data));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (selectedCodeTypes.Count != 1 || selectedCodeTypes[0] != "RAW:BYTES" ||
+            if (selectedCodeTypes.Count != 1 ||
+                selectedCodeTypes[0] != "RAW:BYTES" ||
                 data.SwitchField != ScanDataFields.ByteString)
             {
                 throw new ServiceResultException(

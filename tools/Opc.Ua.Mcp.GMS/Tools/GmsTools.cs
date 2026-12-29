@@ -158,7 +158,8 @@ namespace Opc.Ua.Mcp.Tools
                     throw new ArgumentException("resultId is valid only for ById.", nameof(resultId));
                 }
                 if (operation != "Query" &&
-                    (filterField != "None" || selectedFilter.ValueKind != JsonValueKind.Undefined ||
+                    (filterField != "None" ||
+                        selectedFilter.ValueKind != JsonValueKind.Undefined ||
                         orderBy != "ResultId"))
                 {
                     throw new ArgumentException("Filtering and ordering are valid only for Query.", nameof(operation));
@@ -235,7 +236,8 @@ namespace Opc.Ua.Mcp.Tools
                         "The result download deadline elapsed; no partial file is returned.", error);
                 }
                 catch (ServiceResultException error) when (
-                    timeout.IsCancellationRequested && !ct.IsCancellationRequested &&
+                    timeout.IsCancellationRequested &&
+                    !ct.IsCancellationRequested &&
                     (error.StatusCode == StatusCodes.BadRequestInterrupted ||
                         error.StatusCode == StatusCodes.BadRequestCancelledByClient))
                 {

@@ -134,7 +134,7 @@ namespace Opc.Ua
                 {
                     if (reader.TokenType == JsonTokenType.String && StartsWithIndex(reader.GetString()!) ||
                         reader.TokenType == JsonTokenType.PropertyName &&
-                            reader.ValueTextEquals(JsonProperties.UaEncoding))
+                        reader.ValueTextEquals(JsonProperties.UaEncoding))
                     {
                         return true;
                     }

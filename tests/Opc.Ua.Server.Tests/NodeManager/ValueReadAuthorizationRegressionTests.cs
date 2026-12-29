@@ -11,8 +11,8 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Identity;
 using Opc.Ua.Security.Certificates;
-using Opc.Ua.Tests;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -603,7 +603,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             new RequestHeader { AuthenticationToken = created.AuthenticationToken },
                             reboundChannel, RequestType.Publish, RequestLifetime.None).ConfigureAwait(false);
                         _ = Publish(item, denied);
-                    }) ?? throw new AssertionException("Expected a service failure.");
+
+                    }) ??
+                        throw new AssertionException("Expected a service failure.");
                     Assert.That(rejectedPublish.StatusCode, Is.EqualTo(StatusCodes.BadSecureChannelIdInvalid));
                     ServiceResultException rejectedAdmission = await Assert.ThrowsAsync<ServiceResultException>(
                         async () =>
@@ -611,7 +613,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         using OperationContext denied = await sessions.ValidateRequestAsync(
                             new RequestHeader { AuthenticationToken = created.AuthenticationToken },
                             reboundChannel, RequestType.CreateMonitoredItems, RequestLifetime.None).ConfigureAwait(false);
-                    }) ?? throw new AssertionException("Expected a service failure.");
+
+                    }) ??
+                        throw new AssertionException("Expected a service failure.");
                     Assert.That(rejectedAdmission.StatusCode, Is.EqualTo(StatusCodes.BadSecureChannelIdInvalid));
                 }
                 else

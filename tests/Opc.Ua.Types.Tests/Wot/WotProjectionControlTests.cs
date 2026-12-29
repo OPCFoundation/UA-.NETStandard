@@ -46,7 +46,7 @@ namespace Opc.Ua.Types.Tests.Wot
             documents.Setup(value => value.ResolveThingAsync(
                     "urn:review:source", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(
-                    /*lang=json,strict*/
+                                         /*lang=json,strict*/
                                          "{\"@type\":\"Thing\",\"title\":\"Source\",\"properties\":{}}")));
             JsonObject root = invalid;
             if (nested)

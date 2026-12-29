@@ -8,8 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
-using Opc.Ua.Server.Tests.Diagnostics;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Server.Tests.Diagnostics;
 using Quickstarts.ReferenceServer;
 
 namespace Opc.Ua.Server.Tests
@@ -862,8 +862,12 @@ namespace Opc.Ua.Server.Tests
             : SessionManager(server, configuration, new FakeTimeProvider(DateTimeOffset.UtcNow))
         {
             public bool PauseAuthentication { get; set; }
+
+
             public TaskCompletionSource<bool> AuthenticationPaused { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+
             public TaskCompletionSource<bool> ResumeAuthentication { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 

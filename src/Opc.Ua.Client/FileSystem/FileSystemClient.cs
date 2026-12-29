@@ -661,9 +661,9 @@ namespace Opc.Ua.Client.FileSystem
                             Session.MessageContext.NamespaceUris);
                         if (!typeDef.IsNull &&
                             (typeDef.Equals(kFileTypeId) ||
-                            typeDef.Equals(kFileDirectoryTypeId) ||
-                            typeTree.IsTypeOf(typeDef, kFileTypeId) ||
-                            typeTree.IsTypeOf(typeDef, kFileDirectoryTypeId)))
+                                typeDef.Equals(kFileDirectoryTypeId) ||
+                                typeTree.IsTypeOf(typeDef, kFileTypeId) ||
+                                typeTree.IsTypeOf(typeDef, kFileDirectoryTypeId)))
                         {
                             return true;
                         }
@@ -730,7 +730,8 @@ namespace Opc.Ua.Client.FileSystem
             // directory always removes everything below it (Part 20 §4.3.5).
             // The check must see every file / directory child, including the
             // subtypes EnumerateAsync filters out through the options.
-            if (target is UaDirectoryInfo dir && !recursive &&
+            if (target is UaDirectoryInfo dir &&
+                !recursive &&
                 await HasFileSystemChildrenAsync(dir, ct).ConfigureAwait(false))
             {
                 throw new IOException(

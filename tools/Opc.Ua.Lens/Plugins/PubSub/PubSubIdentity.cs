@@ -28,8 +28,9 @@ internal static class PubSubIdentity
         if (type == PublisherIdType.String)
         {
             if (string.IsNullOrWhiteSpace(text) ||
-                (json && (ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
-                    Guid.TryParse(text, out _))))
+                (json &&
+                    (ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
+                        Guid.TryParse(text, out _))))
             {
                 return false;
             }

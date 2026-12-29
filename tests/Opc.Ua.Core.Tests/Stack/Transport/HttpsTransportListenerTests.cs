@@ -1105,9 +1105,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             string scheme, string? credentials, string userName, string password)
         {
             var context = new DefaultHttpContext();
-            context.Request.Headers.Authorization = scheme + " " + (credentials == null
-                ? "not base 64!"
-                : Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credentials)));
+            context.Request.Headers.Authorization = scheme +
+                " " +
+                (credentials == null
+                    ? "not base 64!"
+                    : Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credentials)));
 
             UserNameIdentityTokenHandler? handler = HttpsRequestHeaders.GetBasicCredentials(context.Request);
 

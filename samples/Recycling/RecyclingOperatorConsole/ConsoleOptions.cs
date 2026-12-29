@@ -23,7 +23,8 @@ internal sealed record ConsoleOptions
         }
         string host = section["AllowedHost"] ?? "localhost:8080";
         if (!Uri.TryCreate("http://" + host, UriKind.Absolute, out Uri? origin) ||
-            origin.PathAndQuery != "/" || origin.UserInfo.Length != 0 ||
+            origin.PathAndQuery != "/" ||
+            origin.UserInfo.Length != 0 ||
             (!origin.IsLoopback && section["ContainerBind"] != "true"))
         {
             throw new InvalidOperationException("AllowedHost must be an explicit local HTTP authority.");
@@ -67,7 +68,8 @@ internal sealed record ConsoleOptions
     private static void ValidateEndpoint(string value)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) ||
-            uri.Scheme != "opc.tcp" || uri.UserInfo.Length != 0)
+            uri.Scheme != "opc.tcp" ||
+            uri.UserInfo.Length != 0)
         {
             throw new InvalidOperationException("An explicit opc.tcp endpoint without credentials is required.");
         }
@@ -77,62 +79,77 @@ internal sealed record ConsoleOptions
     /// Coordinator discovery endpoint.
     /// </summary>
     internal string Endpoint { get; init; } = string.Empty;
+
     /// <summary>
     /// Configured line identity.
     /// </summary>
     internal string LineId { get; init; } = string.Empty;
+
     /// <summary>
     /// Conservative local permission ceiling.
     /// </summary>
     internal string Role { get; init; } = "Observer";
+
     /// <summary>
     /// Exact browser HTTP authority.
     /// </summary>
     internal string AllowedHost { get; init; } = string.Empty;
+
     /// <summary>
     /// Exact same-origin command origin.
     /// </summary>
     internal string Origin { get; init; } = string.Empty;
+
     /// <summary>
     /// Browser port derived from the explicit allowed authority; defaults to 8080.
     /// </summary>
     internal int Port { get; init; } = 8080;
+
     /// <summary>
     /// Explicit opt-in to container interface binding.
     /// </summary>
     internal bool ContainerBind { get; init; }
+
     /// <summary>
     /// External 256-bit hexadecimal bootstrap credential.
     /// </summary>
     internal string BootstrapKeyFile { get; init; } = string.Empty;
+
     /// <summary>
     /// External directory user-certificate store.
     /// </summary>
     internal string UserCertificatePath { get; init; } = string.Empty;
+
     /// <summary>
     /// User certificate subject selector in the external directory store.
     /// </summary>
     internal string UserCertificateSubject { get; init; } = string.Empty;
+
     /// <summary>
     /// External private-key password file, if protected.
     /// </summary>
     internal string UserCertificatePasswordFile { get; init; } = string.Empty;
+
     /// <summary>
     /// External application certificate directory.
     /// </summary>
     internal string ApplicationCertificateStore { get; init; } = string.Empty;
+
     /// <summary>
     /// Explicit trusted application peer directory.
     /// </summary>
     internal string TrustedPeerStore { get; init; } = string.Empty;
+
     /// <summary>
     /// Explicit trusted issuer directory.
     /// </summary>
     internal string TrustedIssuerStore { get; init; } = string.Empty;
+
     /// <summary>
     /// Rejected peer directory.
     /// </summary>
     internal string RejectedCertificateStore { get; init; } = string.Empty;
+
     /// <summary>
     /// Explicit, independent process endpoints.
     /// </summary>

@@ -32,7 +32,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(IDeviceRegistrarPushEnrollmentProvider) ||
-                    descriptor.ServiceType == typeof(SecretStoreDeviceRegistrarPushEnrollmentProvider)))
+                        descriptor.ServiceType == typeof(SecretStoreDeviceRegistrarPushEnrollmentProvider)))
                 {
                     throw new InvalidOperationException("Select only one registrar push enrollment provider.");
                 }

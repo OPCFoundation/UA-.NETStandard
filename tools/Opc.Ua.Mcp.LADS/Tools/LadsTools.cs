@@ -361,12 +361,24 @@ namespace Opc.Ua.Mcp.Tools
                 RequireNoTargetValue(targetValue);
                 switch (command)
                 {
-                    case "goto-operate": await client.GotoOperateAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "goto-shutdown": await client.GotoShutdownAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "goto-sleep": await client.GotoSleepAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "goto-processing": await client.GotoProcessingAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "goto-maintenance": await client.GotoMaintenanceAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "goto-setup": await client.GotoSetupAsync(target, cancellationToken).ConfigureAwait(false); return;
+                    case "goto-operate":
+                        await client.GotoOperateAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "goto-shutdown":
+                        await client.GotoShutdownAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "goto-sleep":
+                        await client.GotoSleepAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "goto-processing":
+                        await client.GotoProcessingAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "goto-maintenance":
+                        await client.GotoMaintenanceAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "goto-setup":
+                        await client.GotoSetupAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
                 }
             }
             else if (targetKind == "functionalUnit")
@@ -374,16 +386,36 @@ namespace Opc.Ua.Mcp.Tools
                 RequireNoTargetValue(targetValue);
                 switch (command)
                 {
-                    case "stop": await client.StopAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "abort": await client.AbortAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "clear": await client.ClearAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "hold": await client.HoldAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "unhold": await client.UnholdAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "suspend": await client.SuspendAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "unsuspend": await client.UnsuspendAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "reset": await client.ResetAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "complete": await client.ToCompleteAsync(target, cancellationToken).ConfigureAwait(false); return;
-                    case "start": await client.StartAsync(target, cancellationToken: cancellationToken).ConfigureAwait(false); return;
+                    case "stop":
+                        await client.StopAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "abort":
+                        await client.AbortAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "clear":
+                        await client.ClearAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "hold":
+                        await client.HoldAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "unhold":
+                        await client.UnholdAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "suspend":
+                        await client.SuspendAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "unsuspend":
+                        await client.UnsuspendAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "reset":
+                        await client.ResetAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "complete":
+                        await client.ToCompleteAsync(target, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case "start":
+                        await client.StartAsync(target, cancellationToken: cancellationToken).ConfigureAwait(false);
+                        return;
                 }
             }
             else if (targetKind == "function")

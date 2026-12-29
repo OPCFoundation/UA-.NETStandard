@@ -2074,7 +2074,7 @@ namespace Opc.Ua
                     // invalid CA; that is the suppressible issuer use error
                     // (OPC 10000-4 6.1.3 Table 100), not a basic constraints violation.
                     if ((isIssuer &&
-                            !CertificateValidationHelpers.HasRequiredIssuerKeyUsage(target.Certificate)) ||
+                        !CertificateValidationHelpers.HasRequiredIssuerKeyUsage(target.Certificate)) ||
                         (issuer != null &&
                             !CertificateValidationHelpers.HasRequiredIssuerKeyUsage(issuer.Certificate)))
                     {
@@ -2232,7 +2232,8 @@ namespace Opc.Ua
             /// </summary>
             public bool Matches(ValidatedPath current, DateTime now)
             {
-                if (now < m_notBefore || now >= m_notAfter ||
+                if (now < m_notBefore ||
+                    now >= m_notAfter ||
                     m_certificates.Length != current.m_certificates.Length)
                 {
                     return false;
@@ -2549,5 +2550,4 @@ namespace Opc.Ua
             Message = " -- {Result}")]
         public static partial void CertificateValidationLog17(this ILogger logger, [SensitiveText] string result);
     }
-
 }

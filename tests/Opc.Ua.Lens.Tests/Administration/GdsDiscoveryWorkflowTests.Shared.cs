@@ -18,7 +18,6 @@ namespace UaLens.Tests.Administration;
 
 public sealed partial class GdsDiscoveryWorkflowTests
 {
-
     private static EndpointDescription Endpoint()
     {
         return new EndpointDescription

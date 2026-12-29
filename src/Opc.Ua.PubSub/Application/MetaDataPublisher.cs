@@ -598,5 +598,4 @@ namespace Opc.Ua.PubSub.Application
             ushort writer,
             ushort group);
     }
-
 }

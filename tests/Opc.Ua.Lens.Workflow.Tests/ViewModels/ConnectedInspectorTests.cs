@@ -317,6 +317,7 @@ public sealed class ConnectedInspectorTests
 
     private static readonly string[] s_directions = ["→", "←", "→"];
     private static readonly string[] s_targets = ["Child", "Other", "Last"];
+
     private static readonly NodeId[] s_roles =
     [
         ObjectIds.WellKnownRole_Anonymous, ObjectIds.WellKnownRole_AuthenticatedUser, ObjectIds.WellKnownRole_Observer,
@@ -324,11 +325,13 @@ public sealed class ConnectedInspectorTests
         ObjectIds.WellKnownRole_ConfigureAdmin, ObjectIds.WellKnownRole_SecurityAdmin,
         ObjectIds.WellKnownRole_TrustedApplication, NodeId.Null
     ];
+
     private static readonly string[] s_roleNames =
     [
         "Anonymous", "AuthenticatedUser", "Observer", "Operator", "Engineer", "Supervisor", "ConfigureAdmin",
         "SecurityAdmin", "TrustedApplication"
     ];
+
     private const string kPermissions =
         "Browse|ReadRolePermissions|WriteAttribute|WriteRolePermissions|WriteHistorizing|Read|Write|ReadHistory|" +
         "InsertHistory|ModifyHistory|DeleteHistory|ReceiveEvents|Call|AddReference|RemoveReference|DeleteNode|AddNode";

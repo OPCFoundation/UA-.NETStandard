@@ -55,7 +55,7 @@ namespace Generators
             GeneratorFault.CoolingFailure,
             GeneratorFault.OilPressureLoss,
             GeneratorFault.Overload,
-            GeneratorFault.GovernorFailure,
+            GeneratorFault.GovernorFailure
         ];
 
         /// <summary>

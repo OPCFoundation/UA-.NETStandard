@@ -480,7 +480,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private bool RuntimeMatches(WotRegistrySnapshot snapshot)
         {
             WotRegistrySnapshot previous = CommittedPublication.RegistrySnapshot;
-            return m_runtimeInitialized && previous.RefreshGeneration == snapshot.RefreshGeneration &&
+            return m_runtimeInitialized &&
+                previous.RefreshGeneration == snapshot.RefreshGeneration &&
                 previous.CanonicalViewGraphState == snapshot.CanonicalViewGraphState &&
                 previous.AllResources().Where(resource => resource.ActiveVersionId is not null)
                     .Select(resource => (resource.Xid, resource.ActiveVersionId,
@@ -510,12 +511,16 @@ namespace Opc.Ua.WotCon.Server.Materialization
             foreach (WotViewProjectionHandle view in views)
             {
                 WotResource? resource = snapshot.FindResourceByXid(view.ResourceXid);
-                if (!bound.Add(view.ResourceXid) || !active.TryGetValue(view.ResourceXid, out var recorded) ||
-                    resource is null || resource.ActiveVersionId is null || resource.CommittedVersion is null ||
+                if (!bound.Add(view.ResourceXid) ||
+                    !active.TryGetValue(view.ResourceXid, out var recorded) ||
+                    resource is null ||
+                    resource.ActiveVersionId is null ||
+                    resource.CommittedVersion is null ||
                     resource.MaterializedNodeCount != recorded.MaterializedNodeCount +
                         GetLocalProjectionNodeCount(closures, view.ResourceXid) ||
                     view.MaterializedNodeCount != recorded.MaterializedNodeCount ||
-                    resource.RootNodeId.IsNull || view.ViewNodeId.IsNull ||
+                    resource.RootNodeId.IsNull ||
+                    view.ViewNodeId.IsNull ||
                     resource.RootNodeId.WithNamespaceIndex(0) != view.ViewNodeId.WithNamespaceIndex(0) ||
                     ResolveRootNodeId(recorded.ViewNodeId) != view.ViewNodeId)
                 {

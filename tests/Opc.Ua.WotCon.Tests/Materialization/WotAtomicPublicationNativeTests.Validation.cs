@@ -648,6 +648,5 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 return inner.ValidatePublicationAsync(expectedGeneration, cancellationToken);
             }
         }
-
     }
 }

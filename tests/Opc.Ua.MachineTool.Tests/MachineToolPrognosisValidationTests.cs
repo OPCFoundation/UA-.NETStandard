@@ -296,7 +296,8 @@ namespace Opc.Ua.MachineTool.Tests
                 case "JobMissingIdentifier":
                     value = value with
                     {
-                        Kind = MachineToolPrognosisKind.ProductionJobEnd, Activity = LocalizedText.Null
+                        Kind = MachineToolPrognosisKind.ProductionJobEnd,
+                        Activity = LocalizedText.Null
                     };
                     break;
                 case "UtilityMissingName":

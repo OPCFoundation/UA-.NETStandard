@@ -30,12 +30,17 @@ namespace Opc.Ua.Schema.Model.Tests
     {
         private const string OpcUaNamespaceUri = "http://opcfoundation.org/UA/";
         private const string CrossModelNamespaceUri = "http://test.org/UA/CrossModel/Types";
+
         private const string SameNamedArgumentsNamespaceUri =
             "http://test.org/UA/SameNamedMethodArguments/";
+
         private const string NodeSetResource = "CrossModelTypes.NodeSet2.xml";
+
         private const string SameNamedArgumentsResource =
             "SameNamedMethodArguments.NodeSet2.xml";
+
         private const string DesignResource = "TestDataDesign.xml";
+
         private const string ViewImportNodeSet = """
             <?xml version="1.0" encoding="utf-8"?>
             <UANodeSet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -577,11 +582,17 @@ namespace Opc.Ua.Schema.Model.Tests
         /// reported as invalid input.
         /// </summary>
         [TestCase("<UAObject NodeId=\"ns=1;i=1\" BrowseName=\"1:A\" ParentNodeId=\"ns=1;i=1\">" +
-            "<DisplayName>A</DisplayName>" + TypeDefinitionReference + "</UAObject>")]
+            "<DisplayName>A</DisplayName>" +
+            TypeDefinitionReference +
+            "</UAObject>")]
         [TestCase("<UAObject NodeId=\"ns=1;i=1\" BrowseName=\"1:A\" ParentNodeId=\"ns=1;i=2\">" +
-            "<DisplayName>A</DisplayName>" + TypeDefinitionReference + "</UAObject>" +
+            "<DisplayName>A</DisplayName>" +
+            TypeDefinitionReference +
+            "</UAObject>" +
             "<UAObject NodeId=\"ns=1;i=2\" BrowseName=\"1:B\" ParentNodeId=\"ns=1;i=1\">" +
-            "<DisplayName>B</DisplayName>" + TypeDefinitionReference + "</UAObject>")]
+            "<DisplayName>B</DisplayName>" +
+            TypeDefinitionReference +
+            "</UAObject>")]
         public void ImportParentNodeIdCycleReportsTheCycle(string nodes)
         {
             NodeSetToModelDesign importer = CreateImporter("ParentCycle", nodes);
@@ -636,7 +647,8 @@ namespace Opc.Ua.Schema.Model.Tests
                     "<UAVariable NodeId=\"ns=1;i=1\" BrowseName=\"1:V\" DataType=\"i=11\" ValueRank=\"{0}\">" +
                     "<DisplayName>V</DisplayName><References>" +
                     "<Reference ReferenceType=\"HasTypeDefinition\">i=63</Reference>" +
-                    "</References></UAVariable>" + VariableTypeNodes,
+                    "</References></UAVariable>" +
+                    VariableTypeNodes,
                     valueRank));
 
             InvalidDataException ex = Assert.Throws<InvalidDataException>(
@@ -658,7 +670,8 @@ namespace Opc.Ua.Schema.Model.Tests
                     "<UAVariable NodeId=\"ns=1;i=1\" BrowseName=\"1:V\" DataType=\"i=11\" ValueRank=\"{0}\">" +
                     "<DisplayName>V</DisplayName><References>" +
                     "<Reference ReferenceType=\"HasTypeDefinition\">i=63</Reference>" +
-                    "</References></UAVariable>" + VariableTypeNodes,
+                    "</References></UAVariable>" +
+                    VariableTypeNodes,
                     NodeSetToModelDesign.MaxValueRank));
 
             ModelDesign model = importer.Import("MaxRank", "MaxRank");
@@ -675,8 +688,12 @@ namespace Opc.Ua.Schema.Model.Tests
             string nodeSet =
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
                 "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">" +
-                "<NamespaceUris><Uri>http://test.org/UA/" + name + "/</Uri></NamespaceUris>" +
-                "<Models><Model ModelUri=\"http://test.org/UA/" + name + "/\" " +
+                "<NamespaceUris><Uri>http://test.org/UA/" +
+                name +
+                "/</Uri></NamespaceUris>" +
+                "<Models><Model ModelUri=\"http://test.org/UA/" +
+                name +
+                "/\" " +
                 "PublicationDate=\"2026-08-12T00:00:00Z\" Version=\"1.0.0\" /></Models>" +
                 "<Aliases><Alias Alias=\"HasSubtype\">i=45</Alias>" +
                 "<Alias Alias=\"HasTypeDefinition\">i=40</Alias></Aliases>" +
@@ -694,6 +711,7 @@ namespace Opc.Ua.Schema.Model.Tests
             "<DisplayName>BaseDataVariableType</DisplayName><References>" +
             "<Reference ReferenceType=\"HasSubtype\" IsForward=\"false\">i=63</Reference>" +
             "</References></UAVariableType>";
+
         private const string TypeDefinitionReference =
             "<References><Reference ReferenceType=\"HasTypeDefinition\">i=58</Reference></References>";
 

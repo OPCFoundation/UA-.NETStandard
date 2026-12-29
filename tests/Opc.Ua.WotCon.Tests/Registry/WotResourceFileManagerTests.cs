@@ -1596,7 +1596,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
                         maxDocumentSize,
                         authorizeWrite ?? ((_, _) => ServiceResult.Good),
                         readContent ?? ReadEmptyAsync,
-                        onVersionCommit ?? ((_, _, _, _, _) => new ValueTask<WotResourceCommitResult>(
+                        onVersionCommit ??
+                        ((_, _, _, _, _) => new ValueTask<WotResourceCommitResult>(
                             new WotResourceCommitResult(ServiceResult.Good, null))),
                         acquireVersionLease: acquireVersionLease);
                 }
@@ -1617,7 +1618,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
                         maxOpenHandles,
                         maxDocumentSize,
                         authorizeWrite ?? ((_, _) => ServiceResult.Good),
-                        onCommit ?? ((_, _, _) =>
+                        onCommit ??
+                        ((_, _, _) =>
                             new ValueTask<ServiceResult>(ServiceResult.Good)));
                 }
 
@@ -1709,7 +1711,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
             public ServiceResult Write(uint fileHandle, ByteString data, ISystemContext? context = null)
                 => Completed(File.Write!.OnCall!.Invoke(
                     new NodeCallbackContext(context ?? Context), File.Write, m_objectId, fileHandle, data))
-                    .ServiceResult ?? ServiceResult.Good;
+                    .ServiceResult ??
+                    ServiceResult.Good;
 
             private static ValueTask<ByteString> ReadEmptyAsync(
                 string key,
@@ -1731,7 +1734,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
             public ServiceResult SetPosition(uint fileHandle, ulong position)
                 => Completed(File.SetPosition!.OnCall!.Invoke(
                     new NodeCallbackContext(Context), File.SetPosition, m_objectId, fileHandle, position))
-                    .ServiceResult ?? ServiceResult.Good;
+                    .ServiceResult ??
+                    ServiceResult.Good;
 
             /// <summary>
             /// Invokes <see cref="IXRegistryProjectedResourceFileHandleForwarder.ForwardOpen"/>

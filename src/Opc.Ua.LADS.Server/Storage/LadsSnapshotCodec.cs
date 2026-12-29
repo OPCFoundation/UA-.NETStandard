@@ -193,8 +193,10 @@ namespace Opc.Ua.LADS.Server
         /// </summary>
         private static void ValidateTemplate(LadsStoredTemplateData template)
         {
-            if (template == null || string.IsNullOrWhiteSpace(template.Id) ||
-                template.Author == null || template.Version == null)
+            if (template == null ||
+                string.IsNullOrWhiteSpace(template.Id) ||
+                template.Author == null ||
+                template.Version == null)
             {
                 throw new InvalidDataException("Required template metadata is missing.");
             }
@@ -226,8 +228,10 @@ namespace Opc.Ua.LADS.Server
         /// </summary>
         private static void ValidateDuration(double value)
         {
-            if (double.IsNaN(value) || double.IsInfinity(value) ||
-                value < 0 || value > TimeSpan.MaxValue.TotalMilliseconds)
+            if (double.IsNaN(value) ||
+                double.IsInfinity(value) ||
+                value < 0 ||
+                value > TimeSpan.MaxValue.TotalMilliseconds)
             {
                 throw new InvalidDataException("Snapshot durations must be finite, nonnegative and fit in a TimeSpan.");
             }
@@ -683,7 +687,8 @@ namespace Opc.Ua.LADS.Server
         private static void RequireElement(XmlReader reader, string name)
         {
             if (reader.MoveToContent() != XmlNodeType.Element ||
-                reader.LocalName != name || reader.NamespaceURI.Length != 0)
+                reader.LocalName != name ||
+                reader.NamespaceURI.Length != 0)
             {
                 throw new InvalidDataException("Missing or unexpected LADS snapshot element: " + name);
             }

@@ -338,13 +338,19 @@ namespace Opc.Ua.Server.Tests.Identity
         private static string CreateFixedJwt(RSA signer, string? kid)
         {
             string header = "{\"alg\":\"RS256\"" + (kid == null ? string.Empty : ",\"kid\":\"" + kid + "\"") + "}";
-            const string payload = "{\"iss\":\"" + Issuer + "\",\"aud\":\"" + Audience +
+            const string payload = "{\"iss\":\"" +
+                Issuer +
+                "\",\"aud\":\"" +
+                Audience +
                 "\",\"sub\":\"subject-r16\",\"nbf\":1577836800,\"iat\":1577836800,\"exp\":4102444800," +
                 "\"roles\":[\"operator\"]}";
-            string input = Base64UrlEncode(Encoding.UTF8.GetBytes(header)) + "." +
+            string input = Base64UrlEncode(Encoding.UTF8.GetBytes(header)) +
+                "." +
                 Base64UrlEncode(Encoding.UTF8.GetBytes(payload));
-            return input + "." + Base64UrlEncode(signer.SignData(
-                Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+            return input +
+                "." +
+                Base64UrlEncode(signer.SignData(
+                    Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
         }
 
         /// <summary>
@@ -353,8 +359,13 @@ namespace Opc.Ua.Server.Tests.Identity
         private static string CreateJwks(RSA signer, string kid)
         {
             RSAParameters parameters = signer.ExportParameters(false);
-            return "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"" + kid + "\",\"alg\":\"RS256\",\"n\":\"" +
-                Base64UrlEncode(parameters.Modulus!) + "\",\"e\":\"" + Base64UrlEncode(parameters.Exponent!) + "\"}]}";
+            return "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"" +
+                kid +
+                "\",\"alg\":\"RS256\",\"n\":\"" +
+                Base64UrlEncode(parameters.Modulus!) +
+                "\",\"e\":\"" +
+                Base64UrlEncode(parameters.Exponent!) +
+                "\"}]}";
         }
 
         /// <summary>

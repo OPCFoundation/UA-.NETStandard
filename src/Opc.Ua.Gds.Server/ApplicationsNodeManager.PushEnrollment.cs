@@ -71,7 +71,8 @@ namespace Opc.Ua.Gds.Server
                     applicationId, requestId, out string? requestedGroup, out string? requestedType,
                     out ByteString requestedCsr, out _, out _, out _, out _);
                 if (state is not (CertificateRequestState.New or CertificateRequestState.Approved) ||
-                    requestedGroup != group.Configuration.Id || requestedType != m_certTypeMap[certificateTypeId] ||
+                    requestedGroup != group.Configuration.Id ||
+                    requestedType != m_certTypeMap[certificateTypeId] ||
                     requestedCsr != certificateRequest)
                 {
                     throw new ServiceResultException(
@@ -190,7 +191,8 @@ namespace Opc.Ua.Gds.Server
                         return new CertificateRequestIssuance(
                             groupName, typeName, result.Certificate, result.PrivateKey, result.IssuerCertificates);
                     }, ct).ConfigureAwait(false);
-                if (receipt.CertificateGroupId != groupName || receipt.CertificateTypeId != typeName ||
+                if (receipt.CertificateGroupId != groupName ||
+                    receipt.CertificateTypeId != typeName ||
                     !receipt.PrivateKey.IsEmpty)
                 {
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
@@ -230,16 +232,21 @@ namespace Opc.Ua.Gds.Server
                 identity.SelectedIdentity, ct).ConfigureAwait(false);
             DeviceRegistrarDevice? device = await devices.FindDeviceAsync(identity.ProductInstanceUri, ct)
                 .ConfigureAwait(false);
-            if (candidate == null || candidate.ProductInstanceUri != identity.ProductInstanceUri ||
-                applicationId.IsNull || !candidate.CertificateIssuanceAllowed ||
-                device == null || device.DcaApplicationId != candidate.ApplicationId ||
+            if (candidate == null ||
+                candidate.ProductInstanceUri != identity.ProductInstanceUri ||
+                applicationId.IsNull ||
+                !candidate.CertificateIssuanceAllowed ||
+                device == null ||
+                device.DcaApplicationId != candidate.ApplicationId ||
                 (device.IsSingletonRestricted && !device.Applications.IsEmpty))
             {
                 throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
             }
             if (applicationId != device.DcaApplicationId &&
-                (device.IsSingletonRestricted || device.DcaCertificate.IsEmpty ||
-                    !device.PendingDcaCertificate.IsEmpty || !IsManagedApplication(device, applicationId)))
+                (device.IsSingletonRestricted ||
+                    device.DcaCertificate.IsEmpty ||
+                    !device.PendingDcaCertificate.IsEmpty ||
+                    !IsManagedApplication(device, applicationId)))
             {
                 throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
             }
@@ -375,8 +382,10 @@ namespace Opc.Ua.Gds.Server
         private ICertificateGroup ResolvePushCertificateGroup(ExpandedNodeId groupId, NodeId certificateTypeId)
         {
             NodeId localId = ExpandedNodeId.ToNodeId(groupId, Server.NamespaceUris);
-            if (localId.IsNull || !m_certificateGroups.TryGetValue(localId, out ICertificateGroup? group) ||
-                !group.CertificateTypes.Contains(certificateTypeId) || !m_certTypeMap.ContainsKey(certificateTypeId))
+            if (localId.IsNull ||
+                !m_certificateGroups.TryGetValue(localId, out ICertificateGroup? group) ||
+                !group.CertificateTypes.Contains(certificateTypeId) ||
+                !m_certTypeMap.ContainsKey(certificateTypeId))
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidArgument);
             }

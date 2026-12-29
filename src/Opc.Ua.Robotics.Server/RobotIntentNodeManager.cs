@@ -652,6 +652,7 @@ namespace Opc.Ua.Robotics.Server
         private readonly Lock m_hostsLock = new();
         private readonly List<IntentControllerHost> m_hosts = [];
         private readonly HashSet<IntentControllerHost> m_startedHosts = [];
+
         private const string DeferredBaseDisposeJustification =
             "Deferred host shutdown must postpone base teardown; TODO: remove when CA2215 models async handoff.";
 

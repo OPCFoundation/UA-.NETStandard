@@ -4,8 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text;
+using System.Text.Json;
 using NUnit.Framework;
 using Opc.Ua.Export;
 using Opc.Ua.Wot;
@@ -246,7 +246,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 WotDocument.Parse(Encoding.UTF8.GetBytes(DefinitionThing(
                     "\"uav:structureType\":\"Structure\",\"uav:fields\":[{" +
                     "\"uav:fieldName\":\"A\",\"uav:fieldDataTypeId\":\"i=11\"," +
-                    facet + "}]"))));
+
+                    facet +
+                    "}]"))));
 
             Assert.That(
                 result.Diagnostics.Where(d => d.Severity == WotDiagnosticSeverity.Error)
@@ -351,7 +353,9 @@ namespace Opc.Ua.Types.Tests.Wot
                     "\"demo\":\"http://example.com/demo/pump\"}]," +
                     "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
                     "\"uav:browseName\":\"nsu=http://example.com/demo/pump;Thing\"," +
-                    definitions + "}")));
+
+                    definitions +
+                    "}")));
 
             Assert.That(
                 result.Diagnostics.Where(d => d.Severity == WotDiagnosticSeverity.Error)
@@ -511,11 +515,20 @@ namespace Opc.Ua.Types.Tests.Wot
             string expected)
         {
             _ = scenario;
-            string b = "{\"@id\":\"urn:t#B\",\"@type\":\"" + bKind + "\"," +
+
+            string b = "{\"@id\":\"urn:t#B\",\"@type\":\"" +
+                bKind +
+                "\"," +
                 "\"uav:dataTypeName\":\"demo:B\"" +
-                (bBase.Length == 0 ? string.Empty : ",\"uav:dataTypeSubtypeOf\":{" + bBase + "}") + "}";
-            string a = "{\"@id\":\"urn:t#A\",\"@type\":\"" + aKind + "\"," +
-                "\"uav:dataTypeName\":\"demo:A\",\"uav:dataTypeSubtypeOf\":{" + aBase + "}}";
+
+                (bBase.Length == 0 ? string.Empty : ",\"uav:dataTypeSubtypeOf\":{" + bBase + "}") +
+                "}";
+            string a = "{\"@id\":\"urn:t#A\",\"@type\":\"" +
+                aKind +
+                "\"," +
+                "\"uav:dataTypeName\":\"demo:A\",\"uav:dataTypeSubtypeOf\":{" +
+                aBase +
+                "}}";
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(
                 WotDocument.Parse(Encoding.UTF8.GetBytes(
@@ -524,7 +537,12 @@ namespace Opc.Ua.Types.Tests.Wot
                     "\"demo\":\"http://example.com/demo/pump\"}]," +
                     "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
                     "\"uav:browseName\":\"nsu=http://example.com/demo/pump;Thing\"," +
-                    "\"uav:dataTypeDefinitions\":[" + a + "," + b + "]}")));
+
+                    "\"uav:dataTypeDefinitions\":[" +
+                    a +
+                    "," +
+                    b +
+                    "]}")));
 
             Assert.That(
                 result.Diagnostics.Where(d => d.Severity == WotDiagnosticSeverity.Error)
@@ -1004,9 +1022,14 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:dataTypeDefinitions\":[{" +
                 "\"@id\":\"urn:t#O\",\"@type\":\"uav:EnumDefinition\"," +
                 "\"uav:dataTypeName\":\"demo:Flags\",\"uav:isOptionSet\":true," +
-                "\"uav:dataTypeSubtypeOf\":{\"uav:dataTypeId\":\"" + baseId + "\"}," +
+
+                "\"uav:dataTypeSubtypeOf\":{\"uav:dataTypeId\":\"" +
+                baseId +
+                "\"}," +
                 "\"uav:enumFields\":[{\"uav:enumName\":\"Bit\",\"uav:enumValue\":" +
-                bit.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}]}]}";
+
+                bit.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "}]}]}";
         }
 
         private static string InheritanceThing(string subtypeFields)
@@ -1024,7 +1047,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"@id\":\"urn:t#Sub\",\"@type\":\"uav:StructureDefinition\"," +
                 "\"uav:dataTypeName\":\"demo:SubDataType\"," +
                 "\"uav:dataTypeSubtypeOf\":{\"@id\":\"urn:t#Base\"}," +
-                "\"uav:fields\":[" + subtypeFields + "]}]}";
+
+                "\"uav:fields\":[" +
+                subtypeFields +
+                "]}]}";
         }
 
         private static string DefinitionThing(string body)
@@ -1036,7 +1062,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:browseName\":\"nsu=http://example.com/demo/pump;Thing\"," +
                 "\"uav:dataTypeDefinitions\":[{" +
                 "\"@id\":\"urn:t#A\",\"@type\":\"uav:StructureDefinition\"," +
-                "\"uav:dataTypeName\":\"demo:ADataType\"," + body + "}]}";
+
+                "\"uav:dataTypeName\":\"demo:ADataType\"," +
+                body +
+                "}]}";
         }
 
         private static string SchemaThing(string schema)
@@ -1047,7 +1076,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"demo\":\"http://example.com/demo/pump\"}]," +
                 "\"@type\":\"uav:object\",\"title\":\"Thing\"," +
                 "\"uav:browseName\":\"nsu=http://example.com/demo/pump;Thing\"," +
-                "\"properties\":{\"sample\":{\"@type\":\"uav:variable\"," + members +
+
+                "\"properties\":{\"sample\":{\"@type\":\"uav:variable\"," +
+                members +
                 "\"uav:browseName\":\"nsu=http://example.com/demo/pump;Sample\"}}}";
         }
 

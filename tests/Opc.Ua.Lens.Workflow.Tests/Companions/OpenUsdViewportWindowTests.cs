@@ -89,7 +89,9 @@ namespace UaLens.Tests.Companions
                         Assert.That(initial.ActiveFrames, Is.InRange(2, 3));
                         await document.CaptureViewportFrameCommand.ExecuteAsync(null).ConfigureAwait(true);
                         Assert.That(document.RenderedVisionFrame, Is.Not.Null,
-                            document.Status + "\n" + string.Join("\n",
+                            document.Status +
+                            "\n" +
+                            string.Join("\n",
                                 context.Desktop.Telemetry.Buffer.SnapshotList().Select(static entry => entry.Message)));
                         string before = document.ViewportStatus;
                         await fixture.Changes.Writer.WriteAsync(new OpenUsdWorkflowChange(
@@ -292,6 +294,7 @@ namespace UaLens.Tests.Companions
 
             public CompanionDescriptor Descriptor { get; } =
                 new("openusd", "Native fixture", "http://opcfoundation.org/UA/OpenUSD/", "Test only");
+
             public Channel<OpenUsdWorkflowChange> Changes { get; } = Channel.CreateBounded<OpenUsdWorkflowChange>(4);
             public int Opens { get; private set; }
             public int StreamDisposals { get; private set; }
@@ -367,8 +370,10 @@ namespace UaLens.Tests.Companions
             }
 
             public static readonly NodeId Source = new(71u, 2);
+
             private static readonly CompanionTarget s_target = new("openusd", new NodeId(70u, 2),
                 "Native scene", "OpenUsdRepresentation");
+
             private static readonly ByteString s_content = ByteString.From(Encoding.UTF8.GetBytes("""
                 #usda 1.0
                 (
@@ -400,6 +405,7 @@ namespace UaLens.Tests.Companions
                     }
                 }
                 """));
+
             private readonly OpenUsdConnector.RepresentationInfo m_representation = new()
             {
                 NodeId = s_target.NodeId,

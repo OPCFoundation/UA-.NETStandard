@@ -654,7 +654,9 @@ namespace UaLens.Plugins.Companions.Providers
                 LadsCompanionProvider owner, CompanionTarget target, string operationId, ISession session,
                 TimeProvider timeProvider)
             {
-                if (!ReferenceEquals(owner, m_owner) || target != m_target || operationId != m_operationId ||
+                if (!ReferenceEquals(owner, m_owner) ||
+                    target != m_target ||
+                    operationId != m_operationId ||
                     Interlocked.Exchange(ref m_consumed, 1) != 0 ||
                     !m_draft.Matches(session, timeProvider.GetUtcNow()))
                 {

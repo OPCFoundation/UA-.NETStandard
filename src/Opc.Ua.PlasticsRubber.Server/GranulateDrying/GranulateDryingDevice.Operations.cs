@@ -30,7 +30,8 @@ namespace Opc.Ua.GranulateDrying.Server
                     {
                         ServiceResult = target == operation.NodeId
                             ? await ExecuteAsync(context.SystemContext, new GranulateDryingCommand(
-                                GranulateDryingOperation.ResetErrorById, device) { ErrorId = id }, context.CancellationToken)
+                                GranulateDryingOperation.ResetErrorById, device)
+                            { ErrorId = id }, context.CancellationToken)
                                 .ConfigureAwait(false)
                             : StatusCodes.BadNodeIdInvalid
                     };
@@ -352,7 +353,9 @@ namespace Opc.Ua.GranulateDrying.Server
             {
                 case GranulateDryingOperation.WriteValue:
                     if (!TryValue(next.Values, command.Target, command.Member, out DataValue written) ||
-                        (!Equivalent(written.WrappedValue, command.Value) && command.Member != "DisplayLanguage" &&
+
+                        (!Equivalent(written.WrappedValue, command.Value) &&
+                            command.Member != "DisplayLanguage" &&
                             operationStatus != StatusCodes.GoodClamped))
                     {
                         throw Error(StatusCodes.BadInvalidState,
@@ -365,8 +368,9 @@ namespace Opc.Ua.GranulateDrying.Server
                 case GranulateDryingOperation.ResetDryingTime:
                     if (!TryValue(next.Values, command.Target, "ResetDryingTimeResponseStatus",
                         out DataValue response) ||
-                        !response.WrappedValue.TryGetValue(out DateTimeUtc received)
-                            || received == DateTimeUtc.MinValue)
+
+                        !response.WrappedValue.TryGetValue(out DateTimeUtc received) ||
+                        received == DateTimeUtc.MinValue)
                     {
                         throw Error(StatusCodes.BadInvalidState, "The drying-timer reset needs its receipt timestamp.");
                     }
@@ -380,7 +384,9 @@ namespace Opc.Ua.GranulateDrying.Server
                     break;
                 case GranulateDryingOperation.LoginMachineUser:
                     if (next.User is not { IsPresent: true } user ||
-                        user.Id != command.User!.Id || user.Name != command.User.Name)
+
+                        user.Id != command.User!.Id ||
+                        user.Name != command.User.Name)
                     {
                         throw Error(StatusCodes.BadInvalidState,
                             "A successful login must publish the accepted HMI user.");
@@ -395,7 +401,9 @@ namespace Opc.Ua.GranulateDrying.Server
                     break;
                 case GranulateDryingOperation.GDDMaintenanceReset:
                     if (!TryValue(next.Values, command.Target, "Status", out DataValue maintenanceStatus) ||
-                        !TryEnumeration(maintenanceStatus.WrappedValue, out int maintenance) || maintenance != 0)
+
+                        !TryEnumeration(maintenanceStatus.WrappedValue, out int maintenance) ||
+                        maintenance != 0)
                     {
                         throw Error(StatusCodes.BadInvalidState, "Completed maintenance must be published as NOT_DUE.");
                     }
@@ -417,7 +425,9 @@ namespace Opc.Ua.GranulateDrying.Server
                     found = true;
                     DataValue value = values[binding.Node.NodeId];
                     if (!StatusCode.IsGood(value.StatusCode) ||
-                        !value.WrappedValue.TryGetValue(out double energy) || energy != 0)
+
+                        !value.WrappedValue.TryGetValue(out double energy) ||
+                        energy != 0)
                     {
                         throw Error(StatusCodes.BadInvalidState,
                             "The energy reset did not cover every component counter.");

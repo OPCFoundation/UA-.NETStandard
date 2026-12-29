@@ -1267,14 +1267,14 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         [TestCase(
             "public static partial class Outer { [global::Opc.Ua.Server.Fluent.NodeManager(" +
-                "NamespaceUri = \"http://test.org/UA/CrossModel/Types\")] " +
-                "public partial class TypesNodeManager { } }",
+            "NamespaceUri = \"http://test.org/UA/CrossModel/Types\")] " +
+            "public partial class TypesNodeManager { } }",
             "nested in 'CrossModelConsumer.Outer'",
             TestName = "NestedNodeManagerReportsUnsupportedTarget")]
         [TestCase(
             "[global::Opc.Ua.Server.Fluent.NodeManager(" +
-                "NamespaceUri = \"http://test.org/UA/CrossModel/Types\")] " +
-                "public partial class TypesNodeManager<T> { }",
+            "NamespaceUri = \"http://test.org/UA/CrossModel/Types\")] " +
+            "public partial class TypesNodeManager<T> { }",
             "generic",
             TestName = "GenericNodeManagerReportsUnsupportedTarget")]
         public void UnsupportedNodeManagerTargetReportsDiagnostic(string declaration, string reason)

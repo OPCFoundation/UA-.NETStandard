@@ -471,7 +471,8 @@ namespace Opc.Ua.PackML.Server
                         {
                             continue;
                         }
-                        if (existing.UnitNode is null || IsIndexed(manager, existing.UnitNode) ||
+                        if (existing.UnitNode is null ||
+                            IsIndexed(manager, existing.UnitNode) ||
                             (existing.ModeDataType is not null && IsIndexed(manager, existing.ModeDataType)))
                         {
                             return null;

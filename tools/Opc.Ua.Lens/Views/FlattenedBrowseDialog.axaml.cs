@@ -176,8 +176,8 @@ internal sealed partial class FlattenedBrowseDialog : Window
 
                     queue.Enqueue((childId, path, depth + 1));
 
-                    bool classMatches = m_options.AcceptedClasses == NodeClass.Unspecified
-                        || (m_options.AcceptedClasses & r.NodeClass) != 0;
+                    bool classMatches = m_options.AcceptedClasses == NodeClass.Unspecified ||
+                        (m_options.AcceptedClasses & r.NodeClass) != 0;
                     if (!classMatches)
                     {
                         continue;

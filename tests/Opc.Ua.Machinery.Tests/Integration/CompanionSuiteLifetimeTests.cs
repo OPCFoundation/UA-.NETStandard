@@ -238,7 +238,9 @@ namespace Opc.Ua.Machinery.Tests.Integration
             var capture = await firstSource.CaptureAsync().ConfigureAwait(false);
             Assert.That((await firstSource.ReceiveJobResponseAsync(new V2.ISA95JobResponseDataType
             {
-                JobResponseID = "LeftResponse", JobOrderID = "SameOrder", JobState = capture.JobOrders[0].State
+                JobResponseID = "LeftResponse",
+                JobOrderID = "SameOrder",
+                JobState = capture.JobOrders[0].State
             }).ConfigureAwait(false)).ReturnStatus, Is.EqualTo(Isa95JobReturnStatus.Success));
             V2.ISA95JobResponseProviderObjectTypeClient? responses = await firstManagement
                 .GetJobOrderResultsAsync(fixture.Telemetry).ConfigureAwait(false);
@@ -579,7 +581,9 @@ namespace Opc.Ua.Machinery.Tests.Integration
                 .WithFeatures(MachineToolFeatures.Production | MachineToolFeatures.DynamicProductionPlan)
                 .WithJobManagement(new MachineToolJobManagementOptions
                 {
-                    Receiver = source, ResponseProvider = source, Catalog = source
+                    Receiver = source,
+                    ResponseProvider = source,
+                    Catalog = source
                 });
         }
 

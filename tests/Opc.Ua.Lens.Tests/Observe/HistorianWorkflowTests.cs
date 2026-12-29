@@ -22,7 +22,6 @@ namespace UaLens.Tests.Observe;
 [NonParallelizable]
 public sealed partial class HistorianWorkflowTests
 {
-
     [TestCase(NodeClass.Variable, true)]
     [TestCase(NodeClass.Object, false)]
     [TestCase(NodeClass.Method, false)]
@@ -200,26 +199,29 @@ public sealed partial class HistorianWorkflowTests
         false,
         false,
         false,
-        true,
+        true
     ];
+
     private static readonly bool[] s_timestampEditingKeepsExactlyOneTrailingSentinelAndSeparateReaExpected2 =
     [
         false,
         false,
         true,
-        false,
+        false
     ];
+
     private static readonly bool[] s_timestampEditingKeepsExactlyOneTrailingSentinelAndSeparateReaExpected3 =
     [
         true,
         true,
         false,
-        false,
+        false
     ];
+
     private static readonly bool[] s_addTimestampRepairsAnEmptyEditableListWithoutDuplicatingItsSeExpected =
     [
         false,
         false,
-        true,
+        true
     ];
 }

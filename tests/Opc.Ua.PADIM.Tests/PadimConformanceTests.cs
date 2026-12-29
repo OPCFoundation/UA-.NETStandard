@@ -1102,6 +1102,7 @@ namespace Opc.Ua.PADIM.Tests
             }
             provider.VerifyNoOtherCalls();
         }
+
         /// <summary>
         /// A primary reading does not supply the required configuration members of its published VariableType.
         /// </summary>
@@ -1247,6 +1248,7 @@ namespace Opc.Ua.PADIM.Tests
                 Does.Not.Contain($"http://opcfoundation.org/UA-Profile/PADIM/Server/{facet}"));
             provider.VerifyNoOtherCalls();
         }
+
         /// <summary>
         /// Binds the measurement and control parameters that their published VariableTypes require.
         /// </summary>

@@ -938,7 +938,8 @@ namespace Opc.Ua.Types.Tests.Wot
             UANodeSet source = WotAnalogTestData.CreateAnalogNodeSet(withInstrumentRange: false);
             UAVariable range = source.Items!.OfType<UAVariable>().Single(node => node.BrowseName == "EURange");
             range.Value = WotTestData.ParseValue(
-                "<uax:ExtensionObject xmlns:uax=\"" + WotAnalogTestData.UaXmlNamespace +
+                "<uax:ExtensionObject xmlns:uax=\"" +
+                WotAnalogTestData.UaXmlNamespace +
                 "\"><uax:TypeId><uax:Identifier>i=886</uax:Identifier></uax:TypeId>" +
                 "<uax:Body><uax:Range><uax:Low>0</uax:Low><uax:High>100</uax:High>" +
                 "</uax:Range></uax:Body></uax:ExtensionObject>");

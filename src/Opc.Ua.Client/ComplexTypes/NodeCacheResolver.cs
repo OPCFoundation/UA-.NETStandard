@@ -491,7 +491,8 @@ namespace Opc.Ua.Client.ComplexTypes
                     {
                         continue;
                     }
-                    if (MaxDictionaryTypes is int limit && reference.NodeId.NamespaceIndex != 0 &&
+                    if (MaxDictionaryTypes is int limit &&
+                        reference.NodeId.NamespaceIndex != 0 &&
                         result.Count >= limit)
                     {
                         throw DictionaryLimitExceeded();
@@ -852,12 +853,18 @@ namespace Opc.Ua.Client.ComplexTypes
                     ArgumentException or InvalidOperationException;
             }
             uint code = serviceError.StatusCode.CodeBits;
-            return code == StatusCodes.BadUserAccessDenied || code == StatusCodes.BadNotReadable ||
-                code == StatusCodes.BadSecurityModeInsufficient || code == StatusCodes.BadNodeIdUnknown ||
-                code == StatusCodes.BadNodeIdInvalid || code == StatusCodes.BadNodeClassInvalid ||
-                code == StatusCodes.BadAttributeIdInvalid || code == StatusCodes.BadNotSupported ||
-                code == StatusCodes.BadNoData || code == StatusCodes.BadTypeMismatch ||
-                code == StatusCodes.BadEncodingError || code == StatusCodes.BadDecodingError;
+            return code == StatusCodes.BadUserAccessDenied ||
+                code == StatusCodes.BadNotReadable ||
+                code == StatusCodes.BadSecurityModeInsufficient ||
+                code == StatusCodes.BadNodeIdUnknown ||
+                code == StatusCodes.BadNodeIdInvalid ||
+                code == StatusCodes.BadNodeClassInvalid ||
+                code == StatusCodes.BadAttributeIdInvalid ||
+                code == StatusCodes.BadNotSupported ||
+                code == StatusCodes.BadNoData ||
+                code == StatusCodes.BadTypeMismatch ||
+                code == StatusCodes.BadEncodingError ||
+                code == StatusCodes.BadDecodingError;
         }
 
         private async Task<IDictionary<NodeId, byte[]>> ReadBoundedDictionariesAsync(
@@ -878,7 +885,8 @@ namespace Opc.Ua.Client.ComplexTypes
                     while (reader.Read())
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (reader.NodeType == XmlNodeType.Element && reader.Depth == 1 &&
+                        if (reader.NodeType == XmlNodeType.Element &&
+                            reader.Depth == 1 &&
                             reader.LocalName is "StructuredType" or "EnumeratedType" or "OpaqueType" &&
                             --remaining < 0)
                         {
@@ -938,7 +946,8 @@ namespace Opc.Ua.Client.ComplexTypes
             }
 
             dictionaryToLoad.Validate(schema, m_logger, imports);
-            if (MaxDictionaryTypes.HasValue && dictionaryToLoad.TypeSystemId == ObjectIds.OPCBinarySchema_TypeSystem &&
+            if (MaxDictionaryTypes.HasValue &&
+                dictionaryToLoad.TypeSystemId == ObjectIds.OPCBinarySchema_TypeSystem &&
                 dictionaryToLoad.TypeDictionary == null)
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "Cannot parse binary data dictionary.");
@@ -1216,8 +1225,11 @@ namespace Opc.Ua.Client.ComplexTypes
             bool isInverse,
             CancellationToken ct)
         {
-            if (MaxDictionaryTypes is int maximum && m_nodeCache is NodeCache cache && !isInverse &&
-                (referenceTypeId == ReferenceTypeIds.HasComponent || referenceTypeId == ReferenceTypeIds.HasSubtype ||
+            if (MaxDictionaryTypes is int maximum &&
+                m_nodeCache is NodeCache cache &&
+                !isInverse &&
+                (referenceTypeId == ReferenceTypeIds.HasComponent ||
+                    referenceTypeId == ReferenceTypeIds.HasSubtype ||
                     referenceTypeId == ReferenceTypeIds.HasProperty ||
                     referenceTypeId == ReferenceTypeIds.HasEncoding ||
                     referenceTypeId == ReferenceTypeIds.HasDescription))
@@ -1233,7 +1245,8 @@ namespace Opc.Ua.Client.ComplexTypes
                 else if (referenceTypeId == ReferenceTypeIds.HasProperty)
                 {
                     // Metadata properties are not DataTypes. Only hydrate the fields the resolver reads.
-                    include = static r => r.BrowseName.IsNull || r.BrowseName.Name == BrowseNames.NamespaceUri ||
+                    include = static r => r.BrowseName.IsNull ||
+                        r.BrowseName.Name == BrowseNames.NamespaceUri ||
                         s_enumDefinitionPropertyNames.Contains(r.BrowseName.Name, StringComparer.Ordinal);
                     int perSource = s_enumDefinitionPropertyNames.Length + 1;
                     maximum = sources.Count > int.MaxValue / perSource ? int.MaxValue : sources.Count * perSource;
@@ -1255,6 +1268,7 @@ namespace Opc.Ua.Client.ComplexTypes
 
         // Allow the standard binary, XML and JSON encodings plus vendor alternatives.
         private const int kMaxEncodingsPerType = 16;
+
         private static readonly string[] s_enumDefinitionPropertyNames =
         [
             "EnumValues",

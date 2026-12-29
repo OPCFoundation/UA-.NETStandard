@@ -87,7 +87,8 @@ namespace Opc.Ua.MachineTool.Server
         {
             m_jobManagement?.Validate();
             if (m_fileOptions is { } options &&
-                (options.MaxEntries < 0 || options.MaxDepth < 0 ||
+                (options.MaxEntries < 0 ||
+                    options.MaxDepth < 0 ||
                     (m_includeWorkMasters && (options.MaxEntries == 0 || options.MaxDepth < 2))))
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
@@ -207,7 +208,8 @@ namespace Opc.Ua.MachineTool.Server
                     m_fileOptions,
                     registerNode: async (node, ct) =>
                     {
-                        if (m_includeWorkMasters && node is FileDirectoryState child &&
+                        if (m_includeWorkMasters &&
+                            node is FileDirectoryState child &&
                             ReferenceEquals(child.Parent, directory) &&
                             string.Equals(child.BrowseName.Name, m_workMastersProviderName, StringComparison.Ordinal))
                         {
@@ -265,8 +267,9 @@ namespace Opc.Ua.MachineTool.Server
             QualifiedName browseName = ServiceName(name, namespaceUri);
             BaseInstanceState? child = parent.FindChild(m_context.Context, browseName) ??
                 parent.CreateChild(m_context.Context, browseName);
-            return child as TChild ?? throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
-                $"The generated machine does not declare '{browseName}' with the required type.");
+            return child as TChild ??
+                throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
+                    $"The generated machine does not declare '{browseName}' with the required type.");
         }
 
         /// <summary>

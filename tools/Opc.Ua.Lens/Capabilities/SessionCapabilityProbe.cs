@@ -195,8 +195,8 @@ internal sealed class SessionCapabilityProbe : ICapabilityProbe
         }
         if (method)
         {
-            return response.Results[0].WrappedValue.TryGetValue(out bool executable)
-                && response.Results[1].WrappedValue.TryGetValue(out bool userExecutable)
+            return response.Results[0].WrappedValue.TryGetValue(out bool executable) &&
+                response.Results[1].WrappedValue.TryGetValue(out bool userExecutable)
                 ? Advertised(executable, userExecutable)
                 : MissingEvidence();
         }
@@ -208,8 +208,8 @@ internal sealed class SessionCapabilityProbe : ICapabilityProbe
             CapabilityOperation.UpdateHistory => AccessLevels.HistoryWrite,
             _ => throw new ArgumentOutOfRangeException(nameof(request))
         };
-        return response.Results[0].WrappedValue.TryGetValue(out byte access)
-            && response.Results[1].WrappedValue.TryGetValue(out byte userAccess)
+        return response.Results[0].WrappedValue.TryGetValue(out byte access) &&
+            response.Results[1].WrappedValue.TryGetValue(out byte userAccess)
             ? Advertised((access & mask) != 0, (userAccess & mask) != 0)
             : MissingEvidence();
     }

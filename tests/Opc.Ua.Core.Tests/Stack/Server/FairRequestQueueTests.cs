@@ -5,8 +5,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -546,6 +546,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             }
             Assert.That(provider.TotalUsed, Is.Zero);
         }
+
         /// <summary>
         /// A queue stopped while a selected request's admission runs completes that request
         /// once with Bad_ServerHalted and returns all of its accounting.
@@ -772,8 +773,9 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
             server.Enqueue(request);
             await request.Started.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
-            for (int ii = 0; ii < 500 && (provider.Used(ResourceIsolationStage.RequestExecution) != 0 ||
-                provider.Used(ResourceIsolationStage.RequestQueueBytes) != expected); ii++)
+            for (int ii = 0; ii < 500 &&
+                (provider.Used(ResourceIsolationStage.RequestExecution) != 0 ||
+                    provider.Used(ResourceIsolationStage.RequestQueueBytes) != expected); ii++)
             {
                 await Task.Delay(10, deadline.Token).ConfigureAwait(false);
             }
@@ -2900,6 +2902,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             public long ReceivedTimestamp { get; }
             public StatusCode Status { get; private set; }
             public ServiceResultException? Fault { get; private set; }
+
             public TaskCompletionSource<bool> Completed { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -2944,10 +2947,13 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             public IServiceRequest Request { get; }
             public SecureChannelContext SecureChannelContext { get; }
             public RequestParkSink ParkSink { get; } = null!;
+
             public TaskCompletionSource<bool> Started { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public TaskCompletionSource<bool> Completed { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public int CompletionCount => Volatile.Read(ref m_completionCount);
             public StatusCode Status { get; private set; }
 
@@ -2973,6 +2979,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
             private readonly TaskCompletionSource<bool> m_released =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_completionCount;
         }
 
@@ -3091,6 +3098,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             public int ClassificationCount { get; private set; }
             public bool LastRecoveryIntent { get; private set; }
             public bool LastControlIntent { get; private set; }
+
             public long TotalUsed
             {
                 get
@@ -3104,7 +3112,6 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                         }
                         return used;
                     }
-
                 }
             }
 
@@ -3267,7 +3274,8 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                     m_ownerUsed.TryGetValue(key, out long ownerUsed);
                     bool sharedCost = stage == ResourceIsolationStage.RequestQueueBytes &&
                         owner.Class == ResourceIsolationClass.Established;
-                    if ((BlockSharedExecution && stage == ResourceIsolationStage.RequestExecution &&
+                    if ((BlockSharedExecution &&
+                        stage == ResourceIsolationStage.RequestExecution &&
                         owner.Class == ResourceIsolationClass.Established) ||
                         (sharedCost && amount > m_capacity[(int)stage] - m_reservedCostCapacity - m_sharedCostUsed) ||
                         amount > m_capacity[(int)stage] - m_used[(int)stage] ||
@@ -3358,6 +3366,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             private readonly Dictionary<NodeId, (ResourceIsolationOwner Owner, string Channel)> m_bindings = [];
             private readonly Dictionary<(string Owner, ResourceIsolationStage Stage), long> m_ownerUsed = [];
             private long m_sharedCostUsed;
+
             /// <summary>
             /// The evidence the provider issues: the owner it classified.
             /// </summary>

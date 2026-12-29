@@ -400,5 +400,4 @@ namespace Alarms
             Message = "AlarmHolder.UpdateSuppression() - Should not be called")]
         public static partial void UpdateSuppressionShouldNotBeCalled(this ILogger logger);
     }
-
 }

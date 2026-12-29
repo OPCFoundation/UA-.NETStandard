@@ -959,8 +959,8 @@ namespace TestApp.Incremental
                     .SelectMany(source => source.GetRoot().DescendantNodes())
                     .OfType<ClassDeclarationSyntax>()
                     .Single(type => type.Identifier.ValueText == "Parent" &&
-                        type.BaseList?.Types.Any(t => t.Type.ToString() == "global::Opc.Ua.IVisitableEncodeable")
-                            == true);
+                        type.BaseList?.Types.Any(t => t.Type.ToString() == "global::Opc.Ua.IVisitableEncodeable") ==
+                            true);
                 SyntaxTree tree = visitor.SyntaxTree;
                 SyntaxNode root = tree.GetRoot().RemoveNode(visitor, SyntaxRemoveOptions.KeepNoTrivia)!;
                 parent = parent.ReplaceSyntaxTree(tree, tree.WithRootAndOptions(root, options));
@@ -1167,7 +1167,8 @@ namespace AB.C
 
             ImmutableArray<Diagnostic> suppressed = RunGeneratorForDiagnostics(
                 "using Opc.Ua;\nnamespace TestApp.Pragma\n{\n#pragma warning disable MODELGEN002" +
-                declaration + "\n#pragma warning restore MODELGEN002\n}");
+                declaration +
+                "\n#pragma warning restore MODELGEN002\n}");
             Assert.That(
                 suppressed.Where(d => d.Id == "MODELGEN002" && !d.IsSuppressed),
                 Is.Empty,
@@ -1302,7 +1303,9 @@ namespace TestApp.Ctor
                         public string NamespaceUri { get; set; }
                     }
                 }
-                """ + "\n" + declaration;
+                """ +
+                "\n" +
+                declaration;
             var options = new AnalyzerOptionsProvider(
                 new Dictionary<string, string>
                 {
@@ -1659,11 +1662,13 @@ namespace TestApp.InitDefaults
             /// Rejects unexpected DataValue fields in the Variant-only inheritance model.
             /// </summary>
             public DataValue VisitDataValue(string fieldName, in DataValue value) => throw new NotSupportedException();
+
             /// <summary>
             /// Rejects unexpected extension objects in the Variant-only inheritance model.
             /// </summary>
             public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value) =>
                 throw new NotSupportedException();
+
             /// <summary>
             /// Rejects unexpected nested structures in the Variant-only inheritance model.
             /// </summary>

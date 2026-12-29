@@ -433,7 +433,6 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public IMasterNodeManager NodeManager => m_server.NodeManager;
 
-
             /// <inheritdoc/>
             public IServerNodeManager ServerNodeManager => m_server.ServerNodeManager;
 
@@ -990,7 +989,8 @@ namespace Opc.Ua.Server
                         for (int index = source.Value.Count - 1; index >= 0; index--)
                         {
                             IReference reference = source.Value[index];
-                            if (!reference.TargetId.IsAbsolute && (NodeId)reference.TargetId == target.NodeId &&
+                            if (!reference.TargetId.IsAbsolute &&
+                                (NodeId)reference.TargetId == target.NodeId &&
                                 (reference is not OwnedExternalReference owned ||
                                     ReferenceEquals(owned.TargetNode, target)))
                             {

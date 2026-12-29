@@ -1936,7 +1936,8 @@ namespace Opc.Ua.Client
                     if (!m_outstandingHandles.Add(handle))
                     {
                         // Already pending or in flight: a second entry would end twice.
-                        if (enqueue && m_republishReservedAcknowledgements.Remove(
+                        if (enqueue &&
+                            m_republishReservedAcknowledgements.Remove(
                                 handle,
                                 out SubscriptionAcknowledgement? reserved))
                         {
@@ -2011,7 +2012,8 @@ namespace Opc.Ua.Client
                         acknowledgement => acknowledgement.SubscriptionId == subscriptionId)
                 ];
                 before = m_acknowledgementsToSend.Count(
-                    acknowledgement => acknowledgement.SubscriptionId == subscriptionId) + reserved.Count;
+                    acknowledgement => acknowledgement.SubscriptionId == subscriptionId) +
+                    reserved.Count;
                 if (before == 0)
                 {
                     return 0;
@@ -2466,5 +2468,4 @@ namespace Opc.Ua.Client
             StatusCode statusCode,
             NodeId sessionId);
     }
-
 }

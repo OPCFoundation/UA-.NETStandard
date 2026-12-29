@@ -12,8 +12,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Client;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.Security.Certificates;
 
 namespace Opc.Ua.OpenUsd.Connector
@@ -312,7 +312,7 @@ namespace Opc.Ua.OpenUsd.Connector
                 {
                     EnableCommands = enableCommands,
                     RemoteSessionFactory = (endpointUrl, ct) =>
-                        OpenRemoteSessionAsync(config, sessionFactory, telemetry, endpointUrl, insecure, ct),
+                        OpenRemoteSessionAsync(config, sessionFactory, telemetry, endpointUrl, insecure, ct)
                 };
                 Console.WriteLine("--federate: composing components hosted on other servers.");
             }
@@ -547,7 +547,9 @@ namespace Opc.Ua.OpenUsd.Connector
                 }
                 string full = Path.GetFullPath(asset.LocalPath);
                 string? relative = GetCacheRelativePath(cacheRoot, full);
-                if (relative == null || !closure.Contains(full) ||
+
+                if (relative == null ||
+                    !closure.Contains(full) ||
                     !full.EndsWith(".usda", StringComparison.OrdinalIgnoreCase) ||
                     !UsdAssetPaths.IsSafeRelativePath(relative))
                 {
@@ -851,7 +853,9 @@ namespace Opc.Ua.OpenUsd.Connector
                     string? target = UsdAssetPaths.IsSafeRelativePath(assetPath)
                         ? UsdAssetPaths.Resolve(full, assetPath)
                         : null;
-                    if (target == null || !files.Contains(target) ||
+
+                    if (target == null ||
+                        !files.Contains(target) ||
                         (!target.EndsWith(".usda", StringComparison.OrdinalIgnoreCase) && !IsImageTexture(target)))
                     {
                         refusal = $"The served layer '{asset.Identifier}' references '{assetPath}', which is " +
@@ -1246,6 +1250,8 @@ namespace Opc.Ua.OpenUsd.Connector
                 preferredLocales: default,
                 ct: ct).ConfigureAwait(false);
         }
+
+
         /// <summary>
         /// The prim path of the camera a served stage wants a viewer to open on.
         /// </summary>

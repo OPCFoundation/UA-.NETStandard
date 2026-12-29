@@ -219,11 +219,13 @@ namespace Opc.Ua.Di.Tests
                 Assert.That(instanceRefs, Has.Count.EqualTo(instanceBefore + 1));
                 Assert.That(targetRefs.Where(reference =>
                     reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.Organizes &&
-                    !reference.IsInverse && reference.TargetId == instance.NodeId).ToList(),
+                    !reference.IsInverse &&
+                    reference.TargetId == instance.NodeId).ToList(),
                     Has.Count.EqualTo(1));
                 Assert.That(instanceRefs.Where(reference =>
                     reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.Organizes &&
-                    reference.IsInverse && reference.TargetId == target.NodeId).ToList(),
+                    reference.IsInverse &&
+                    reference.TargetId == target.NodeId).ToList(),
                     Has.Count.EqualTo(1));
             });
             manager.Dispose();

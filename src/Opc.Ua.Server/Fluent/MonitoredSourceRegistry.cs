@@ -412,11 +412,14 @@ namespace Opc.Ua.Server.Fluent
         private readonly CancellationTokenSource m_managerCts;
         private readonly Lock m_registrationLock = new();
         private readonly Dictionary<NodeId, MonitoredSourceRegistration> m_exact = [];
+
         private readonly Dictionary<VirtualNodeRegistration, MonitoredSourceRegistration>
             m_virtualTemplates = [];
+
         private readonly Dictionary<
             VirtualNodeRegistration,
             Dictionary<NodeId, MonitoredSourceRegistration>> m_virtualInstances = [];
+
         private bool m_disposed;
     }
 
@@ -1043,8 +1046,10 @@ namespace Opc.Ua.Server.Fluent
             await m_updateLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (m_releasing || m_disposeStarted != 0 ||
-                    HasActiveItems() != activate || m_lifecycleActive == activate)
+                if (m_releasing ||
+                    m_disposeStarted != 0 ||
+                    HasActiveItems() != activate ||
+                    m_lifecycleActive == activate)
                 {
                     return;
                 }
@@ -1482,6 +1487,7 @@ namespace Opc.Ua.Server.Fluent
             NodeState,
             CancellationToken,
             ValueTask<TValue>> m_sample;
+
         private BaseVariableState? m_variable;
         private ISystemContext? m_context;
         private ValueUpdater<TValue>? m_updater;

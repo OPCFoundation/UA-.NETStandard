@@ -46,8 +46,10 @@ namespace Opc.Ua.Mcp
                 ?? throw new InvalidOperationException("Missing ISA-95 tool schema.");
             var properties = root["properties"] as JsonObject
                 ?? throw new InvalidOperationException("Missing ISA-95 tool properties.");
-            if (!properties.ContainsKey("jobOrder") && !properties.ContainsKey("response") &&
-                !properties.ContainsKey("comment") && !properties.ContainsKey("query"))
+            if (!properties.ContainsKey("jobOrder") &&
+                !properties.ContainsKey("response") &&
+                !properties.ContainsKey("comment") &&
+                !properties.ContainsKey("query"))
             {
                 return input;
             }

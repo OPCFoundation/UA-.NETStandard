@@ -462,7 +462,8 @@ namespace Opc.Ua.Tools.Tests
                 server.IdentityRegistry.Register(new UserNamePasswordAuthenticator((token, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (token.UserName != "operator" || token.DecryptedPassword == null ||
+                    if (token.UserName != "operator" ||
+                        token.DecryptedPassword == null ||
                         !CryptographicOperations.FixedTimeEquals(token.DecryptedPassword, m_password))
                     {
                         throw new ServiceResultException(StatusCodes.BadUserAccessDenied);

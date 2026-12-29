@@ -294,6 +294,7 @@ namespace Opc.Ua
         private const long c_cancelled = 1L << 32;
         private const long c_cancelling = 1L << 33;
         private const long c_completed = 1L << 34;
+
         private static readonly Lazy<RequestLifetime> s_default = new(
             () =>
             {
@@ -301,6 +302,7 @@ namespace Opc.Ua
                 r.MarkCompleted();
                 return r;
             });
+
         private readonly CancellationTokenSource m_cts;
         private readonly CancellationTokenRegistration[] m_externalRegistrations;
         private readonly CancellationToken m_first;

@@ -355,7 +355,6 @@ namespace Opc.Ua.Pcap.Dissection
                 m_logger.DecodeServiceMessageBodyFailed(ex);
                 return DecodedMessage.Undecoded(undecodedName, body.Length);
             }
-
         }
 
         private DecodedMessage CreateDecodedMessage(IEncodeable message, int byteCount)
@@ -684,5 +683,4 @@ namespace Opc.Ua.Pcap.Dissection
             Message = "Unable to decode OPC UA service message body.")]
         public static partial void DecodeServiceMessageBodyFailed(this ILogger logger, Exception exception);
     }
-
 }

@@ -130,7 +130,9 @@ namespace Opc.Ua.PubSub.Security
             PubSubSecurityKey? key = m_keyProvider is Sks.PushSecurityKeyProvider
                 ? ownedKey
                 : await m_keyProvider.TryGetKeyAsync(header.SecurityTokenId, cancellationToken).ConfigureAwait(false);
-            return key is not null && key.TokenId != 0 && key.TokenId == header.SecurityTokenId &&
+            return key is not null &&
+                key.TokenId != 0 &&
+                key.TokenId == header.SecurityTokenId &&
                 Policy.Verify(frame.Span[..^Policy.SignatureLength], frame.Span[^Policy.SignatureLength..],
                     key.SigningKey.Span);
         }

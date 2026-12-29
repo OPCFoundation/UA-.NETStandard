@@ -35,12 +35,13 @@ internal sealed partial class AnnotationEditDialog : Window
         m_sourceTimestamp = sourceTimestamp.Kind == DateTimeKind.Utc
             ? sourceTimestamp
             : sourceTimestamp.ToUniversalTime();
-        m_seed = existing ?? new Annotation
-        {
-            UserName = CurrentUserName(),
-            AnnotationTime = DateTime.UtcNow,
-            Message = string.Empty
-        };
+        m_seed = existing ??
+            new Annotation
+                {
+                    UserName = CurrentUserName(),
+                    AnnotationTime = DateTime.UtcNow,
+                    Message = string.Empty
+                };
         InitializeComponent();
 
         TextBlock tsLabel = this.RequiredControl<TextBlock>("TimestampLabel");

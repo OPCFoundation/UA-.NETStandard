@@ -22,7 +22,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class CertificateStoreWorkflowTests
 {
-
     [Test]
     [Platform("Win,Linux")]
     [Category("LensDesktopWorkflow")]
@@ -241,12 +240,13 @@ public sealed partial class CertificateStoreWorkflowTests
     private static readonly string[] s_dialogTrustMovesOnlyTheRejectedSelectionAndDeletePreservesTheExpected =
     [
         "Existing peer",
-        "Accepted candidate",
+        "Accepted candidate"
     ];
+
     private static readonly string[] s_dialogRefreshFailureKeepsTheLastCompletedSnapshotAndReleasesTExpected =
     [
         "enumerate",
         "close",
-        "dispose",
+        "dispose"
     ];
 }

@@ -364,9 +364,11 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var entries = new List<string>();
             await foreach (KeyValuePair<string, ByteString> entry in store.ScanAsync(string.Empty))
             {
-                entries.Add(entry.Key + "=" + (entry.Value.IsNull
-                    ? "null"
-                    : Convert.ToBase64String(entry.Value.ToArray() ?? [])));
+                entries.Add(entry.Key +
+                    "=" +
+                    (entry.Value.IsNull
+                        ? "null"
+                        : Convert.ToBase64String(entry.Value.ToArray() ?? [])));
             }
             return entries;
         }
@@ -479,12 +481,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             private readonly bool m_autoCommit;
             private readonly Lock m_lock = new();
             private readonly List<ReadOnlyMemory<byte>> m_log = [];
+
             private readonly Channel<ReadOnlyMemory<byte>> m_committed =
                 Channel.CreateUnbounded<ReadOnlyMemory<byte>>();
+
             private readonly Channel<ReadOnlyMemory<byte>> m_proposed =
                 Channel.CreateUnbounded<ReadOnlyMemory<byte>>();
+
             private readonly TaskCompletionSource<bool> m_start =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_startCalled =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }

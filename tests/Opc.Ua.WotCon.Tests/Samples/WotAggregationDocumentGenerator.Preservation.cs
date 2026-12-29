@@ -55,7 +55,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 }
                 foreach (XmlNode child in extension.ChildNodes)
                 {
-                    if (child is not System.Xml.XmlElement member || member.LocalName != "Member" ||
+                    if (child is not System.Xml.XmlElement member ||
+                        member.LocalName != "Member" ||
                         member.NamespaceURI != WotNodeSetConverter.VocabularyNamespace ||
                         member.GetAttribute("Encoding") != "base64")
                     {
@@ -129,6 +130,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
         }
 
         private static readonly string[] s_affordanceMaps = ["properties", "actions", "events"];
+
         private static readonly string[] s_bindingResidueTerms =
         [
             "forms", "uav:mapToNodeId", "input",

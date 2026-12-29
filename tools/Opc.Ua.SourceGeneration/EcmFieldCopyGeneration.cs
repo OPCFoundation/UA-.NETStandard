@@ -43,7 +43,8 @@ namespace Opc.Ua.SourceGeneration
         internal static bool IsEnabled(AnalyzerConfigOptions options)
         {
             return options.TryGetValue("build_property.ModelSourceGeneratorEcmFieldCopies", out string? value) &&
-                bool.TryParse(value, out bool enabled) && enabled;
+                bool.TryParse(value, out bool enabled) &&
+                enabled;
         }
 
         /// <summary>
@@ -51,7 +52,8 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         internal static bool IsEligible(INamedTypeSymbol type, ImmutableArray<string> fields)
         {
-            if (type.TypeKind != TypeKind.Class || type.IsAbstract ||
+            if (type.TypeKind != TypeKind.Class ||
+                type.IsAbstract ||
                 type.BaseType?.SpecialType != SpecialType.System_Object ||
                 type.DeclaringSyntaxReferences.Length != 2 ||
                 type.DeclaringSyntaxReferences.Any(reference =>
@@ -81,8 +83,10 @@ namespace Opc.Ua.SourceGeneration
             foreach (string name in fields)
             {
                 ImmutableArray<ISymbol> members = type.GetMembers(name);
-                if (members.Length != 1 || members[0] is not IPropertySymbol property ||
-                    property.IsStatic || property.Type.SpecialType != SpecialType.System_Single ||
+                if (members.Length != 1 ||
+                    members[0] is not IPropertySymbol property ||
+                    property.IsStatic ||
+                    property.Type.SpecialType != SpecialType.System_Single ||
                     property.GetMethod is not { IsVirtual: false, DeclaredAccessibility: Accessibility.Public } ||
                     property.SetMethod is not { IsVirtual: false, DeclaredAccessibility: Accessibility.Public })
                 {
@@ -103,7 +107,8 @@ namespace Opc.Ua.SourceGeneration
                     !write.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
                     write.Left is not IdentifierNameSyntax left ||
                     write.Right is not IdentifierNameSyntax right ||
-                    left.Identifier.ValueText != read.Identifier.ValueText || right.Identifier.ValueText != "value" ||
+                    left.Identifier.ValueText != read.Identifier.ValueText ||
+                    right.Identifier.ValueText != "value" ||
                     !storage.Any(field => field.Name == read.Identifier.ValueText) ||
                     !copiedFields.Add(read.Identifier.ValueText))
                 {
@@ -125,7 +130,8 @@ namespace Opc.Ua.SourceGeneration
                 return false;
             }
             FieldDeclarationSyntax? storage = declaration.Members.OfType<FieldDeclarationSyntax>().FirstOrDefault();
-            if (storage == null || storage.Declaration.Variables.Count != 1 ||
+            if (storage == null ||
+                storage.Declaration.Variables.Count != 1 ||
                 storage.Declaration.Variables[0].Identifier.ValueText != "m_pooledSentinel")
             {
                 return false;
@@ -153,7 +159,8 @@ namespace Opc.Ua.SourceGeneration
                 new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             XElement? root = XDocument.Load(reader).Root;
             XNamespace ns = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
-            if (root == null || root.Name != ns + "UANodeSet" ||
+            if (root == null ||
+                root.Name != ns + "UANodeSet" ||
                 root.Element(ns + "NamespaceUris")?.Elements(ns + "Uri").FirstOrDefault()?.Value !=
                     "http://opcfoundation.org/UA/ECM/")
             {
@@ -169,11 +176,14 @@ namespace Opc.Ua.SourceGeneration
                 XElement[] fields = definition?.Elements(ns + "Field").ToArray() ?? [];
                 XElement[] parents = node?.Element(ns + "References")?.Elements(ns + "Reference")
                     .Where(reference => (string?)reference.Attribute("ReferenceType") is "HasSubtype" or "i=45" &&
-                        (string?)reference.Attribute("IsForward") == "false").ToArray() ?? [];
-                if (node == null || definition == null ||
+                        (string?)reference.Attribute("IsForward") == "false").ToArray() ??
+                    [];
+                if (node == null ||
+                    definition == null ||
                     (string?)node.Attribute("IsAbstract") is "true" or "1" ||
                     (string?)definition.Attribute("IsUnion") is "true" or "1" ||
-                    parents.Length != 1 || parents[0].Value != "i=22" ||
+                    parents.Length != 1 ||
+                    parents[0].Value != "i=22" ||
                     fields.Length != names.Length ||
                     fields.Where((field, index) =>
                         (string?)field.Attribute("Name") != names[index] ||

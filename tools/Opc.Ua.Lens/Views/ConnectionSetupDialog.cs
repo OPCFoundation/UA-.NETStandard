@@ -43,7 +43,8 @@ internal sealed class ConnectionSetupDialog : Window
         m_endpoint = new TextBox { Name = "SetupEndpointUrl", Text = initial.EndpointUrl, MaxLength = 2048 };
         m_reverse = new CheckBox
         {
-            Name = "ReverseConnectToggle", Content = "Use reverse connect (server calls this client)"
+            Name = "ReverseConnectToggle",
+            Content = "Use reverse connect (server calls this client)"
         };
         m_reverse.IsChecked = initial.ReverseConnection is not null;
         m_listener = new TextBox
@@ -60,20 +61,25 @@ internal sealed class ConnectionSetupDialog : Window
         };
         m_timeout = new NumericUpDown
         {
-            Name = "ReverseWaitSeconds", Minimum = 1, Maximum = 300,
+            Name = "ReverseWaitSeconds",
+            Minimum = 1,
+            Maximum = 300,
             Value = initial.ReverseConnection?.WaitTimeoutSeconds ?? 20,
             Increment = 1
         };
         m_hold = new NumericUpDown
         {
-            Name = "ReverseHoldSeconds", Minimum = 1, Maximum = 60,
+            Name = "ReverseHoldSeconds",
+            Minimum = 1,
+            Maximum = 60,
             Value = initial.ReverseConnection?.HoldTimeSeconds ?? 15,
             Increment = 1
         };
         m_tls = new ComboBox { Name = "ListenerTlsConfiguration", HorizontalAlignment = HorizontalAlignment.Stretch };
         m_application = new ComboBox
         {
-            Name = "ApplicationIdentityConfiguration", HorizontalAlignment = HorizontalAlignment.Stretch
+            Name = "ApplicationIdentityConfiguration",
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         var tlsItems = new List<ConfigurationChoice> { new(null, "None (TCP only)") };
         foreach (ConfiguredReverseTlsSource source in m_backend.Configurations.ReverseTlsSources)
@@ -99,7 +105,9 @@ internal sealed class ConnectionSetupDialog : Window
         {
             capabilities.Children.Add(new TextBlock
             {
-                Text = capability.ToString(), TextWrapping = TextWrapping.Wrap, FontSize = 12
+                Text = capability.ToString(),
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12
             });
         }
         content.Children.Add(new Expander
@@ -127,7 +135,9 @@ internal sealed class ConnectionSetupDialog : Window
         });
         m_readiness = new TextBlock
         {
-            Name = "TransportSetupReadiness", TextWrapping = TextWrapping.Wrap, FontSize = 12
+            Name = "TransportSetupReadiness",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12
         };
         AddField(content, "Selected setup readiness (registration is not network or trust qualification)", m_readiness);
         m_status = new TextBlock { Name = "ReverseConnectionStatus", TextWrapping = TextWrapping.Wrap };
@@ -466,12 +476,15 @@ internal sealed class ConnectionSetupDialog : Window
         m_wait.Content = m_reverse.IsChecked == true ? "Wait / discover" : "Discover endpoints";
         m_cancelWait.IsEnabled = m_startCancellation is not null || m_waitCancellation is not null;
         m_cancelWait.Content = "Cancel operation";
-        m_stop.IsEnabled = state.Phase is not (ReverseConnectionPhase.Stopped or ReverseConnectionPhase.Stopping)
-            && m_operations < 2 && (!busy || m_startCancellation is not null || m_waitCancellation is not null);
-        m_status.Text = busy ? m_operationMessage : message ?? $"Listener: {state.Phase}. " +
-            (state.Profile is null
-                ? "Use setup saves intent only; it does not start a listener."
-                : $"{state.Profile.ListenerUrl} -> {state.Profile.ServerUri}");
+
+        m_stop.IsEnabled = state.Phase is not (ReverseConnectionPhase.Stopped or ReverseConnectionPhase.Stopping) &&
+            m_operations < 2 &&
+            (!busy || m_startCancellation is not null || m_waitCancellation is not null);
+        m_status.Text = busy ? m_operationMessage : message ??
+            $"Listener: {state.Phase}. " +
+                (state.Profile is null
+                    ? "Use setup saves intent only; it does not start a listener."
+                    : $"{state.Profile.ListenerUrl} -> {state.Profile.ServerUri}");
     }
 
     private static int ReadSeconds(NumericUpDown control, int maximum, string name)

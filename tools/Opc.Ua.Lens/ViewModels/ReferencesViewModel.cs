@@ -188,9 +188,9 @@ internal sealed partial class ReferencesViewModel : ObservableObject, IDisposabl
                 int i = 0;
                 foreach (NodeId rt in refTypeIds)
                 {
-                    if (i < rtRead.Results.Count
-                        && !StatusCode.IsBad(rtRead.Results[i].StatusCode)
-                        && rtRead.Results[i].WrappedValue.TryGetValue(out QualifiedName qn))
+                    if (i < rtRead.Results.Count &&
+                        !StatusCode.IsBad(rtRead.Results[i].StatusCode) &&
+                        rtRead.Results[i].WrappedValue.TryGetValue(out QualifiedName qn))
                     {
                         refTypeNames[rt] = qn.Name ?? rt.ToString() ?? string.Empty;
                     }

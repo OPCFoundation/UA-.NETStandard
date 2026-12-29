@@ -385,6 +385,7 @@ namespace Opc.Ua.GMS.Server
         private readonly Dictionary<string, CorrectionEntry> m_corrections = new(StringComparer.Ordinal);
         private int m_active;
         private static readonly Lock s_ownershipGate = new();
+
         private static readonly ConditionalWeakTable<IGmsResultStore, GmsResultBinding> s_storeOwners =
 #if NET8_0_OR_GREATER
             [];

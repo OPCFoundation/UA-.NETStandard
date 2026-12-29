@@ -160,7 +160,8 @@ namespace Opc.Ua.Server.FileSystem
             {
                 OpenFile? openFile = m_table.FindNoLock(fileHandle)?.State;
                 if (openFile != null &&
-                    !openFile.Closing && openFile.SessionId.Equals(sessionId) &&
+                    !openFile.Closing &&
+                    openFile.SessionId.Equals(sessionId) &&
                     (openFile.Mode & requiredMode) == requiredMode)
                 {
                     return openFile.Stream;
@@ -827,9 +828,14 @@ namespace Opc.Ua.Server.FileSystem
             {
                 // Inline idle cleanup has no provider request left to cancel. In particular, do not
                 // queue the legacy CancelAsync polyfill before releasing an already-drained reservation.
-                if (cancel && (defer || m_disposed || !file.LinkedOpenCancellation ||
-                    file.Active != 0 || !file.Opened.Task.IsCompleted) &&
-                    !file.Finished && file.Cancellation == null)
+                if (cancel &&
+                    (defer ||
+                    m_disposed ||
+                    !file.LinkedOpenCancellation ||
+                        file.Active != 0 ||
+                    !file.Opened.Task.IsCompleted) &&
+                    !file.Finished &&
+                    file.Cancellation == null)
                 {
                     cancellation = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     file.Cancellation = cancellation.Task;

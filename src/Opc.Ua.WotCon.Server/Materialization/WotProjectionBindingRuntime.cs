@@ -205,7 +205,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
             void RegisterNamespace(string? text)
             {
-                if (text is not null && text.StartsWith("nsu=", StringComparison.Ordinal) &&
+                if (text is not null &&
+                    text.StartsWith("nsu=", StringComparison.Ordinal) &&
                     ExpandedNodeId.TryParse(text, out ExpandedNodeId nodeId))
                 {
                     RegisterUri(nodeId.NamespaceUri);

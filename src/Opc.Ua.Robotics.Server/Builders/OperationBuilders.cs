@@ -375,10 +375,10 @@ namespace Opc.Ua.Robotics.Server.Builders
                 scope,
                 state,
                 state.SystemOperationStateMachine ??
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadConfigurationError,
-                        "Generated SystemOperationStateMachine is missing below '{0}'.",
-                        state.BrowseName),
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "Generated SystemOperationStateMachine is missing below '{0}'.",
+                    state.BrowseName),
                 s_states,
                 s_transitions)
         {

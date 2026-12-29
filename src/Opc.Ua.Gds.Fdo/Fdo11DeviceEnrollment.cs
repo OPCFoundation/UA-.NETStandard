@@ -134,6 +134,7 @@ namespace Opc.Ua.Gds.Fdo
 
             private readonly TaskCompletionSource<ByteString> m_leaf =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private bool m_active;
             private bool m_requested;
             private bool m_validated;

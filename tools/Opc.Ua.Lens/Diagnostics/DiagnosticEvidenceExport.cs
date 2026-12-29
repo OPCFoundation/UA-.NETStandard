@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Linq;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Client.Subscriptions;
-using UaLens.Plugins.Continuity;
 using UaLens.Diagnostics.Capture;
+using UaLens.Plugins.Continuity;
 
 namespace UaLens.Diagnostics;
 

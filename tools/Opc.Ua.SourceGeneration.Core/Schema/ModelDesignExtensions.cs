@@ -848,7 +848,9 @@ namespace Opc.Ua.Schema.Model
 
         private static readonly MethodArgumentCodeNameScope
             s_defaultMethodArgumentCodeNameScope = new();
+
         private static readonly System.Threading.Lock s_generatedCodeNamesLock = new();
+
         private static readonly ConditionalWeakTable<Parameter, GeneratedCodeNameState>
             s_generatedCodeNames =
 #if NET8_0_OR_GREATER

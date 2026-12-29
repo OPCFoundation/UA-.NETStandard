@@ -435,11 +435,13 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             var item = new TestMonitoredItem(m_context, m_options, m_telemetry.CreateLogger("MonitoredItem"));
             MonitoredItemOptions current = m_options.CurrentValue with
             {
-                MonitoringMode = MonitoringMode.Reporting, QueueSize = 1
+                MonitoringMode = MonitoringMode.Reporting,
+                QueueSize = 1
             };
             var change = new MonitoredItem.Change(item, current with
             {
-                MonitoringMode = MonitoringMode.Sampling, QueueSize = 2
+                MonitoringMode = MonitoringMode.Sampling,
+                QueueSize = 2
             }, current);
             MonitoredItemModifyRequest request = change.BindModifyRequest()!;
             change.SetModifyResult(request, new MonitoredItemModifyResult { RevisedQueueSize = 2 },

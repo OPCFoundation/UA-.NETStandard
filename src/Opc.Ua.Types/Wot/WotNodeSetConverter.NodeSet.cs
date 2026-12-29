@@ -1207,7 +1207,7 @@ namespace Opc.Ua.Wot
                 WotDiagnosticSeverity.Warning,
                 WotDiagnosticCode.UnruledTypeAffordance,
                 "The type member has no supported local modelling rule. The exporter cannot infer a tm:optional " +
-                    "entry from this member; check the effective declaration.",
+                "entry from this member; check the effective declaration.",
                 new WotLocation(
                     jsonPointer: "/" + collection + "/" + EscapePointerToken(key),
                     nodeId: node.NodeId,

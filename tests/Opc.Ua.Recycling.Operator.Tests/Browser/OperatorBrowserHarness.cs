@@ -323,8 +323,10 @@ namespace Opc.Ua.Recycling.Operator.Tests
         private readonly IPlaywright m_playwright;
         private readonly IBrowser m_browser;
         private readonly Channel<string> m_updates;
+
         /// <summary>Actual event endpoint status supplied by the test.</summary>
         private int m_eventStatus = 200;
+
         /// <summary>Actual event endpoint requests observed by the server.</summary>
         private int m_eventRequests;
     }

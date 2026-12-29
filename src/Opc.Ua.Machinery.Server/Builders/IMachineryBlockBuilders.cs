@@ -3,8 +3,8 @@
 
 using System;
 using Opc.Ua.Di;
-using Opc.Ua.Machinery.Server.StateMachines;
 using Opc.Ua.IA;
+using Opc.Ua.Machinery.Server.StateMachines;
 
 namespace Opc.Ua.Machinery.Server.Builders
 {

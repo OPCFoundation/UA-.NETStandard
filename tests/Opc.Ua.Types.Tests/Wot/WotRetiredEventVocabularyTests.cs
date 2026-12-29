@@ -222,7 +222,11 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             return "\"events\":{\"overTemperature\":{\"@type\":\"uav:eventType\"," +
                 "\"uav:browseName\":\"pump:OverTemperatureEventType\"," +
-                "\"" + term + "\":" + value + "}}";
+                "\"" +
+                term +
+                "\":" +
+                value +
+                "}}";
         }
 
         /// <summary>
@@ -282,7 +286,8 @@ namespace Opc.Ua.Types.Tests.Wot
                     AccessLevel = 1,
                     Value = WotTestData.ParseValue(
                         "<uax:UInt16 xmlns:uax=\"http://opcfoundation.org/UA/2008/02/Types.xsd\">" +
-                        severity + "</uax:UInt16>"),
+                        severity +
+                        "</uax:UInt16>"),
                     References =
                     [
                         new Reference
@@ -351,7 +356,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"PumpType\",\"uav:browseName\":\"pump:PumpType\"," +
                 "\"uav:id\":\"nsu=urn:test:pump;i=1001\"," +
-                members + "}");
+                members +
+                "}");
 
             using WotDocument document = WotDocument.Parse(json);
             return options is null

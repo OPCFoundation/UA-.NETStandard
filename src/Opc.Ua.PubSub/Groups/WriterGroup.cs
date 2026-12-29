@@ -1094,5 +1094,4 @@ namespace Opc.Ua.PubSub.Groups
             Message = "Sampling failed for writer {Writer}.")]
         public static partial void SamplingFailed(this ILogger logger, Exception exception, string? writer);
     }
-
 }

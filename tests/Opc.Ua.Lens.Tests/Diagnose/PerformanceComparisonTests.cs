@@ -144,8 +144,11 @@ public sealed class PerformanceComparisonTests
                 ValueRanks.Scalar, [], "Configured target");
             var plugin = new PerformancePlugin(host.Host)
             {
-                Target = target, Generator = ValueGenerator.Sequential, TargetRate = 250,
-                DurationSeconds = 2, DurationUnit = DurationUnit.Seconds
+                Target = target,
+                Generator = ValueGenerator.Sequential,
+                TargetRate = 250,
+                DurationSeconds = 2,
+                DurationUnit = DurationUnit.Seconds
             };
             await using (plugin.ConfigureAwait(false))
             {

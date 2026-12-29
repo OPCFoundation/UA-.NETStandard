@@ -46,7 +46,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 "    metersPerUnit = " + FormatDouble(stage.MetersPerUnit),
                 "    upAxis = \"" + stage.UpAxis + "\"",
                 ")",
-                string.Empty,
+                string.Empty
             };
 
             foreach (UsdPrim root in stage.RootPrims)
@@ -78,7 +78,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 UsdSpecifierEnum.Over => "over",
                 UsdSpecifierEnum.Class => "class",
-                _ => "def",
+                _ => "def"
             };
             string typ = prim.TypeName.Length > 0 ? prim.TypeName + " " : string.Empty;
             string pad = new(' ', 4 * indent);
@@ -96,15 +96,18 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     UsdArcKindEnum.Payload => "payload",
                     UsdArcKindEnum.Inherit => "inherits",
                     UsdArcKindEnum.Specialize => "specializes",
-                    _ => null,
+                    _ => null
                 };
                 if (kw == null)
                 {
                     continue;
                 }
                 string reference = arc.PrimPath.Length > 0
-                    ? "@" + EscapeAssetPath(arc.AssetPath) + "@<" +
-                        EscapeAssetPath(arc.PrimPath) + ">"
+                    ? "@" +
+                        EscapeAssetPath(arc.AssetPath) +
+                        "@<" +
+                        EscapeAssetPath(arc.PrimPath) +
+                        ">"
                     : "@" + EscapeAssetPath(arc.AssetPath) + "@";
                 arcLines.Add(pad + "    " + ListPositionKeyword(arc.ListPosition) + " " + kw + " = " + reference);
             }
@@ -124,24 +127,34 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 if (vs.Selection.Length > 0)
                 {
-                    varLines.Add(pad + "    variants = { string " + EscapeQuoted(vs.SetName) +
-                        " = \"" + EscapeQuoted(vs.Selection) + "\" }");
+                    varLines.Add(pad +
+                        "    variants = { string " +
+                        EscapeQuoted(vs.SetName) +
+                        " = \"" +
+                        EscapeQuoted(vs.Selection) +
+                        "\" }");
                 }
                 varLines.Add(pad + "    prepend variantSets = \"" + EscapeQuoted(vs.SetName) + "\"");
             }
 
             bool hasDoc = prim.Documentation.Length > 0;
-            bool hasMeta = prim.Kind != UsdPrimKindEnum.Unspecified || prim.ApiSchemas.Count > 0
-                || arcLines.Count > 0 || instanceable || varLines.Count > 0 || hasDoc
-                || prim.Metadata.Count > 0;
+            bool hasMeta = prim.Kind != UsdPrimKindEnum.Unspecified ||
+                prim.ApiSchemas.Count > 0 ||
+                arcLines.Count > 0 ||
+                instanceable ||
+                varLines.Count > 0 ||
+                hasDoc ||
+                prim.Metadata.Count > 0;
 
             lines.Add(pad + spec + " " + typ + "\"" + EscapeQuoted(prim.Name) + "\"" + (hasMeta ? " (" : string.Empty));
             if (hasMeta)
             {
                 if (hasDoc)
                 {
-                    lines.Add(pad + "    doc = \"\"\"" +
-                        EscapeTripleQuoted(prim.Documentation) + "\"\"\"");
+                    lines.Add(pad +
+                        "    doc = \"\"\"" +
+                        EscapeTripleQuoted(prim.Documentation) +
+                        "\"\"\"");
                 }
                 if (prim.Kind != UsdPrimKindEnum.Unspecified)
                 {
@@ -185,8 +198,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
 
             foreach (UsdAttribute attr in prim.Attributes)
             {
-                string pre = (attr.Custom ? "custom " : string.Empty)
-                    + (attr.Variability == UsdVariabilityEnum.Uniform ? "uniform " : string.Empty);
+                string pre = (attr.Custom ? "custom " : string.Empty) +
+                    (attr.Variability == UsdVariabilityEnum.Uniform ? "uniform " : string.Empty);
                 string v = UsdVal(attr.Value, attr.TypeName);
                 bool hasSamples = attr.TimeSamples.Count > 0;
 
@@ -210,8 +223,13 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
 
                 if (attr.Connections.Count > 0)
                 {
-                    lines.Add(body + pre + attr.TypeName + " " + attr.Name
-                        + ".connect = " + FormatConnectionTargets(attr.Connections));
+                    lines.Add(body +
+                        pre +
+                        attr.TypeName +
+                        " " +
+                        attr.Name +
+                        ".connect = " +
+                        FormatConnectionTargets(attr.Connections));
                 }
             }
 
@@ -267,7 +285,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 UsdListOpTypeEnum.Append => "append",
                 UsdListOpTypeEnum.Delete => "delete",
-                _ => "prepend",
+                _ => "prepend"
             };
         }
 
@@ -301,8 +319,12 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             lines.Add(attrPad + pre + attr.TypeName + " " + attr.Name + ".timeSamples = {");
             foreach (KeyValuePair<double, UsdValue> sample in attr.TimeSamples)
             {
-                lines.Add(attrPad + "    " + FormatTimeCode(sample.Key) + ": "
-                    + UsdVal(sample.Value, attr.TypeName) + ",");
+                lines.Add(attrPad +
+                    "    " +
+                    FormatTimeCode(sample.Key) +
+                    ": " +
+                    UsdVal(sample.Value, attr.TypeName) +
+                    ",");
             }
             lines.Add(attrPad + "}");
         }
@@ -314,8 +336,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         private static string FormatTimeCode(double t)
         {
-            if (!double.IsNaN(t) && !double.IsInfinity(t)
-                && t == System.Math.Floor(t) && System.Math.Abs(t) < 1e15)
+            if (!double.IsNaN(t) &&
+                !double.IsInfinity(t) &&
+                t == System.Math.Floor(t) &&
+                System.Math.Abs(t) < 1e15)
             {
                 return ((long)t).ToString(CultureInfo.InvariantCulture);
             }
@@ -336,9 +360,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 return "@" + EscapeAssetPath(s) + "@";
             }
             bool quoted =
-                (typeName is "token" or "string"
-                    || typeName.EndsWith("[]", System.StringComparison.Ordinal))
-                && UsdValueTypeMap.IsKnown(typeName);
+                (typeName is "token" or "string" ||
+                    typeName.EndsWith("[]", System.StringComparison.Ordinal)) &&
+                UsdValueTypeMap.IsKnown(typeName);
             if (quoted)
             {
                 return "\"" + EscapeQuoted(s) + "\"";
@@ -757,8 +781,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             // no matter which composite kind the coercion layer hands back (regression guard for
             // the H-1 defect where every exported array fell through to PyStr and was corrupted
             // into a "(...)" tuple).
-            if (typeName.EndsWith("[]", System.StringComparison.Ordinal)
-                && value.TryGetItems(out ArrayOf<UsdValue> items))
+            if (typeName.EndsWith("[]", System.StringComparison.Ordinal) &&
+                value.TryGetItems(out ArrayOf<UsdValue> items))
             {
                 string baseType = typeName[..^2];
                 return RenderArray(items, baseType);
@@ -791,10 +815,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             bool assetArray = string.Equals(baseType, "asset", System.StringComparison.Ordinal);
             System.ReadOnlySpan<UsdValue> span = items.Span;
 
-            if (s_tupleGroupTypes.Contains(baseType)
-                && span.Length > 0
-                && span.Length % 3 == 0
-                && !AnyElementIsSequence(span))
+            if (s_tupleGroupTypes.Contains(baseType) &&
+                span.Length > 0 &&
+                span.Length % 3 == 0 &&
+                !AnyElementIsSequence(span))
             {
                 var groups = new List<string>(span.Length / 3);
                 for (int i = 0; i < span.Length; i += 3)
@@ -900,10 +924,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         private static string FormatDouble(double d)
         {
             string s = d.ToString("R", CultureInfo.InvariantCulture);
-            if (!double.IsNaN(d) && !double.IsInfinity(d)
-                && !ContainsChar(s, '.')
-                && !ContainsChar(s, 'e')
-                && !ContainsChar(s, 'E'))
+            if (!double.IsNaN(d) &&
+                !double.IsInfinity(d) &&
+                !ContainsChar(s, '.') &&
+                !ContainsChar(s, 'e') &&
+                !ContainsChar(s, 'E'))
             {
                 s += ".0";
             }

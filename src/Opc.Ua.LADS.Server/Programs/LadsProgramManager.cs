@@ -1924,8 +1924,10 @@ namespace Opc.Ua.LADS.Server
             }
 
             private readonly Lock m_lock = new();
+
             private readonly TaskCompletionSource<bool> m_completion =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private LadsProgramOutcome? m_requested;
             private bool m_finalizing;
             private bool m_executionFailed;
@@ -1935,8 +1937,10 @@ namespace Opc.Ua.LADS.Server
         private readonly LadsFunctionalUnit m_unit;
         private readonly Dictionary<string, TemplateEntry> m_templates = new(StringComparer.Ordinal);
         private readonly List<LadsResult> m_results = [];
+
         private readonly Dictionary<string, TaskCompletionSource<ILadsResult>> m_waiters =
             new(StringComparer.Ordinal);
+
         private ILadsProgramExecutor? m_executor;
         private ActiveRunEntry? m_active;
         private bool m_disposed;

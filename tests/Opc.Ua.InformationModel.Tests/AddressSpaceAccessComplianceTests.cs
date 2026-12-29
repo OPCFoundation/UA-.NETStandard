@@ -73,7 +73,8 @@ namespace Opc.Ua.InformationModel.Tests
                     {
                         ArrayOf<DataValue> levels = await ReadAttributesAsync(session, variable,
                             Attributes.AccessLevel, Attributes.UserAccessLevel).ConfigureAwait(false);
-                        if (StatusCode.IsGood(levels[0].StatusCode) && StatusCode.IsGood(levels[1].StatusCode) &&
+                        if (StatusCode.IsGood(levels[0].StatusCode) &&
+                            StatusCode.IsGood(levels[1].StatusCode) &&
                             levels[0].GetValue<byte>(0) != levels[1].GetValue<byte>(0))
                         {
                             restricted.Add(variable);
@@ -197,7 +198,8 @@ namespace Opc.Ua.InformationModel.Tests
                     string attribute = Attributes.GetBrowseName(writes[i].AttributeId);
                     if ((userWriteMask & bits[i]) != 0)
                     {
-                        Assert.That(StatusCode.IsGood(result) || result == StatusCodes.BadNotWritable ||
+                        Assert.That(StatusCode.IsGood(result) ||
+                            result == StatusCodes.BadNotWritable ||
                             result == StatusCodes.BadUserAccessDenied, Is.True,
                             $"{node}.{attribute} (writable per UserWriteMask): {result}");
                     }
@@ -350,11 +352,16 @@ namespace Opc.Ua.InformationModel.Tests
         public async Task UserWriteMaskFollowsPermissionInReadAndPublishAsync(
             PermissionType denied, AttributeWriteMask cleared)
         {
-            const AttributeWriteMask fullMask = AttributeWriteMask.DisplayName | AttributeWriteMask.Description |
-                AttributeWriteMask.Historizing | AttributeWriteMask.RolePermissions |
+            const AttributeWriteMask fullMask = AttributeWriteMask.DisplayName |
+                AttributeWriteMask.Description |
+                AttributeWriteMask.Historizing |
+                AttributeWriteMask.RolePermissions |
                 AttributeWriteMask.ValueForVariableType;
-            const PermissionType allPermissions = PermissionType.Browse | PermissionType.Read |
-                PermissionType.Write | PermissionType.WriteAttribute | PermissionType.WriteHistorizing |
+            const PermissionType allPermissions = PermissionType.Browse |
+                PermissionType.Read |
+                PermissionType.Write |
+                PermissionType.WriteAttribute |
+                PermissionType.WriteHistorizing |
                 PermissionType.WriteRolePermissions;
             NodeId nodeId = RefNode(Session, "AccessRights_RolePermissions_AuthenticatedUser");
             Server.IServerInternal server = ReferenceServer.CurrentInstance;
@@ -465,8 +472,10 @@ namespace Opc.Ua.InformationModel.Tests
                     new RolePermissionType
                     {
                         RoleId = ObjectIds.WellKnownRole_Anonymous,
-                        Permissions = (uint)(PermissionType.Browse | PermissionType.Read |
-                            PermissionType.WriteAttribute | PermissionType.WriteRolePermissions)
+                        Permissions = (uint)(PermissionType.Browse |
+                            PermissionType.Read |
+                            PermissionType.WriteAttribute |
+                            PermissionType.WriteRolePermissions)
                     }
                 ];
                 Apply(AccessRestrictionType.None);

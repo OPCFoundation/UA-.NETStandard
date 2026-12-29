@@ -52,9 +52,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         private const string InstanceablePattern = "instanceable\\s*=\\s*(true|false)";
         private const string ApiSchemasPattern = "apiSchemas\\s*=\\s*\\[([^\\]]*)\\]";
         private const string QuotedTokenPattern = "\"([^\"]*)\"";
+
         private const string ArcPattern =
             "(?:(prepend|append|delete)\\s+)?(references|payload|inherits|specializes)" +
             "\\s*=\\s*@([^@]+)@(?:<([^>]*)>)?";
+
         private const string VariantPattern = "variants\\s*=\\s*\\{\\s*string\\s+(\\w+)\\s*=\\s*\"([^\"]*)\"\\s*\\}";
         private const string VariantSetBlockPattern = "^\\s*variantSet\\s+\"([^\"]+)\"\\s*=\\s*\\{(.*)$";
 
@@ -229,7 +231,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 TimeCodesPerSecond = meta.TimeCodesPerSecond,
                 StartTimeCode = meta.StartTimeCode,
                 EndTimeCode = meta.EndTimeCode,
-                Documentation = meta.Documentation,
+                Documentation = meta.Documentation
             };
 
             ParseBody(body, stage);
@@ -343,8 +345,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                         {
                             "over" => UsdSpecifierEnum.Over,
                             "class" => UsdSpecifierEnum.Class,
-                            _ => UsdSpecifierEnum.Def,
-                        },
+                            _ => UsdSpecifierEnum.Def
+                        }
                     };
 
                     if (paren || FindUnquoted(ln, '(') >= 0)
@@ -424,8 +426,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     // the sample block, not a prim scope; route it to attribute handling below
                     // instead of popping the stack.
                     Match tsm = AttrRegex().Match(ln);
-                    if (!tsm.Success
-                        || !string.Equals(tsm.Groups[5].Value, ".timeSamples", StringComparison.Ordinal))
+                    if (!tsm.Success ||
+                        !string.Equals(tsm.Groups[5].Value, ".timeSamples", StringComparison.Ordinal))
                     {
                         do
                         {
@@ -452,7 +454,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 {
                     var rel = new UsdRelationship(rm.Groups[2].Value)
                     {
-                        Custom = rm.Groups[1].Value.Length > 0,
+                        Custom = rm.Groups[1].Value.Length > 0
                     };
                     foreach (string target in ParseTargets(rm.Groups[3].Value))
                     {
@@ -876,8 +878,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             for (int i = prim.Attributes.Count - 1; i >= 0; i--)
             {
                 UsdAttribute existing = prim.Attributes[i];
-                if (string.Equals(existing.Name, name, StringComparison.Ordinal)
-                    && existing.TimeSamples.Count == 0)
+                if (string.Equals(existing.Name, name, StringComparison.Ordinal) &&
+                    existing.TimeSamples.Count == 0)
                 {
                     return existing;
                 }
@@ -885,7 +887,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             var created = new UsdAttribute(name, typeName)
             {
                 Variability = uniform ? UsdVariabilityEnum.Uniform : UsdVariabilityEnum.Varying,
-                Custom = custom,
+                Custom = custom
             };
             prim.Attributes.Add(created);
             return created;
@@ -913,7 +915,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             var created = new UsdAttribute(name, typeName)
             {
                 Variability = uniform ? UsdVariabilityEnum.Uniform : UsdVariabilityEnum.Varying,
-                Custom = custom,
+                Custom = custom
             };
             prim.Attributes.Add(created);
             return created;
@@ -1007,8 +1009,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             }
             string timeText = inner[start..colon].Trim();
             string valueText = inner.Substring(colon + 1, end - colon - 1).Trim();
-            if (timeText.Length == 0
-                || !double.TryParse(timeText, NumberStyles.Float, CultureInfo.InvariantCulture, out double timeCode))
+            if (timeText.Length == 0 ||
+                !double.TryParse(timeText, NumberStyles.Float, CultureInfo.InvariantCulture, out double timeCode))
             {
                 // Fail closed: never publish a sample under an unparseable time code.
                 return;
@@ -1280,7 +1282,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                         'n' => '\n',
                         't' => '\t',
                         'r' => '\r',
-                        _ => next,
+                        _ => next
                     });
                     pos += 2;
                     continue;
@@ -1538,13 +1540,13 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     "payload" => UsdArcKindEnum.Payload,
                     "inherits" => UsdArcKindEnum.Inherit,
                     "specializes" => UsdArcKindEnum.Specialize,
-                    _ => UsdArcKindEnum.Reference,
+                    _ => UsdArcKindEnum.Reference
                 };
                 prim.Composition.Add(new UsdCompositionArc(arcKind)
                 {
                     AssetPath = arc.Groups[3].Value,
                     PrimPath = arc.Groups[4].Success ? arc.Groups[4].Value : string.Empty,
-                    ListPosition = ParseListPosition(arc.Groups[1].Success ? arc.Groups[1].Value : "prepend"),
+                    ListPosition = ParseListPosition(arc.Groups[1].Success ? arc.Groups[1].Value : "prepend")
                 });
             }
 
@@ -1563,7 +1565,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     {
                         AssetPath = reference.AssetPath,
                         PrimPath = reference.PrimPath,
-                        ListPosition = reference.ListPosition,
+                        ListPosition = reference.ListPosition
                     });
                 }
             }
@@ -1618,7 +1620,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             [
                 "doc", "documentation", "kind", "active", "instanceable",
                 "apiSchemas", "references", "payload", "inherits", "specializes",
-                "variants", "variantSets", "typeName", "specifier",
+                "variants", "variantSets", "typeName", "specifier"
             ], StringComparer.Ordinal);
 
         /// <summary>
@@ -1710,9 +1712,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             key = words[^1];
             for (int i = 0; i < words.Count - 1; i++)
             {
-                if (string.Equals(words[i], "prepend", StringComparison.Ordinal)
-                    || string.Equals(words[i], "append", StringComparison.Ordinal)
-                    || string.Equals(words[i], "delete", StringComparison.Ordinal))
+                if (string.Equals(words[i], "prepend", StringComparison.Ordinal) ||
+                    string.Equals(words[i], "append", StringComparison.Ordinal) ||
+                    string.Equals(words[i], "delete", StringComparison.Ordinal))
                 {
                     qualified = true;
                 }
@@ -1849,7 +1851,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 "assembly" => UsdPrimKindEnum.Assembly,
                 "component" => UsdPrimKindEnum.Component,
                 "subcomponent" => UsdPrimKindEnum.Subcomponent,
-                _ => UsdPrimKindEnum.Unspecified,
+                _ => UsdPrimKindEnum.Unspecified
             };
         }
 
@@ -1859,7 +1861,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 "append" => UsdListOpTypeEnum.Append,
                 "delete" => UsdListOpTypeEnum.Delete,
-                _ => UsdListOpTypeEnum.Prepend,
+                _ => UsdListOpTypeEnum.Prepend
             };
         }
 
@@ -1955,7 +1957,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 AssetPath = asset,
                 PrimPath = primPath,
-                ListPosition = position,
+                ListPosition = position
             };
         }
 
@@ -1988,7 +1990,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 Kind = source.Kind,
                 Active = source.Active,
                 Instanceable = source.Instanceable,
-                Documentation = source.Documentation,
+                Documentation = source.Documentation
             };
             foreach (UsdAttribute a in source.Attributes)
             {
@@ -2034,7 +2036,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 Variability = source.Variability,
                 Custom = source.Custom,
                 Interpolation = source.Interpolation,
-                Live = source.Live,
+                Live = source.Live
             };
             foreach (string connection in source.Connections)
             {
@@ -2065,7 +2067,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 PrimPath = source.PrimPath,
                 ListPosition = source.ListPosition,
                 VariantSet = source.VariantSet,
-                VariantSelection = source.VariantSelection,
+                VariantSelection = source.VariantSelection
             };
         }
 
@@ -2109,8 +2111,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 return newPrefix;
             }
-            if (path.StartsWith(oldPrefix + "/", StringComparison.Ordinal)
-                || path.StartsWith(oldPrefix + ".", StringComparison.Ordinal))
+            if (path.StartsWith(oldPrefix + "/", StringComparison.Ordinal) ||
+                path.StartsWith(oldPrefix + ".", StringComparison.Ordinal))
             {
                 var remapped = new StringBuilder(newPrefix.Length + (path.Length - oldPrefix.Length));
                 remapped.Append(newPrefix);

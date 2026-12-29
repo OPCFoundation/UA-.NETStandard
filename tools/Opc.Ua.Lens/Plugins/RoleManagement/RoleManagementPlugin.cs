@@ -109,7 +109,7 @@ internal sealed partial class RoleManagementPlugin : ObservableObject, IPlugin
             CreateMenuItem("Re_move Role", RemoveRoleCommand),
             CreateMenuItem("Add _Identity…", AddIdentityCommand),
             CreateMenuItem("Add A_pplication…", AddApplicationCommand),
-            CreateMenuItem("Add _Endpoint…", AddEndpointCommand),
+            CreateMenuItem("Add _Endpoint…", AddEndpointCommand)
         ];
     }
 

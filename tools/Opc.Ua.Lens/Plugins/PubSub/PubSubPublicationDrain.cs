@@ -30,10 +30,12 @@ internal sealed class PubSubPublicationDrain
         m_clock = clock ?? throw new ArgumentNullException(nameof(clock));
         m_publish = writer.PublishSink ?? throw new InvalidOperationException("The writer has no transport sink.");
         m_drainLocalReader = configuration.Publication == PubSubPublication.Synthetic &&
-            configuration.ReceiveEnabled && !configuration.WriteBackEnabled &&
+            configuration.ReceiveEnabled &&
+            !configuration.WriteBackEnabled &&
             PubSubIdentity.Local(configuration) == PubSubIdentity.Filter(configuration) &&
             configuration.Profile == PubSubProfile.UdpUadp &&
-            Uri.TryCreate(configuration.Endpoint, UriKind.Absolute, out Uri? endpoint) && endpoint.IsLoopback;
+            Uri.TryCreate(configuration.Endpoint, UriKind.Absolute, out Uri? endpoint) &&
+            endpoint.IsLoopback;
         writer.PublishSink = PublishAsync;
     }
 

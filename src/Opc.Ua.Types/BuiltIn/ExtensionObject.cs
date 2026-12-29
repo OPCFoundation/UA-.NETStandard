@@ -683,8 +683,9 @@ namespace Opc.Ua
             {
                 return value;
             }
-            if (!IsNull && context is ServiceMessageContext { ExtensionObjectCapturePolicy: not null } or
-                ServiceMessageContext { IsRetainedDecode: true })
+            if (!IsNull &&
+                context is ServiceMessageContext { ExtensionObjectCapturePolicy: not null } or
+                    ServiceMessageContext { IsRetainedDecode: true })
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadDecodingError,
@@ -951,7 +952,8 @@ namespace Opc.Ua
             }
             // XML captures store the UTF-8 length of OuterXml, including when embedded in Binary.
             if (Raw.Encoding == ExtensionObjectEncoding.Xml &&
-                context.MaxStringLength > 0 && m_length > context.MaxStringLength)
+                context.MaxStringLength > 0 &&
+                m_length > context.MaxStringLength)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadEncodingLimitsExceeded, "Retained XML body exceeds MaxStringLength.");
@@ -968,7 +970,8 @@ namespace Opc.Ua
             if ((EnvelopeEncoding == EncodingType.Xml && encoder.EncodingType == EncodingType.Binary) ||
                 (EnvelopeEncoding == EncodingType.Json || Raw.Encoding == ExtensionObjectEncoding.Json) !=
                     (encoder.EncodingType == EncodingType.Json) ||
-                HasRemapping(namespaceMappings) || HasRemapping(serverMappings))
+                HasRemapping(namespaceMappings) ||
+                HasRemapping(serverMappings))
             {
                 throw new ServiceResultException(StatusCodes.BadEncodingError,
                     "An opaque ExtensionObject cannot be relabeled or rebased.");
@@ -1051,15 +1054,19 @@ namespace Opc.Ua
             int message = SmallerLimit(m_maxMessageSize, context.MaxMessageSize);
             int nesting = Math.Min(m_maxNesting, GetNestingLimit(context));
             int recoveries = Math.Min(m_maxRecoveries, context.MaxDecoderRecoveries);
-            if (EnvelopeEncoding == EncodingType.Binary && budget?.ReplayTemplate is { } template &&
+            if (EnvelopeEncoding == EncodingType.Binary &&
+                budget?.ReplayTemplate is { } template &&
                 ReferenceEquals(template.Factory, context.Factory) &&
                 ReferenceEquals(template.NamespaceUris, context.NamespaceUris) &&
                 ReferenceEquals(template.ServerUris, context.ServerUris) &&
                 ReferenceEquals(template.Telemetry, context.Telemetry) &&
                 ReferenceEquals(template.ExtensionObjectCapturePolicy, Policy) &&
-                template.MaxStringLength == strings && template.MaxArrayLength == arrays &&
-                template.MaxByteStringLength == bytes && template.MaxMessageSize == message &&
-                template.MaxEncodingNestingLevels == nesting && template.MaxDecoderRecoveries == recoveries)
+                template.MaxStringLength == strings &&
+                template.MaxArrayLength == arrays &&
+                template.MaxByteStringLength == bytes &&
+                template.MaxMessageSize == message &&
+                template.MaxEncodingNestingLevels == nesting &&
+                template.MaxDecoderRecoveries == recoveries)
             {
                 return template.CopyForReplay();
             }
@@ -1132,7 +1139,8 @@ namespace Opc.Ua
         private void CheckSize(IServiceMessageContext context)
         {
             if (Raw.Encoding == ExtensionObjectEncoding.Binary &&
-                context.MaxByteStringLength > 0 && m_length > context.MaxByteStringLength)
+                context.MaxByteStringLength > 0 &&
+                m_length > context.MaxByteStringLength)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadEncodingLimitsExceeded, "Retained body exceeds MaxByteStringLength.");

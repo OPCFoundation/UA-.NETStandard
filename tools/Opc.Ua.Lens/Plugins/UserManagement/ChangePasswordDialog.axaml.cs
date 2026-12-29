@@ -50,9 +50,9 @@ internal sealed partial class ChangePasswordDialog : Window
             string oldP = oldBox.Text ?? string.Empty;
             string newP = newBox.Text ?? string.Empty;
             string confirmP = confirmBox.Text ?? string.Empty;
-            bool nonEmpty = !string.IsNullOrEmpty(oldP)
-                && !string.IsNullOrEmpty(newP)
-                && !string.IsNullOrEmpty(confirmP);
+            bool nonEmpty = !string.IsNullOrEmpty(oldP) &&
+                !string.IsNullOrEmpty(newP) &&
+                !string.IsNullOrEmpty(confirmP);
             bool matches = newP == confirmP;
             okButton.IsEnabled = nonEmpty && matches;
             if (nonEmpty && !matches)

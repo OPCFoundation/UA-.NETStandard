@@ -527,6 +527,7 @@ public sealed class MonitorMutationTests
 
         private readonly TaskCompletionSource<CancellationToken> m_entered =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly TaskCompletionSource m_cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource m_release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private bool m_running;

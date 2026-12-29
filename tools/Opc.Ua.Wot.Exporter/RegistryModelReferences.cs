@@ -204,7 +204,8 @@ namespace Opc.Ua.Wot.Exporter
                             else
                             {
                                 Diagnostics.Add("Incomplete WoT inheritance: no parent Thing Model for " +
-                                    link.GetRawText() + ".");
+                                    link.GetRawText() +
+                                    ".");
                             }
                         }
                         else
@@ -313,7 +314,8 @@ namespace Opc.Ua.Wot.Exporter
         private string RewriteLocalReference(string reference)
         {
             int fragment = reference.IndexOf('#', StringComparison.Ordinal);
-            if (mapping is null || fragment <= 0 ||
+            if (mapping is null ||
+                fragment <= 0 ||
                 !m_localIdentities.TryGetValue(reference[..fragment], out ExpandedNodeId identity))
             {
                 return reference;

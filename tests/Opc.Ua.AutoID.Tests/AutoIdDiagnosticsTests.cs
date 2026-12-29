@@ -334,9 +334,13 @@ namespace Opc.Ua.AutoID.Tests
             await using AutoIdReader reader = await CreateAsync().ConfigureAwait(false);
             var events = new EventCapture(reader.Device);
             RfidAccessResult result = Access();
-            result.EncodingMask |= (uint)(RfidAccessResultFields.RWData | RfidAccessResultFields.Antenna |
-                RfidAccessResultFields.CurrentPowerLevel | RfidAccessResultFields.PC |
-                RfidAccessResultFields.Polarization | RfidAccessResultFields.Strength);
+
+            result.EncodingMask |= (uint)(RfidAccessResultFields.RWData |
+                RfidAccessResultFields.Antenna |
+                RfidAccessResultFields.CurrentPowerLevel |
+                RfidAccessResultFields.PC |
+                RfidAccessResultFields.Polarization |
+                RfidAccessResultFields.Strength);
             result.RWData = new ScanData { SwitchField = ScanDataFields.String, String = "Product" };
             result.Antenna = 4;
             result.CurrentPowerLevel = 19;
@@ -454,7 +458,10 @@ namespace Opc.Ua.AutoID.Tests
             Variant expected = arm == ScanDataFields.Epc
                 ? Variant.FromStructure(new ScanDataEpc
                 {
-                    PC = 7, UId = ByteString.From(0x12, 0x34, 0x56), XPC_W1 = 8, XPC_W2 = 9
+                    PC = 7,
+                    UId = ByteString.From(0x12, 0x34, 0x56),
+                    XPC_W1 = 8,
+                    XPC_W2 = 9
                 })
                 : Variant.From(ByteString.From(0x12, 0x34, 0x56));
             Assert.Multiple(() =>
@@ -874,7 +881,8 @@ namespace Opc.Ua.AutoID.Tests
             RfidScanResult scan = AutoIdTestData.RfidResult(AutoIdTestData.Bytes(1));
             scan.ScanData = new ScanData
             {
-                SwitchField = ScanDataFields.Custom, Custom = Variant.FromStructure(payload)
+                SwitchField = ScanDataFields.Custom,
+                Custom = Variant.FromStructure(payload)
             };
             var events = new EventCapture(reader.Device);
             if (command)

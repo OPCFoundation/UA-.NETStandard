@@ -60,6 +60,7 @@ internal sealed partial class HistoryRow : ObservableObject
             }
         }
     }
+
     private Annotation? m_annotation;
 
     /// <summary>

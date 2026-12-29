@@ -16,7 +16,6 @@ namespace UaLens.Tests.Desktop;
 [NonParallelizable]
 public sealed partial class ViewNodeStateDialogWorkflowTests
 {
-
     [TestCase(false)]
     [TestCase(true)]
     [Platform("Win,Linux")]
@@ -50,6 +49,6 @@ public sealed partial class ViewNodeStateDialogWorkflowTests
 
     private static readonly string[] s_nullOrDisconnectedNodeDisplaysSentinelWithoutReadExpected =
     [
-        "(disconnected or null node)",
+        "(disconnected or null node)"
     ];
 }

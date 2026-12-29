@@ -642,7 +642,8 @@ namespace Opc.Ua.AMB.Tests
                     return new BrowseResult { References = [Reference(new NodeId(1u, 4))] };
                 }
                 if (request.ReferenceTypeId == Ua.ReferenceTypeIds.HasComponent &&
-                    request.NodeId.TryGetValue(out uint number) && number < levels)
+                    request.NodeId.TryGetValue(out uint number) &&
+                    number < levels)
                 {
                     return new BrowseResult { References = [Reference(new NodeId(number + 1, 4))] };
                 }

@@ -160,7 +160,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     """
                     <opc:Object SymbolicName="Group" TypeDefinition="ua:BaseObjectType" ModellingRule="Mandatory">
                       <opc:Children>
-                    """ + reading +
+                    """ +
+                    reading +
                     """
                       </opc:Children>
                     </opc:Object>
@@ -261,6 +262,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         }
 
         private const string kBaseNamespace = "http://test.org/UA/ContainerBase/";
+
         private const string kBaseDesign =
             """
             <opc:ModelDesign xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"

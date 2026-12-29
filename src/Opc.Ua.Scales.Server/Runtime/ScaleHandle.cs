@@ -202,9 +202,12 @@ namespace Opc.Ua.Scales.Server.Runtime
                     scale.ProductionPreset,
                     services.ScalesId(ScalesModel.ProductTypeOf(kind)),
                     () => AllowedEngineeringUnits,
-                    configuration.ItemProcessing || configuration.CompletedFills ||
-                        configuration.VehicleAggregation != null || Kind == ScaleKind.PieceCounting ||
-                        (Kind == ScaleKind.Checkweigher && scale.ProductionOutput != null)
+
+                    configuration.ItemProcessing ||
+                    configuration.CompletedFills ||
+                    configuration.VehicleAggregation != null ||
+                    Kind == ScaleKind.PieceCounting ||
+                    (Kind == ScaleKind.Checkweigher && scale.ProductionOutput != null)
                         ? product =>
                         {
                             if (configuration.ItemProcessing || configuration.CompletedFills)
@@ -220,13 +223,15 @@ namespace Opc.Ua.Scales.Server.Runtime
                                 PieceCountingController.InitializeProduct(
                                     services.Context, pieceCounting, configuration.PieceCountingTotals, Unit);
                             }
-                            if (Kind == ScaleKind.Checkweigher && scale.ProductionOutput != null &&
+
+                            if (Kind == ScaleKind.Checkweigher &&
+                                scale.ProductionOutput != null &&
                                 product is CheckweigherProductState checkweigher)
                             {
                                 CheckweigherController.InitializeProduct(services.Context, checkweigher);
                             }
                         }
-                        : null,
+                : null,
                     m_writeGate,
                     PrepareProductStatisticsRetirement)
                 {
@@ -658,7 +663,8 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// Retains product recorders shared by all checkweigher controllers using this scale's write admission.
         /// </summary>
         internal ConditionalWeakTable<CheckweigherStatisticState, ScaleStatistics>
-            CheckweigherStatistics { get; } = new();
+            CheckweigherStatistics
+        { get; } = new();
 
         /// <summary>
         /// Runs an asynchronous operation while owning the scale's live writer state.
@@ -1238,11 +1244,11 @@ namespace Opc.Ua.Scales.Server.Runtime
                 item.WeightId.Value = weightId;
             }
             item.HighResolutionValue?.Value = new WeightType
-                {
-                    Gross = result.HighResolutionGross,
-                    Net = result.HighResolutionNet,
-                    Tare = result.HighResolutionTare
-                };
+            {
+                Gross = result.HighResolutionGross,
+                Net = result.HighResolutionNet,
+                Tare = result.HighResolutionTare
+            };
             if (item.PrintableValue != null)
             {
                 string format = "F" + DecimalsOf(result.Interval).ToString(CultureInfo.InvariantCulture);

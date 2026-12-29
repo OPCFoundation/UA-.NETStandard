@@ -20,7 +20,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class GdsDiscoveryWorkflowTests
 {
-
     [TestCase(false)]
     [TestCase(true)]
     [Platform("Win,Linux")]
@@ -146,10 +145,11 @@ public sealed partial class GdsDiscoveryWorkflowTests
     [
         "DA",
         "HA",
-        "DA",
+        "DA"
     ];
+
     private static readonly string[] s_queryFilterAcceptTokenizesIndependentFieldsAndCancelLeavesTheExpected2 =
     [
-        "OriginalCapability",
+        "OriginalCapability"
     ];
 }

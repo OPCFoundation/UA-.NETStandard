@@ -130,10 +130,14 @@ internal sealed record BenchmarkRun
         {
             throw new FormatException("A benchmark run requires an identity and UTC completion timestamp.");
         }
-        if (!IsNonnegativeFinite(TargetRate) || !IsNonnegativeFinite(AchievedRate) ||
-            !IsNonnegativeFinite(MeanLatencyMs) || !IsNonnegativeFinite(P50Ms) ||
-            !IsNonnegativeFinite(P90Ms) || !IsNonnegativeFinite(P99Ms) ||
-            P50Ms > P90Ms || P90Ms > P99Ms)
+        if (!IsNonnegativeFinite(TargetRate) ||
+            !IsNonnegativeFinite(AchievedRate) ||
+            !IsNonnegativeFinite(MeanLatencyMs) ||
+            !IsNonnegativeFinite(P50Ms) ||
+            !IsNonnegativeFinite(P90Ms) ||
+            !IsNonnegativeFinite(P99Ms) ||
+            P50Ms > P90Ms ||
+            P90Ms > P99Ms)
         {
             throw new FormatException("Benchmark rates and latencies must be finite, nonnegative and ordered.");
         }
@@ -161,7 +165,8 @@ internal sealed record BenchmarkRun
             throw new FormatException("Benchmark aggregates do not match the captured target rate.");
         }
         if (Distribution is { } distribution &&
-            (distribution.SampleCount != TotalOps || distribution.MeanMs != MeanLatencyMs ||
+            (distribution.SampleCount != TotalOps ||
+                distribution.MeanMs != MeanLatencyMs ||
                 distribution.GetPercentile(0.50) != P50Ms ||
                 distribution.GetPercentile(0.90) != P90Ms ||
                 distribution.GetPercentile(0.99) != P99Ms))

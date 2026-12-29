@@ -9,8 +9,8 @@ using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Robotics;
 using Opc.Ua.Robotics.Client;
-using R = Opc.Ua.Robotics;
 using static UaLens.Plugins.Companions.CompanionMethodMetadata;
+using R = Opc.Ua.Robotics;
 
 namespace UaLens.Plugins.Companions.Providers;
 
@@ -141,7 +141,9 @@ internal sealed partial class RoboticsCompanionProvider
     {
         foreach (Command command in s_commands)
         {
-            if (target.ProviderId == "robotics" && target.TypeName == command.Kind &&
+
+            if (target.ProviderId == "robotics" &&
+                target.TypeName == command.Kind &&
                 operationId == command.Operation.Id)
             {
                 return command;
@@ -155,7 +157,9 @@ internal sealed partial class RoboticsCompanionProvider
     {
         if (command.Operation.Id == "load-program" &&
             (!inputs[0].Value.TryGetValue(out string? name) ||
-                string.IsNullOrWhiteSpace(name) || name.Length > 128))
+
+                string.IsNullOrWhiteSpace(name) ||
+                name.Length > 128))
         {
             throw new ArgumentException("Supply a program name of 1 through 128 characters.", nameof(inputs));
         }
@@ -223,9 +227,13 @@ internal sealed partial class RoboticsCompanionProvider
         DataValue label = await ReadOneAsync(context, current, Attributes.Value, cancellationToken)
             .ConfigureAwait(false);
         DataValue identity = await ReadOneAsync(context, id, Attributes.Value, cancellationToken).ConfigureAwait(false);
-        if (!label.WrappedValue.TryGetValue(out LocalizedText text) || text.IsNull ||
+
+        if (!label.WrappedValue.TryGetValue(out LocalizedText text) ||
+            text.IsNull ||
             text.Text is { Length: > 128 } ||
-            !identity.WrappedValue.TryGetValue(out NodeId state) || state.IsNull)
+
+            !identity.WrappedValue.TryGetValue(out NodeId state) ||
+            state.IsNull)
         {
             throw new ServiceResultException(
                 StatusCodes.BadTypeMismatch, "The Robotics state is malformed or inactive.");

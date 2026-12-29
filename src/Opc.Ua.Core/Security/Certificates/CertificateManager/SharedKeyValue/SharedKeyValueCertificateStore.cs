@@ -566,7 +566,8 @@ namespace Opc.Ua
             // A different key identifier distinguishes same-name issuers, such as a CA rollover.
             string? crlKey = crl.CrlExtensions.FindExtension<X509AuthorityKeyIdentifierExtension>()?.KeyIdentifier;
             string? issuerKey = issuer.FindExtension<X509SubjectKeyIdentifierExtension>()?.SubjectKeyIdentifier;
-            if (!string.IsNullOrEmpty(crlKey) && !string.IsNullOrEmpty(issuerKey) &&
+            if (!string.IsNullOrEmpty(crlKey) &&
+                !string.IsNullOrEmpty(issuerKey) &&
                 !string.Equals(crlKey, issuerKey, StringComparison.OrdinalIgnoreCase))
             {
                 return false;

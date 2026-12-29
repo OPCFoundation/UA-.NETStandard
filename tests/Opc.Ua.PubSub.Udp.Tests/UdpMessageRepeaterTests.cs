@@ -273,6 +273,7 @@ namespace Opc.Ua.PubSub.Udp.Tests
         }
 
         private const int kTestTimeoutMilliseconds = 10000;
+
         private static readonly TimeSpan s_completionTimeout =
             TimeSpan.FromMilliseconds(kTestTimeoutMilliseconds / 2);
     }

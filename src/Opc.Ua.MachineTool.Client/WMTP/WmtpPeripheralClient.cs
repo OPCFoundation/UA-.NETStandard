@@ -94,7 +94,9 @@ namespace Opc.Ua.MachineTool.Client
             {
                 NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_owner.Session.NamespaceUris);
                 NodeId id = ExpandedNodeId.ToNodeId(reference.NodeId, m_owner.Session.NamespaceUris);
-                if (type.IsNull || id.IsNull ||
+
+                if (type.IsNull ||
+                    id.IsNull ||
                     !await m_owner.Session.NodeCache.IsTypeOfAsync(type, measurementType, cancellationToken)
                         .ConfigureAwait(false))
                 {
@@ -155,11 +157,21 @@ namespace Opc.Ua.MachineTool.Client
                 cancellationToken).ConfigureAwait(false);
             return new WmtpPeripheralSnapshot
             {
-                NodeId = NodeId, Manufacturer = values[0], SerialNumber = values[1], CalibrationMode = values[2],
-                Battery = values[3], LicenseInformation = values[4], LicenseValidity = values[5],
-                NextServiceDate = values[6], LastService = values[7], LifeCycleStatus = values[8],
-                RemainingLifetime = values[9], RemainingCycles = values[10], NextService = values[11],
-                OperationHours = values[12], OperationSinceService = values[13]
+                NodeId = NodeId,
+                Manufacturer = values[0],
+                SerialNumber = values[1],
+                CalibrationMode = values[2],
+                Battery = values[3],
+                LicenseInformation = values[4],
+                LicenseValidity = values[5],
+                NextServiceDate = values[6],
+                LastService = values[7],
+                LifeCycleStatus = values[8],
+                RemainingLifetime = values[9],
+                RemainingCycles = values[10],
+                NextService = values[11],
+                OperationHours = values[12],
+                OperationSinceService = values[13]
             };
         }
 
@@ -260,14 +272,27 @@ namespace Opc.Ua.MachineTool.Client
                     counters[0], counters[1]], cancellationToken).ConfigureAwait(false);
             return new WmtpMeasurementReading
             {
-                NodeId = id, ValueNodeId = nodes[0], BrowseName = browseName,
-                Sample = values[0], TypeOfMeasurement = values[1],
-                TypeOfSample = values[2], TriggerSettings = values[3], DeltaCondition = values[4],
-                Timestamp = values[5], Index = values[6], MeasurementPeriod = values[7],
-                InternalUpdateInterval = values[8], RelativeUncertainty = values[9], AbsoluteUncertainty = values[10],
-                Status = values[11], EngineeringUnits = values[12], EURange = values[13],
-                InstrumentRange = values[14], ValuePrecision = values[15],
-                OperationAboveHigh = values[16], OperationAboveHighHigh = values[17]
+                NodeId = id,
+                ValueNodeId = nodes[0],
+                BrowseName = browseName,
+                Sample = values[0],
+                TypeOfMeasurement = values[1],
+                TypeOfSample = values[2],
+                TriggerSettings = values[3],
+                DeltaCondition = values[4],
+                Timestamp = values[5],
+                Index = values[6],
+                MeasurementPeriod = values[7],
+                InternalUpdateInterval = values[8],
+                RelativeUncertainty = values[9],
+                AbsoluteUncertainty = values[10],
+                Status = values[11],
+                EngineeringUnits = values[12],
+                EURange = values[13],
+                InstrumentRange = values[14],
+                ValuePrecision = values[15],
+                OperationAboveHigh = values[16],
+                OperationAboveHighHigh = values[17]
             };
         }
 

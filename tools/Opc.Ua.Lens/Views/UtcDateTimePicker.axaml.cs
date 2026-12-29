@@ -37,9 +37,9 @@ internal sealed partial class UtcDateTimePicker : UserControl
     {
         InitializeComponent();
         m_date = this.FindControl<CalendarDatePicker>("DatePart")
-                 ?? throw new InvalidOperationException("DatePart control missing.");
+            ?? throw new InvalidOperationException("DatePart control missing.");
         m_time = this.FindControl<TimePicker>("TimePart")
-                 ?? throw new InvalidOperationException("TimePart control missing.");
+            ?? throw new InvalidOperationException("TimePart control missing.");
         m_date.SelectedDateChanged += (_, _) => Recompose();
         m_time.SelectedTimeChanged += (_, _) => Recompose();
         Apply();

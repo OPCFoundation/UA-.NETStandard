@@ -148,8 +148,10 @@ namespace OnboardingDevice
                 expected.Thumbprint, subjectName: null, applicationUri: options.ApplicationUri,
                 certificateType: ObjectTypeIds.RsaSha256ApplicationCertificateType,
                 password: null, ct: ct).ConfigureAwait(false);
-            if (retained == null || !retained.HasPrivateKey ||
-                !retained.RawData.AsSpan().SequenceEqual(expectedDer) || !X509Utils.VerifyKeyPair(expected, retained))
+            if (retained == null ||
+                !retained.HasPrivateKey ||
+                !retained.RawData.AsSpan().SequenceEqual(expectedDer) ||
+                !X509Utils.VerifyKeyPair(expected, retained))
             {
                 throw new InvalidOperationException("The retained factory private key is missing or does not match.");
             }

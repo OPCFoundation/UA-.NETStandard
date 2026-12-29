@@ -6,8 +6,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using NUnit.Framework;
 using Microsoft.Extensions.Hosting;
+using NUnit.Framework;
 using Opc.Ua.AMB.Client;
 using Opc.Ua.Client;
 using Opc.Ua.Client.Subscriptions;
@@ -188,9 +188,11 @@ namespace Opc.Ua.Recycling.Samples.Tests
                     target => ExpandedNodeId.ToNodeId(target, session.NamespaceUris) == bin)), Is.True);
                 Assert.That(assets.Contains(asset => asset.ReferencedNodes.Contains(
                     target => ExpandedNodeId.ToNodeId(target, session.NamespaceUris) == bed)), Is.True);
-                bool powered = stage.ElectricalDemandWatts > 0 && stage.State is not (
-                    EquipmentState.Unavailable or EquipmentState.Stopped or EquipmentState.ElectricalConstraint or
-                    EquipmentState.ThermalConstraint);
+
+                bool powered = stage.ElectricalDemandWatts > 0 &&
+                    stage.State is not (
+                        EquipmentState.Unavailable or EquipmentState.Stopped or EquipmentState.ElectricalConstraint or
+                        EquipmentState.ThermalConstraint);
                 await AssertNativeNumberAsync(session, bin, "AirFlow/ActualValue",
                     powered ? 60 : 0, snapshot.SourceTimestampUtc, ct).ConfigureAwait(false);
                 await AssertNativeNumberAsync(session, bed, "AirFlow/ActualValue",

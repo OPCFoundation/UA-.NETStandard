@@ -134,7 +134,7 @@ namespace Opc.Ua.OpenUsd.Tests
             UsdAttribute surface = UsdTestHelpers.RequireAttribute(green, "outputs:surface");
             Assert.That(surface.Connections, Is.EqualTo(new[]
             {
-                R1 + "/Materials/BaseGreen/Surface.outputs:surface",
+                R1 + "/Materials/BaseGreen/Surface.outputs:surface"
             }));
         }
 

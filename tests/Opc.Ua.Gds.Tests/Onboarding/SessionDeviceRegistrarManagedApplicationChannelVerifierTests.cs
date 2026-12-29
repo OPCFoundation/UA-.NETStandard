@@ -16,10 +16,10 @@ using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Client.Tests.SessionContexts;
-using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Gds.Server.Hosting;
 using Opc.Ua.Gds.Server.Onboarding;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 using Quickstarts.ReferenceServer;
 
@@ -1263,8 +1263,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ConfiguredEndpoint? createdEndpoint = null;
             Mock<Opc.Ua.Client.ISession> createdSession = CreateSessionMock(
                 context.Channel.Object,
-                () => createdEndpoint ?? throw new InvalidOperationException(
-                    "The session endpoint has not been supplied by the factory."));
+
+                () => createdEndpoint ??
+                    throw new InvalidOperationException(
+                        "The session endpoint has not been supplied by the factory."));
             m_lastCreatedSession = createdSession;
             factory.Setup(value => value.CreateChannelAsync(
                 It.IsAny<ApplicationConfiguration>(),
@@ -1841,8 +1843,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 ConfiguredEndpoint? selectedEndpoint = null;
                 Mock<Opc.Ua.Client.ISession> createdSession = CreateSessionMock(
                     channel,
-                    () => selectedEndpoint ?? throw new InvalidOperationException(
-                        "The session endpoint has not been supplied by the factory."),
+
+                    () => selectedEndpoint ??
+                        throw new InvalidOperationException(
+                            "The session endpoint has not been supplied by the factory."),
                     supportsApplicationUriValidation);
                 m_lastCreatedSession = createdSession;
                 factory.Setup(value => value.CreateChannelAsync(

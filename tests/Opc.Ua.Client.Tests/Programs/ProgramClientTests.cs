@@ -605,7 +605,8 @@ namespace Opc.Ua.Client.Tests.Programs
             NodeId method = ExpandedNodeId.ToNodeId(
                 Ua.Programs.MethodIds.ManagedProgramType_Create, m_context.NamespaceUris);
             m_session.Setup(s => s.CallAsync(It.IsAny<RequestHeader>(),
-                    It.Is<ArrayOf<CallMethodRequest>>(r => r[0].ObjectId == type && r[0].MethodId == method &&
+                    It.Is<ArrayOf<CallMethodRequest>>(r => r[0].ObjectId == type &&
+                        r[0].MethodId == method &&
                         r[0].InputArguments[0] == Variant.From(parent) &&
                         r[0].InputArguments[1] == Variant.From(name)),
                     It.IsAny<CancellationToken>()))

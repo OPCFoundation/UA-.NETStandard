@@ -840,7 +840,8 @@ namespace Opc.Ua.Wot
                     carrierEventIds is not null &&
                     carrierEventIds.ContainsKey(entry.Key) &&
                     !index.ContainsKey(
-                        "id:" + NormalizeArchivedIdentity(
+                        "id:" +
+                        NormalizeArchivedIdentity(
                             document, authoredId, identities, aliases, new List<WotDiagnostic>(), affordance)))
                 {
                     // The event node is absent; the preserved readable fact validation

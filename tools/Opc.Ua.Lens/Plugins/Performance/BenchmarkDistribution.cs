@@ -18,8 +18,10 @@ internal sealed class BenchmarkDistribution
         {
             throw new ArgumentException("The latency bucket count does not match schema 1.", nameof(bucketCounts));
         }
-        if (!double.IsFinite(meanMs) || meanMs < 0 ||
-            !double.IsFinite(maximumMs) || maximumMs < meanMs)
+        if (!double.IsFinite(meanMs) ||
+            meanMs < 0 ||
+            !double.IsFinite(maximumMs) ||
+            maximumMs < meanMs)
         {
             throw new ArgumentException("The measured mean and maximum must be finite and consistent.");
         }

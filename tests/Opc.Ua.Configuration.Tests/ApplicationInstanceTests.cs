@@ -610,6 +610,7 @@ namespace Opc.Ua.Configuration.Tests
             var managers = (HashSet<CertificateManager>)field.GetValue(configuration)!;
             return [.. managers];
         }
+
         /// <summary>
         /// An application attached after final release does not join initialization from the retired ownership period.
         /// </summary>
@@ -695,6 +696,7 @@ namespace Opc.Ua.Configuration.Tests
                 }
             }
         }
+
         /// <summary>
         /// The retired period's cleanup keeps a newer in-flight initialization joinable by later callers.
         /// </summary>
@@ -824,6 +826,7 @@ namespace Opc.Ua.Configuration.Tests
                 }
             }
         }
+
         /// <summary>
         /// Unattached validation keeps a manager assigned during factory work and discards its unpublished manager.
         /// </summary>
@@ -1318,6 +1321,7 @@ namespace Opc.Ua.Configuration.Tests
             await Assert.ThrowsAsync<ObjectDisposedException>(
                 () => retired.LoadApplicationCertificatesAsync(configuration.SecurityConfiguration));
         }
+
         /// <summary>
         /// Validation rejects the retired current manager instead of returning it through initialization's fast path.
         /// </summary>

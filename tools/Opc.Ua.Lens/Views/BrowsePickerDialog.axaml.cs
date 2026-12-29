@@ -196,8 +196,8 @@ internal sealed partial class BrowsePickerDialog : Window
                 {
                     continue;
                 }
-                bool classMatches = m_options.AcceptedClasses == NodeClass.Unspecified
-                    || (m_options.AcceptedClasses & r.NodeClass) != 0;
+                bool classMatches = m_options.AcceptedClasses == NodeClass.Unspecified ||
+                    (m_options.AcceptedClasses & r.NodeClass) != 0;
                 string display = r.DisplayName.IsNull
                     ? r.BrowseName.Name ?? childId.ToString()
                     : r.DisplayName.Text ?? childId.ToString();

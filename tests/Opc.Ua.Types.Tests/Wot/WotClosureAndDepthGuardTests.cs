@@ -56,9 +56,13 @@ namespace Opc.Ua.Types.Tests.Wot
 
             WotNodeSetConverter.ValidateNestedOnlySelection(
                 [],
-                [Arguments("<uax:Argument xmlns:uax=\"" + Uax + "\">" +
+                [Arguments("<uax:Argument xmlns:uax=\"" +
+                    Uax +
+                    "\">" +
                     "<uax:Name>Input</uax:Name><uax:DataType>" +
-                    "<uax:Identifier>" + Refused + "</uax:Identifier>" +
+                    "<uax:Identifier>" +
+                    Refused +
+                    "</uax:Identifier>" +
                     "</uax:DataType></uax:Argument>")],
                 diagnostics);
 
@@ -107,9 +111,13 @@ namespace Opc.Ua.Types.Tests.Wot
 
             WotNodeSetConverter.ValidateNestedOnlySelection(
                 [Refused],
-                [Arguments("<uax:Argument xmlns:uax=\"" + Uax + "\">stray" +
+                [Arguments("<uax:Argument xmlns:uax=\"" +
+                    Uax +
+                    "\">stray" +
                     "<uax:Name>Input</uax:Name>stray<uax:DataType>stray" +
-                    "<uax:Identifier>" + Refused + "</uax:Identifier>stray" +
+                    "<uax:Identifier>" +
+                    Refused +
+                    "</uax:Identifier>stray" +
                     "</uax:DataType>stray</uax:Argument>")],
                 diagnostics);
 
@@ -131,7 +139,9 @@ namespace Opc.Ua.Types.Tests.Wot
 
             WotNodeSetConverter.ValidateNestedOnlySelection(
                 [Refused],
-                [Arguments("<uax:Argument xmlns:uax=\"" + Uax + "\">" +
+                [Arguments("<uax:Argument xmlns:uax=\"" +
+                    Uax +
+                    "\">" +
                     "<uax:Name>Input</uax:Name></uax:Argument>")],
                 diagnostics);
 
@@ -145,7 +155,9 @@ namespace Opc.Ua.Types.Tests.Wot
 
             WotNodeSetConverter.ValidateNestedOnlySelection(
                 [Refused],
-                [Arguments("<uax:Argument xmlns:uax=\"" + Uax + "\">" +
+                [Arguments("<uax:Argument xmlns:uax=\"" +
+                    Uax +
+                    "\">" +
                     "<uax:Name>Input</uax:Name><uax:DataType /></uax:Argument>")],
                 diagnostics);
 
@@ -164,8 +176,12 @@ namespace Opc.Ua.Types.Tests.Wot
 
             WotNodeSetConverter.ValidateNestedOnlySelection(
                 [Refused],
-                [Arguments("<uax:Argument xmlns:uax=\"" + Uax + "\"><uax:DataType>" +
-                    "<uax:Identifier>" + Refused + "</uax:Identifier>" +
+                [Arguments("<uax:Argument xmlns:uax=\"" +
+                    Uax +
+                    "\"><uax:DataType>" +
+                    "<uax:Identifier>" +
+                    Refused +
+                    "</uax:Identifier>" +
                     "</uax:DataType></uax:Argument>")],
                 diagnostics);
 
@@ -217,8 +233,11 @@ namespace Opc.Ua.Types.Tests.Wot
             var document = new XmlDocument { XmlResolver = null };
             using var reader = XmlReader.Create(
                 new StringReader(
-                    "<uax:ListOfExtensionObject xmlns:uax=\"" + Uax + "\">" +
-                    "<uax:ExtensionObject><uax:Body>" + argumentXml +
+                    "<uax:ListOfExtensionObject xmlns:uax=\"" +
+                    Uax +
+                    "\">" +
+                    "<uax:ExtensionObject><uax:Body>" +
+                    argumentXml +
                     "</uax:Body></uax:ExtensionObject></uax:ListOfExtensionObject>"),
                 new XmlReaderSettings
                 {

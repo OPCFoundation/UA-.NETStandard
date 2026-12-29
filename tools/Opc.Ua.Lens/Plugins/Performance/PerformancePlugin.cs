@@ -420,8 +420,8 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
         // pick one without un-hiding the tree.
         NodeViewModel? hint = null;
         NodeViewModel? sel = m_host.Workspace.SelectedNode;
-        bool selValid = sel is not null
-            && (Mode == BenchmarkMode.Write
+        bool selValid = sel is not null &&
+            (Mode == BenchmarkMode.Write
                 ? sel.NodeClass == NodeClass.Variable
                 : sel.NodeClass == NodeClass.Method);
         if (!selValid)
@@ -468,9 +468,9 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
     }
 
     private bool CanRun() =>
-        ConfigurationEditable
-        && Target is not null
-        && m_host.Connection.CurrentSession is not null;
+        ConfigurationEditable &&
+        Target is not null &&
+        m_host.Connection.CurrentSession is not null;
 
     [RelayCommand(CanExecute = nameof(CanRun))]
     private async Task RunAsync()
@@ -1015,6 +1015,7 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
 
     partial void OnUnboundedBurstChanged(bool value) => OnPropertyChanged(nameof(RateEditable));
     partial void OnIsRunningChanged(bool value) => OnPropertyChanged(nameof(RateEditable));
+
     partial void OnTargetChanged(BenchmarkTarget? value)
     {
         OnPropertyChanged(nameof(TargetDescription));

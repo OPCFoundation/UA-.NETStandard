@@ -548,7 +548,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
         BrowseViewKind.DataTypes => (ObjectIds.DataTypesFolder, "DataTypes"),
         BrowseViewKind.ReferenceTypes => (ObjectIds.ReferenceTypesFolder, "ReferenceTypes"),
         BrowseViewKind.Views => (ObjectIds.ViewsFolder, "Views"),
-        _ => (ObjectIds.ObjectsFolder, "Objects"),
+        _ => (ObjectIds.ObjectsFolder, "Objects")
     };
 
     internal async Task LoadChildrenAsync(NodeViewModel node)
@@ -979,7 +979,6 @@ internal sealed partial class BrowserViewModel : ObservableObject
         }
         return rows;
     }
-
 
     /// <summary>
     /// Marshals an action onto the Avalonia UI thread when an

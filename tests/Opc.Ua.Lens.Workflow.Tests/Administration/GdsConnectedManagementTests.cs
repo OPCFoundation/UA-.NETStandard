@@ -565,8 +565,10 @@ public sealed class GdsConnectedManagementTests
         public Mock<ISession> Primary { get; } = new();
         public Mock<IGlobalDiscoveryServerClient> Client { get; } = new(MockBehavior.Strict);
         public EndpointDescription Endpoint { get; }
+
         public string EndpointUrl => Endpoint.EndpointUrl
             ?? throw new AssertionException("The fixture requires a configured GDS endpoint URL.");
+
         public List<IUserIdentity> Administrators { get; } = [];
         public ArrayOf<ApplicationDescription> Applications { get; set; } = [];
         public Func<Task<ArrayOf<ApplicationDescription>>> Query { get; set; }

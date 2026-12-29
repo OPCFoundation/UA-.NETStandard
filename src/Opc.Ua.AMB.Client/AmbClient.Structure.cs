@@ -337,9 +337,10 @@ namespace Opc.Ua.AMB.Client
                 yield break;
             }
 
-            AmbClientOptions options = m_options ?? throw new ServiceResultException(
-                StatusCodes.BadNotSupported,
-                "Cross-server AMB traversal requires bounded AmbClientOptions.");
+            AmbClientOptions options = m_options ??
+                throw new ServiceResultException(
+                    StatusCodes.BadNotSupported,
+                    "Cross-server AMB traversal requires bounded AmbClientOptions.");
             BrowseBudget budget = CreateBrowseBudget();
             string rootServerUri = ServerApplicationUri(Session);
             var rootServer = new SubAssetTraversalServer(

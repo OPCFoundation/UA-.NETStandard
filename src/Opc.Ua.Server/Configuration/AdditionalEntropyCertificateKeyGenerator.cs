@@ -513,9 +513,9 @@ namespace Opc.Ua.Server
             // size; forcing the low bit makes the candidate odd.
             BigInteger mask = (BigInteger.One << bits) - BigInteger.One;
             value &= mask;
-            value |= (BigInteger.One << (bits - 1))
-                | (BigInteger.One << (bits - 2))
-                | BigInteger.One;
+            value |= (BigInteger.One << (bits - 1)) |
+                (BigInteger.One << (bits - 2)) |
+                BigInteger.One;
             return value;
         }
 
@@ -526,8 +526,8 @@ namespace Opc.Ua.Server
             int byteLength = (bits + 7) / 8;
             while (true)
             {
-                BigInteger candidate = FromBigEndianUnsigned(drbg.Generate(byteLength))
-                    & ((BigInteger.One << bits) - BigInteger.One);
+                BigInteger candidate = FromBigEndianUnsigned(drbg.Generate(byteLength)) &
+                    ((BigInteger.One << bits) - BigInteger.One);
                 if (candidate <= range)
                 {
                     return minInclusive + candidate;

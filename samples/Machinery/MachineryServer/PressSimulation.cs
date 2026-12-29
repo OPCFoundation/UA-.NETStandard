@@ -172,7 +172,8 @@ namespace MachinerySample
         {
             const double amplitude =
                 PressDatasheet.OilTemperatureHighHighLimit -
-                PressDatasheet.OilTemperatureSetpoint + 5.0;
+                PressDatasheet.OilTemperatureSetpoint +
+                5.0;
             return PressDatasheet.OilTemperatureSetpoint +
                 (amplitude * Math.Sin(cycle / 6.0));
         }

@@ -545,8 +545,9 @@ namespace Opc.Ua.ECM.Tests
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
             EnergySavingModeState savingMode = Required(binding.Standby.EnergySavingModes).FindChild(
-                context, new QualifiedName("Pause", context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM)))
-                as EnergySavingModeState ?? throw new InvalidOperationException("The mode was not published.");
+                context, new QualifiedName("Pause", context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM))) as
+                EnergySavingModeState ??
+                throw new InvalidOperationException("The mode was not published.");
             Assert.That(savingMode.ReferenceTypeId, Is.EqualTo(Opc.Ua.ReferenceTypeIds.HasComponent));
             Assert.That(Required(binding.Standby.EnergySavingModes).TypeDefinitionId, Is.EqualTo(NodeId.Create(
                 ObjectTypes.EnergySavingModesContainerType, Namespaces.ECM, context.NamespaceUris)));

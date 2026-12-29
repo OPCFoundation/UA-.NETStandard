@@ -336,7 +336,8 @@ public sealed class ConnectedGdsPushTests
             AddCertificateDialog dialog = await DesktopInteraction.OpenedAsync<AddCertificateDialog>(
                 () => adding = plugin.AddCertificateCommand.ExecuteAsync(null)).ConfigureAwait(true);
             DesktopInteraction.Control<TextBox>(dialog, "PemBox").Text =
-                "-----BEGIN CERTIFICATE-----\n" + Convert.ToBase64String(certificate.RawData) +
+                "-----BEGIN CERTIFICATE-----\n" +
+                Convert.ToBase64String(certificate.RawData) +
                 "\n-----END CERTIFICATE-----";
             Assert.That(received, Is.Null);
             DesktopInteraction.Click(DesktopInteraction.Control<Button>(dialog, "OkButton"));

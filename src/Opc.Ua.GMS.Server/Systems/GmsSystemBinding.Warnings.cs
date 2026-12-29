@@ -103,7 +103,9 @@ namespace Opc.Ua.GMS.Server
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (GmsSensorWarning value in snapshot.SensorWarnings)
             {
-                if (value == null || !keys.Add(value.Key) || value.Severity is < 1 or > 1000 ||
+                if (value == null ||
+                    !keys.Add(value.Key) ||
+                    value.Severity is < 1 or > 1000 ||
                     (value.AllowedOperations & ~MachineToolConditionOperations.All) != 0)
                 {
                     throw Invalid(
@@ -120,7 +122,8 @@ namespace Opc.Ua.GMS.Server
                 Raw(value.LowLimit, BuiltInType.Double);
                 Raw(value.HighLimit, BuiltInType.Double);
                 if (value.LowLimit.WrappedValue.TryGetValue(out double low) &&
-                    value.HighLimit.WrappedValue.TryGetValue(out double high) && low > high)
+                    value.HighLimit.WrappedValue.TryGetValue(out double high) &&
+                    low > high)
                 {
                     throw Invalid("A sensor warning's lower limit cannot exceed its upper limit.");
                 }
@@ -135,8 +138,10 @@ namespace Opc.Ua.GMS.Server
                 {
                     GmsSensorWarning old = previous.SensorWarnings[i];
                     GmsSensorWarning next = snapshot.SensorWarnings[i];
-                    if (old.Key != next.Key || old.SensorKey != next.SensorKey ||
-                        old.InputNodeId != next.InputNodeId || old.LowLimit.IsNull != next.LowLimit.IsNull ||
+                    if (old.Key != next.Key ||
+                        old.SensorKey != next.SensorKey ||
+                        old.InputNodeId != next.InputNodeId ||
+                        old.LowLimit.IsNull != next.LowLimit.IsNull ||
                         old.HighLimit.IsNull != next.HighLimit.IsNull)
                     {
                         throw Invalid("A persistent warning retains its source, input and configured limit shape.");

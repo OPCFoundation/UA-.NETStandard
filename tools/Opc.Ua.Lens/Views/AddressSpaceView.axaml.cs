@@ -82,12 +82,21 @@ internal sealed partial class AddressSpaceView : UserControl
         var miViewNodeState = this.FindControl<MenuItem>("MenuViewNodeState");
         var search = this.FindControl<TextBox>("SearchBox");
         var viewKindCombo = this.FindControl<ComboBox>("ViewKindCombo");
-        if (tree is null || menu is null || miAdd is null || miAddRec is null
-            || miCall is null || miWrite is null
-            || miReadHistory is null || miShowEvents is null || miPerf is null
-            || miAddToBench is null
-            || miExportValue is null || miFindByPath is null || miViewNodeState is null
-            || search is null || viewKindCombo is null)
+        if (tree is null ||
+            menu is null ||
+            miAdd is null ||
+            miAddRec is null ||
+            miCall is null ||
+            miWrite is null ||
+            miReadHistory is null ||
+            miShowEvents is null ||
+            miPerf is null ||
+            miAddToBench is null ||
+            miExportValue is null ||
+            miFindByPath is null ||
+            miViewNodeState is null ||
+            search is null ||
+            viewKindCombo is null)
         {
             return;
         }
@@ -385,9 +394,9 @@ internal sealed partial class AddressSpaceView : UserControl
     {
         combo.SelectionChanged += async (_, _) =>
         {
-            if (DataContext is BrowserViewModel vm
-                && combo.SelectedItem is BrowseViewKind kind
-                && kind != vm.CurrentViewKind)
+            if (DataContext is BrowserViewModel vm &&
+                combo.SelectedItem is BrowseViewKind kind &&
+                kind != vm.CurrentViewKind)
             {
                 await vm.SetViewKindAsync(kind, CancellationToken.None).ConfigureAwait(true);
             }

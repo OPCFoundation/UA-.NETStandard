@@ -900,7 +900,8 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             {
                 get
                 {
-                    if (Changes < changes && factory.GetTypes() is [.., IType emitted] &&
+                    if (Changes < changes &&
+                        factory.GetTypes() is [.., IType emitted] &&
                         emitted.Type != DiscardedType)
                     {
                         DiscardedType = emitted.Type;

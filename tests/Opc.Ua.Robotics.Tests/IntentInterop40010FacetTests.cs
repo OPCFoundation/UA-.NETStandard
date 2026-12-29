@@ -3,10 +3,10 @@
 
 using Moq;
 using NUnit.Framework;
-using Opc.Ua.RobotIntent;
-using Opc.Ua.RobotIntent.Server;
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Robotics.Server.Builders;
+using Opc.Ua.RobotIntent;
+using Opc.Ua.RobotIntent.Server;
 using Opc.Ua.Tests;
 using RiNamespaces = Opc.Ua.RobotIntent.Namespaces;
 

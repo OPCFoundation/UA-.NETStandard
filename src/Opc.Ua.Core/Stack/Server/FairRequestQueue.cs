@@ -1038,7 +1038,8 @@ namespace Opc.Ua
         /// </remarks>
         private void Pulse()
         {
-            if (Volatile.Read(ref m_hot.Count) > 0 && Volatile.Read(ref m_stopped) == 0 &&
+            if (Volatile.Read(ref m_hot.Count) > 0 &&
+                Volatile.Read(ref m_stopped) == 0 &&
                 Volatile.Read(ref m_hot.Spinning) == 0 &&
                 m_wake.TryIssue())
             {

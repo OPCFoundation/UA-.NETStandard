@@ -25,8 +25,9 @@ namespace Opc.Ua.GMS
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            BaseObjectState parent = sensor.ToolLife ?? throw new ServiceResultException(
-                StatusCodes.BadTypeDefinitionInvalid, "A native sensor must contain ToolLife.");
+            BaseObjectState parent = sensor.ToolLife ??
+                throw new ServiceResultException(
+                    StatusCodes.BadTypeDefinitionInvalid, "A native sensor must contain ToolLife.");
             var name = new QualifiedName(BrowseNames.Qualified,
                 (ushort)context.NamespaceUris.GetIndex(GmsModel.NamespaceUri));
             BaseInstanceState? existing = parent.FindChild(context, name);

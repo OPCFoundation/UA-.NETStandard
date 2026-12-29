@@ -61,14 +61,18 @@ internal sealed class ConsoleNativeInspector(
             DataValue available = await ReadRawAsync(session,
                 new NodeId(Model.Variables.ProcessView_Available, model), timeout.Token).ConfigureAwait(false);
             if (!StatusCode.IsGood(line.StatusCode) ||
-                !line.WrappedValue.TryGetValue(out string lineId) || lineId != options.LineId ||
-                !StatusCode.IsGood(role.StatusCode) || !role.WrappedValue.TryGetValue(out int processIndex) ||
-                !Enum.TryParse(process.Name, out RecyclingProcess expected) || processIndex != (int)expected)
+                !line.WrappedValue.TryGetValue(out string lineId) ||
+                lineId != options.LineId ||
+                !StatusCode.IsGood(role.StatusCode) ||
+                !role.WrappedValue.TryGetValue(out int processIndex) ||
+                !Enum.TryParse(process.Name, out RecyclingProcess expected) ||
+                processIndex != (int)expected)
             {
                 return Unavailable("Native line/process identity does not match the explicitly configured mapping.");
             }
             if (!StatusCode.IsGood(available.StatusCode) ||
-                !available.WrappedValue.TryGetValue(out bool usable) || !usable)
+                !available.WrappedValue.TryGetValue(out bool usable) ||
+                !usable)
             {
                 return Unavailable("Process endpoint is reachable but its native projection is unavailable.");
             }
@@ -91,7 +95,8 @@ internal sealed class ConsoleNativeInspector(
                 MachineIdentification? identity = await machinery.ReadIdentificationAsync(
                     machine.NodeId, timeout.Token).ConfigureAwait(false);
                 StageSnapshot? stage = native.Stages.Span.ToArray().FirstOrDefault(item =>
-                    item.Process == expected && identity?.ProductInstanceUri ==
+                    item.Process == expected &&
+                    identity?.ProductInstanceUri ==
                         "urn:recycling-sample:" + Uri.EscapeDataString(options.LineId) + ":" + item.Name);
                 if (stage == null)
                 {
@@ -109,7 +114,8 @@ internal sealed class ConsoleNativeInspector(
                     ExpandedNodeId.ToNodeId(stageIndex.NodeId, session.NamespaceUris), timeout.Token)
                     .ConfigureAwait(false);
                 if (!StatusCode.IsGood(position.StatusCode) ||
-                    !position.WrappedValue.TryGetValue(out int actual) || actual != stage.Index)
+                    !position.WrappedValue.TryGetValue(out int actual) ||
+                    actual != stage.Index)
                 {
                     return Unavailable("Native asset identity and stable stage index disagree.");
                 }
@@ -201,8 +207,10 @@ internal sealed class ConsoleNativeInspector(
                             ExpandedNodeId.ToNodeId(eu.NodeId, session.NamespaceUris), cancellationToken)
                             .ConfigureAwait(false);
                         unitQuality = metadata.StatusCode.ToString();
-                        if (StatusCode.IsGood(metadata.StatusCode) && metadata.WrappedValue.TryGetValue<EUInformation>(
-                            out EUInformation? information, session.MessageContext) && information != null)
+                        if (StatusCode.IsGood(metadata.StatusCode) &&
+                            metadata.WrappedValue.TryGetValue<EUInformation>(
+                                out EUInformation? information, session.MessageContext) &&
+                            information != null)
                         {
                             unit = information.DisplayName.Text ?? string.Empty;
                         }
@@ -344,8 +352,10 @@ internal sealed class ConsoleNativeInspector(
             Add(readings, name + " / simulated result",
                 new DataValue(Variant.From(simulated), StatusCodes.Good, time.ToDateTime(), DateTime.UnixEpoch),
                 string.Empty, "OPC 40100 ResultManagementType", native, overviewTick);
-            if (content.Count > 0 && content[0].TryGetValue<ExecutionDataType>(
-                out ExecutionDataType? execution, session.MessageContext) && execution != null)
+            if (content.Count > 0 &&
+                content[0].TryGetValue<ExecutionDataType>(
+                    out ExecutionDataType? execution, session.MessageContext) &&
+                execution != null)
             {
                 Add(readings, name + " / inspected execution",
                     new DataValue(Variant.From(execution.Id), StatusCodes.Good,
@@ -411,8 +421,10 @@ internal sealed class ConsoleNativeInspector(
     /// Recognizes missing optional members, not transport/session failures.
     /// </summary>
     private static bool IsOptionalAbsence(StatusCode status) =>
-        status == StatusCodes.BadNoData || status == StatusCodes.BadNotSupported ||
-        status == StatusCodes.BadNotFound || status == StatusCodes.BadNodeIdUnknown ||
+        status == StatusCodes.BadNoData ||
+        status == StatusCodes.BadNotSupported ||
+        status == StatusCodes.BadNotFound ||
+        status == StatusCodes.BadNodeIdUnknown ||
         status == StatusCodes.BadNoMatch;
 
     /// <summary>

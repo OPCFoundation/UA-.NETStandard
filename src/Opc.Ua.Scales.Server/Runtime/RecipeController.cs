@@ -1089,7 +1089,8 @@ namespace Opc.Ua.Scales.Server.Runtime
             foreach (RecipeElementState next in Successors(recipe, element))
             {
                 // A join waits for every predecessor.
-                if (!m_current.Contains(next) && !m_done.Contains(next) &&
+                if (!m_current.Contains(next) &&
+                    !m_done.Contains(next) &&
                     Predecessors(recipe, next).All(p => ReferenceEquals(p, recipe) || m_done.Contains(p)))
                 {
                     Begin(next);

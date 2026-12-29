@@ -83,7 +83,6 @@ namespace Robotics
             return null;
         }
 
-
         private void UpdateDouble(BaseDataVariableState? v, double value)
         {
             if (v == null)

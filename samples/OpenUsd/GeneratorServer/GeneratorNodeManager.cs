@@ -438,7 +438,7 @@ namespace Generators
 
             foreach (AlternatorPhaseState phase in new[]
             {
-                set.Alternator!.L1!, set.Alternator!.L2!, set.Alternator!.L3!,
+                set.Alternator!.L1!, set.Alternator!.L2!, set.Alternator!.L3!
             })
             {
                 phase.AddLineToNeutralVoltage(SystemContext)
@@ -539,7 +539,7 @@ namespace Generators
             Opc.Ua.Generators.Namespaces.Generators,
             Opc.Ua.Machinery.Namespaces.Machinery,
             Opc.Ua.OpenUsd.Namespaces.OpenUSD,
-            Opc.Ua.XRegistry.Namespaces.xRegistry,
+            Opc.Ua.XRegistry.Namespaces.xRegistry
         }.ToArrayOf();
 
         /// <inheritdoc/>
@@ -559,7 +559,8 @@ namespace Generators
     /// <summary>
     /// Source-generated log messages for <see cref="GeneratorNodeManager"/>.
     /// </summary>
-    internal static partial class GeneratorNodeManagerLog    {
+    internal static partial class GeneratorNodeManagerLog
+    {
         [LoggerMessage(
             EventId = GeneratorServerEventIds.GeneratorNodeManager + 0,
             Level = LogLevel.Information,

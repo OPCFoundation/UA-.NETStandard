@@ -22,7 +22,6 @@ namespace UaLens.Tests.Diagnose;
 [NonParallelizable]
 public sealed partial class PerformanceWorkflowTests
 {
-
     [Test]
     public async Task LegacyImportPublishesOrderedRowsAndDisclosesMissingEvidenceWithoutChangingWorkload()
     {
@@ -153,16 +152,19 @@ public sealed partial class PerformanceWorkflowTests
             .With.Message.EqualTo("Stop the workload before importing benchmark history."));
         Assert.That(plugin.RunHistory[1], Is.SameAs(selected));
     }
+
     private const string kHeader =
         "timestamp_utc,target_rate,achieved_rate,total_ops,mean_latency_ms,p50_ms,p90_ms,p99_ms,errors,notes\r\n";
+
     private const string kFirst =
         "2026-03-04T05:06:07.0000000Z,200,150,900,2.5,1,3,7,4,\"Boiler, calibration\"\r\n";
+
     private const string kSecond =
         "2026-03-04T05:07:07.0000000Z,250,200,1200,3,2,4,9,5,Pressure\r\n";
 
     private static readonly string[] s_legacyImportPublishesOrderedRowsAndDisclosesMissingEvidenceWiExpected =
     [
         "Pressure",
-        "Boiler, calibration",
+        "Boiler, calibration"
     ];
 }

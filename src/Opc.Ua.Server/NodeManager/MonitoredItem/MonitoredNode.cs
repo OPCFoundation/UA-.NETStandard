@@ -250,7 +250,8 @@ namespace Opc.Ua.Server
                         generation = staging?.GetForwardedSource(m_nodeManager);
                         if (generation is null &&
                             ((staging is { IsStaging: true } or { IsDetached: true } &&
-                                m_nodeManager is AsyncCustomNodeManager raw && ReferenceEquals(raw.Server, staging)) ||
+                                m_nodeManager is AsyncCustomNodeManager raw &&
+                                ReferenceEquals(raw.Server, staging)) ||
                                 (!sourceRouting.EventSources.TryGetSourceGeneration(m_nodeManager, out generation) &&
                                     !sourceRouting.EventSources.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
                         {
@@ -1225,7 +1226,8 @@ namespace Opc.Ua.Server
             {
                 EventDelivery delivery = m_eventBatch![eventIndex];
                 NodeManagerGeneration? generation = delivery.SourceGeneration;
-                if (generation is null || delivery.ReadinessEventId == 0 ||
+                if (generation is null ||
+                    delivery.ReadinessEventId == 0 ||
                     (!delivery.SourceReadinessPending && !generation.IsDeferringEvents))
                 {
                     continue;
@@ -2992,7 +2994,6 @@ namespace Opc.Ua.Server
             }
         }
 
-
         private readonly ConcurrentDictionary<uint, CachedDataChangePermission> m_permissionCache =
             CreateNodeDictionary<uint, CachedDataChangePermission>();
 
@@ -3008,7 +3009,6 @@ namespace Opc.Ua.Server
 
         private long m_permissionGeneration;
         private DefaultPermissionsVersion? m_defaultPermissionsVersion;
-
 
         /// <summary>
         /// Uses the owner or server template so reporter-specific authority cannot enter a subscriber's context.
@@ -3181,10 +3181,13 @@ namespace Opc.Ua.Server
 
         private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_dataChangeMonitoredItems =
             CreateNodeDictionary<uint, ISampledDataChangeMonitoredItem>();
+
         private DataChangeItemSet? m_dataChangeItems;
         private bool m_dataChangeItemsExposed;
+
         private readonly ConcurrentDictionary<uint, IEventMonitoredItem> m_eventMonitoredItems =
             CreateNodeDictionary<uint, IEventMonitoredItem>();
+
         private IEventMonitoredItem[]? m_eventItems;
         private bool m_eventItemsExposed;
 

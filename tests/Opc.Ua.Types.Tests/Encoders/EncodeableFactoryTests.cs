@@ -47,6 +47,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         /// </summary>
         private const int kNumberOfBootstrapFactoryEntries =
             (kNumberOfBootstrapEncodeableTypes * 3) + 1;
+
         public static readonly NodeId ReadRequestEncoding = new(631);
 
         /// <summary>

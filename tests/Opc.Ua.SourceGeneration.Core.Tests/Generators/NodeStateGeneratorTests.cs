@@ -1497,8 +1497,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(
                 castTypes,
                 Is.All.StartsWith("global::"),
-                "every clone cast must name the type fully qualified: "
-                    + string.Join(", ", castTypes));
+                "every clone cast must name the type fully qualified: " +
+                string.Join(", ", castTypes));
         }
 
         /// <summary>
@@ -1668,7 +1668,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 .Where(n => !NodeStateGenerator.RequiresNewModifier(parent!, n))
                 .OrderBy(n => n, StringComparer.Ordinal)];
             string[] extra = [.. candidates
-                .Where(n => !inherited.Contains(n) && n != "Value" &&
+                .Where(n => !inherited.Contains(n) &&
+                    n != "Value" &&
                     NodeStateGenerator.RequiresNewModifier(parent!, n))
                 .OrderBy(n => n, StringComparer.Ordinal)];
 
@@ -1683,8 +1684,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
         private static HashSet<string> GetMembersVisibleToDerivedClasses(Type type)
         {
-            const BindingFlags kFlags = BindingFlags.Public | BindingFlags.NonPublic |
-                BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            const BindingFlags kFlags = BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.Instance |
+                BindingFlags.Static |
+                BindingFlags.DeclaredOnly;
             var names = new HashSet<string>(StringComparer.Ordinal);
             for (Type current = type; current != null; current = current.BaseType!)
             {

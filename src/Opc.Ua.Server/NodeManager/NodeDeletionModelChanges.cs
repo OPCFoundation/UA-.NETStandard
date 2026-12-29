@@ -190,8 +190,10 @@ namespace Opc.Ua.Server.NodeManager
         private readonly ISystemContext m_context;
         private readonly PredefinedNodeDictionary m_nodes;
         private readonly List<(NodeId Id, NodeState Node, NodeId Type, bool Eligible)> m_deletedNodes = [];
+
         private readonly List<(NodeId Id, NodeState Source, NodeId Type, bool Inverse,
             NodeId Target, BaseInstanceState? Child)> m_references = [];
+
         private readonly List<(NodeId Target, NodeId Source)> m_externalReferences = [];
     }
 }

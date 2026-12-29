@@ -394,10 +394,14 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"TankType\",\"uav:browseName\":\"pump:TankType\"," +
-                "\"uav:id\":\"" + TankTypeId + "\"," +
+                "\"uav:id\":\"" +
+                TankTypeId +
+                "\"," +
                 "\"uav:additionalProperties\":false," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
@@ -425,7 +429,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"Thing\",\"uav:object\"]," +
                 "\"title\":\"Tank\",\"uav:browseName\":\"pump:Tank\"," +
                 "\"uav:id\":\"nsu=urn:test:pump;i=5001\"," +
@@ -434,7 +440,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"properties\":{\"Speed\":{\"type\":\"number\"}}," +
                 "\"links\":[{\"rel\":\"ua:HasTypeDefinition\",\"href\":\"" +
-                TankTypeId + "\"}]}");
+                TankTypeId +
+                "\"}]}");
 
             using WotDocument document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result =
@@ -710,6 +717,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     "The document binds to no type, so there is no rule to evaluate.");
             });
         }
+
         [Test]
         public async Task APartialClosureDoesNotCallAMemberUndeclaredAsync()
         {
@@ -1086,18 +1094,27 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
-                "\"title\":\"" + browseName + "\"," +
-                "\"uav:browseName\":\"pump:" + browseName + "\"," +
-                "\"uav:id\":\"" + nodeId + "\"," +
+                "\"title\":\"" +
+                browseName +
+                "\"," +
+                "\"uav:browseName\":\"pump:" +
+                browseName +
+                "\"," +
+                "\"uav:id\":\"" +
+                nodeId +
+                "\"," +
                 extraRootTerms +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}" +
                 (properties is null ? string.Empty : ",\"properties\":{" + properties + "}") +
                 (actions is null ? string.Empty : ",\"actions\":{" + actions + "}") +
                 (events is null ? string.Empty : ",\"events\":{" + events + "}") +
-                links + "}");
+                links +
+                "}");
         }
 
         private static byte[] InstanceJson(
@@ -1108,7 +1125,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"Thing\",\"uav:object\",\"pump:TankType\"]," +
                 "\"title\":\"Tank\",\"uav:browseName\":\"pump:Tank\"," +
                 "\"uav:id\":\"nsu=urn:test:pump;i=5001\"," +

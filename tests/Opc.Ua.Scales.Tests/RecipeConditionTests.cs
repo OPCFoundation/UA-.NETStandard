@@ -1779,16 +1779,22 @@ namespace Opc.Ua.Scales.Tests
 
             /// <summary>The clock that schedules this callback.</summary>
             private readonly RecipeClock m_clock;
+
             /// <summary>The callback invoked when this timer fires.</summary>
             private readonly Action m_callback;
+
             /// <summary>Protects the timer state and callback drain.</summary>
             private readonly Lock m_lock = new();
+
             /// <summary>The next scheduled firing time.</summary>
             private DateTimeOffset m_due;
+
             /// <summary>Whether this timer has stopped.</summary>
             private bool m_disposed;
+
             /// <summary>The number of callbacks currently running.</summary>
             private int m_runningCallbacks;
+
             /// <summary>Completes when the active timer callbacks have returned.</summary>
             private TaskCompletionSource<bool>? m_callbacksDrained;
         }
@@ -1853,6 +1859,7 @@ namespace Opc.Ua.Scales.Tests
 
         /// <summary>A timer-disposal failure a test injects on purpose; teardown expects it.</summary>
         private Exception? m_expectedShutdownFailure;
+
         /// <summary>The failures from the two throwing process-fault subscribers.</summary>
         private static readonly string[] SubscriberFailureMessages = ["Subscriber failed.", "Subscriber failed."];
 

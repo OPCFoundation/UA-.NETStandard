@@ -492,6 +492,7 @@ namespace Opc.Ua
         // Guards publication of the shared disposal signal so concurrent
         // DisposeAsync callers atomically agree on a single teardown task.
         private readonly System.Threading.Lock m_disposeLock = new();
+
         // The lifecycle gate is intentionally never disposed: a concurrent
         // open/close may already be queued on it (it entered WaitAsync before
         // DisposeAsync set the disposed flag), so disposing the semaphore here
@@ -499,6 +500,7 @@ namespace Opc.Ua
         [SuppressMessage("Reliability", "CA2213:Disposable fields should be disposed",
             Justification = "Not disposed by design; queued callers may still touch the gate after DisposeAsync.")]
         private readonly SemaphoreSlim m_gate = new(1, 1);
+
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
     }
@@ -521,5 +523,4 @@ namespace Opc.Ua
             global::System.Exception? exception,
             [NetworkAddress] global::System.Uri? url);
     }
-
 }

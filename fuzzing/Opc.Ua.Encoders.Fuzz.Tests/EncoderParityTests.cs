@@ -965,6 +965,7 @@ namespace Opc.Ua.Fuzzing
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
+
             public override long Position
             {
                 get => throw new NotSupportedException();
@@ -1029,6 +1030,7 @@ namespace Opc.Ua.Fuzzing
         [
             "Verbose", "Compact", "RawData", "LegacyReversible", "LegacyNonReversible"
         ];
+
         private static readonly string[] s_namespaceUris =
         [
             Namespaces.OpcUa,
@@ -1037,7 +1039,9 @@ namespace Opc.Ua.Fuzzing
             "urn:opcfoundation:fuzzing:diagnostics",
             "urn:opcfoundation:fuzzing:types"
         ];
+
         private static readonly int[] s_segmentSizes = [1, 2, 7, 63, 64, 65];
+
         private static readonly CallbackCase[] s_callbacks =
         [
             new(

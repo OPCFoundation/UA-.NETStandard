@@ -169,7 +169,6 @@ namespace Opc.Ua.Core.Tests.Security
             });
         }
 
-
         /// <summary>
         /// A client and a listener composed from the same container complete a
         /// real secure channel handshake on a policy the built-in set does not

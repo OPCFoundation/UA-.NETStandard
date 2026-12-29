@@ -1427,7 +1427,8 @@ namespace Opc.Ua.Server.Network
                 target.GetReferences(SystemContext, existing, referenceTypeId, isInverse: false);
                 foreach (IReference reference in existing)
                 {
-                    if (reference.ReferenceTypeId == referenceTypeId && !reference.IsInverse &&
+                    if (reference.ReferenceTypeId == referenceTypeId &&
+                        !reference.IsInverse &&
                         !desired.Any(candidate => candidate.TargetId == reference.TargetId))
                     {
                         target.RemoveReference(referenceTypeId, false, reference.TargetId);

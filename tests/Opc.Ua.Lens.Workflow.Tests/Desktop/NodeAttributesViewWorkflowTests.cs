@@ -263,7 +263,6 @@ public sealed class NodeAttributesViewWorkflowTests
         return input;
     }
 
-
     /// <summary>
     /// Reads Unicode text from the clipboard, retrying briefly while another process holds it.
     /// </summary>

@@ -40,8 +40,11 @@ namespace Opc.Ua.MachineTool.WMTP
                     MachineryComponentIdentificationState ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "The component nameplate is missing.");
-            if ((features & (WmtpFeatures.Calibration | WmtpFeatures.DeviceTime |
-                WmtpFeatures.Firmware | WmtpFeatures.License)) != 0)
+            if ((features &
+                (WmtpFeatures.Calibration |
+                WmtpFeatures.DeviceTime |
+                    WmtpFeatures.Firmware |
+                WmtpFeatures.License)) != 0)
             {
                 state.AddDeviceConfiguration(context);
                 FolderState configuration = state.DeviceConfiguration!;

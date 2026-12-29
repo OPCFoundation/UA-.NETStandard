@@ -382,6 +382,7 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         private readonly List<(ISubscription Source, SubscriptionState State,
             PublishState Mask)> m_pendingStateChanges = [];
+
         private ISubscription? m_logical;
         private volatile bool m_disposed;
     }

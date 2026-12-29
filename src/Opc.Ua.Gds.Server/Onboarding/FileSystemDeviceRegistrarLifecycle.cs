@@ -519,8 +519,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// </summary>
         private NamespaceTable RequireNamespaceTable()
         {
-            return m_namespaceUris ?? throw new ServiceResultException(
-                StatusCodes.BadServerHalted, "The registrar model has not bound its namespace table.");
+            return m_namespaceUris ??
+                throw new ServiceResultException(
+                    StatusCodes.BadServerHalted, "The registrar model has not bound its namespace table.");
         }
 
         /// <summary>

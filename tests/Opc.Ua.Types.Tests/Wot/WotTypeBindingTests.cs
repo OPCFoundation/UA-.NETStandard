@@ -196,7 +196,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:id\":\"nsu=urn:test:pump;i=5001\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}" +
-                (string.IsNullOrEmpty(members) ? string.Empty : "," + members) + "}");
+                (string.IsNullOrEmpty(members) ? string.Empty : "," + members) +
+                "}");
 
             using WotDocument document = WotDocument.Parse(json);
             return WotNodeSetConverter.ToNodeSetResult(document);

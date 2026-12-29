@@ -648,6 +648,7 @@ namespace Opc.Ua.CranesHoists.Server
 
         private readonly CraneSystemBuilder m_definition;
         private readonly IMotionDeviceSystemBuilder m_system;
+
         private readonly List<(MachineryItemIdentificationState State, MachineryIdentificationData Data)>
             m_identifications = [];
     }

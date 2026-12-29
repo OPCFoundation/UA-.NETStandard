@@ -141,7 +141,7 @@ namespace SiteComposition
                 DisplayName = new LocalizedText("Site"),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.FolderType,
                 NodeId = new NodeId("Site", SiteNamespaceIndex),
-                EventNotifier = EventNotifiers.None,
+                EventNotifier = EventNotifiers.None
             };
 
             AddArea(areas, "PumpHall", "Pump Hall", m_options.PumpServerEndpointUrl);
@@ -167,7 +167,7 @@ namespace SiteComposition
                 BrowseName = new QualifiedName(name, SiteNamespaceIndex),
                 DisplayName = new LocalizedText(displayName),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType,
-                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                ReferenceTypeId = ReferenceTypeIds.Organizes
             };
             parent.AddChild(area);
 
@@ -184,9 +184,10 @@ namespace SiteComposition
                 ValueRank = ValueRanks.Scalar,
                 AccessLevel = AccessLevels.CurrentRead,
                 UserAccessLevel = AccessLevels.CurrentRead,
-                Value = Variant.From(endpointUrl ?? string.Empty),
+                Value = Variant.From(endpointUrl ?? string.Empty)
             };
-            area.AddChild(source);        }
+            area.AddChild(source);
+        }
 
         /// <summary>
         /// Declares one cross-server component binding per subordinate server.
@@ -333,7 +334,7 @@ namespace SiteComposition
         {
             return
             [
-                new ServedAsset("Site.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Site.usda")),
+                new ServedAsset("Site.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Site.usda"))
             ];
         }
 
@@ -373,8 +374,6 @@ namespace SiteComposition
         }
 
     }
-
-
     /// <summary>
     /// Namespaces this sample owns.
     /// </summary>
@@ -414,7 +413,7 @@ namespace SiteComposition
         {
             Namespaces.Site,
             Opc.Ua.OpenUsd.Namespaces.OpenUSD,
-            Opc.Ua.XRegistry.Namespaces.xRegistry,
+            Opc.Ua.XRegistry.Namespaces.xRegistry
         }.ToArrayOf();
 
         /// <inheritdoc/>

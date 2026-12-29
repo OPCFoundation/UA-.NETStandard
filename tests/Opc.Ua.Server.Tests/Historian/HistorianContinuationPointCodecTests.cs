@@ -8,9 +8,9 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Server.Tests.NodeManager;
 using Opc.Ua.Tests;
-using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Historian
 {

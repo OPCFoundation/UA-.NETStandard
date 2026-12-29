@@ -229,7 +229,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
 
                 await session.OpenAsync(
                     m_configuration.ApplicationName ??
-                        nameof(SessionDeviceRegistrarManagedApplicationChannelVerifier),
+                    nameof(SessionDeviceRegistrarManagedApplicationChannelVerifier),
                     60000,
                     target.UserIdentity,
                     default,

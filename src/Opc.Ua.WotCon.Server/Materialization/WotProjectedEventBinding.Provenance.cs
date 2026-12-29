@@ -155,7 +155,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             WoTEventBindingState alias;
             lock (m_gate)
             {
-                if (m_disposed || m_descriptor is not { } source ||
+                if (m_disposed ||
+                    m_descriptor is not { } source ||
                     manager.FindPredefinedNode<NodeState>(source.NodeId) is not null)
                 {
                     return;

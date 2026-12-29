@@ -259,7 +259,6 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
-
         [Test]
         public void SubmitIntentBadStatusCodeThrowsServiceFault()
         {

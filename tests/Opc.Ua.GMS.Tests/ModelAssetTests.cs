@@ -133,6 +133,7 @@ namespace Opc.Ua.GMS.Tests
         }
 
         private static readonly XNamespace s_ns = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
+
         private static readonly string[] s_requiredModels =
         [
             "http://opcfoundation.org/UA/|1.05.02|2022-11-01T00:00:00Z",

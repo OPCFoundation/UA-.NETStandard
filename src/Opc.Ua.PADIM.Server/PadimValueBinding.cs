@@ -82,8 +82,11 @@ namespace Opc.Ua.PADIM.Server
                 throw new ArgumentNullException(nameof(range));
             }
             if (
-                double.IsNaN(range.Low) || double.IsNaN(range.High) ||
-                double.IsInfinity(range.Low) || double.IsInfinity(range.High) || range.Low > range.High)
+                double.IsNaN(range.Low) ||
+                double.IsNaN(range.High) ||
+                double.IsInfinity(range.Low) ||
+                double.IsInfinity(range.High) ||
+                range.Low > range.High)
             {
                 throw new ArgumentException("A unit and finite ordered engineering range are required.", nameof(range));
             }
@@ -383,8 +386,10 @@ namespace Opc.Ua.PADIM.Server
             IReadOnlyDictionary<string, string>? currentTranslations = current.Translations;
             // Compare encoded ordering through usable translations, but retain equality for undecodable text.
             bool selectedTextEqual = previous.Equals(current) ||
-                (previous.IsMultiLanguage && current.IsMultiLanguage &&
-                    previousTranslations?.Count > 0 && currentTranslations?.Count > 0);
+                (previous.IsMultiLanguage &&
+                    current.IsMultiLanguage &&
+                    previousTranslations?.Count > 0 &&
+                    currentTranslations?.Count > 0);
             if (!selectedTextEqual ||
                 (previousInfo with { Args = null }) != (currentInfo with { Args = null }) ||
                 !CoreUtils.IsEqual(previousInfo.Args!, currentInfo.Args!))

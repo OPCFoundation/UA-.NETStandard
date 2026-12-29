@@ -56,8 +56,8 @@ internal sealed partial class CertificateManagerView : UserControl
     /// </summary>
     private void OnCertRowDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (DataContext is not CertificateManagerPlugin vm
-            || vm.SelectedCertificate is null)
+        if (DataContext is not CertificateManagerPlugin vm ||
+            vm.SelectedCertificate is null)
         {
             return;
         }

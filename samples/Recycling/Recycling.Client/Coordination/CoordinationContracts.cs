@@ -12,28 +12,40 @@ namespace Opc.Ua.Recycling
     {
         /// <summary>Claims a distinct authenticated process role for the line.</summary>
         Register,
+
         /// <summary>Acknowledges receipt of the initial committed image.</summary>
         Initialize,
+
         /// <summary>Renews an initialized process view's wall-clock lease.</summary>
         Heartbeat,
+
         /// <summary>Explicitly relinquishes this session's availability.</summary>
         Disconnect,
+
         /// <summary>Freezes material time.</summary>
         Pause,
+
         /// <summary>Resumes a paused or deliberately stopped run.</summary>
         Resume,
+
         /// <summary>Stops material time without discarding inventory.</summary>
         Stop,
+
         /// <summary>Enables a process's equipment, without overriding availability or utility interlocks.</summary>
         EnableProcess,
+
         /// <summary>Disables a process's equipment.</summary>
         DisableProcess,
+
         /// <summary>Performs a bounded number of explicit steps while paused.</summary>
         Step,
+
         /// <summary>Creates a new run identity without reusing production history.</summary>
         Reset,
+
         /// <summary>Records an explicit authorized hold disposition.</summary>
         DisposeHold,
+
         /// <summary>Creates a durable checkpoint of the applied administrative revision.</summary>
         Checkpoint
     }

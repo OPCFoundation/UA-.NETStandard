@@ -16,7 +16,6 @@ namespace UaLens.Tests.Diagnose;
 [TestFixture]
 public sealed partial class BenchmarkRunnerLifetimeTests
 {
-
     [Test]
     [Platform("Win,Linux")]
     [Category("LensDesktopWorkflow")]

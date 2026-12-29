@@ -395,7 +395,9 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 Assert.That(
                     assetResult.Success,
                     Is.True,
-                    pumpName + Environment.NewLine + string.Join(
+                    pumpName +
+                    Environment.NewLine +
+                    string.Join(
                         Environment.NewLine,
                         (assetResult.Diagnostics.ToArray() ?? Array.Empty<WotDiagnostic>()).Select(d => d.ToString())));
                 using WotDocument assetView = assetResult.Value!;
@@ -902,6 +904,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             return [.. result.Diagnostics.Select(d =>
                 $"{d.Severity}|{d.Code}|{d.Location?.JsonPointer}|{d.Location?.NodeId}|{d.Message}")];
         }
+
         private static async Task<WotDocumentSet> ExportSetAsync(UANodeSet source, WotNodeSetConverterOptions options)
         {
             WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter.FromNodeSetDocumentsAsync(
@@ -2049,7 +2052,6 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     if (declaration.Value.TryGetProperty("const", out JsonElement constant))
                     {
                         AssertJsonEquivalent(member.Value.GetProperty("const"), constant, member.Name + " const");
-
                     }
                 }
                 else
@@ -2245,10 +2247,14 @@ namespace Opc.Ua.WotCon.Tests.Samples
                         JsonNode.Parse(actual.Value.GetRawText()),
                         JsonNode.Parse(expected.Value.GetRawText())),
                     Is.True,
-                    message + Environment.NewLine + actual.Value.GetRawText() + Environment.NewLine +
+                    message +
+                    Environment.NewLine +
+                    actual.Value.GetRawText() +
+                    Environment.NewLine +
                     expected.Value.GetRawText());
             }
         }
+
         private static Affordance FindAffordance(
             ArrayOf<SampleDocument> documents,
             string mapName,

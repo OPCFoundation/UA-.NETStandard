@@ -647,11 +647,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         private const string LocalNamespace = "urn:wot:retained-refresh:local";
         private static readonly NodeId s_sourceType = new("LimitEventType", 1);
         private static readonly NodeId s_localType = new("LimitEventType", 2);
+
         private static readonly string s_sourceTypeText =
             new ExpandedNodeId("LimitEventType", SourceNamespace).ToString();
+
         private static readonly ByteString s_eventId = ByteString.From(new byte[] { 0xD3, 0xC4, 0x11 });
         private static readonly DateTimeUtc s_time = new(2026, 9, 18, 15, 0, 0);
         private static readonly string[] s_identityModes = ["local-re-emission", "transparent-forwarding"];
+
         private static readonly string[] s_nonStateCoreProperties =
         [
             "MaxTimeShelved", "OnDelay", "OffDelay", "ReAlarmTime",

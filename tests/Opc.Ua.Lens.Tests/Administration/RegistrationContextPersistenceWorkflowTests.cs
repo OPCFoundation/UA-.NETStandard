@@ -218,16 +218,18 @@ public sealed class RegistrationContextPersistenceWorkflowTests
     private static readonly string[] s_dtoConversionCopiesListsAndPreservesBothCertificatePathFamiliExpected =
     [
         "opc.tcp://assembly.example.test:4840",
-        "https://assembly.test",
+        "https://assembly.test"
     ];
+
     private static readonly string[] s_dtoConversionCopiesListsAndPreservesBothCertificatePathFamiliExpected2 =
     [
         "DA",
-        "HA",
+        "HA"
     ];
+
     private static readonly string[] s_loadReadsLegacyXmlListsAndBothApplicationAndHttpsDeliverySettExpected =
     [
         "opc.tcp://legacy.test:4840",
-        "https://legacy.test",
+        "https://legacy.test"
     ];
 }

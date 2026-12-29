@@ -2169,6 +2169,7 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(provider.Executed, Has.Count.EqualTo(1));
             parent.OnStateChangedAsync = null;
         }
+
         [Test]
         public async Task EnabledWireOperationsPreservePayloadAndReadinessMeaning()
         {

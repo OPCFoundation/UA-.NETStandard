@@ -576,7 +576,8 @@ namespace Opc.Ua.Mcp.Tools
                 NodeId type = await McpModelAccess.TypeDefinitionAsync(session, notifier, token).ConfigureAwait(false);
                 NodeId registryType = McpModelAccess.ModelNode(session, WotTypes.WoTRegistryType);
                 NodeId documentType = McpModelAccess.ModelNode(session, WotTypes.WoTDocumentType);
-                if (type != registryType && type != documentType &&
+                if (type != registryType &&
+                    type != documentType &&
                     !await session.NodeCache.IsTypeOfAsync(type, registryType, token).ConfigureAwait(false) &&
                     !await session.NodeCache.IsTypeOfAsync(type, documentType, token).ConfigureAwait(false))
                 {
@@ -625,7 +626,8 @@ namespace Opc.Ua.Mcp.Tools
                 if (!StatusCode.IsBad(call.StatusCode))
                 {
                     if (call.OutputArguments.Count != 1 ||
-                        !call.OutputArguments[0].TryGetValue(out NodeId asset) || asset.IsNull)
+                        !call.OutputArguments[0].TryGetValue(out NodeId asset) ||
+                        asset.IsNull)
                     {
                         throw new ServiceResultException(StatusCodes.BadDecodingError,
                             "The completed create operation returned no asset identity.");
@@ -664,20 +666,24 @@ namespace Opc.Ua.Mcp.Tools
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(maxResults, 1);
             ArgumentOutOfRangeException.ThrowIfGreaterThan(maxResults, 500);
-            if (input.Selection.IsNull || input.Selection.Count > 500 ||
+            if (input.Selection.IsNull ||
+                input.Selection.Count > 500 ||
                 input.Selection.IsEmpty != input.AllResources)
             {
                 throw new ArgumentException(
                     "Select resources, or explicitly set allResources with an empty selection.");
             }
-            if (!Enum.IsDefined(input.Atomicity) || !Enum.IsDefined(input.DeletePolicy) ||
-                input.MaxParallelism is 0 or > 32 || input.TimeoutMilliseconds is 0 or > 120_000)
+            if (!Enum.IsDefined(input.Atomicity) ||
+                !Enum.IsDefined(input.DeletePolicy) ||
+                input.MaxParallelism is 0 or > 32 ||
+                input.TimeoutMilliseconds is 0 or > 120_000)
             {
                 throw new ArgumentException("Refresh enum, parallelism or timeout is outside the supported bounds.");
             }
             foreach (WotResourceSelection item in input.Selection)
             {
-                if (item is null || !Enum.IsDefined(item.Kind) ||
+                if (item is null ||
+                    !Enum.IsDefined(item.Kind) ||
                     (string.IsNullOrWhiteSpace(item.Xid) && string.IsNullOrWhiteSpace(item.GroupId)))
                 {
                     throw new ArgumentException("Every selector needs a valid kind and a group or structural Xid.");

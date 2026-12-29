@@ -67,5 +67,4 @@ namespace Alarms
             Message = "NonExclusiveLevelHolder alarm typedefinition {TypeDefinitionId}")]
         public static partial void AlarmTypeDefinition(this ILogger logger, NodeId typeDefinitionId);
     }
-
 }

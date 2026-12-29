@@ -426,7 +426,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             }
 
             string xml =
-                "<Root xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+                "<Root xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\">" +
                 "<M><Matrix><Dimensions><Int32>-1</Int32><Int32>3</Int32></Dimensions></Matrix></M>" +
                 "<E><Dimensions><Int32>-5</Int32><Int32>2</Int32></Dimensions></E>" +
                 "</Root>";

@@ -36,9 +36,9 @@ internal sealed partial class EventViewView : UserControl
     /// </summary>
     private void OnRemoveSourceClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button btn
-            && btn.Tag is EventSourceVm src
-            && DataContext is EventViewPlugin vm)
+        if (sender is Button btn &&
+            btn.Tag is EventSourceVm src &&
+            DataContext is EventViewPlugin vm)
         {
             vm.RemoveSourceCommand.Execute(src);
         }

@@ -832,6 +832,7 @@ namespace Opc.Ua.Server.Tests.Programs
 
             private Channel<ProgramExecutionUpdate> m_updates =
                 Channel.CreateUnbounded<ProgramExecutionUpdate>();
+
             private bool m_failed;
         }
 

@@ -166,7 +166,6 @@ namespace Opc.Ua.ISA95.Tests
                     Is.True,
                     $"Transition i={transitionId} must have cause i={methodId}.");
             }
-
         }
 
         [Test]

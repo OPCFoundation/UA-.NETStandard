@@ -121,6 +121,7 @@ namespace Opc.Ua.Positioning.Server.Hosting
         private static readonly ConditionalWeakTable<
             INodeProviderContext,
             HashSet<NodeId>> s_linkedMetadata = new();
+
         private static readonly Lock s_linkedMetadataLock = new();
 
         public static async ValueTask EnsureAsync(

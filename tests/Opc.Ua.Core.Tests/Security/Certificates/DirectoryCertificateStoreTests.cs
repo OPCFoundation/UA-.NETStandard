@@ -8,16 +8,15 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
-
-using System.Security.AccessControl;
-using System.Security.Principal;
 
 namespace Opc.Ua.Core.Tests.Security.Certificates
 {
@@ -420,8 +419,11 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             }
 #if NET8_0_OR_GREATER
             const UnixFileMode groupReadable =
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                UnixFileMode.GroupRead | UnixFileMode.GroupExecute;
+                UnixFileMode.UserRead |
+                UnixFileMode.UserWrite |
+                UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead |
+                UnixFileMode.GroupExecute;
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(privateDirectory.FullName, groupReadable);
@@ -815,7 +817,6 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             using Certificate a = CertificateBuilder.Create("CN=Bundle")
                 .SetRSAKeySize(2048).CreateForRSA();
             using Certificate b = CreateRenewal(a);
-
 
             string certs = Path.Combine(m_tempDir, "certs");
             string keys = Path.Combine(m_tempDir, "private");

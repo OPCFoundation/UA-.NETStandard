@@ -36,9 +36,10 @@ namespace Opc.Ua
         /// </exception>
         public static INodeIdFactory RequireNodeIdFactory(this ISystemContext context)
         {
-            return context?.NodeIdFactory ?? throw new InvalidOperationException(
-                "The system context does not supply a NodeIdFactory, so a new " +
-                "instance NodeId cannot be assigned.");
+            return context?.NodeIdFactory ??
+                throw new InvalidOperationException(
+                    "The system context does not supply a NodeIdFactory, so a new " +
+                    "instance NodeId cannot be assigned.");
         }
 
         /// <summary>

@@ -78,7 +78,8 @@ namespace Opc.Ua.GranulateDrying.Client
                 throw new ArgumentOutOfRangeException(nameof(maximumBytes));
             }
             FileTypeClient file = await Proxy.GetMaintenanceInstructionsAsync(m_context.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw new ServiceResultException(StatusCodes.BadNotSupported);
+                .ConfigureAwait(false) ??
+                throw new ServiceResultException(StatusCodes.BadNotSupported);
             uint handle = await file.OpenOwnedAsync(1, cancellationToken).ConfigureAwait(false);
             bool readingFailed = false;
             try

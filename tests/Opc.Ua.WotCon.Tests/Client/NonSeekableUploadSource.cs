@@ -28,6 +28,7 @@ namespace Opc.Ua.WotCon.Tests.Client
         public override bool CanSeek => false;
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException("The source is not seekable.");
+
         public override long Position
         {
             get => throw new NotSupportedException("The source is not seekable.");
