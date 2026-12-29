@@ -335,6 +335,9 @@ uses, so an index keeps its meaning even if the server changes its tables. An in
 beyond the end of the tables of the client is sent as an unknown one. What counts is the
 start of the call: an index that the client appends meanwhile stays unknown in the
 request.
+Server index 0 is the server the client is connected to. Its entry in `client.ServerUris`
+is empty, so that another server never gets index 0, whatever URI the client knows for its
+server.
 
 **Namespaces the server does not know.** The binary encoding sends one as an unknown
 index, the JSON encoding as its URI, as OPC 10000-6
@@ -408,8 +411,13 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
 - A call that its caller cancels does not make the client read the tables again.
 - A request with an undecoded body of an unknown type has the lists as well: the
   client cannot translate the indexes in it.
+- The client translates the indexes without going through the tables for every call.
 - Disposing the client while it reads the tables ends the calls that wait for them
   with `Bad_SecureChannelClosed`.
+
+**Closing.** `Dispose` releases the channel and does not wait for the server. A channel
+of the factory is closed in the background then, if no other client uses it. Call
+`await client.CloseAsync()` first to wait until it is closed.
 
 **Lost connections.** A client of the factory gets a new connection when the next
 request needs one. As in a Session, a Read, a Browse or a TranslateBrowsePathsToNodeIds

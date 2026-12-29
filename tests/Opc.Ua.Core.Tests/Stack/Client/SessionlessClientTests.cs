@@ -107,9 +107,68 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 Assert.That(server.ClientContext.NamespaceUris.Count, Is.EqualTo(1));
                 Assert.That(server.ClientContext.ServerUris.Count, Is.Zero);
                 Assert.That(client.NamespaceUris.GetIndex(UriA), Is.GreaterThan(0));
-                Assert.That(client.ServerUris.GetString(0), Is.EqualTo(ServerUri));
+                Assert.That(client.ServerUris.GetString(0), Is.Empty);
                 Assert.That(client.ServerUris.GetIndex(RemoteUri), Is.GreaterThan(0));
             });
+        }
+
+        /// <summary>
+        /// The client can have another URI for the server it is connected to than the server has,
+        /// from an old description of the endpoint or from the context of the channel. If the
+        /// server uses that URI for another server, a node there is not one of the server itself.
+        /// </summary>
+        [Test]
+        public async Task AnotherServerIsNotTheOneTheClientIsConnectedToAsync(
+            [Values] bool useVersion,
+            [Values] bool isInContext)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            string uri = isInContext ? RemoteUri : ServerUri;
+            if (isInContext)
+            {
+                server.ClientContext.ServerUris.Update([RemoteUri]);
+            }
+            else
+            {
+                server.ServerContext.ServerUris.Update(["urn:sessionless:renamed", RemoteUri, ServerUri]);
+            }
+            var node = new ExpandedNodeId(new NodeId("node", 0), null, server.ServerIndex(uri));
+            Assert.That(node.ServerIndex, Is.EqualTo(2));
+            using SessionlessClient client = CreateClient(server, useVersion);
+            server.Handler = _ => FakeServer.Response(new Variant(node));
+
+            ReadResponse response = await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(response.Results[0].WrappedValue.TryGetValue(out ExpandedNodeId remote), Is.True);
+            Assert.That(remote.ServerIndex, Is.Not.Zero);
+            Assert.That(client.ServerUris.GetString(remote.ServerIndex), Is.EqualTo(uri));
+
+            // the server gets its own index back
+            Variant[] received = await WriteAsync(client, server, [new Variant(remote)]).ConfigureAwait(false);
+            Assert.That(received[0].TryGetValue(out ExpandedNodeId sent) ? sent : default, Is.EqualTo(node));
+        }
+
+        /// <summary>
+        /// The entry 0 of the ServerArray is the URI of the server itself (OPC 10000-4 §5.5.2.1).
+        /// So the server gets index 0 for that URI, and not an unknown one.
+        /// </summary>
+        [Test]
+        public async Task TheUriOfTheServerIsItsIndexZeroAsync([Values] bool useVersion)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            var node = new NodeId("node", 0);
+
+            Variant[] received = await WriteAsync(
+                client,
+                server,
+                [
+                    new Variant(new ExpandedNodeId(node, null, client.ServerUris.GetIndexOrAppend(ServerUri)))
+                ]).ConfigureAwait(false);
+
+            Assert.That(
+                received[0].TryGetValue(out ExpandedNodeId local) ? local : default,
+                Is.EqualTo(new ExpandedNodeId(node)));
         }
 
         /// <summary>
@@ -157,7 +216,9 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             using SessionlessClient client = CreateClient(server, useVersion);
             await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
             Assert.That(client.NamespaceUris.ToArray(), Is.EqualTo(server.ServerContext.NamespaceUris.ToArray()));
-            Assert.That(client.ServerUris.ToArray(), Is.EqualTo(server.ServerContext.ServerUris.ToArray()));
+            Assert.That(
+                client.ServerUris.ToArray().Skip(1),
+                Is.EqualTo(server.ServerContext.ServerUris.ToArray().Skip(1)));
             client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
             server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
             ushort undefined = (ushort)client.NamespaceUris.Count;
@@ -457,6 +518,68 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             });
         }
 
+#if NET
+        /// <summary>
+        /// The tables can be long. A call with a version does not copy or search them, neither for
+        /// the request nor for the response, as long as they do not change.
+        /// </summary>
+        [Test]
+        public async Task ACallWithAVersionDoesNotGoThroughTheTablesAsync()
+        {
+            const int count = 20_000;
+            const int calls = 10;
+            var server = new FakeServer(m_encoding, m_telemetry) { IsSynchronous = true };
+            server.ServerContext.NamespaceUris.Update(
+                [Ua.Namespaces.OpcUa, .. Enumerable.Range(1, count).Select(ii => "urn:sessionless:long:" + ii)]);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            var node = new NodeId("node", count);
+            server.Handler = _ => FakeServer.Response(new Variant(node));
+            for (int ii = 0; ii < calls; ii++)
+            {
+                await ReadAsync(client, node).ConfigureAwait(false);
+            }
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int ii = 0; ii < calls; ii++)
+            {
+                Task<ReadResponse> call = ReadAsync(client, node);
+                Assert.That(call.IsCompletedSuccessfully, Is.True, "the call used another thread");
+            }
+            long allocated = (GC.GetAllocatedBytesForCurrentThread() - before) / calls;
+            TestContext.Out.WriteLine("{0} bytes for a call", allocated);
+
+            // one mapping alone needs so much
+            Assert.That(allocated, Is.LessThan(count * sizeof(ushort)));
+        }
+#endif
+
+        /// <summary>
+        /// The caller can append a URI after the first call that the server has as well. The next
+        /// call sends the index of the server for it, although the tables are not read again.
+        /// </summary>
+        [Test]
+        public async Task AnIndexTheCallerAppendsLaterIsSentWithTheVersionAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            server.Requests.Clear();
+            // the only URI of the server that no response lists
+            uint own = client.ServerUris.GetIndexOrAppend(ServerUri);
+            Assert.That(own, Is.EqualTo(server.ServerContext.ServerUris.Count));
+            var node = new NodeId("node", 0);
+
+            Variant[] received = await WriteAsync(
+                client,
+                server,
+                [new Variant(new ExpandedNodeId(node, null, own))]).ConfigureAwait(false);
+
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { server.Version }));
+            Assert.That(
+                received[0].TryGetValue(out ExpandedNodeId local) ? local : default,
+                Is.EqualTo(new ExpandedNodeId(node)));
+        }
+
         /// <summary>
         /// When the server refuses the version, the client reads the tables again and repeats the
         /// call once.
@@ -747,6 +870,52 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             Assert.That(
                 server.Requests.Skip(1).Select(r => ((ReadRequest)r.Request!).NodesToRead[0].NodeId),
                 Is.All.EqualTo(new NodeId("node", server.NamespaceIndex(UriA))));
+        }
+
+        /// <summary>
+        /// Dispose does not wait until the channel has told the server that it closes: that could
+        /// block the thread of a user interface. CloseAsync does wait.
+        /// </summary>
+        [Test]
+        public async Task OnlyCloseWaitsForTheChannelAsync([Values] bool isDisposed)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Mock<IManagedTransportChannel> channel = CreateManagedChannel(server);
+            channel
+                .Setup(c => c.CloseAsync(It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask(closed.Task));
+            using var client = new SessionlessClient(channel.Object, m_telemetry);
+            try
+            {
+                if (isDisposed)
+                {
+                    Task dispose = Task.Run(client.Dispose);
+                    Task first = await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromSeconds(5)))
+                        .ConfigureAwait(false);
+                    Assert.That(first, Is.SameAs(dispose), "Dispose waits for the server");
+                    await dispose.ConfigureAwait(false);
+                    Assert.That(client.Disposed, Is.True);
+                }
+                else
+                {
+                    Task<StatusCode> close = client.CloseAsync();
+                    Assert.That(close.IsCompleted, Is.False);
+                    channel.Verify(c => c.Dispose(), Times.Never);
+                    closed.TrySetResult(true);
+                    Assert.That(await close.ConfigureAwait(false), Is.EqualTo((StatusCode)StatusCodes.Good));
+                }
+            }
+            finally
+            {
+                closed.TrySetResult(true);
+            }
+            client.Dispose();
+
+            channel.Verify(
+                c => c.CloseAsync(It.IsAny<CancellationToken>()),
+                isDisposed ? Times.Never() : Times.Once());
+            channel.Verify(c => c.Dispose(), Times.Once);
         }
 
         /// <summary>
@@ -2136,6 +2305,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             public bool OmitEnvelope { get; init; }
 
             /// <summary>
+            /// Whether the response is there when the channel has sent the request.
+            /// </summary>
+            public bool IsSynchronous { get; init; }
+
+            /// <summary>
             /// Answers requests that do not read the tables.
             /// </summary>
             public Func<IServiceRequest, IServiceResponse> Handler { get; set; } =
@@ -2198,7 +2372,10 @@ namespace Opc.Ua.Core.Tests.Stack.Client
 
             private async ValueTask<IServiceResponse> SendAsync(IServiceRequest request, CancellationToken ct)
             {
-                await Task.Yield();
+                if (!IsSynchronous)
+                {
+                    await Task.Yield();
+                }
                 if (Hold != null)
                 {
                     await Hold(ct).ConfigureAwait(false);

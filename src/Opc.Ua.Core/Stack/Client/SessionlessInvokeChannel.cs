@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,6 +19,11 @@ namespace Opc.Ua
     /// the inner channel and grow by the URIs the Server uses, so an index in a response always
     /// has the same URI. Sessions can share the inner channel, and their indexes are those of
     /// the Server they are connected to, so its tables are left alone.
+    /// </para>
+    /// <para>
+    /// Server index 0 is the Server itself, whatever its URI is, so its entry is empty. The URI in
+    /// the tables of the inner channel or in the endpoint could be another one than the Server
+    /// has. If the Server uses that URI for another Server, a node there would become a local one.
     /// </para>
     /// <para>
     /// The channel owns the inner channel.
@@ -48,15 +54,9 @@ namespace Opc.Ua
             }
 
             IServiceMessageContext context = channel.MessageContext;
-            string[] serverUris = context.ServerUris.ToArray();
-            if (serverUris.Length == 0)
-            {
-                // index 0 is always the Server itself, whether its URI is known or not
-                serverUris = [endpoint.Server?.ApplicationUri ?? string.Empty];
-            }
             MessageContext = TransportChannelBinding.CopyContext(
                 context,
-                servers: new StringTable(serverUris));
+                servers: new StringTable([string.Empty, .. context.ServerUris.ToArray().Skip(1)]));
 
             if (channel is IManagedTransportChannel managed)
             {
@@ -381,28 +381,28 @@ namespace Opc.Ua
                     message?.GetType().Name ?? "nothing");
             }
 
-            ArrayOf<string?> namespaceUris = response.NamespaceUris;
-            ArrayOf<string?> serverUris = response.ServerUris;
-            if (tables != null)
+            IndexMappings mappings;
+            if (tables != null && response.NamespaceUris.Count == 0 && response.ServerUris.Count == 0)
             {
-                if (namespaceUris.Count == 0 && serverUris.Count == 0)
-                {
-                    namespaceUris = WithoutIndexZero(tables.Namespaces);
-                    serverUris = WithoutIndexZero(tables.Servers);
-                }
-                else
+                mappings = tables.GetResponseMappings(MessageContext);
+            }
+            else
+            {
+                if (tables != null)
                 {
                     // The Server accepted the version, but a table changed while the Service ran.
                     // The response can use an index that is not in the tables with that version, so
                     // it lists the URIs of both. An empty list is a table with index 0 only.
                     Forget(tables);
                 }
+                mappings = new IndexMappings(
+                    MessageContext.NamespaceUris.CreateIndexMapping(response.NamespaceUris, append: true),
+                    MessageContext.ServerUris.CreateIndexMapping(response.ServerUris, append: true));
             }
-
             return response.DecodeBody(
                 MessageContext,
-                MessageContext.NamespaceUris.CreateIndexMapping(namespaceUris, append: true),
-                MessageContext.ServerUris.CreateIndexMapping(serverUris, append: true),
+                mappings.Namespaces,
+                mappings.Servers,
                 appendUris: true);
         }
 
@@ -451,13 +451,8 @@ namespace Opc.Ua
         /// </summary>
         private MessageUris GetUris(ServerTables tables, DefinedIndexes defined)
         {
-            return new MessageUris(
-                defined,
-                [],
-                [],
-                tables.Namespaces.CreateIndexMapping(WithoutIndexZero(MessageContext.NamespaceUris)),
-                tables.Servers.CreateIndexMapping(WithoutIndexZero(MessageContext.ServerUris)),
-                tables);
+            IndexMappings mappings = tables.GetRequestMappings(MessageContext);
+            return new MessageUris(defined, [], [], mappings.Namespaces, mappings.Servers, tables);
         }
 
         /// <summary>
@@ -649,7 +644,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// The tables of the Server at one version.
+        /// The index in one pair of tables for each index in another one.
+        /// </summary>
+        /// <param name="Namespaces">The namespace indexes.</param>
+        /// <param name="Servers">The server indexes.</param>
+        private sealed record IndexMappings(ushort[] Namespaces, ushort[] Servers);
+
+        /// <summary>
+        /// The tables of the Server at one version, with the mappings between them and the tables
+        /// of the channel. The tables can be long, so the mappings are not created for every call.
         /// </summary>
         private sealed class ServerTables
         {
@@ -661,8 +664,8 @@ namespace Opc.Ua
             {
                 Connection = connection;
                 Version = version;
-                Namespaces = namespaces;
-                Servers = servers;
+                m_namespaces = namespaces;
+                m_servers = servers;
             }
 
             /// <summary>
@@ -676,14 +679,36 @@ namespace Opc.Ua
             public uint Version { get; }
 
             /// <summary>
-            /// The NamespaceArray.
+            /// Returns the index of the Server for each index of the channel. A server index can
+            /// become 0: the entry 0 of the ServerArray is the URI of the Server itself.
             /// </summary>
-            public StringTable Namespaces { get; }
+            /// <param name="context">The context of the channel.</param>
+            public IndexMappings GetRequestMappings(IServiceMessageContext context)
+            {
+                // A table that gets another URI from here on has another version for the next call.
+                (long, long) versions = (context.NamespaceUris.Version, context.ServerUris.Version);
+                if (m_requestMappings is { } current && current.Versions == versions)
+                {
+                    return current.Mappings;
+                }
+                var mappings = new IndexMappings(
+                    m_namespaces.CreateIndexMapping(WithoutIndexZero(context.NamespaceUris)),
+                    m_servers.CreateIndexMapping(WithoutIndexZero(context.ServerUris)));
+                m_requestMappings = new VersionedMappings(versions, mappings);
+                return mappings;
+            }
 
             /// <summary>
-            /// The ServerArray.
+            /// Returns the index of the channel for each index of the Server. The channel gets the
+            /// URIs it does not have. Its indexes stay the same then, whatever else it gets.
             /// </summary>
-            public StringTable Servers { get; }
+            /// <param name="context">The context of the channel.</param>
+            public IndexMappings GetResponseMappings(IServiceMessageContext context)
+            {
+                return m_responseMappings ??= new IndexMappings(
+                    context.NamespaceUris.CreateIndexMapping(WithoutIndexZero(m_namespaces), append: true),
+                    context.ServerUris.CreateIndexMapping(WithoutIndexZero(m_servers), append: true));
+            }
 
             /// <summary>
             /// Creates the tables from the values of UrisVersion, NamespaceArray and ServerArray.
@@ -712,6 +737,18 @@ namespace Opc.Ua
             {
                 return new ServerTables(connection, 0, new StringTable(), new StringTable());
             }
+
+            /// <summary>
+            /// Mappings for the tables of the channel with these versions.
+            /// </summary>
+            private sealed record VersionedMappings(
+                (long Namespaces, long Servers) Versions,
+                IndexMappings Mappings);
+
+            private readonly StringTable m_namespaces;
+            private readonly StringTable m_servers;
+            private volatile VersionedMappings? m_requestMappings;
+            private volatile IndexMappings? m_responseMappings;
         }
 
         /// <summary>

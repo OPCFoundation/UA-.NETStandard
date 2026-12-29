@@ -65,8 +65,23 @@ namespace Opc.Ua
 
         /// <summary>
         /// The servers the indexes in requests and responses refer to. Index 0 is the Server the
-        /// client is connected to.
+        /// client is connected to. Its entry is empty, so that no other Server gets index 0.
         /// </summary>
         public StringTable ServerUris => MessageContext.ServerUris;
+
+        /// <summary>
+        /// Releases the channel without waiting for the Server. Use
+        /// <see cref="ClientBase.CloseAsync(System.Threading.CancellationToken)"/> to wait until
+        /// the channel is closed.
+        /// </summary>
+        /// <inheritdoc/>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !Disposed)
+            {
+                DisposeChannel();
+                DisposeClientResources();
+            }
+        }
     }
 }
