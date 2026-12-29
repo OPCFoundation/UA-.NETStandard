@@ -66,6 +66,12 @@ namespace Opc.Ua.Server
         public DataValue ValueSnapshot { get; set; }
 
         /// <summary>
+        /// The publication that completes when the monitored items have the value; <c>null</c> if
+        /// no alarm waits for it. Whoever takes the snapshot releases it once.
+        /// </summary>
+        public ValuePublication? Publication { get; set; }
+
+        /// <summary>
         /// Pre-read raw <see cref="DataValue"/>s of the other attributes keyed by attribute id,
         /// captured like <see cref="ValueSnapshot"/>; <c>null</c> when only the Value attribute
         /// was read.

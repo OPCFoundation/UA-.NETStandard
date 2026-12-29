@@ -72,11 +72,13 @@ namespace Opc.Ua
             ValuePublication? publication = null;
             if (observers.Length > 0)
             {
-                // The monitored items run the middleware for themselves.
-                DataValue observed = value;
-                ApplyReadMiddleware(observers[0].Context, Attributes.Value, ref observed);
+                // The middleware runs once for the observers and the monitored items.
+                ApplyReadMiddleware(observers[0].Context, Attributes.Value, ref value);
                 publication = new ValuePublication(
-                    this, observers[0].Context, value, observers, Capture(observers, observed, order));
+                    this, null, value, observers, Capture(observers, value, order));
+
+                // Is restored when this method returns.
+                ValuePublication.Current = publication;
             }
             try
             {
@@ -182,14 +184,17 @@ namespace Opc.Ua
     /// <summary>
     /// A published value: the monitored items get the value the observers got instead of reading another one.
     /// </summary>
+    /// <remarks>
+    /// A handler that only queues the value for the monitored items holds the publication until they have it.
+    /// </remarks>
     /// <param name="variable">The variable.</param>
-    /// <param name="context">The context the value was read with.</param>
+    /// <param name="context">The context the value was read with, or null if its source reported it.</param>
     /// <param name="value">The value for the monitored items.</param>
     /// <param name="observers">The observers.</param>
     /// <param name="publications">What each observer captured.</param>
     internal sealed class ValuePublication(
         BaseVariableState variable,
-        ISystemContext context,
+        ISystemContext? context,
         DataValue value,
         IPublishedValueObserver[] observers,
         object?[] publications)
@@ -206,7 +211,10 @@ namespace Opc.Ua
         /// <summary>
         /// Gets the value a handler has to use if it reads the variable for the monitored items.
         /// </summary>
-        public static bool TryGetValue(NodeState node, ISystemContext context, out DataValue value)
+        /// <param name="node">The variable.</param>
+        /// <param name="context">The context of the read, or null for a value its source reported.</param>
+        /// <param name="value">The value.</param>
+        public static bool TryGetValue(NodeState node, ISystemContext? context, out DataValue value)
         {
             if (Current is { } current && current.IsFor(node, context))
             {
@@ -218,21 +226,70 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Tells the observers that the handlers were notified or that one failed.
+        /// Keeps the publication whose handlers run from completing until its monitored items have the value.
+        /// </summary>
+        /// <param name="node">The node whose handler runs.</param>
+        /// <returns>The publication to <see cref="Release"/> once, or null.</returns>
+        public static ValuePublication? Hold(NodeState node)
+        {
+            if (Current is not { } current || !ReferenceEquals(current.Variable, node))
+            {
+                return null;
+            }
+            int holds = Volatile.Read(ref current.m_holds);
+            while (holds > 0)
+            {
+                int found = Interlocked.CompareExchange(ref current.m_holds, holds + 1, holds);
+                if (found == holds)
+                {
+                    return current;
+                }
+                holds = found;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Ends a <see cref="Hold"/>. The observers run on another thread: they may write the variable, which can
+        /// wait for the queue of the caller.
+        /// </summary>
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref m_holds) == 0)
+            {
+                // Without the execution context of the caller, which belongs to some earlier notification.
+                ThreadPool.UnsafeQueueUserWorkItem(static state => ((ValuePublication)state!).Complete(), this);
+            }
+        }
+
+        /// <summary>
+        /// Called after the handlers were notified or one failed. The observers learn it once nobody holds the
+        /// publication any more.
         /// </summary>
         public void End(bool failed)
         {
+            m_failed = failed;
             Volatile.Write(ref m_ended, true);
+            if (Interlocked.Decrement(ref m_holds) == 0)
+            {
+                Complete();
+            }
+        }
+
+        private void Complete()
+        {
             for (int i = 0; i < observers.Length; i++)
             {
                 if (publications[i] is { } publication)
                 {
-                    observers[i].OnValuePublished(publication, failed);
+                    observers[i].OnValuePublished(publication, m_failed);
                 }
             }
         }
 
-        private bool IsFor(NodeState node, ISystemContext readContext)
+        private BaseVariableState Variable => variable;
+
+        private bool IsFor(NodeState node, ISystemContext? readContext)
         {
             return ReferenceEquals(node, variable) &&
                 ReferenceEquals(readContext, context) &&
@@ -242,5 +299,9 @@ namespace Opc.Ua
         private static readonly AsyncLocal<ValuePublication?> s_current = new();
         private readonly DataValue m_value = value;
         private bool m_ended;
+        private bool m_failed;
+
+        /// <summary>The running handlers count as one.</summary>
+        private int m_holds = 1;
     }
 }

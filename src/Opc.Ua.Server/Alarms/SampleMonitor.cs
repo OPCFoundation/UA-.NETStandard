@@ -14,7 +14,7 @@ namespace Opc.Ua.Server.Alarms
     /// </summary>
     /// <remarks>
     /// Each published value of a variable is captured before its monitored items get it, and evaluated after they
-    /// were notified: a client never gets an event before the value that caused it, and a later write does not hide
+    /// have it: a client never gets an event before the value that caused it, and a later write does not hide
     /// the captured one. It is the same value, also if the variable has a value source or read middleware. A value
     /// that a synchronous change handler replaces before that is not evaluated, because no
     /// client gets it. Later publications and expired timers wait for the notification of the earlier
@@ -90,6 +90,12 @@ namespace Opc.Ua.Server.Alarms
         /// </summary>
         public virtual void Start()
         {
+            lock (SyncRoot)
+            {
+                // Values that are published during the read of the current ones wait for it.
+                m_start = new Sample(default, default, TimeProvider.GetTimestamp());
+                m_captured.AddLast(m_start);
+            }
             if (m_samplingInterval is { } interval)
             {
                 m_samplingTimer = TimeProvider.CreateTimer(
@@ -164,6 +170,11 @@ namespace Opc.Ua.Server.Alarms
             bool dropped;
             lock (SyncRoot)
             {
+                if (m_start != null)
+                {
+                    // The values are evaluated once they are read.
+                    return;
+                }
                 sample = Capture(kind, null, out dropped);
             }
             WarnIf(dropped);
@@ -231,22 +242,45 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Reads the values at the start, unless they are published in the meantime, and evaluates them.
+        /// Reads the values at the start and evaluates them. A value that is published in the meantime replaces
+        /// the one that was read; it is evaluated once the monitored items have it, like any other.
         /// </summary>
         private async Task ReadCurrentValuesAsync()
         {
+            var input = DataValue.FromStatusCode(StatusCodes.BadWaitingForInitialData);
+            DataValue reference = m_reference == null ? default : input;
             try
             {
-                DataValue input = await ReadAsync(m_input).ConfigureAwait(false);
-                DataValue reference = m_reference == null ? default : await ReadAsync(m_reference).ConfigureAwait(false);
-                lock (SyncRoot)
+                input = await ReadAsync(m_input).ConfigureAwait(false);
+                if (m_reference != null)
                 {
-                    m_publishedInput ??= input;
-                    if (m_reference != null)
-                    {
-                        m_publishedReference ??= reference;
-                    }
+                    // One read if they are the same: another one could return a different value.
+                    reference = ReferenceEquals(m_reference, m_input)
+                        ? input
+                        : await ReadAsync(m_reference).ConfigureAwait(false);
                 }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Logger.AlarmEvaluationFailed(ex, m_condition.NodeId);
+            }
+
+            Sample start;
+            lock (SyncRoot)
+            {
+                m_publishedInput ??= input;
+                m_publishedReference ??= reference;
+                foreach (Sample sample in m_captured)
+                {
+                    sample.CapturedInput ??= input;
+                    sample.CapturedReference ??= reference;
+                }
+                start = m_start!;
+                m_start = null;
+            }
+            try
+            {
+                SetState(start, SampleState.Completed);
                 Post(SampleKind.Input);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -294,20 +328,15 @@ namespace Opc.Ua.Server.Alarms
         /// <param name="kind">What causes the evaluation.</param>
         /// <param name="published">The variable that publishes its value now, or null.</param>
         /// <param name="dropped">Whether another sample was replaced.</param>
-        /// <returns>
-        /// The sample, or null if the monitor is disposed or still reads the values at the start, which it
-        /// evaluates then.
-        /// </returns>
+        /// <returns>The sample, or null if the monitor is disposed.</returns>
         private Sample? Capture(SampleKind kind, BaseVariableState? published, out bool dropped)
         {
             dropped = false;
-            if (IsDisposed ||
-                m_publishedInput is not { } input ||
-                (m_reference != null && m_publishedReference == null))
+            if (IsDisposed)
             {
                 return null;
             }
-            var sample = new Sample(input, m_publishedReference.GetValueOrDefault(), TimeProvider.GetTimestamp())
+            var sample = new Sample(m_publishedInput, m_publishedReference, TimeProvider.GetTimestamp())
             {
                 Kind = kind,
                 Published = published
@@ -500,7 +529,7 @@ namespace Opc.Ua.Server.Alarms
             /// <summary>The value is being published.</summary>
             Notifying,
 
-            /// <summary>The monitored items got the value, or it is the sample of a timer.</summary>
+            /// <summary>The monitored items have the value, or it is the sample of a timer.</summary>
             Completed,
 
             /// <summary>
@@ -512,8 +541,26 @@ namespace Opc.Ua.Server.Alarms
         /// <summary>
         /// The values of the variables at one time.
         /// </summary>
-        protected sealed record class Sample(DataValue Input, DataValue Reference, long Timestamp)
+        /// <param name="input">The input, or null while the values are read at the start.</param>
+        /// <param name="reference">The reference, or null while the values are read at the start.</param>
+        /// <param name="timestamp">The time.</param>
+        protected sealed class Sample(DataValue? input, DataValue? reference, long timestamp)
         {
+            /// <summary>The value of the input.</summary>
+            public DataValue Input => CapturedInput.GetValueOrDefault();
+
+            /// <summary>The value of the reference, if there is one.</summary>
+            public DataValue Reference => CapturedReference.GetValueOrDefault();
+
+            /// <summary>The time when the values were captured.</summary>
+            public long Timestamp { get; } = timestamp;
+
+            /// <summary>Is set before the sample is evaluated. Protected by the lock of the monitor.</summary>
+            public DataValue? CapturedInput { get; set; } = input;
+
+            /// <summary>Is set before the sample is evaluated. Protected by the lock of the monitor.</summary>
+            public DataValue? CapturedReference { get; set; } = reference;
+
             /// <summary>What caused the evaluation. Protected by the lock of the monitor while the sample waits.</summary>
             public SampleKind Kind { get; set; }
 
@@ -552,6 +599,9 @@ namespace Opc.Ua.Server.Alarms
 
         /// <summary>The samples that wait for the end of a notification.</summary>
         private readonly LinkedList<Sample> m_captured = new();
+
+        /// <summary>The first captured sample while the values are read at the start; it is not evaluated.</summary>
+        private Sample? m_start;
 
         /// <summary>The samples to evaluate.</summary>
         private readonly LinkedList<Sample> m_samples = new();

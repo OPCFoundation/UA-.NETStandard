@@ -739,6 +739,7 @@ namespace Opc.Ua.Server
                 return;
             }
             NodeManagerEventSources.SourceEmissionAdmission? emission = null;
+            ValuePublication? publication = null;
             try
             {
                 if (!NodeManagerEventSources.TryCaptureItemEmission(m_server, NodeManager, Generation, out emission))
@@ -759,13 +760,8 @@ namespace Opc.Ua.Server
                         // a value the source pushed: the access checks of a read still apply.
                         ServiceResult? denied = (node as BaseVariableState)?.CheckValueReadable(context);
                         reportedValue = denied == null
-                            ? reported
+                            ? ApplyReportMiddleware(context, node, reported)
                             : DataValue.FromStatusCode(denied.StatusCode);
-                        if (denied == null)
-                        {
-                            // the node middleware runs around the reported value, as around a read.
-                            node.ApplyReadMiddleware(context, Attributes.Value, ref reportedValue);
-                        }
                     }
                     else
                     {
@@ -819,12 +815,8 @@ namespace Opc.Ua.Server
                         {
                             ServiceResult? subscriberDenied = variable.CheckValueReadable(subscriberContext);
                             subscriberValue = subscriberDenied == null
-                                ? reported
+                                ? ApplyReportMiddleware(subscriberContext, variable, reported)
                                 : DataValue.FromStatusCode(subscriberDenied.StatusCode);
-                            if (subscriberDenied == null)
-                            {
-                                variable.ApplyReadMiddleware(subscriberContext, Attributes.Value, ref subscriberValue);
-                            }
                         }
                         else
                         {
@@ -855,8 +847,11 @@ namespace Opc.Ua.Server
                 notification.AttributeSnapshots = attributeSnapshots;
                 notification.SubscriberValueSnapshots = subscriberValueSnapshots;
                 notification.SourceEmission = emission;
+                publication = hasValue ? ValuePublication.Hold(node) : null;
+                notification.Publication = publication;
                 await NotificationWriter.WriteAsync(notification, cancellationToken).ConfigureAwait(false);
                 emission = null;
+                publication = null;
             }
             catch (ChannelClosedException)
             {
@@ -865,7 +860,32 @@ namespace Opc.Ua.Server
             finally
             {
                 emission?.Dispose();
+                publication?.Release();
             }
+        }
+
+        /// <summary>
+        /// Runs the read middleware of the node around a reported value, as around a read. An alarm evaluates
+        /// the same result: the middleware does not run again, unless it denied the value to the server itself.
+        /// </summary>
+        private static DataValue ApplyReportMiddleware(ISystemContext context, NodeState node, DataValue reported)
+        {
+            if (ValuePublication.TryGetValue(node, null, out DataValue published) &&
+                published.StatusCode != StatusCodes.BadUserAccessDenied)
+            {
+                return published;
+            }
+            node.ApplyReadMiddleware(context, Attributes.Value, ref reported);
+            return reported;
+        }
+
+        /// <summary>
+        /// Drops a notification that no monitored item gets any more.
+        /// </summary>
+        private static void Discard(INodeNotification notification)
+        {
+            notification.SourceEmission?.Dispose();
+            (notification as DataChangeSnapshot)?.Publication?.Release();
         }
 
         /// <summary>
@@ -955,7 +975,7 @@ namespace Opc.Ua.Server
                     {
                         if (cancellationToken.IsCancellationRequested)
                         {
-                            notification.SourceEmission?.Dispose();
+                            Discard(notification);
                             return;
                         }
                         if (!await ProcessNotificationAsync(notification, cancellationToken).ConfigureAwait(false))
@@ -1006,7 +1026,9 @@ namespace Opc.Ua.Server
                         }
                         finally
                         {
+                            ValuePublication? publication = dataChangeSnapshot.Publication;
                             ReturnSnapshot(dataChangeSnapshot);
+                            publication?.Release();
                         }
                     }
                     else if (notification is SemanticResample semanticResample)
@@ -3179,6 +3201,7 @@ namespace Opc.Ua.Server
             snapshot.MonitoredItems = [];
             snapshot.HasValueSnapshot = false;
             snapshot.ValueSnapshot = default;
+            snapshot.Publication = null;
             snapshot.AttributeSnapshots = null;
             snapshot.SubscriberValueSnapshots = null;
             DataChangeSnapshot?[] spares = m_spareSnapshots;
@@ -3396,7 +3419,7 @@ namespace Opc.Ua.Server
 
                 while (m_channel.Reader.TryRead(out INodeNotification? pending))
                 {
-                    pending.SourceEmission?.Dispose();
+                    Discard(pending);
                 }
             }
         }

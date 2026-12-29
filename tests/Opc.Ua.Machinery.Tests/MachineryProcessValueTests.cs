@@ -13,6 +13,7 @@ using Opc.Ua.Di.Server.Hosting;
 using Opc.Ua.Machinery.ProcessValues;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Machinery.Server.Builders;
+using Opc.Ua.Server;
 using PadimBrowseNames = Opc.Ua.PADIM.BrowseNames;
 
 namespace Opc.Ua.Machinery.Tests
@@ -423,6 +424,39 @@ namespace Opc.Ua.Machinery.Tests
                 () => Volatile.Read(ref delivered),
                 Is.EqualTo(4).After(10_000, 10),
                 "each write causes one event of each alarm");
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task EventFollowsTheValueOfTheMonitoredItemAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            var permission = new TaskCompletionSource<ServiceResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var nodeManager = new Mock<IAsyncNodeManager>();
+            nodeManager
+                .Setup(m => m.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<ServiceResult>(permission.Task));
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
+            item.Setup(m => m.Id).Returns(1);
+            item.Setup(m => m.AttributeId).Returns(Attributes.Value);
+            await using var monitoredNode = new MonitoredNode2(
+                nodeManager.Object, new Mock<IServerInternal>().Object, handle.Signal);
+            monitoredNode.Add(item.Object);
+
+            Task write = handle.SetValueAsync(70.0).AsTask();
+            await Task.Delay(100);
+            Assert.That(events, Is.Empty, "the monitored item does not have the reading yet");
+            Assert.That(write.IsCompleted, Is.False);
+
+            permission.SetResult(ServiceResult.Good);
+            await write;
+            Assert.That(events, Has.Count.EqualTo(2));
         }
 
         [Test]

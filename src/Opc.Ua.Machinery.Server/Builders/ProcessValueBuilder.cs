@@ -935,7 +935,8 @@ namespace Opc.Ua.Machinery.Server.Builders
         }
 
         /// <summary>
-        /// Changes values, notifies their handlers and evaluates the alarms with them. Another write waits until
+        /// Changes values, notifies their handlers and evaluates the alarms with them once the monitored items have
+        /// them. Another write waits until
         /// the handlers and the evaluation ran, so clients get every value. A handler can write too: the values it
         /// sets are notified at once, but the alarms are evaluated with them after the handlers of this write ran.
         /// So the clients have a value before its event, and the events have the order of the writes. Only a write
@@ -1041,6 +1042,8 @@ namespace Opc.Ua.Machinery.Server.Builders
 
                 var publication = new Publication(outer, changed, changes);
                 m_publication.Value = publication;
+                var delivery = new ValueDelivery(m_scope.Context);
+                changed.AddValueObserver(delivery);
                 try
                 {
                     await changed.ClearChangeMasksAsync(
@@ -1053,6 +1056,11 @@ namespace Opc.Ua.Machinery.Server.Builders
                     failure ??= ExceptionDispatchInfo.Capture(ex);
                     m_unpublished.Add(changed);
                 }
+                finally
+                {
+                    changed.RemoveValueObserver(delivery);
+                }
+                await delivery.WaitAsync().ConfigureAwait(false);
 
                 // Waits for a write of a handler that did not wait for it.
                 await publication.Gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);

@@ -949,6 +949,83 @@ namespace Opc.Ua.Server.Tests.Fluent
             await manager.DeleteAddressSpaceAsync();
         }
 
+        /// <summary>
+        /// A value that is published while the reference is read at the start is evaluated once its notification
+        /// ended, and not at all if that failed.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ValuePublishedDuringTheStartWaitsForItsNotificationAsync(bool fails)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var read = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Reference.ValueSource = VariableValueSource.Callback(
+                async (_, _, _) =>
+                {
+                    await read.Task.ConfigureAwait(false);
+                    return new ValueReadResult(new Variant(0.0));
+                });
+            OffNormalAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateOffNormalAlarm(new QualifiedName("Alarm", 1))
+                .MonitorVariable(manager.Input)
+                .EvaluateOffNormal(manager.Reference)
+                .Alarm;
+            await manager.StartAsync();
+            var notified = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Input.OnStateChangedAsync =
+                async (_, _, _, _) => await notified.Task.ConfigureAwait(false);
+            manager.Input.WrappedValue = new Variant(1.0);
+            Task write = manager.Input.ClearChangeMasksAsync(manager.SystemContext, false).AsTask();
+
+            read.SetResult(true);
+            await Task.Delay(100);
+            Assert.That(manager.Events, Is.Empty, "the monitored items do not have the value yet");
+
+            if (fails)
+            {
+                notified.SetException(new InvalidOperationException("rejected"));
+                Assert.That(async () => await write, Throws.InvalidOperationException);
+                await Task.Delay(100);
+                Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+
+                manager.Input.OnStateChangedAsync = null;
+                manager.Write(manager.Input, new Variant(2.0));
+            }
+            else
+            {
+                notified.SetResult(true);
+                await write;
+            }
+            Assert.That(() => manager.Events.Count, Is.EqualTo(1).After(10_000, 10));
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task InputThatIsItsOwnReferenceIsReadOnceAtTheStartAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            double reads = 0;
+            manager.Input.ValueSource = VariableValueSource.Callback(
+                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                {
+                    value = new Variant(++reads);
+                    return ServiceResult.Good;
+                }),
+                null);
+            OffNormalAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateOffNormalAlarm(new QualifiedName("Alarm", 1))
+                .MonitorVariable(manager.Input)
+                .EvaluateOffNormal(manager.Input)
+                .Alarm;
+
+            await manager.StartAsync();
+
+            Assert.That(reads, Is.EqualTo(1));
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
         [Test]
         public async Task MiddlewareOfTheInputIsAppliedAsync()
         {

@@ -238,6 +238,9 @@ the message and whether a state must be acknowledged:
   read middleware of the variable. The variable is read once for both. Access levels do
   not apply to the evaluation. `ClearChangeMasks` waits for a slow value source;
   `ClearChangeMasksAsync` does not block the thread.
+- If clients monitor the variable, the alarm is evaluated after their monitored items
+  have the value, on another thread: `ClearChangeMasks` and `ReportAsync` can return
+  before that.
 - If your code changes the state of the alarm directly, the next evaluation continues
   from it, for example with the deadband of the limit that is active now.
 - An alarm that already has an `OnDelay` or `OffDelay`, for example from an imported
