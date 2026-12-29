@@ -71,6 +71,7 @@ namespace Opc.Ua
                 m_userAccessLevel = instance.m_userAccessLevel;
                 m_minimumSamplingInterval = instance.m_minimumSamplingInterval;
                 m_historizing = instance.m_historizing;
+                OmitValueOnResponseOverflow = instance.OmitValueOnResponseOverflow;
                 m_valueTouched = instance.m_valueTouched;
                 // after the copy, which takes no lock: a decode that read a version taken
                 // before or during it no longer matches.
@@ -269,6 +270,7 @@ namespace Opc.Ua
                 state.UserAccessLevel = UserAccessLevel;
                 state.MinimumSamplingInterval = MinimumSamplingInterval;
                 state.Historizing = Historizing;
+                state.OmitValueOnResponseOverflow = OmitValueOnResponseOverflow;
             }
             base.CopyTo(target);
         }
@@ -478,6 +480,17 @@ namespace Opc.Ua
                 m_accessLevel = (m_accessLevel & 0xFFFFFF00) | value;
             }
         }
+
+        /// <summary>
+        /// Whether an inline value may be omitted with BadEncodingLimitsExceeded when a response cannot fit it.
+        /// </summary>
+        /// <remarks>
+        /// Set only for optional inline data whose metadata or reference is exposed separately.
+        /// Set this before exposing the variable for monitoring. Built-in data change items
+        /// capture the setting on creation, restoration or source rebind, not on each Publish.
+        /// The stored value and other readers are not changed by omission from one response.
+        /// </remarks>
+        public bool OmitValueOnResponseOverflow { get; set; }
 
         /// <summary>
         /// The type of access granted to the current user.

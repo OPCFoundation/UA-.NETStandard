@@ -75,6 +75,22 @@ namespace Opc.Ua.Server
         public ServiceResult? Error => m_batch.Errors[m_index];
 
         /// <summary>
+        /// Reserves the maximum size of an optional result waiting for an earlier provider.
+        /// </summary>
+        internal bool TryReserveReadAhead(long bytes, long limit)
+        {
+            return m_batch.TryReserveReadAhead(bytes, limit);
+        }
+
+        /// <summary>
+        /// Releases the reservation as this read reaches the front of the completion queue.
+        /// </summary>
+        internal void ReleaseReadAhead(long bytes)
+        {
+            m_batch.ReleaseReadAhead(bytes);
+        }
+
+        /// <summary>
         /// Sets the value read and the operation result.
         /// </summary>
         /// <param name="result">The value read.</param>
@@ -83,6 +99,29 @@ namespace Opc.Ua.Server
         {
             m_batch.Results![m_index] = result;
             m_batch.Errors[m_index] = error ?? ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Releases an optional payload before the next read when the batch cannot retain it.
+        /// Final status and diagnostics are applied by the dispatcher.
+        /// </summary>
+        internal void SetOptionalResult(
+            in DataValue value, ServiceResult? error, IServiceMessageContext messageContext, long limit)
+        {
+            SetResult(value, error);
+            DataValue effective = error != null && error.Code != StatusCodes.Good
+                ? value.WithStatus(error.Code)
+                : value;
+            long cost = ResponseSizeEstimator.InlineCost(effective, messageContext, limit);
+            if (cost > 0)
+            {
+                m_batch.RetainRead(m_batch.Results!, m_index, cost, limit);
+            }
+            else
+            {
+                // A non-saving value is final too: do not translate or size it twice.
+                m_batch.RecordInlineCost(m_index, -2);
+            }
         }
 
         /// <summary>

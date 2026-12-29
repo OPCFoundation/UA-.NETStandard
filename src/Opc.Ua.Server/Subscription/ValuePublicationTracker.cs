@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 
 namespace Opc.Ua.Server
 {
@@ -52,7 +53,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="message">The message, or <c>null</c> when the data changes were dropped.</param>
         /// <param name="count">The number of data changes.</param>
-        public void AssignMessage(NotificationMessage? message, int count)
+        /// <param name="optionalIndices">The payloads eligible for omission, excluding tracked samples.</param>
+        public void AssignMessage(NotificationMessage? message, int count, List<int>? optionalIndices = null)
         {
             long first = m_nextOrdinal;
             m_nextOrdinal += count;
@@ -66,6 +68,7 @@ namespace Opc.Ua.Server
                     publication.NotificationOrdinal < m_nextOrdinal)
                 {
                     publication.Message = message;
+                    optionalIndices?.Remove((int)(publication.NotificationOrdinal - first));
                 }
             }
         }
