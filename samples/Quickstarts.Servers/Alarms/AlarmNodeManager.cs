@@ -1087,7 +1087,9 @@ namespace Alarms
                 }
 
                 // call the method. The methods of the conditions complete synchronously, so the lock
-                // keeps their changes apart from those of the simulation and of writes to the sources.
+                // keeps their changes apart from those of the simulation and of writes to the sources. As with
+                // the simulation, event and state sinks must not wait for work that needs this lock, see
+                // NodeState.ReportEvent.
                 var result = new CallMethodResult();
                 ValueTask<ServiceResult> call;
                 lock (m_alarmsLock)

@@ -79,44 +79,53 @@ namespace Alarms
 
         protected override void CreateBranch()
         {
-            if (SupportsBranching && m_alarmController.CanCreateBranches)
+            ConditionState alarm = GetAlarm();
+
+            int currentSeverity = alarm.Severity!.Value;
+            int newSeverity = GetSeverity();
+            if (newSeverity == currentSeverity)
             {
-                ConditionState alarm = GetAlarm();
+                return;
+            }
 
-                int currentSeverity = alarm.Severity!.Value;
-                int newSeverity = GetSeverity();
-                // A branch is created at the end of an active cycle
-                // This could be a transition between alarm states,
-                // or a transition to inactive
-                // So a branch can only be created when the severity changes.
-                // Only a state that still has to be acknowledged or confirmed is kept (Part 9 4.4).
-                if (currentSeverity > AlarmDefines.INACTIVE_SEVERITY &&
-                    newSeverity != currentSeverity &&
-                    alarm.EnabledState!.Id!.Value &&
-                    alarm is AcknowledgeableConditionState acknowledgeable &&
-                    (!acknowledgeable.AckedState!.Id!.Value ||
-                        (acknowledgeable.SupportsConfirm() && !acknowledgeable.ConfirmedState!.Id!.Value)))
+            // A branch is created at the end of an active cycle
+            // This could be a transition between alarm states,
+            // or a transition to inactive
+            // So a branch can only be created when the severity changes.
+            // Only a state that still has to be acknowledged or confirmed is kept (Part 9 4.4).
+            if (SupportsBranching &&
+                m_alarmController.CanCreateBranches &&
+                currentSeverity > AlarmDefines.INACTIVE_SEVERITY &&
+                alarm.EnabledState!.Id!.Value &&
+                alarm is AcknowledgeableConditionState acknowledgeable &&
+                (!acknowledgeable.AckedState!.Id!.Value ||
+                    (acknowledgeable.SupportsConfirm() && !acknowledgeable.ConfirmedState!.Id!.Value)))
+            {
+                NodeId branchId = GetNewBranchId();
+                ConditionState branch = alarm.CreateBranch(SystemContext, branchId, GetEventTime(alarm))!;
+
+                string postEventId = branch.EventId!.Value.ToHexString();
+
+                Log(
+                    "CreateBranch",
+                    " Branch " +
+                    branchId +
+                    " EventId " +
+                    postEventId +
+                    " created, Message " +
+                    alarm.Message!.Value.Text);
+
+                if (alarm.GetBranchCount() > AlarmDefines.MAX_BRANCHES)
                 {
-                    NodeId branchId = GetNewBranchId();
-                    ConditionState branch = alarm.CreateBranch(SystemContext, branchId, GetEventTime(alarm))!;
-
-                    string postEventId = branch.EventId!.Value.ToHexString();
-
-                    Log(
-                        "CreateBranch",
-                        " Branch " +
-                        branchId +
-                        " EventId " +
-                        postEventId +
-                        " created, Message " +
-                        alarm.Message!.Value.Text);
-
-                    if (alarm.GetBranchCount() > AlarmDefines.MAX_BRANCHES)
-                    {
-                        RemoveOldestBranch(alarm);
-                    }
-                    m_alarmController.SetBranchCount(alarm.GetBranchCount());
+                    RemoveOldestBranch(alarm);
                 }
+                m_alarmController.SetBranchCount(alarm.GetBranchCount());
+            }
+            else
+            {
+                // The state ends without a branch, e.g. while the condition is disabled. Its EventIds do not
+                // identify the branch that keeps the next state.
+                alarm.BeginOccurrence();
             }
         }
 

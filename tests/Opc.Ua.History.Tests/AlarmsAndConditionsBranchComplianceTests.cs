@@ -426,6 +426,44 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// A state that ended while the condition was disabled has no branch, and its EventId does not
+        /// acknowledge the branch of the next state.
+        /// </summary>
+        [TestCase(ConfirmAlarm)]
+        [TestCase(AcknowledgeOnlyCondition)]
+        public async Task EventIdOfAStateThatEndedWhileDisabledDoesNotAcknowledgeTheNextBranchAsync(string type)
+        {
+            NodeId condition = RequireCttAlarm(type);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
+            int mark = probe.Events(0).Count;
+            await WriteSourceAsync(High).ConfigureAwait(false);
+            ConditionEvent high = await WaitForEventAsync(probe, condition, mark, e => !e.Acked).ConfigureAwait(false);
+
+            CallMethodResult disabled = await CallMethodOnAlarmAsync(condition, MethodIds.ConditionType_Disable)
+                .ConfigureAwait(false);
+            Assert.That(disabled.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
+            try
+            {
+                await WriteSourceAsync(HighHigh).ConfigureAwait(false);
+            }
+            finally
+            {
+                await CallMethodOnAlarmAsync(condition, MethodIds.ConditionType_Enable).ConfigureAwait(false);
+            }
+            mark = probe.Events(0).Count;
+            await WriteSourceAsync(Normal).ConfigureAwait(false);
+            ConditionEvent branch = await WaitForEventAsync(probe, condition, mark, e => !e.BranchId.IsNull)
+                .ConfigureAwait(false);
+            Assert.That(branch.Severity, Is.GreaterThan(high.Severity));
+
+            Assert.That(
+                await AcknowledgeAsync(Session, condition, high.EventId, LocalizedText.Null).ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.BadEventIdUnknown));
+            ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
+            Assert.That(refreshed.Single(e => !e.BranchId.IsNull).Acked, Is.False);
+        }
+
+        /// <summary>
         /// An EventId of a branch still identifies the branch after a comment caused a new event.
         /// </summary>
         [TestCase(ConfirmAlarm)]

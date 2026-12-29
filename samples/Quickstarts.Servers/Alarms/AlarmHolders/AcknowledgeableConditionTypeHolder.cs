@@ -91,11 +91,6 @@ namespace Alarms
                 AcknowledgeableConditionState alarm = GetAlarm();
                 if (IsActive())
                 {
-                    if (alarm.Severity!.Value <= AlarmDefines.INACTIVE_SEVERITY)
-                    {
-                        // Alarms do this in SetActiveState; this condition has no ActiveState.
-                        alarm.BeginOccurrence();
-                    }
                     Log("AcknowledgeableConditionTypeHolder", "Setting Acked State to false");
                     alarm.SetAcknowledgedState(SystemContext, acknowledged: false);
                     if (alarm.SupportsConfirm())

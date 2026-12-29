@@ -184,11 +184,6 @@ namespace Opc.Ua
         {
             cancellationToken.ThrowIfCancellationRequested();
             ValidateActiveStateUpdate(active, clearChangeMasks);
-            if (active && !ActiveState!.Id!.Value) // ConditionState.Initialize creates ActiveState/Id
-            {
-                // the EventIds of the inactive state do not identify a branch of the active one.
-                BeginOccurrence();
-            }
 
             TranslationInfo state;
             if (active)
@@ -244,6 +239,7 @@ namespace Opc.Ua
             }
 
             TwoStateVariableState activeState = ActiveState!;
+            BeginOccurrenceIfActivated(active);
             activeState.Value = new LocalizedText(state);
             activeState.Id!.Value = active;
             activeState.TransitionTime?.Value = DateTimeUtc.Now;
@@ -281,11 +277,6 @@ namespace Opc.Ua
             ISystemContext context, bool active, bool clearChangeMasks, bool updateRetainState)
         {
             ValidateActiveStateUpdate(active, clearChangeMasks);
-            if (active && !ActiveState!.Id!.Value) // ConditionState.Initialize creates ActiveState/Id
-            {
-                // the EventIds of the inactive state do not identify a branch of the active one.
-                BeginOccurrence();
-            }
             TranslationInfo state;
             if (active)
             {
@@ -335,6 +326,7 @@ namespace Opc.Ua
             }
 
             TwoStateVariableState activeState = ActiveState!; // alarm conditions always have ActiveState
+            BeginOccurrenceIfActivated(active);
             activeState.Value = new LocalizedText(state);
             activeState.Id!.Value = active; // Id is created with ActiveState
 
@@ -349,6 +341,19 @@ namespace Opc.Ua
             if (clearChangeMasks)
             {
                 ClearChangeMasks(context, includeChildren: true);
+            }
+        }
+
+        /// <summary>
+        /// Starts a new occurrence when an inactive alarm becomes active: the EventIds of the inactive state do
+        /// not identify a branch of the active one. Called right before ActiveState changes, because observers
+        /// of the latched and silence states can still report events of the inactive state.
+        /// </summary>
+        private void BeginOccurrenceIfActivated(bool active)
+        {
+            if (active && !ActiveState!.Id!.Value) // ConditionState.Initialize creates ActiveState/Id
+            {
+                BeginOccurrence();
             }
         }
 

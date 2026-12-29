@@ -1317,9 +1317,15 @@ namespace Opc.Ua
 
             lock (m_reportedEventIdsLock)
             {
-                while (reported.Occurrence?.GetMethodTarget(eventId) is { } target)
+                while (reported.Occurrence is { } occurrence &&
+                    occurrence.TryGetMethodTarget(eventId, out ReportedConditionEvent? target))
                 {
                     // the event was captured before a method that used its EventId changed the condition.
+                    if (target == null)
+                    {
+                        // the EventId was forgotten together with the state that the method changed.
+                        return;
+                    }
                     reported = target;
                 }
                 if (ReferenceEquals(reported.Owner, this) && reported.Occurrence is { Branched: not null } ended)
@@ -1596,22 +1602,41 @@ namespace Opc.Ua
             /// Remembers that Acknowledge or Confirm used an EventId of this occurrence for the condition,
             /// after the branch was created. This can only be the EventId that was current at that time.
             /// </summary>
+            /// <remarks>
+            /// The occurrence of the target is referenced weakly. Otherwise an EventId of an old branch keeps all
+            /// later occurrences alive, and with them the branches that were removed since. The records of the
+            /// EventIds keep the occurrence as long as one of its EventIds is known.
+            /// </remarks>
             public void SetMethodTarget(ByteString eventId, ReportedConditionEvent target)
             {
                 m_targetEventId = eventId;
-                m_target = target;
+                m_target = target with { Occurrence = null };
+                m_targetOccurrence = new WeakReference<ConditionOccurrence>(target.Occurrence!);
             }
 
             /// <summary>
-            /// Gets what Acknowledge or Confirm used the EventId for, or null.
+            /// Gets what Acknowledge or Confirm used the EventId for.
             /// </summary>
-            public ReportedConditionEvent? GetMethodTarget(ByteString eventId)
+            /// <param name="eventId">The EventId of an event captured for this occurrence.</param>
+            /// <param name="target">The state that the method changed, or null if it is forgotten.</param>
+            /// <returns>True if a method used the EventId for the condition.</returns>
+            public bool TryGetMethodTarget(ByteString eventId, out ReportedConditionEvent? target)
             {
-                return m_target != null && m_targetEventId == eventId ? m_target : null;
+                target = null;
+                if (m_target == null || m_targetEventId != eventId)
+                {
+                    return false;
+                }
+                if (m_targetOccurrence!.TryGetTarget(out ConditionOccurrence? occurrence))
+                {
+                    target = m_target with { Occurrence = occurrence };
+                }
+                return true;
             }
 
             private ByteString m_targetEventId;
             private ReportedConditionEvent? m_target;
+            private WeakReference<ConditionOccurrence>? m_targetOccurrence;
         }
 
         /// <summary>

@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -1062,6 +1063,98 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 }
                 return Report(alarm);
             }
+        }
+
+        /// <summary>
+        /// An event that an observer of the latched state reports, before ActiveState changes, belongs to the
+        /// inactive state and does not identify the branch of the active state.
+        /// </summary>
+        [Test]
+        public async Task EventReportedWhileTheAlarmLatchesDoesNotIdentifyTheBranchAsync([Values] bool setAsync)
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.LatchedState = new TwoStateVariableState(alarm);
+            alarm.LatchedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.LatchedState), default, true);
+            alarm.SetActiveState(m_context, false);
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString latching = default;
+            alarm.LatchedState.OnStateChanged = (_, _, _) =>
+            {
+                if (latching.IsEmpty)
+                {
+                    Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+                    latching = Report(alarm);
+                }
+            };
+
+            if (setAsync)
+            {
+                await alarm.SetActiveStateAsync(m_context, true).ConfigureAwait(false);
+            }
+            else
+            {
+                alarm.SetActiveState(m_context, true);
+            }
+            ByteString active = Report(alarm);
+            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
+            Report(alarm);
+
+            Assert.That(latching.IsEmpty, Is.False);
+            Assert.That(alarm.GetReportedCondition(latching), Is.SameAs(alarm));
+            Assert.That(alarm.GetReportedCondition(active), Is.SameAs(branch));
+        }
+
+        /// <summary>
+        /// An old branch does not keep the branches alive that were created and removed after it, also when each
+        /// time a method used the EventId of the ended state for the condition.
+        /// </summary>
+        [Test]
+        public void OldBranchDoesNotKeepRemovedBranchesAlive()
+        {
+            const int count = 200;
+            TestAlarm alarm = CreateAlarm();
+            alarm.ConfirmedState = new TwoStateVariableState(alarm);
+            alarm.ConfirmedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
+            alarm.SetAcknowledgedState(m_context, true);
+            ByteString old = Report(alarm);
+            var removed = new List<WeakReference>();
+            ConditionState first = CreateAndRemoveBranches(alarm, count, removed);
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            // the condition remembers the last 64 EventIds of all removed branches together.
+            Assert.That(removed.Take(count - 65).Count(branch => branch.IsAlive), Is.Zero);
+            Assert.That(alarm.GetReportedCondition(old), Is.SameAs(first));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private ConditionState CreateAndRemoveBranches(TestAlarm alarm, int count, List<WeakReference> removed)
+        {
+            ConditionState? first = null;
+            for (int ii = 0; ii <= count; ii++)
+            {
+                ByteString ended = Report(alarm);
+                ConditionState branch = alarm.CreateBranch(m_context, new NodeId((uint)ii + 1))!;
+                ServiceResult confirm = alarm.CallConfirm(m_context, ended);
+                Assert.That(ServiceResult.IsGood(confirm), Is.True, confirm.ToString());
+                Assert.That(alarm.ConfirmedState!.Id!.Value, Is.True);
+                alarm.SetConfirmedState(m_context, false);
+                if (first == null)
+                {
+                    first = branch;
+                }
+                else
+                {
+                    alarm.RemoveBranch(branch);
+                    removed.Add(new WeakReference(branch));
+                }
+            }
+            return first!;
         }
 
         /// <summary>
