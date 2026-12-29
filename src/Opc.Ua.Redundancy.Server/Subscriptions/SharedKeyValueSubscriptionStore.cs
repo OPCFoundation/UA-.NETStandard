@@ -23,12 +23,13 @@ namespace Opc.Ua.Redundancy.Server
     /// mirroring is envelope-only: the opaque continuation token, owner SessionId, kind, and expiry metadata are
     /// persisted so a backup can reject, release, or correlate the token, but Browse/Query/History continuation
     /// enumerator internals owned by a local node manager remain process-local runtime state and are not resumed by
-    /// this store. It does not persist queued-but-unpublished notifications.
+    /// this store. The retransmission mirror includes prebatched messages awaiting first Publish,
+    /// but not the underlying monitored-item queues.
     /// </remarks>
     public sealed class SharedKeyValueSubscriptionStore :
         ISubscriptionStore,
         ISubscriptionRetransmissionDeltaStore,
-        ISubscriptionRetransmissionSendStateStore,
+        ISubscriptionRetransmissionOmissionStore,
         IContinuationPointStore,
         IAsyncDisposable
     {
@@ -248,6 +249,16 @@ namespace Opc.Ua.Redundancy.Server
                 {
                     state.FirstUnsentSequenceNumber = decoder.ReadUInt32(null);
                 }
+                if (decoder.Position < payload.Length)
+                {
+                    int count = decoder.ReadInt32(null);
+                    var indices = new Dictionary<uint, ArrayOf<int>>();
+                    for (int ii = 0; ii < count; ii++)
+                    {
+                        indices.Add(decoder.ReadUInt32(null), decoder.ReadInt32Array(null));
+                    }
+                    state.OptionalNotificationIndices = indices;
+                }
             }
 
             var messages = new List<NotificationMessage>();
@@ -296,10 +307,8 @@ namespace Opc.Ua.Redundancy.Server
                 foreach (NotificationMessage message in sentMessages)
                 {
                     liveSequences.Add(message.SequenceNumber);
-                    if (state.KnownMessages.Add(message.SequenceNumber))
-                    {
-                        state.PendingMessages[message.SequenceNumber] = message;
-                    }
+                    state.KnownMessages.Add(message.SequenceNumber);
+                    state.PendingMessages[message.SequenceNumber] = message;
                     state.PendingDeletes.Remove(message.SequenceNumber);
                 }
 
@@ -354,6 +363,16 @@ namespace Opc.Ua.Redundancy.Server
             uint nextSequenceNumber,
             uint firstUnsentSequenceNumber)
         {
+            StoreSendState(subscriptionId, nextSequenceNumber, firstUnsentSequenceNumber, null);
+        }
+
+        /// <inheritdoc/>
+        public void StoreSendState(
+            uint subscriptionId,
+            uint nextSequenceNumber,
+            uint firstUnsentSequenceNumber,
+            IReadOnlyDictionary<uint, ArrayOf<int>>? optionalNotificationIndices)
+        {
             lock (m_retransmissionLock)
             {
                 // The state record carries both values; a pending state created here (for
@@ -361,6 +380,7 @@ namespace Opc.Ua.Redundancy.Server
                 PendingRetransmissionState state = GetPendingState(subscriptionId);
                 state.NextSequenceNumber = nextSequenceNumber;
                 state.FirstUnsentSequenceNumber = firstUnsentSequenceNumber;
+                state.OptionalNotificationIndices = optionalNotificationIndices;
                 state.StateDirty = true;
             }
 
@@ -525,6 +545,7 @@ namespace Opc.Ua.Redundancy.Server
                 state.ClearRequested = true;
                 state.StateDirty = false;
                 state.FirstUnsentSequenceNumber = 0;
+                state.OptionalNotificationIndices = null;
                 state.KnownMessages.Clear();
                 state.PendingMessages.Clear();
                 state.PendingDeletes.Clear();
@@ -585,20 +606,6 @@ namespace Opc.Ua.Redundancy.Server
                         }
                     }
 
-                    if (batch.StateDirty)
-                    {
-                        string key = RetransmissionStateKeyFor(batch.SubscriptionId);
-                        await m_store.SetAsync(
-                                key,
-                                m_protector.Protect(
-                                    RecordProtectionContext.Create("subscription-retransmission-state", key),
-                                    EncodeRetransmissionState(
-                                        batch.NextSequenceNumber,
-                                        batch.FirstUnsentSequenceNumber)),
-                                cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-
                     var operations = new List<Task>(batch.Messages.Length + batch.Deletes.Length);
                     foreach (NotificationMessage message in batch.Messages)
                     {
@@ -622,6 +629,19 @@ namespace Opc.Ua.Redundancy.Server
                             .AsTask());
                     }
                     await RunBatchOperationsAsync(operations).ConfigureAwait(false);
+
+                    // A replica must not see a sequence as sent until its replacement payload is visible.
+                    if (batch.StateDirty)
+                    {
+                        string key = RetransmissionStateKeyFor(batch.SubscriptionId);
+                        await m_store.SetAsync(
+                                key,
+                                m_protector.Protect(
+                                    RecordProtectionContext.Create("subscription-retransmission-state", key),
+                                    EncodeRetransmissionState(batch)),
+                                cancellationToken)
+                            .ConfigureAwait(false);
+                    }
                 }
                 catch
                 {
@@ -685,6 +705,7 @@ namespace Opc.Ua.Redundancy.Server
                         subscriptionId,
                         state.NextSequenceNumber,
                         state.FirstUnsentSequenceNumber,
+                        state.OptionalNotificationIndices,
                         state.StateDirty,
                         [.. state.PendingMessages.Values],
                         [.. state.PendingDeletes],
@@ -722,19 +743,24 @@ namespace Opc.Ua.Redundancy.Server
                 {
                     state.NextSequenceNumber = batch.NextSequenceNumber;
                     state.FirstUnsentSequenceNumber = batch.FirstUnsentSequenceNumber;
+                    state.OptionalNotificationIndices = batch.OptionalNotificationIndices;
                 }
                 state.StateDirty |= batch.StateDirty;
                 foreach (NotificationMessage message in batch.Messages)
                 {
-                    // Acknowledged while the batch was in flight: do not resurrect it.
-                    if (!state.PendingDeletes.Contains(message.SequenceNumber))
+                    // Keep a newer acknowledgement or projected payload queued during the failed write.
+                    if (!state.PendingDeletes.Contains(message.SequenceNumber) &&
+                        !state.PendingMessages.ContainsKey(message.SequenceNumber))
                     {
                         state.PendingMessages[message.SequenceNumber] = message;
                     }
                 }
                 foreach (uint sequenceNumber in batch.Deletes)
                 {
-                    state.PendingDeletes.Add(sequenceNumber);
+                    if (!state.PendingMessages.ContainsKey(sequenceNumber))
+                    {
+                        state.PendingDeletes.Add(sequenceNumber);
+                    }
                 }
             }
 
@@ -1085,14 +1111,23 @@ namespace Opc.Ua.Redundancy.Server
             return buffer is null ? ByteString.Empty : ByteString.From(buffer);
         }
 
-        private ByteString EncodeRetransmissionState(uint nextSequenceNumber, uint firstUnsentSequenceNumber)
+        private ByteString EncodeRetransmissionState(RetransmissionBatch batch)
         {
             using var encoder = new BinaryEncoder(m_context);
             encoder.WriteInt32(null, RetransmissionStateFormatVersion);
-            encoder.WriteUInt32(null, nextSequenceNumber);
+            encoder.WriteUInt32(null, batch.NextSequenceNumber);
             encoder.WriteStringArray(null, m_context.NamespaceUris.ToArrayOf());
             encoder.WriteStringArray(null, m_context.ServerUris.ToArrayOf());
-            encoder.WriteUInt32(null, firstUnsentSequenceNumber);
+            encoder.WriteUInt32(null, batch.FirstUnsentSequenceNumber);
+            if (batch.OptionalNotificationIndices is { Count: > 0 } indices)
+            {
+                encoder.WriteInt32(null, indices.Count);
+                foreach (KeyValuePair<uint, ArrayOf<int>> entry in indices)
+                {
+                    encoder.WriteUInt32(null, entry.Key);
+                    encoder.WriteInt32Array(null, entry.Value);
+                }
+            }
             byte[]? buffer = encoder.CloseAndReturnBuffer();
             return buffer is null ? ByteString.Empty : ByteString.From(buffer);
         }
@@ -1683,6 +1718,11 @@ namespace Opc.Ua.Redundancy.Server
             public uint FirstUnsentSequenceNumber { get; set; }
 
             /// <summary>
+            /// Optional value indices for the unsent messages at this send boundary.
+            /// </summary>
+            public IReadOnlyDictionary<uint, ArrayOf<int>>? OptionalNotificationIndices { get; set; }
+
+            /// <summary>
             /// Gets or sets a value indicating whether the retransmission queue should be cleared.
             /// </summary>
             public bool ClearRequested { get; set; }
@@ -1703,6 +1743,7 @@ namespace Opc.Ua.Redundancy.Server
             uint SubscriptionId,
             uint NextSequenceNumber,
             uint FirstUnsentSequenceNumber,
+            IReadOnlyDictionary<uint, ArrayOf<int>>? OptionalNotificationIndices,
             bool StateDirty,
             NotificationMessage[] Messages,
             uint[] Deletes,

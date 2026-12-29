@@ -19,6 +19,45 @@ namespace Opc.Ua.Server.Tests
     public partial class AsyncCustomNodeManagerTests
     {
         /// <summary>
+        /// Both services must select the representation with the actual response override,
+        /// not an empty header or a second invocation of the override.
+        /// </summary>
+        [Test]
+        public async Task ResponseBudgetUsesFinalReadAndCallHeadersAsync()
+        {
+            using var server = new StandardServerResponseStringTableTests.HookServer();
+            server.AddResponseOverhead();
+            (MasterNodeManager reader, ArrayOf<ReadValueId> requests, _) =
+                await CreateReadDispatcherAsync(1, 512, optionalFirst: true).ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false))
+            {
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                server.StartResponseBudget(context, new RequestHeader(), 4200);
+                (ArrayOf<DataValue> values, _) = await reader.ReadAsync(
+                    context, 0, TimestampsToReturn.Both, requests).ConfigureAwait(false);
+                Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(server.HeaderCalls, Is.EqualTo(1));
+                Assert.That(context.Execution.GetResponseHeader(context)!.StringTable[0],
+                    Is.EqualTo("Custom response"));
+                Assert.That(server.HeaderCalls, Is.EqualTo(1));
+            }
+            (MasterNodeManager caller, BaseObjectState owner, MethodState method, Counter calls) =
+                await CreateCallDispatcherAsync().ConfigureAwait(false);
+            await using (caller.ConfigureAwait(false))
+            {
+                method.OnResponseBudgetFallback = _ => CallOutput([42u]).OutputArguments;
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                server.StartResponseBudget(context, new RequestHeader(), 4200);
+                (ArrayOf<CallMethodResult> results, _) = await caller.CallAsync(context,
+                    [new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId }])
+                    .ConfigureAwait(false);
+                Assert.That(results[0].OutputArguments, Is.EqualTo(CallOutput([42u]).OutputArguments));
+                Assert.That(calls.Value, Is.EqualTo(1));
+                Assert.That(server.HeaderCalls, Is.EqualTo(2));
+            }
+        }
+
+        /// <summary>
         /// The original method executes once and the output fallback runs only on overflow.
         /// </summary>
         [TestCase(8192, false)]
@@ -499,7 +538,7 @@ namespace Opc.Ua.Server.Tests
         }
 
 
-        private MasterNodeManager CreateDispatcher(ITestNodeManager manager, params IAsyncNodeManager[] others)
+        private MasterNodeManager CreateDispatcher(IAsyncNodeManager manager, params IAsyncNodeManager[] others)
         {
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
             m_mockServer.SetupGet(server => server.MessageContext)
@@ -651,6 +690,8 @@ namespace Opc.Ua.Server.Tests
 
             public int Validations { get; private set; }
 
+            public bool ReturnUncachedOptionalValue { get; init; }
+
             protected override ValueTask<NodeHandle> GetManagerHandleAsync(
                 ServerSystemContext context,
                 NodeId nodeId,
@@ -679,6 +720,11 @@ namespace Opc.Ua.Server.Tests
                     UserAccessLevel = AccessLevels.CurrentRead,
                     Value = (ArrayOf<double>)new double[1024]
                 };
+                if (ReturnUncachedOptionalValue)
+                {
+                    variable.OmitValueOnResponseOverflow = true;
+                    return new ValueTask<NodeState>(variable);
+                }
                 return new ValueTask<NodeState>(ValidationComplete(context, handle, variable, cache));
             }
         }
@@ -883,6 +929,168 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
                 Assert.That(calls.Value, Is.EqualTo(1));
                 Assert.That(projections, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public async Task CallRejectsUnencodableProjectionAsync()
+        {
+            (MasterNodeManager dispatcher, BaseObjectState owner, MethodState method, Counter calls) =
+                await CreateCallDispatcherAsync().ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                // A JSON-only body cannot be written by the binary encoder.
+                var projected = new CallMethodResult
+                {
+                    OutputArguments = [Variant.From(new ExtensionObject(new ExpandedNodeId(1u), "{}"))]
+                };
+                ServiceResultException encoding = Assert.Throws<ServiceResultException>(
+                    () => CallResponseSize([projected]));
+                Assert.That(encoding.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+
+                int projections = 0;
+                method.OnResponseBudgetFallback = _ =>
+                {
+                    projections++;
+                    return projected.OutputArguments;
+                };
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(CallResponseSize([CallOutput(new uint[1024])]) - 1);
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await dispatcher.CallAsync(context,
+                        [new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId }])
+                        .ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                Assert.That(calls.Value, Is.EqualTo(1));
+                Assert.That(projections, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public async Task CallStopsLargeBatchWithUnusableFallbackAsync()
+        {
+            (MasterNodeManager dispatcher, BaseObjectState owner, MethodState method, Counter calls) =
+                await CreateCallDispatcherAsync().ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                ArrayOf<uint> large = new uint[ushort.MaxValue];
+                method.OnCall = MethodCall.FromSync((_, call) =>
+                {
+                    calls.Value++;
+                    call.OutputArguments[0] = large;
+                    return ServiceResult.Good;
+                });
+                int projections = 0;
+                method.OnResponseBudgetFallback = outputs =>
+                {
+                    projections++;
+                    return outputs;
+                };
+                var requests = new CallMethodRequest[32];
+                var small = new CallMethodResult[requests.Length];
+                for (int i = 0; i < requests.Length; i++)
+                {
+                    requests[i] = new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId };
+                    small[i] = CallOutput([42u]);
+                }
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(CallResponseSize(small));
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await dispatcher.CallAsync(context, requests).ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                Assert.That(calls.Value, Is.InRange(1, requests.Length - 1));
+                Assert.That(projections, Is.InRange(1, calls.Value));
+            }
+        }
+
+        [TestCase(514, false)]
+        [TestCase(512, false)]
+        [TestCase(510, false)]
+        [TestCase(512, true)]
+        public async Task ReadOmitsLargestSavingFirstAndKeepsEarlierTiesAsync(int middleLength, bool oneByteShort)
+        {
+            DateTimeUtc stamp = m_timeProvider.GetUtcNow();
+            DataValue Sample(Variant value) => new(value, StatusCodes.Good, stamp, stamp);
+            DataValue first = Sample(ByteString.From(new byte[512]));
+            DataValue middle = Sample(ByteString.From(new byte[middleLength]));
+            DataValue small = Sample(ByteString.From(3, 4, 5));
+            DataValue flag = Sample(true);
+            DataValue required = Sample(ByteString.From(new byte[1024]));
+            DataValue[] samples = [first, middle, small, flag, required];
+            (MasterNodeManager dispatcher, ArrayOf<ReadValueId> requests, Counter reads) =
+                await CreateReadDispatcherAsync(samples.Length, 1).ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    (NodeHandle? handle, _) = await dispatcher.ResolveManagerHandleAsync(null, requests[i].NodeId)
+                        .ConfigureAwait(false);
+                    var variable = (BaseVariableState)handle!.Node;
+                    variable.DataType = i == 3 ? DataTypeIds.Boolean : DataTypeIds.ByteString;
+                    variable.ValueRank = ValueRanks.Scalar;
+                    variable.Value = samples[i].WrappedValue;
+                    variable.Timestamp = stamp;
+                    variable.OmitValueOnResponseOverflow = i < samples.Length - 1;
+                }
+
+                // Either fits alone. Keep the smaller one with the small tail, or the first on a tie.
+                var omitted = new DataValue(Variant.Null, StatusCodes.BadEncodingLimitsExceeded, stamp, stamp);
+                int keepFirst = ReadResponseSize([first, omitted, small, flag, required]);
+                int keepMiddle = ReadResponseSize([omitted, middle, small, flag, required]);
+                int budget = System.Math.Min(keepFirst, keepMiddle) - (oneByteShort ? 1 : 0);
+                Assert.That(ReadResponseSize([first, omitted, omitted, flag, required]), Is.LessThanOrEqualTo(budget));
+                Assert.That(ReadResponseSize([omitted, middle, omitted, flag, required]), Is.LessThanOrEqualTo(budget));
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(budget);
+                (ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnostics) =
+                    await dispatcher.ReadAsync(context, 0, TimestampsToReturn.Both, requests).ConfigureAwait(false);
+
+                Assert.That(reads.Value, Is.EqualTo(samples.Length));
+                Assert.That(values.Count, Is.EqualTo(samples.Length));
+                AssertBudgetedValue(values[0], first, omitted: oneByteShort || keepFirst > keepMiddle);
+                AssertBudgetedValue(values[1], middle, omitted: oneByteShort || keepFirst <= keepMiddle);
+                AssertBudgetedValue(values[2], small, omitted: false);
+                AssertBudgetedValue(values[3], flag, omitted: false);
+                AssertBudgetedValue(values[4], required, omitted: false);
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    Assert.That(values[i].SourceTimestamp, Is.EqualTo(stamp));
+                }
+                Assert.That(ReadResponseSize(values, diagnostics, context.StringTable.ToArray()),
+                    Is.EqualTo(oneByteShort ? ReadResponseSize([omitted, omitted, small, flag, required]) : budget));
+            }
+        }
+
+        [Test]
+        public async Task ReadOmitsOptionalValueReturnedOnlyByValidationAsync([Values] bool reduced)
+        {
+            var manager = new ValidatedReadNodeManager(
+                m_mockServer.Object, m_configuration, m_mockLogger.Object, m_testNamespaceUri)
+            {
+                ReturnUncachedOptionalValue = true
+            };
+            MasterNodeManager dispatcher = CreateDispatcher(manager);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                var request = new ReadValueId
+                {
+                    NodeId = new NodeId(1u, manager.NamespaceIndexes[0]),
+                    AttributeId = Attributes.Value
+                };
+                DataValue expected = reduced
+                    ? DataValue.FromStatusCode(StatusCodes.BadEncodingLimitsExceeded)
+                    : new DataValue(ArrayOf.Wrapped(new double[1024]));
+                int budget = ReadResponseSize([expected]);
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(budget);
+                (ArrayOf<DataValue> values, _) = await dispatcher.ReadAsync(
+                    context, 0, TimestampsToReturn.Neither, [request]).ConfigureAwait(false);
+
+                Assert.That(manager.Validations, Is.Positive);
+                Assert.That(values.Count, Is.EqualTo(1));
+                Assert.That(values[0].StatusCode, Is.EqualTo(expected.StatusCode));
+                Assert.That(values[0].WrappedValue, Is.EqualTo(expected.WrappedValue));
+                Assert.That(ReadResponseSize(values), Is.EqualTo(budget));
             }
         }
 

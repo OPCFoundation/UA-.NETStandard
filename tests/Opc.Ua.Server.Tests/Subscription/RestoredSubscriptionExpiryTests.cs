@@ -101,18 +101,18 @@ namespace Opc.Ua.Server.Tests
                 ISubscription restored = manager.GetSubscriptions()[0];
                 Assert.That(restored.EffectiveIdentity, Is.Not.Null);
                 Assert.That(restored.EffectiveIdentity.TokenType, Is.EqualTo(UserTokenType.Anonymous));
-                Assert.That(manager.CaptureAbandonedPublishTimerSnapshot(), Has.Count.EqualTo(1));
+                Assert.That(manager.Expiry.CaptureAbandonedPublishTimerSnapshot(), Has.Count.EqualTo(1));
                 clock.Advance(TimeSpan.FromMilliseconds(1_001));
-                manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
                 Assert.That(deleted.Task.IsCompleted, Is.False);
                 Assert.That(((Subscription)restored).ToStorableSubscription().LifetimeCounter, Is.EqualTo(2));
 
                 clock.Advance(TimeSpan.FromMilliseconds(1_000));
-                manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
                 StatusCode result = await deleted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 Assert.That(result, Is.EqualTo(StatusCodes.Good));
                 Assert.That(manager.GetSubscriptions(), Is.Empty);
-                Assert.That(manager.CaptureAbandonedPublishTimerSnapshot(), Is.Empty);
+                Assert.That(manager.Expiry.CaptureAbandonedPublishTimerSnapshot(), Is.Empty);
                 Assert.That(restored.IsDeleted, Is.True);
             }
         }

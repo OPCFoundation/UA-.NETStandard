@@ -319,13 +319,22 @@ manager can opt in to a smaller representation for optional inline data:
 - Set `BaseVariableState.OmitValueOnResponseOverflow` only when the client can
   retrieve the value separately. If a Read or Publish response would overflow,
   the server can return a null payload with `BadEncodingLimitsExceeded` instead.
-  It preserves timestamps and status flags. Configure this option before
+  It preserves timestamps and status flags. The server reserves space for
+  required data, metadata, diagnostics and the smallest representation of
+  each optional value. It omits the payloads that save the most bytes first,
+  keeping earlier entries on ties. It never omits a payload if reporting the
+  error would cost as much or more, and it does not split notifications.
+  Configure this option before
   monitoring starts: the built-in data change item captures the setting on
-  creation, restoration or source rebind. Publish chooses the representation on
-  first delivery, never for a tracked final observation or on Republish.
+  creation, restoration or source rebind. Queued samples retain their original
+  policy across a rebind. Publish chooses the representation on first delivery,
+  never for a tracked final observation or on Republish. See the
+  [store migration notes](MigrationGuide.md#subscription-snapshots-and-retransmission-mirrors)
+  for durable subscriptions and failover.
 - Set `MethodState.OnResponseBudgetFallback` to project smaller outputs from
   the successful result. Keep the output signature and do not repeat the
-  method's side effects. The dispatcher considers the whole batch, including
+  method's side effects. The dispatcher can project a result during dispatch
+  to bound retained output bytes. It also checks the completed batch, including
   failed calls and diagnostics. If it still cannot fit, the service fails
   with `BadResponseTooLarge` without calling the methods again.
 

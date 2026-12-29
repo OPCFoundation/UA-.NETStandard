@@ -101,9 +101,10 @@ namespace Opc.Ua.Server
             ILogger logger,
             List<NotificationMessage>? sentMessages,
             uint nextSequenceNumber,
-            int lastSentMessage)
+            int lastSentMessage,
+            IReadOnlyDictionary<uint, ArrayOf<int>>? optionalNotificationIndices = null)
         {
-            return new SentMessageQueue(
+            var queue = new SentMessageQueue(
                 subscriptionIdProvider,
                 maxMessageCount,
                 retransmissionStore,
@@ -111,6 +112,8 @@ namespace Opc.Ua.Server
                 sentMessages,
                 nextSequenceNumber,
                 lastSentMessage);
+            queue.RestoreOptionalIndices(optionalNotificationIndices);
+            return queue;
         }
 
         /// <summary>
@@ -145,6 +148,24 @@ namespace Opc.Ua.Server
         public List<NotificationMessage> CreateSnapshot()
         {
             return m_sent.ConvertAll(lease => CoreUtils.Clone(lease.Message)!);
+        }
+
+        /// <summary>
+        /// Captures only the optional values still awaiting their first Publish request.
+        /// Sequence numbers keep the map aligned across acknowledgements and missing mirror keys.
+        /// </summary>
+        internal IReadOnlyDictionary<uint, ArrayOf<int>>? CreateOptionalIndicesSnapshot()
+        {
+            Dictionary<uint, ArrayOf<int>>? snapshot = null;
+            for (int ii = m_lastSentMessage; ii < m_sent.Count; ii++)
+            {
+                NotificationMessageLease lease = m_sent[ii];
+                if (lease.OptionalIndices is { Length: > 0 } indices)
+                {
+                    (snapshot ??= [])[lease.Message.SequenceNumber] = [.. indices];
+                }
+            }
+            return snapshot;
         }
 
         /// <summary>
@@ -217,7 +238,7 @@ namespace Opc.Ua.Server
                 lease = m_sent[m_lastSentMessage];
                 if (lease.FitForFirstPublish(budget, availableSequenceNumbers.Count) && m_retransmissionStore != null)
                 {
-                    StoreRetransmissionState([lease.Message], []);
+                    StoreRetransmissionState([lease.Message], [lease.Message.SequenceNumber]);
                 }
                 m_lastSentMessage++;
                 lease.AddReference();
@@ -494,7 +515,27 @@ namespace Opc.Ua.Server
                     m_lastSentMessage = firstUnsent;
                 }
             }
+            RestoreOptionalIndices(state.OptionalNotificationIndices);
             m_mirroredFirstUnsentSequenceNumber = GetFirstUnsentSequenceNumber();
+        }
+
+        /// <summary>
+        /// Applies persisted omission eligibility only after the sent prefix has been resolved.
+        /// </summary>
+        private void RestoreOptionalIndices(IReadOnlyDictionary<uint, ArrayOf<int>>? snapshot)
+        {
+            if (snapshot == null)
+            {
+                return;
+            }
+            for (int ii = m_lastSentMessage; ii < m_sent.Count; ii++)
+            {
+                NotificationMessageLease lease = m_sent[ii];
+                if (snapshot.TryGetValue(lease.Message.SequenceNumber, out ArrayOf<int> indices) && !indices.IsEmpty)
+                {
+                    lease.OptionalIndices = indices.Span.ToArray();
+                }
+            }
         }
 
         /// <summary>
@@ -510,22 +551,30 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Mirrors which retained messages are still queued for a Publish response when the
-        /// store tracks it and the boundary changed.
+        /// store tracks it and the boundary changed. Invalidation always clears the stored state.
         /// </summary>
-        private void StoreSendState()
+        private void StoreSendState(bool clear = false)
         {
             if (m_retransmissionStore is not ISubscriptionRetransmissionSendStateStore sendStateStore)
             {
                 return;
             }
 
-            uint firstUnsentSequenceNumber = GetFirstUnsentSequenceNumber();
-            if (firstUnsentSequenceNumber == m_mirroredFirstUnsentSequenceNumber)
+            uint firstUnsentSequenceNumber = clear ? 0 : GetFirstUnsentSequenceNumber();
+            if (!clear && firstUnsentSequenceNumber == m_mirroredFirstUnsentSequenceNumber)
             {
                 return;
             }
 
-            sendStateStore.StoreFirstUnsentSequenceNumber(Id, m_sequenceNumber, firstUnsentSequenceNumber);
+            if (sendStateStore is ISubscriptionRetransmissionOmissionStore omissionStore)
+            {
+                omissionStore.StoreSendState(
+                    Id, m_sequenceNumber, firstUnsentSequenceNumber, clear ? null : CreateOptionalIndicesSnapshot());
+            }
+            else
+            {
+                sendStateStore.StoreFirstUnsentSequenceNumber(Id, m_sequenceNumber, firstUnsentSequenceNumber);
+            }
             m_mirroredFirstUnsentSequenceNumber = firstUnsentSequenceNumber;
         }
 
@@ -572,12 +621,8 @@ namespace Opc.Ua.Server
             {
                 m_retransmissionStore?.StoreRetransmissionState(Id, m_sequenceNumber, []);
             }
-            if (m_retransmissionStore is ISubscriptionRetransmissionSendStateStore sendStateStore)
-            {
-                sendStateStore.StoreFirstUnsentSequenceNumber(Id, m_sequenceNumber, 0);
-            }
+            StoreSendState(clear: true);
             Clear();
-            m_mirroredFirstUnsentSequenceNumber = 0;
         }
 
         /// <summary>

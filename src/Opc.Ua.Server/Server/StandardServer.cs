@@ -965,6 +965,27 @@ namespace Opc.Ua.Server
             return serverLimit > 0 ? Math.Min(serverLimit, channelLimit) : channelLimit;
         }
 
+        /// <summary>
+        /// Enables final header measurement only for servers that override the response hook.
+        /// </summary>
+        internal void StartResponseBudget(OperationContext context, RequestHeader header, int limit)
+        {
+            context.Execution.StartResponseBudget(limit);
+            if (limit <= 0)
+            {
+                return;
+            }
+            if (m_responseHeaderHook == 0)
+            {
+                Func<RequestHeader, StringTable, ResponseHeader> create = CreateResponse;
+                m_responseHeaderHook = create.Method.DeclaringType == typeof(ServerBase) ? 1 : 2;
+            }
+            if (m_responseHeaderHook == 2)
+            {
+                context.Execution.SetResponseHeaderFactory(this, header);
+            }
+        }
+
         /// <inheritdoc/>
         public override ValueTask<BrowseNextResponse> BrowseNextAsync(
             SecureChannelContext secureChannelContext,
@@ -1383,8 +1404,8 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.nodesToRead,
                         server.OperationLimits.MaxNodesPerRead);
-                    context.Execution.StartResponseBudget(
-                        server.GetResponseByteBudget(request.secureChannelContext));
+                    server.StartResponseBudget(
+                        context, header, server.GetResponseByteBudget(request.secureChannelContext));
 
                     if (server.ServerInternal.TryGetPooledReadHost() is { } pooledRead &&
                         pooledRead.PoolsReadResults)
@@ -1406,7 +1427,8 @@ namespace Opc.Ua.Server
                         {
                             // the response and its header are pooled with the buffer.
                             pooled = buffer.RentResponse(pooledDiagnostics);
-                            pooled.ResponseHeader = server.CreateResponse(header, context, pooled.ResponseHeader);
+                            pooled.ResponseHeader = context.Execution.GetResponseHeader(context) ??
+                                server.CreateResponse(header, context, pooled.ResponseHeader);
                         }
                         catch
                         {
@@ -1429,7 +1451,8 @@ namespace Opc.Ua.Server
                         Results = results,
                         DiagnosticInfos = diagnosticInfos
                     };
-                    response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
+                    response.ResponseHeader = context.Execution.GetResponseHeader(context) ??
+                        server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
                 },
                 readiness: readiness);
@@ -1741,8 +1764,8 @@ namespace Opc.Ua.Server
                 (secureChannelContext, subscriptionAcknowledgements),
                 static async (server, context, header, lifetime, request) =>
                 {
-                    context.Execution.StartResponseBudget(
-                        server.GetResponseByteBudget(request.secureChannelContext));
+                    server.StartResponseBudget(
+                        context, header, server.GetResponseByteBudget(request.secureChannelContext));
                     server.m_logger.PUBLISHRequestHandleRECEIVEDTIMETimestampHhMm(
                         context.SessionId,
                         header.RequestHandle,
@@ -1762,7 +1785,8 @@ namespace Opc.Ua.Server
                     request.subscriptionAcknowledgements = default;
                     PublishResponse response = await publish.ConfigureAwait(false);
 
-                    response.ResponseHeader = server.CreateResponse(header, context);
+                    response.ResponseHeader = context.Execution.GetResponseHeader(context) ??
+                        server.CreateResponse(header, context);
                     return response;
                 });
         }
@@ -2099,8 +2123,8 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.methodsToCall,
                         server.OperationLimits.MaxNodesPerMethodCall);
-                    context.Execution.StartResponseBudget(
-                        server.GetResponseByteBudget(request.secureChannelContext));
+                    server.StartResponseBudget(
+                        context, header, server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
                         await server.ServerInternal.NodeManager.CallAsync(
@@ -2114,7 +2138,8 @@ namespace Opc.Ua.Server
                         Results = results,
                         DiagnosticInfos = diagnosticInfos
                     };
-                    response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
+                    response.ResponseHeader = context.Execution.GetResponseHeader(context) ??
+                        server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
                 });
         }
@@ -3387,6 +3412,7 @@ namespace Opc.Ua.Server
             "CA2213:Disposable fields should be disposed",
             Justification = "Disposed by OnServerStoppingAsync while the server is stopped.")]
         private ServerInternalData? m_serverInternal;
+        private int m_responseHeaderHook;
 
         /// <summary>
         /// The dynamic host bound with the master NodeManager of <see cref="m_serverInternal"/>,

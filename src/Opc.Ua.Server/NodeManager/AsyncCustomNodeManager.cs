@@ -6074,7 +6074,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                operation.SetResult(value, error);
+                responseBytes += SetReadResult(operation, variable, value, error, responseBytesLeft);
 #if DEBUG
                 if (nodeToRead.AttributeId == Attributes.Value)
                 {
@@ -6082,16 +6082,9 @@ namespace Opc.Ua.Server
                 }
 #endif
 
-                if (responseBytesLeft >= 0)
+                if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(
-                        variable?.OmitValueOnResponseOverflow == true
-                            ? ResponseSizeEstimator.OmitInlineValue(value)
-                            : value);
-                    if (responseBytes > responseBytesLeft)
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
 
@@ -6237,6 +6230,21 @@ namespace Opc.Ua.Server
             return value;
         }
 
+        private long SetReadResult(
+            ReadOperation operation, BaseVariableState? variable, in DataValue value, ServiceResult? error, long limit)
+        {
+            if (limit >= 0 && variable?.OmitValueOnResponseOverflow == true &&
+                ServiceResult.IsGoodOrUncertain(error) && StatusCode.IsNotBad(value.StatusCode) &&
+                !value.WrappedValue.IsNull)
+            {
+                operation.SetOptionalResult(value, error, Server.MessageContext, limit);
+                // Even a reduced result retains its DataValue encoding mask.
+                return 1;
+            }
+            operation.SetResult(value, error);
+            return limit >= 0 ? ResponseSizeEstimator.EstimateValue(value) : 0;
+        }
+
         /// <summary>
         /// Reads the values of the variables with an external source with one call of each
         /// provider, and completes their operations in request order.
@@ -6311,16 +6319,12 @@ namespace Opc.Ua.Server
                 value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
 
                 ReadOperation operation = operations.Span[read.Index];
-                operation.SetResult(value, error);
+                responseBytes += SetReadResult(operation, variable, value, error, responseBytesLeft);
+                results[ii] = default;
 
-                if (responseBytesLeft >= 0)
+                if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(
-                        variable.OmitValueOnResponseOverflow ? ResponseSizeEstimator.OmitInlineValue(value) : value);
-                    if (responseBytes > responseBytesLeft)
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
         }
@@ -9236,12 +9240,20 @@ namespace Opc.Ua.Server
 
                 // call the method.
                 var result = new CallMethodResult();
-                operation.SetResult(result, await CallAsync(
+                ServiceResult error = await CallAsync(
                     systemContext,
                     operation.Request,
                     method,
                     result,
-                    cancellationToken).ConfigureAwait(false));
+                    cancellationToken).ConfigureAwait(false);
+                if (method.OnResponseBudgetFallback is { } fallback &&
+                    ServiceResult.IsGoodOrUncertain(error) && !result.OutputArguments.IsEmpty &&
+                    context.Execution.ResponseBytesRemaining >= 0)
+                {
+                    MethodCallResultBuilder.RetainOutputs(
+                        context, operation, result, fallback, Server.MessageContext, m_logger);
+                }
+                operation.SetResult(result, error);
             }
         }
 

@@ -86,6 +86,24 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Releases an optional payload before the next read when the batch cannot retain it.
+        /// Final status and diagnostics are applied by the dispatcher.
+        /// </summary>
+        internal void SetOptionalResult(
+            in DataValue value, ServiceResult? error, IServiceMessageContext messageContext, long limit)
+        {
+            SetResult(value, error);
+            DataValue effective = error != null && error.Code != StatusCodes.Good
+                ? value.WithStatus(error.Code)
+                : value;
+            long cost = ResponseSizeEstimator.InlineCost(effective, messageContext, limit);
+            if (cost > 0)
+            {
+                m_batch.RetainRead(m_batch.Results!, m_index, cost, limit);
+            }
+        }
+
+        /// <summary>
         /// Sets the operation result.
         /// </summary>
         /// <param name="error">The operation result; <c>null</c> or Good for success.</param>

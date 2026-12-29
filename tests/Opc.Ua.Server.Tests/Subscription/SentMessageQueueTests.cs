@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -448,6 +449,94 @@ namespace Opc.Ua.Server.Tests
             // state write, so it must carry the restored next sequence number itself.
             queue.TryDequeueQueued([], hasItemsToPublish: false, out _);
             store.Verify(s => s.StoreFirstUnsentSequenceNumber(21, 13, 12), Times.Once);
+        }
+
+        /// <summary>
+        /// A missing key must not shift eligibility, and a projected replacement must reach
+        /// a remove-then-add mirror before its sequence number becomes available to Republish.
+        /// </summary>
+        [Test]
+        public async Task RestoredProjectionReplacesPayloadBeforeSendStateAsync()
+        {
+            var changes = new DataChangeNotification
+            {
+                MonitoredItems =
+                [
+                    new MonitoredItemNotification { Value = new DataValue(42) },
+                    new MonitoredItemNotification
+                    {
+                        Value = new DataValue(Variant.From(ByteString.From(new byte[4096])))
+                    }
+                ]
+            };
+            NotificationMessage queued = CreateMessage(12);
+            queued.NotificationData = [new ExtensionObject(changes)];
+            NotificationMessage next = CreateMessage(13);
+            next.NotificationData = [new ExtensionObject(changes)];
+            var state = new SubscriptionRetransmissionState
+            {
+                NextSequenceNumber = 14,
+                SentMessages = [CreateMessage(10), queued, next],
+                FirstUnsentSequenceNumber = 11,
+                OptionalNotificationIndices = new Dictionary<uint, ArrayOf<int>> { [11] = [0], [12] = [1], [13] = [0] }
+            };
+            var store = new Mock<ISubscriptionRetransmissionDeltaStore>();
+            Mock<ISubscriptionRetransmissionOmissionStore> sendState =
+                store.As<ISubscriptionRetransmissionOmissionStore>();
+            store.Setup(s => s.LoadRetransmissionStateAsync(22, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<SubscriptionRetransmissionState?>(state));
+            var mirror = new Dictionary<uint, NotificationMessage> { [12] = queued };
+            store.Setup(s => s.StoreRetransmissionStateDelta(
+                    22, 14, It.IsAny<ArrayOf<NotificationMessage>>(), It.IsAny<ArrayOf<uint>>()))
+                .Callback<uint, uint, ArrayOf<NotificationMessage>, ArrayOf<uint>>((_, _, added, removed) =>
+                {
+                    foreach (uint sequence in removed)
+                    {
+                        mirror.Remove(sequence);
+                    }
+                    foreach (NotificationMessage message in added)
+                    {
+                        mirror.Add(message.SequenceNumber, message);
+                    }
+                });
+            NotificationMessage? visibleAtSend = null;
+            IReadOnlyDictionary<uint, ArrayOf<int>>? remaining = null;
+            sendState.Setup(s => s.StoreSendState(22, 14, 13, It.IsAny<IReadOnlyDictionary<uint, ArrayOf<int>>?>()))
+                .Callback<uint, uint, uint, IReadOnlyDictionary<uint, ArrayOf<int>>?>((_, _, _, indices) =>
+                {
+                    visibleAtSend = mirror[12];
+                    remaining = indices;
+                });
+            var queue = new SentMessageQueue(() => 22, 5, store.Object, Mock.Of<ILogger>());
+            await queue.LoadRetransmissionStateAsync(CancellationToken.None).ConfigureAwait(false);
+            var server = new Mock<IServerContext>();
+            server.SetupGet(s => s.MessageContext)
+                .Returns(ServiceMessageContext.Create(NUnitTelemetryContext.Create()));
+            using var context = new OperationContext(Mock.Of<ISession>(), DiagnosticsMasks.None);
+            context.Execution.StartResponseBudget(256);
+            NotificationMessage? selected = queue.TryDequeueQueued(
+                [], false, out _, out NotificationMessageLease? lease, new NotificationBudget(context, server.Object));
+            try
+            {
+                Assert.That(selected, Is.Not.Null);
+                Assert.That(selected.NotificationData[0].TryGetValue(out DataChangeNotification? projected), Is.True);
+                Assert.That(projected!.MonitoredItems[0].Value, Is.EqualTo(new DataValue(42)));
+                Assert.That(projected.MonitoredItems[1].Value.StatusCode,
+                    Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(changes.MonitoredItems[1].Value.WrappedValue.IsNull, Is.False);
+                Assert.That(visibleAtSend, Is.Not.Null);
+                Assert.That(visibleAtSend.IsEqual(selected), Is.True);
+                Assert.That(queue.FindForRepublish(12)!.IsEqual(selected), Is.True);
+                Assert.That(remaining, Is.Not.Null);
+                Assert.That(remaining, Has.Count.EqualTo(1));
+                Assert.That(remaining[13], Has.Count.EqualTo(1));
+                Assert.That(remaining[13][0], Is.Zero);
+            }
+            finally
+            {
+                lease?.Release();
+                queue.Clear();
+            }
         }
 
         private static NotificationMessage CreateMessage(uint sequenceNumber)
