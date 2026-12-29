@@ -676,7 +676,10 @@ namespace Opc.Ua.Server
                         return ServiceResult.Good;
                     }
                     // the session can have changed since the value was read.
+                    // CA2000: the shared context is owned by the item and never disposed by callers.
+#pragma warning disable CA2000
                     OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(item);
+#pragma warning restore CA2000
                     if (source == null)
                     {
                         Queue(context, item, CreateDenial(error), error, ignoreFilters: false, initialValue: false);
