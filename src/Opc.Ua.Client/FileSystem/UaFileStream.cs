@@ -564,6 +564,14 @@ namespace Opc.Ua.Client.FileSystem
 
         private readonly FileTypeClient m_proxy;
         private readonly int m_chunkSize;
+        // CA2213: the lock outlives the dispose by design. A read, write or
+        // dispose that passed the m_disposed check and is already waiting is
+        // released by the dispose and then runs its own finally; disposing
+        // the semaphore as part of disposing would turn that Release into an
+        // ObjectDisposedException and break the idempotence this class
+        // promises for concurrent dispose. SemaphoreSlim holds no
+        // unmanaged resource unless AvailableWaitHandle is used, which it is
+        // not here, so leaving it to the GC is safe.
 #pragma warning disable CA2213
         private readonly SemaphoreSlim m_lock = new(1, 1);
 #pragma warning restore CA2213
