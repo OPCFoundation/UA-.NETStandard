@@ -375,7 +375,8 @@ namespace Opc.Ua.Server
                     ? StatusCodes.BadNotImplemented
                     : operation.Method == null
                         ? StatusCodes.BadMethodInvalid
-                        : ValidateExecutable(context, operation.Method);
+                        : await ValidateExecutableAsync(context, operation.Method, cancellationToken)
+                            .ConfigureAwait(false);
                 if (ServiceResult.IsBad(access))
                 {
                     operation.SetError(access);
@@ -668,7 +669,6 @@ namespace Opc.Ua.Server
                 return;
             }
             double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
-                context,
                 allowed.ConvertAll(entry =>
                     (entry.Operation.Handle!, entry.Operation.Request.ItemToMonitor.AttributeId)),
                 cancellationToken).ConfigureAwait(false);
@@ -809,10 +809,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The MinimumSamplingInterval of the nodes whose Value is monitored, or
         /// <see cref="MinimumSamplingIntervals.Indeterminate"/> for another attribute and when the
-        /// provider does not tell it.
+        /// provider does not tell it. It limits the item whether or not the user may read it.
         /// </summary>
         private async ValueTask<double[]> GetMinimumSamplingIntervalsAsync(
-            OperationContext context,
             List<(NodeHandle Handle, uint AttributeId)> nodes,
             CancellationToken cancellationToken)
         {
@@ -852,10 +851,12 @@ namespace Opc.Ua.Server
             }
             try
             {
+                using var context = OperationContext.CreateServerInitiated();
                 await ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // the minimum of the server applies, as for a node without the attribute.
                 m_logger.MinimumSamplingIntervalNotRead(exception);
                 return intervals;
@@ -1066,7 +1067,6 @@ namespace Opc.Ua.Server
                 return;
             }
             double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
-                context,
                 allowed.ConvertAll(entry => (
                     entry.Operation.MonitoredItem.ManagerHandle!,
                     ((DataChangeMonitoredItem)entry.Operation.MonitoredItem).AttributeId)),
@@ -1515,23 +1515,32 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Whether the user may run the method, as the in-memory tier checks it.
         /// </summary>
-        private ServiceResult ValidateExecutable(OperationContext context, MethodState method)
+        private async ValueTask<ServiceResult> ValidateExecutableAsync(
+            OperationContext context,
+            MethodState method,
+            CancellationToken cancellationToken)
         {
             ServerSystemContext systemContext = context.Execution.GetSystemContext(
                 context, m_context.DefaultSystemContext);
-            ServiceResult result = ReadFlag(Attributes.Executable, StatusCodes.BadNotExecutable);
+            ServiceResult result = await ReadFlagAsync(Attributes.Executable, StatusCodes.BadNotExecutable)
+                .ConfigureAwait(false);
             return ServiceResult.IsBad(result)
                 ? result
-                : ReadFlag(Attributes.UserExecutable, StatusCodes.BadUserAccessDenied);
+                : await ReadFlagAsync(Attributes.UserExecutable, StatusCodes.BadUserAccessDenied)
+                    .ConfigureAwait(false);
 
-            ServiceResult ReadFlag(uint attributeId, StatusCode denied)
+            async ValueTask<ServiceResult> ReadFlagAsync(uint attributeId, StatusCode denied)
             {
-                var value = new DataValue();
-                ServiceResult read = method.ReadAttribute(
-                    systemContext, attributeId, default, QualifiedName.Null, ref value);
+                (ServiceResult read, DataValue value) = await method.ReadAttributeAsync(
+                    systemContext, attributeId, default, QualifiedName.Null, new DataValue(), cancellationToken)
+                    .ConfigureAwait(false);
                 if (ServiceResult.IsBad(read))
                 {
                     return read;
+                }
+                if (StatusCode.IsBad(value.StatusCode))
+                {
+                    return value.StatusCode;
                 }
                 return value.WrappedValue.TryGetValue(out bool allowed) && allowed ? ServiceResult.Good : denied;
             }

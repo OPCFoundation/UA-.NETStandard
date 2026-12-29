@@ -933,8 +933,9 @@ namespace Opc.Ua.Server
         /// Specifies the AccessRestrictions that apply to a Node.
         /// </summary>
         /// <remarks>
-        /// A value that is set, also <see cref="AccessRestrictionType.None"/>, replaces the default
-        /// of the namespace. The default applies to a node whose metadata does not set the property.
+        /// For the nodes of an <see cref="INodeProvider"/> a value that is set, also
+        /// <see cref="AccessRestrictionType.None"/>, replaces the default of the namespace. The default
+        /// applies to a node whose metadata does not set the property.
         /// </remarks>
         public AccessRestrictionType AccessRestrictions
         {
@@ -986,21 +987,24 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Returns the metadata with the defaults the namespace of the node configures; this
-        /// object, which its node manager may share between requests, is not changed.
+        /// object, which its node manager may share between requests, is not changed. Default
+        /// AccessRestrictions are left out when the node has its own, also those its metadata came with.
         /// </summary>
         internal NodeMetadata WithNamespaceDefaults(in NamespaceDefaultPermissions defaults)
         {
-            if (!defaults.HasDefaultAccessRestrictions &&
+            AccessRestrictionType restrictions = HasAccessRestrictions
+                ? AccessRestrictionType.None
+                : defaults.HasDefaultAccessRestrictions
+                    ? defaults.DefaultAccessRestrictions
+                    : DefaultAccessRestrictions;
+            if (restrictions == DefaultAccessRestrictions &&
                 !defaults.HasDefaultRolePermissions &&
                 !defaults.HasDefaultUserRolePermissions)
             {
                 return this;
             }
             var copy = (NodeMetadata)MemberwiseClone();
-            if (defaults.HasDefaultAccessRestrictions && !HasAccessRestrictions)
-            {
-                copy.DefaultAccessRestrictions = defaults.DefaultAccessRestrictions;
-            }
+            copy.DefaultAccessRestrictions = restrictions;
             if (defaults.HasDefaultRolePermissions)
             {
                 copy.DefaultRolePermissions = defaults.DefaultRolePermissions;

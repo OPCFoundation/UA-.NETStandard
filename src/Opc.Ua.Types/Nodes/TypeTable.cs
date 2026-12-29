@@ -901,40 +901,51 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Adds a type whose owner does not register it, for the types that derive from it: it leaves
-        /// the table with the last of them. A type the table knows stays as it is.
+        /// Finds the supertype of a type that is about to be registered, and first adds the types its
+        /// owner does not register: such a type leaves the table with the last one that derives from it.
+        /// The table keeps the supertype until the registration has taken effect, so other changes in
+        /// the meantime do not remove it.
         /// </summary>
-        /// <param name="typeId">The type.</param>
-        /// <param name="superTypeId">Its supertype, which the table knows.</param>
-        /// <param name="browseName">The name of a ReferenceType, or null.</param>
-        internal void AddBorrowedType(NodeId typeId, NodeId superTypeId, QualifiedName browseName)
+        /// <param name="knownTypeId">The first supertype the table should know.</param>
+        /// <param name="types">
+        /// The types that lead from there to the supertype, each with the name of a ReferenceType, or
+        /// null. Those the table knows stay as they are.
+        /// </param>
+        /// <param name="borrowed">
+        /// Lets the table remove the supertype once it is disposed. Null for a type whose owner
+        /// registers it.
+        /// </param>
+        /// <returns><c>false</c> when the table does not know <paramref name="knownTypeId"/>.</returns>
+        internal bool TryBorrow(
+            NodeId knownTypeId,
+            IEnumerable<(NodeId TypeId, QualifiedName ReferenceTypeName)> types,
+            out IDisposable? borrowed)
         {
+            borrowed = null;
             lock (m_lock)
             {
-                if (m_nodes.ContainsKey(typeId))
+                if (knownTypeId.IsNull || !m_nodes.ContainsKey(knownTypeId))
                 {
-                    return;
+                    return false;
                 }
-                AddSubtype(
-                    typeId,
-                    superTypeId,
-                    browseName.IsNull || m_referenceTypes.ContainsKey(browseName) ? default : browseName);
-                m_nodes[typeId].IsBorrowed = true;
-            }
-        }
-
-        /// <summary>
-        /// Removes a borrowed type that no type derives from, because the registration of the one it
-        /// was added for failed.
-        /// </summary>
-        internal void ReleaseBorrowedType(NodeId typeId)
-        {
-            lock (m_lock)
-            {
-                if (!m_publicationPending && m_nodes.TryGetValue(typeId, out TypeInfo? typeInfo))
+                NodeId superTypeId = knownTypeId;
+                foreach ((NodeId typeId, QualifiedName browseName) in types)
                 {
-                    RemoveUnusedBorrowed(typeInfo);
+                    if (!m_nodes.ContainsKey(typeId))
+                    {
+                        AddSubtype(
+                            typeId,
+                            superTypeId,
+                            browseName.IsNull || m_referenceTypes.ContainsKey(browseName) ? default : browseName);
+                        m_nodes[typeId].IsBorrowed = true;
+                    }
+                    superTypeId = typeId;
                 }
+                if (m_nodes[superTypeId].IsBorrowed)
+                {
+                    borrowed = new BorrowedType(this, m_storage, superTypeId);
+                }
+                return true;
             }
         }
 
@@ -943,19 +954,84 @@ namespace Opc.Ua
         /// </summary>
         private void DetachFrom(TypeInfo? superType, NodeId typeId)
         {
+            superType?.RemoveSubType(typeId);
+            // a type that was removed still links its subtypes to its supertypes.
+            while (superType is { Deleted: true })
+            {
+                superType = superType.SuperType;
+            }
             if (superType != null)
             {
-                superType.RemoveSubType(typeId);
                 RemoveUnusedBorrowed(superType);
             }
         }
 
         private void RemoveUnusedBorrowed(TypeInfo typeInfo)
         {
-            if (typeInfo is { IsBorrowed: true, Deleted: false, SubTypes: null })
+            if (typeInfo is { IsBorrowed: true, Deleted: false, SubTypes: null } &&
+                !m_storage.IsKept(typeInfo.NodeId) &&
+                !HasSubtypes(typeInfo.NodeId))
             {
                 RemoveRegistration(typeInfo.NodeId);
             }
+        }
+
+        /// <summary>
+        /// Whether any type derives from another one, also through types that were removed.
+        /// </summary>
+        private bool HasSubtypes(NodeId typeId)
+        {
+            foreach (TypeInfo typeInfo in m_nodes.Values)
+            {
+                if (typeInfo.IsTypeOf(typeId))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Keeps a type of <see cref="TryBorrow"/> in the table until it is disposed.
+        /// </summary>
+        private sealed class BorrowedType : IDisposable
+        {
+            /// <summary>
+            /// Keeps the type; the caller holds the storage lock.
+            /// </summary>
+            public BorrowedType(TypeTable table, Storage storage, NodeId typeId)
+            {
+                m_table = table;
+                m_storage = storage;
+                m_typeId = typeId;
+                storage.Keep(typeId);
+            }
+
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref m_storage, null) is not { } storage)
+                {
+                    return;
+                }
+                lock (storage.Gate)
+                {
+                    storage.Release(m_typeId);
+                }
+                // a staging table can share the storage of the serving one by now.
+                lock (m_table.m_lock)
+                {
+                    if (!m_table.m_publicationPending &&
+                        m_table.m_nodes.TryGetValue(m_typeId, out TypeInfo? typeInfo))
+                    {
+                        m_table.RemoveUnusedBorrowed(typeInfo);
+                    }
+                }
+            }
+
+            private readonly TypeTable m_table;
+            private readonly NodeId m_typeId;
+            private Storage? m_storage;
         }
 
         /// <summary>
@@ -966,7 +1042,7 @@ namespace Opc.Ua
             public bool Deleted;
 
             /// <summary>
-            /// Whether the type is in the table for its subtypes only; see <see cref="AddBorrowedType"/>.
+            /// Whether the type is in the table for its subtypes only; see <see cref="TryBorrow"/>.
             /// </summary>
             public bool IsBorrowed;
 

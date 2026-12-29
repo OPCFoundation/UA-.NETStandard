@@ -540,6 +540,31 @@ namespace Opc.Ua
             /// <summary>Indicates that another live storage handle shares the registration graph.</summary>
             internal bool IsShared => m_graph.HasOtherOwner(this);
 
+            /// <summary>
+            /// Keeps a borrowed type that has no subtypes yet. The caller holds the gate.
+            /// </summary>
+            internal void Keep(NodeId typeId)
+            {
+                m_kept ??= [];
+                m_kept[typeId] = m_kept.TryGetValue(typeId, out int count) ? count + 1 : 1;
+            }
+
+            /// <summary>Ends one <see cref="Keep"/>. The caller holds the gate.</summary>
+            internal void Release(NodeId typeId)
+            {
+                if (m_kept!.TryGetValue(typeId, out int count) && count > 1)
+                {
+                    m_kept[typeId] = count - 1;
+                }
+                else
+                {
+                    m_kept.Remove(typeId);
+                }
+            }
+
+            /// <summary>Whether a borrowed type is kept without subtypes. The caller holds the gate.</summary>
+            internal bool IsKept(NodeId typeId) => m_kept?.ContainsKey(typeId) == true;
+
             /// <summary>Checks whether this storage still uses the specified graph.</summary>
             /// <param name="graph">The graph to check.</param>
             internal bool UsesGraph(RegistrationGraph graph) => ReferenceEquals(m_graph, graph);
@@ -569,6 +594,12 @@ namespace Opc.Ua
             }
 
             private RegistrationGraph m_graph;
+
+            /// <summary>
+            /// The borrowed types something is about to derive from. They are not part of the graph, which a
+            /// publication replaces.
+            /// </summary>
+            private NodeIdDictionary<int>? m_kept;
 
             /// <summary>Identifies the current canonical graph revision.</summary>
             internal long Revision;

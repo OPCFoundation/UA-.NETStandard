@@ -1546,6 +1546,9 @@ failed node does not prevent the remaining nodes from being flushed. Provider ba
 `RejectedSampleCount`. Failure warnings are limited to one per 30 seconds per sink; counters are never rate-limited.
 Unexpected consumer termination remains an explicit error, and later discarded samples are still counted.
 
+Values and events captured while a node manager is activated wait in the queue until it becomes part of the address
+space. When the activation fails, they are dropped, so a failed reload leaves nothing in the historian.
+
 Each capture pump owns one consumer task and a bounded channel; it does not spawn work per sample. Disposal closes
 the writer and drains the consumer for up to five seconds. A timeout cancels the pump and surfaces an error without
 starting further provider calls. An already-running provider must cooperate with cancellation; the framework cannot

@@ -665,15 +665,7 @@ namespace Opc.Ua.Server
             internal ValueTask AdjustHistorianNodesAsync(AsyncCustomNodeManager? nodeManager)
             {
                 return m_historianRegistry?.AdjustNodesAsync(
-                    async node =>
-                    {
-                        if (nodeManager != null)
-                        {
-                            _ = await nodeManager.AddressSpace
-                                .AddNodeAsync(node, new AddNodeOptions { EmitModelChange = false })
-                                .ConfigureAwait(false);
-                        }
-                    },
+                    nodeManager?.AddressSpace,
                     (nodeId, exception) => Telemetry
                         .CreateLogger<StagedHistorianProviderRegistry>()
                         .StagedHistorianNodeNotAdjusted(exception, nodeId)) ?? default;

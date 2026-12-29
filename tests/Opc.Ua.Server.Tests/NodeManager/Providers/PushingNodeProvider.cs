@@ -12,11 +12,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     /// <summary>
     /// A raw provider with one variable that reports its values to the monitored items itself.
     /// </summary>
-    public sealed class PushingNodeProvider : IMonitoringNodeProvider
+    public sealed class PushingNodeProvider(string namespaceUri = PushingNodeProvider.NamespaceUri)
+        : IMonitoringNodeProvider
     {
         public const string NamespaceUri = "urn:opcfoundation.org:tests:providers:pushing";
 
-        public ArrayOf<string> NamespaceUris => [NamespaceUri];
+        public ArrayOf<string> NamespaceUris => [namespaceUri];
+
+        /// <summary>Completes when the provider is stopped.</summary>
+        public Task Stopped => m_stopped.Task;
 
         /// <summary>The variable.</summary>
         public NodeId Sensor { get; private set; }
@@ -82,13 +86,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public ValueTask StartAsync(
             INodeProviderContext context, ExternalReferences references, CancellationToken cancellationToken)
         {
-            Sensor = new NodeId("Sensor", (ushort)context.NamespaceUris.GetIndexOrAppend(NamespaceUri));
+            Sensor = new NodeId("Sensor", (ushort)context.NamespaceUris.GetIndexOrAppend(namespaceUri));
             RangeId = new NodeId("Sensor.EURange", Sensor.NamespaceIndex);
             return default;
         }
 
         public ValueTask StopAsync(CancellationToken cancellationToken)
         {
+            m_stopped.TrySetResult(true);
             return default;
         }
 
@@ -249,5 +254,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_items = new();
+        private readonly TaskCompletionSource<bool> m_stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

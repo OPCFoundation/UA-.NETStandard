@@ -3933,19 +3933,10 @@ namespace Opc.Ua.Server
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            NodeId borrowedTypeId = await BorrowSuperTypeAsync(activeNode, cancellationToken).ConfigureAwait(false);
-            try
+            using (await BorrowSuperTypeAsync(activeNode, cancellationToken).ConfigureAwait(false))
             {
                 addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
                 IndexPredefinedNode(activeNode, registration.ReservedNodeId);
-            }
-            finally
-            {
-                if (!borrowedTypeId.IsNull)
-                {
-                    // leaves the type tree again when the node is not registered.
-                    Server.TypeTree.ReleaseBorrowedType(borrowedTypeId);
-                }
             }
             return activeNode;
         }
@@ -3955,14 +3946,14 @@ namespace Opc.Ua.Server
         /// accepts only a type whose supertype it knows.
         /// </summary>
         /// <returns>
-        /// The supertype for <see cref="TypeTable.ReleaseBorrowedType"/>, or a null NodeId when the type
-        /// tree knows it already.
+        /// Keeps the supertype in the type tree until it is disposed: do that once the type is
+        /// registered. Null when there is nothing to keep.
         /// </returns>
-        private async ValueTask<NodeId> BorrowSuperTypeAsync(NodeState node, CancellationToken cancellationToken)
+        private async ValueTask<IDisposable?> BorrowSuperTypeAsync(NodeState node, CancellationToken cancellationToken)
         {
             if (node is not BaseTypeState type)
             {
-                return NodeId.Null;
+                return null;
             }
             // the supertypes of this node manager are registered with the type.
             for (int depth = 0;
@@ -3971,14 +3962,11 @@ namespace Opc.Ua.Server
             {
                 type = superType;
             }
-            if (type.SuperTypeId.IsNull || Server.TypeTree.IsKnown(type.SuperTypeId))
-            {
-                return NodeId.Null;
-            }
-            await ProviderTypeHierarchy
-                .AddToTypeTreeAsync(Server, type.SuperTypeId, cancellationToken)
-                .ConfigureAwait(false);
-            return type.SuperTypeId;
+            return type.SuperTypeId.IsNull
+                ? null
+                : await ProviderTypeHierarchy
+                    .AddToTypeTreeAsync(Server, type.SuperTypeId, cancellationToken)
+                    .ConfigureAwait(false);
         }
 
         /// <summary>

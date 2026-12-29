@@ -184,7 +184,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// A method of another node manager can decide per user whether it is executable.
+        /// A method of another node manager can decide per user whether it is executable, also with a
+        /// middleware.
         /// </summary>
         [Test]
         public async Task HostAsksAForeignMethodWhetherItIsExecutableAsync()
@@ -194,6 +195,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             NodeId add = CallbackId("Add");
             var method = (MethodState)(await m_server.CurrentInstance.NodeManager
                 .FindNodeInAddressSpaceAsync(add).ConfigureAwait(false))!;
+            (AttributeMiddleware Middleware, StatusCode Status)[] refusals =
+            [
+                (Refuse(Attributes.UserExecutable), StatusCodes.BadUserAccessDenied),
+                (Refuse(Attributes.Executable), StatusCodes.BadNotExecutable)
+            ];
             raw.Refer("Tools", ReferenceTypeIds.HasComponent, add);
             raw.ForgetReceived();
             try
@@ -217,6 +223,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
                 method.OnReadExecutable = null;
                 method.OnReadUserExecutable = null;
+                foreach ((AttributeMiddleware middleware, StatusCode status) in refusals)
+                {
+                    method.UseMiddleware(middleware);
+                    CallMethodResult refused = await CallAsync(tools, add).ConfigureAwait(false);
+                    Assert.That(refused.StatusCode, Is.EqualTo(status));
+                    method.RemoveMiddleware(middleware);
+                }
+                Assert.That(raw.Received, Is.Empty);
+
                 await CallAsync(tools, add).ConfigureAwait(false);
                 Assert.That(raw.Received, Has.Count.EqualTo(1));
             }
@@ -224,8 +239,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 method.OnReadExecutable = null;
                 method.OnReadUserExecutable = null;
+                foreach ((AttributeMiddleware middleware, _) in refusals)
+                {
+                    method.RemoveMiddleware(middleware);
+                }
                 await raw.RemoveReferenceAsync(tools, ReferenceTypeIds.HasComponent, false, add, default)
                     .ConfigureAwait(false);
+            }
+
+            static AttributeMiddleware Refuse(uint attributeId)
+            {
+                return AttributeMiddleware.TransformRead(
+                    attributeId,
+                    (in AttributeAccess access, ref DataValue value) => value = new DataValue(Variant.From(false)));
             }
         }
 
@@ -808,6 +834,129 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The values and events a node manager reports while it is activated reach the historian when
+        /// it is published. Those of a replacement that fails do not.
+        /// </summary>
+        [Test]
+        public async Task HistoryOfAnActivationIsWrittenWhenItIsPublishedAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var historian = new InMemoryHistorianProvider();
+            NodeId level = default;
+            NodeId notifier = default;
+            LifecycleResult result = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Add(CreateFactory(1.0, fails: false))], timeout.Token).ConfigureAwait(false);
+            try
+            {
+                await ExpectAsync(1.0).ConfigureAwait(false);
+
+                Assert.That(
+                    async () => await m_server.NodeManagerLifecycle.ApplyAsync(
+                        [
+                            LifecycleChange.Remove(result.Registrations[0].Slot),
+                            LifecycleChange.Add(CreateFactory(2.0, fails: true))
+                        ],
+                        timeout.Token).ConfigureAwait(false),
+                    Throws.Exception);
+
+                result = await m_server.NodeManagerLifecycle.ApplyAsync(
+                    [
+                        LifecycleChange.Remove(result.Registrations[0].Slot),
+                        LifecycleChange.Add(CreateFactory(3.0, fails: false))
+                    ],
+                    timeout.Token).ConfigureAwait(false);
+                await ExpectAsync(1.0, 3.0).ConfigureAwait(false);
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(result.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+
+            IAsyncNodeManagerFactory CreateFactory(double value, bool fails)
+            {
+                return new FluentNodeManagerFactory(
+                    definition => definition.ConfigureFluent(
+                        (nodes, cancellationToken) => ConfigureAsync(nodes, value, fails, cancellationToken)),
+                    "urn:opcfoundation.org:tests:providers:capturedhistory");
+            }
+
+            async ValueTask ConfigureAsync(
+                INodeManagerBuilder nodes, double value, bool fails, CancellationToken cancellationToken)
+            {
+                var options = new HistorianCaptureOptions { BatchTarget = 1 };
+                BaseVariableState variable = nodes.AddVariable<double>("Level").Node;
+                var source = (BaseObjectState)nodes.AddFolder("Notifier").Node;
+                level = variable.NodeId;
+                notifier = source.NodeId;
+                HistorianBuilder builder = new HistorianBuilder(((ServerSystemContext)nodes.Context).Server)
+                    .UseProvider(historian);
+                builder.Historize(variable, systemContext: nodes.Context, captureOptions: options);
+                await builder.HistorizeEventsAsync(
+                    source,
+                    nodes.Context,
+                    capabilities: HistorianNodeCapabilities.EventReadWrite,
+                    captureOptions: options,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                variable.Value = Variant.From(value);
+                variable.Timestamp = DateTimeUtc.Now;
+                variable.ClearChangeMasks(nodes.Context, false);
+                var reported = new BaseEventState(null);
+                reported.Initialize(nodes.Context, source, EventSeverity.Medium, new LocalizedText("Reported"));
+                source.ReportEvent(nodes.Context, reported);
+                if (fails)
+                {
+                    // enough to write it.
+                    await Task.Delay(300, cancellationToken).ConfigureAwait(false);
+                    throw new InvalidOperationException("The configuration fails.");
+                }
+            }
+
+            async Task ExpectAsync(params double[] expected)
+            {
+                List<double> values;
+                int events;
+                do
+                {
+                    await Task.Delay(20, timeout.Token).ConfigureAwait(false);
+                    (values, events) = await ReadAsync().ConfigureAwait(false);
+                }
+                while (!values.Contains(expected[^1]) || events < expected.Length);
+                Assert.That(values, Is.EqualTo(expected));
+                Assert.That(events, Is.EqualTo(expected.Length));
+            }
+
+            async Task<(List<double> Values, int Events)> ReadAsync()
+            {
+                using OperationContext operation = CreateContext(RequestType.HistoryRead);
+                var context = new HistorianOperationContext(
+                    m_server.CurrentInstance.DefaultSystemContext, operation, null, HistoryUpdateType.Insert);
+                DateTimeUtc start = DateTime.UtcNow.AddHours(-1);
+                DateTimeUtc end = DateTime.UtcNow.AddHours(1);
+                HistorianPage<HistoricalDataValue> values = await historian.ReadRawAsync(
+                    context,
+                    new HistorianRawReadRequest { NodeId = level, StartTime = start, EndTime = end, IsForward = true },
+                    default,
+                    timeout.Token).ConfigureAwait(false);
+                HistorianPage<HistorianEventRecord> events = await historian.ReadEventsAsync(
+                    context,
+                    new HistorianEventReadRequest
+                    {
+                        NodeId = notifier,
+                        StartTime = start,
+                        EndTime = end,
+                        IsForward = true,
+                        Filter = new EventFilter()
+                    },
+                    default,
+                    timeout.Token).ConfigureAwait(false);
+                return ([.. values.Values.ToList().Select(value => Value(value.Value))], events.Values.Count);
+            }
+        }
+
+        /// <summary>
         /// The application sets the capabilities of the nodes while a node manager is activated. Those
         /// stay, so what the node manager shows of them has to be the same.
         /// </summary>
@@ -816,6 +965,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             using var historian = new InMemoryHistorianProvider();
+            NodeId unknownType = new("UnknownEventType", 0);
             DateTimeUtc start = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var stagedData = new HistorianNodeCapabilities { Definition = "staged", MaxTimeInterval = 10 };
             var data = new HistorianNodeCapabilities
@@ -828,8 +978,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             var events = new HistorianNodeCapabilities
             {
                 ReadEventHistory = true,
-                EventTypes = [ObjectTypeIds.SystemEventType],
+                EventTypes = [ObjectTypeIds.SystemEventType, ObjectTypeIds.DeviceFailureEventType, unknownType],
                 StartOfArchive = start
+            };
+            var stagedEvents = new HistorianNodeCapabilities
+            {
+                ReadEventHistory = true,
+                UpdateEvent = true,
+                EventTypes = [ObjectTypeIds.AuditEventType, ObjectTypeIds.SystemEventType]
             };
             BaseVariableState level = null!;
             BaseVariableState plain = null!;
@@ -867,16 +1023,46 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 DataValue archive = await ReadValueAsync(eventConfiguration.StartOfArchive!.NodeId)
                     .ConfigureAwait(false);
                 Assert.That(archive.WrappedValue, Is.EqualTo(Variant.From(start)));
+                ArrayOf<ReferenceDescription> eventTypes = await BrowseAsync(
+                    eventConfiguration.EventTypes!.NodeId, BrowseDirection.Forward).ConfigureAwait(false);
                 Assert.That(
-                    eventConfiguration.EventTypes!.ReferenceExists(
-                        ReferenceTypeIds.Organizes, false, ObjectTypeIds.SystemEventType),
+                    eventTypes.ToList()
+                        .Where(reference => reference.ReferenceTypeId == ReferenceTypeIds.Organizes)
+                        .Select(reference => reference.NodeId),
+                    Is.EquivalentTo(
+                        new ExpandedNodeId[] { ObjectTypeIds.SystemEventType, ObjectTypeIds.DeviceFailureEventType }));
+                Assert.That(
+                    eventConfiguration.EventTypes.ReferenceExists(ReferenceTypeIds.Organizes, false, unknownType),
                     Is.True);
+                await ExpectListedAsync(ObjectTypeIds.SystemEventType, ObjectTypeIds.DeviceFailureEventType)
+                    .ConfigureAwait(false);
             }
             finally
             {
                 await m_server.NodeManagerLifecycle
                     .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
                     .ConfigureAwait(false);
+            }
+            await ExpectListedAsync().ConfigureAwait(false);
+
+            // the event types refer back to the configuration that lists them.
+            async Task ExpectListedAsync(params NodeId[] listed)
+            {
+                foreach (NodeId eventType in new[]
+                {
+                    ObjectTypeIds.AuditEventType,
+                    ObjectTypeIds.SystemEventType,
+                    ObjectTypeIds.DeviceFailureEventType
+                })
+                {
+                    ArrayOf<ReferenceDescription> references = await BrowseAsync(
+                        eventType, BrowseDirection.Inverse).ConfigureAwait(false);
+                    Assert.That(
+                        references.ToList().Exists(
+                            reference => reference.NodeId == eventConfiguration.EventTypes!.NodeId),
+                        Is.EqualTo(listed.Contains(eventType)),
+                        eventType.ToString());
+                }
             }
 
             async ValueTask ConfigureAsync(INodeManagerBuilder nodes, CancellationToken cancellationToken)
@@ -893,7 +1079,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 dataConfiguration = (HistoricalDataConfigurationState)level.FindChild(
                     nodes.Context, QualifiedName.From(BrowseNames.HAConfiguration))!;
                 eventConfiguration = (await builder.HistorizeEventsAsync(
-                    notifier, nodes.Context, cancellationToken: cancellationToken).ConfigureAwait(false))!;
+                    notifier, nodes.Context, capabilities: stagedEvents, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false))!;
                 // without capabilities the variable shows the ones the historian has by default.
                 builder.Historize(plain, systemContext: nodes.Context, autoCapture: false);
                 historian.SetCapabilities(level.NodeId, data);

@@ -26,13 +26,18 @@ namespace Opc.Ua.Server.Historian
         /// <param name="cleanupStarted">
         /// Invoked when the provider consumer exceeds the shutdown deadline and remains active.
         /// </param>
+        /// <param name="published">
+        /// Completes when the node manager of the notifier is published, or with <c>false</c> when it is
+        /// given up. The events wait for it. Null for a node manager that is part of the server.
+        /// </param>
         public HistorianEventCapture(
             IServerInternal server,
             IHistorianProvider provider,
             HistorianNodeCapabilities capabilities,
             HistorianCaptureOptions? options = null,
             TimeProvider? timeProvider = null,
-            Action<Task>? cleanupStarted = null)
+            Action<Task>? cleanupStarted = null,
+            Task<bool>? published = null)
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_provider = provider as IHistorianEventProvider ??
@@ -56,7 +61,7 @@ namespace Opc.Ua.Server.Historian
             {
                 CancellationToken shutdownToken = m_shutdownCts.Token;
                 m_consumer = Task.Run(
-                    () => ConsumeAsync(shutdownToken));
+                    () => ConsumeAsync(published, shutdownToken));
             }
             catch
             {
@@ -184,6 +189,7 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         private ValueTask DisposeCoreAsync(TaskCompletionSource<bool> completion)
         {
+            m_closing.TrySetResult(true);
             return HistorianCaptureSink.CompleteDisposalAsync(
                 m_channel.Writer, m_consumer, m_shutdownCts, m_timeProvider, completion,
                 m_logger.HistorianEventCaptureConsumerDidNotDrain,
@@ -288,10 +294,16 @@ namespace Opc.Ua.Server.Historian
             };
         }
 
-        private async Task ConsumeAsync(CancellationToken cancellationToken)
+        private async Task ConsumeAsync(Task<bool>? published, CancellationToken cancellationToken)
         {
             try
             {
+                if (!await HistorianCaptureSink.WaitForPublicationAsync(published, m_closing.Task)
+                    .ConfigureAwait(false))
+                {
+                    m_channel.Writer.TryComplete();
+                    return;
+                }
                 while (await m_channel.Reader.WaitToReadAsync(
                     cancellationToken).ConfigureAwait(false))
                 {
@@ -657,6 +669,7 @@ namespace Opc.Ua.Server.Historian
         private readonly CancellationTokenSource m_shutdownCts;
         private readonly Task m_consumer;
         private readonly Action<Task>? m_cleanupStarted;
+        private readonly TaskCompletionSource<bool> m_closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Lock m_disposalLock = new();
         private TaskCompletionSource<bool>? m_disposalFinished;
         private long m_droppedEvents;

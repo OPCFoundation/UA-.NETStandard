@@ -1193,7 +1193,7 @@ namespace Opc.Ua.Server
                             out bool required))
                     {
                         PublishObservedValue(context, notifications, diagnostics, value, error, required);
-                        QueueDroppedDenial();
+                        QueueKeptReportsLocked();
 
                         notificationCount++;
 
@@ -1365,6 +1365,8 @@ namespace Opc.Ua.Server
                 return;
             }
 
+            // nothing follows the end of the node.
+            m_staged?.ForgetKept();
             DataValue value = CreateNodeIdUnknownValue();
             var error = new ServiceResult(StatusCodes.BadNodeIdUnknown);
 

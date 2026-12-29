@@ -70,12 +70,17 @@ namespace Opc.Ua.Server.Historian
         /// <param name="cleanupStarted">
         /// Invoked when the provider consumer exceeds the shutdown deadline and remains active.
         /// </param>
+        /// <param name="published">
+        /// Completes when the node manager of the variables is published, or with <c>false</c> when it
+        /// is given up. The samples wait for it. Null for a node manager that is part of the server.
+        /// </param>
         public HistorianCaptureSink(
             IHistorianProvider provider,
             ServerSystemContext systemContext,
             HistorianCaptureOptions? options = null,
             TimeProvider? timeProvider = null,
-            Action<Task>? cleanupStarted = null)
+            Action<Task>? cleanupStarted = null,
+            Task<bool>? published = null)
         {
             m_provider = provider ?? throw new ArgumentNullException(nameof(provider));
             if (provider is not IHistorianBulkInsertProvider and
@@ -100,7 +105,7 @@ namespace Opc.Ua.Server.Historian
             try
             {
                 CancellationToken shutdownToken = m_shutdownCts.Token;
-                m_consumer = Task.Run(() => ConsumeAsync(shutdownToken));
+                m_consumer = Task.Run(() => ConsumeAsync(published, shutdownToken));
             }
             catch
             {
@@ -204,6 +209,7 @@ namespace Opc.Ua.Server.Historian
                 return;
             }
             m_channel.Writer.TryComplete();
+            m_closing.TrySetResult(true);
             try
             {
                 m_shutdownCts.Cancel();
@@ -265,6 +271,24 @@ namespace Opc.Ua.Server.Historian
                 SingleWriter = false,
                 AllowSynchronousContinuations = false
             };
+        }
+
+        /// <summary>
+        /// Waits until the node manager whose nodes are captured is published. Until then a node
+        /// manager it replaces can still use the historian, and keeps it unchanged if the activation
+        /// fails.
+        /// </summary>
+        /// <param name="published">The publication; null when there is none to wait for.</param>
+        /// <param name="closing">Completes when the capture ends.</param>
+        /// <returns><c>false</c> when the capture ended without a publication, so its queue is of no use.</returns>
+        internal static async ValueTask<bool> WaitForPublicationAsync(Task<bool>? published, Task closing)
+        {
+            if (published == null)
+            {
+                return true;
+            }
+            await Task.WhenAny(published, closing).ConfigureAwait(false);
+            return published.IsCompleted && await published.ConfigureAwait(false);
         }
 
         /// <summary>
@@ -358,6 +382,7 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         private ValueTask DisposeCoreAsync(TaskCompletionSource<bool> completion)
         {
+            m_closing.TrySetResult(true);
             return CompleteDisposalAsync(
                 m_channel.Writer, m_consumer, m_shutdownCts, m_timeProvider, completion,
                 m_logger is null ? null : m_logger.HistorianCaptureSinkConsumerDidNotDrainWithin5s,
@@ -394,10 +419,15 @@ namespace Opc.Ua.Server.Historian
         }
 #endif
 
-        private async Task ConsumeAsync(CancellationToken ct)
+        private async Task ConsumeAsync(Task<bool>? published, CancellationToken ct)
         {
             try
             {
+                if (!await WaitForPublicationAsync(published, m_closing.Task).ConfigureAwait(false))
+                {
+                    m_channel.Writer.TryComplete();
+                    return;
+                }
                 while (await m_channel.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
                 {
                     // Drain up to BatchTarget items, waiting up to
@@ -630,6 +660,7 @@ namespace Opc.Ua.Server.Historian
         private readonly CancellationTokenSource m_shutdownCts;
         private readonly TimeProvider m_timeProvider;
         private readonly Action<Task>? m_cleanupStarted;
+        private readonly TaskCompletionSource<bool> m_closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Lock m_disposalLock = new();
         private TaskCompletionSource<bool>? m_disposalFinished;
         private long m_droppedSamples;
