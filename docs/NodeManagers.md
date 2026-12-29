@@ -518,7 +518,9 @@ of the monitoring hooks of `AsyncCustomNodeManager` has to call the base
 implementation, which calls the observers. An observer that throws changes neither
 the result of the request nor what the other observers see: the manager logs the
 error and continues. Only `OnMonitoredItemAttachedAsync`, for an item that moves to
-the manager, can refuse the item with an exception.
+the manager, can refuse the item with an exception. `OnMonitoredItemsTransferredAsync`
+runs once the subscription belongs to its new session; a transfer that fails is not
+reported.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
@@ -604,6 +606,8 @@ the methods of the condition find the branch by the EventId.
   metadata holds from the metadata when the provider leaves the operation alone,
   and answers `Bad_AttributeIdInvalid` for the rest. Set a result yourself for
   attributes the metadata has no member for, such as Description.
+- A `NodeState` in the handle of `ResolveAsync` is for the provider only. The host takes
+  the values from `ReadAsync` and the permissions from `GetMetadataAsync`.
 - `WriteAsync` and `CallAsync` of the capabilities receive the routed operation
   slices of the request; set a result or an error on every operation. Permissions
   are checked before the provider is called, and a call whose method is unknown or
@@ -626,8 +630,8 @@ the methods of the condition find the branch by the EventId.
 - The host owns the data change monitored items. It samples the nodes with
   `ReadAsync` at the sampling rates and queue limits of the server configuration,
   in one call for all items with the same rate, and applies deadbands. It restores the
-  items of durable subscriptions, and the items continue when the provider is reloaded
-  at runtime.
+  items of durable subscriptions, and samples them once the server runs. The items continue
+  when the provider is reloaded at runtime.
 - To limit how fast the host samples the Value of a variable, answer the
   `MinimumSamplingInterval` attribute in `ReadAsync`. The host reads it when an item is
   created, modified or restored, and when a replacement of the provider takes it over.
@@ -641,15 +645,17 @@ the methods of the condition find the branch by the EventId.
   `Bad_DeadbandFilterInvalid`. A range with a bad status is no range.
 - Nothing tells the host that a provider changed a permission, so the host asks for the
   metadata of a sampled node after every read, the first one included, and checks the
-  permissions and the `AccessLevel` before it reports a sample.
+  permissions and the `AccessLevel` before it reports a sample. It checks the permissions
+  before a sample too, and does not read a value its subscriber may not see.
 - A durable item is restored with the `EURange` the provider returns now. An item whose
   filter does not fit any more is not restored.
 - An item continues with the replacement of its provider under the terms of the replacement: the
   host checks the access of the subscriber before it reads the first value, and the item
   reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
   When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
-- The host calls `StopAsync` and disposes the provider after the last sample returned, and after the
-  last request that creates, modifies, restores or takes over an item. Observe the cancellation in
+- The host calls `StopAsync` and disposes the provider after the last sample returned, after the
+  last request that creates, modifies, restores or takes over an item, and after the last change of
+  a reference of another node manager. Observe the cancellation in
   `ReadAsync` and `GetMetadataAsync`: the host stops waiting after 30 seconds.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
@@ -691,7 +697,7 @@ the methods of the condition find the branch by the EventId.
   removal of the provider fails with a `NotSupportedException` while clients
   monitor its nodes.
 - `IExternalReferenceTarget.AddReferencesAsync` gets the references on the nodes for
-  which `ResolveAsync` returns a handle, and no others.
+  which `ResolveAsync` returns a handle, and no others. Ignore one the node has already.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
   existed. The host treats a reference that is already gone as removed; throw when
   it exists and cannot be removed.
@@ -703,7 +709,8 @@ the methods of the condition find the branch by the EventId.
   `IExternalReferenceTarget`; without it the reload fails with a `NotSupportedException`.
   The old provider serves until the replacement is published, so both get the references that
   change in between: first the old one, then the replacement. When one of them fails, the host
-  takes the change back at the others, and the caller gets the failure.
+  takes the change back at both, and the caller gets the failure. For that it asks for the
+  references of the node first, and changes nothing when the provider cannot answer.
 - When a provider goes for good, the host removes the other side of the references on its nodes.
   It asks for the metadata of these nodes before `StopAsync`, because another node manager with the
   same namespace can own them.

@@ -82,6 +82,163 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A provider can fail after it has removed the reference. The host adds it again, because the
+        /// caller is told that nothing changed.
+        /// </summary>
+        [Test]
+        public async Task RemovalThatFailsLateIsTakenBackAsync([Values] bool isOwn)
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            NodeId target = InMemoryId("Plant.Line");
+            if (isOwn)
+            {
+                provider.Refer("Tools", ReferenceTypeIds.HasEventSource, target);
+            }
+            else
+            {
+                await AddEventSourceAsync(host, provider, target).ConfigureAwait(false);
+            }
+            provider.AfterReferenceChange = () =>
+            {
+                provider.AfterReferenceChange = null;
+                throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+            };
+
+            await Assert.ThrowsAsync<ServiceResultException>(
+                () => DeleteEventSourceAsync(host, provider, target)).ConfigureAwait(false);
+
+            ExpandedNodeId[] expected = [target];
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.EqualTo(expected));
+            Assert.That(
+                await RemovedReferencesAsync(host).ConfigureAwait(false),
+                Has.Count.EqualTo(isOwn ? 0 : 1));
+            await DeleteEventSourceAsync(host, provider, target).ConfigureAwait(false);
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.Empty);
+        }
+
+        /// <summary>
+        /// Without the references the provider has, a change could not be taken back. The host does
+        /// not begin it when the provider cannot tell.
+        /// </summary>
+        [Test]
+        public async Task ReferencesDoNotChangeWhenTheProviderCannotTellAsync([Values] bool isAddition)
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            (IAsyncNodeManager next, DictionaryNodeProvider replacement) = await HostAsync().ConfigureAwait(false);
+            NodeId target = InMemoryId("Plant.Line");
+            provider.Refer("Tools", ReferenceTypeIds.HasEventSource, target);
+            await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next).ConfigureAwait(false);
+            provider.Overlays["Tools"] = _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+            replacement.BeforeReferenceChange = () => throw new ServiceResultException(StatusCodes.BadOutOfMemory);
+            int changes = 0;
+            provider.AfterReferenceChange = () => changes++;
+
+            ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
+                () => isAddition
+                    ? AddEventSourceAsync(host, provider, target)
+                    : DeleteEventSourceAsync(host, provider, target)).ConfigureAwait(false);
+
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadDeviceFailure));
+            Assert.That(changes, Is.Zero);
+            ExpandedNodeId[] expected = [target];
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The replacement can be prepared after the dispatcher asked whether the providers keep a
+        /// reference. One that would be lost with the replacement is refused.
+        /// </summary>
+        [Test]
+        public async Task ReferenceTheReplacementWouldLoseIsRefusedAsync()
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            IAsyncNodeManager next = NodeProviders.Host(
+                m_server.CurrentInstance.AsNodeProviderContext(),
+                new ReadOnlyNodeProvider(new DictionaryNodeProvider(ProviderTierTestServer.RawNamespaceUri)
+                {
+                    Omitted = "Plant.Line"
+                }));
+            await next.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next).ConfigureAwait(false);
+
+            ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
+                () => AddEventSourceAsync(host, provider, InMemoryId("Plant.Line"))).ConfigureAwait(false);
+
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.Empty);
+            Assert.That(await RemovedReferencesAsync(host).ConfigureAwait(false), Is.Empty);
+
+            // a node that goes with the provider loses its references anyway.
+            var references = new ExternalReferences();
+            references.Add(
+                provider.Id("Plant.Line"), ReferenceTypeIds.HasEventSource, false, InMemoryId("Plant.Line"));
+            await host.AddReferencesAsync(references).ConfigureAwait(false);
+            Assert.That(await RemovedReferencesAsync(host).ConfigureAwait(false), Has.Count.EqualTo(1));
+        }
+
+        /// <summary>
+        /// The provider does not stop while it changes a reference, also when an earlier call gave up
+        /// waiting. A change that comes later reaches its replacement only.
+        /// </summary>
+        [Test]
+        public async Task ProviderStopsAfterTheLastReferenceChangeAsync([Values] bool isDisposed)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            (IAsyncNodeManager next, DictionaryNodeProvider replacement) = await HostAsync().ConfigureAwait(false);
+            await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next, timeout.Token).ConfigureAwait(false);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.BeforeReferenceChange = async () => await release.Task.ConfigureAwait(false);
+            Task addition = AddEventSourceAsync(host, provider, InMemoryId("Plant.Line"));
+            Task stop;
+            try
+            {
+                using var impatient = new CancellationTokenSource(100);
+                await Assert.CatchAsync<OperationCanceledException>(
+                    async () => await host.DeleteAddressSpaceAsync(impatient.Token).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+                stop = isDisposed
+                    ? ((IAsyncDisposable)host).DisposeAsync().AsTask()
+                    : host.DeleteAddressSpaceAsync(timeout.Token).AsTask();
+                await Task.Delay(200, timeout.Token).ConfigureAwait(false);
+                Assert.That(stop.IsCompleted, Is.False);
+                Assert.That(provider.Stopped, Is.False);
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+            await Task.WhenAll(addition, stop).WaitAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(provider.Stopped, Is.EqualTo(!isDisposed));
+
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant")).ConfigureAwait(false);
+            await DeleteEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
+
+            ExpandedNodeId[] last = [InMemoryId("Plant.Line")];
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.EqualTo(last));
+            ExpandedNodeId[] expected = [InMemoryId("Plant")];
+            Assert.That(await EventSourcesAsync(replacement).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The other half of a reference that comes after the stop is removed with those the provider
+        /// had.
+        /// </summary>
+        [Test]
+        public async Task ReferenceThatComesAfterTheStopIsRemovedAsync()
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
+
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.Empty);
+            List<LocalReference> removed = await RemovedReferencesAsync(host).ConfigureAwait(false);
+            Assert.That(removed, Has.Count.EqualTo(1));
+            Assert.That(removed[0].SourceId, Is.EqualTo(InMemoryId("Plant.Line")));
+        }
+
+        /// <summary>
         /// The provider still serves its last requests when its replacement is itself replaced. A
         /// change reaches the one that serves by then.
         /// </summary>

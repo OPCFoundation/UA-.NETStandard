@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -732,6 +733,57 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The observers are told once the items belong to the new session.
+        /// </summary>
+        [Test]
+        public async Task ObserverSeesTheNewSessionOfTransferredItemsAsync()
+        {
+            const string applicationUri = "urn:localhost:opcfoundation.org:ProviderTierTests";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var observer = new SessionObserver();
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Add(CreateObservedFactory([observer]))], timeout.Token)
+                .ConfigureAwait(false);
+            NodeId variable = NodeId.Create("Variable", ReloadNamespaceUri, m_server.CurrentInstance.NamespaceUris);
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, applicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, applicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(variable).ConfigureAwait(false);
+            NodeId before = SessionOf(source);
+
+            await destination.TransferAsync(source).ConfigureAwait(false);
+
+            NodeId after = SessionOf(source);
+            Assert.That(after, Is.Not.EqualTo(before));
+            Assert.That(observer.Sessions, Is.EqualTo(new[] { after }));
+            await RemoveStepsAsync(added.Registrations[0].Slot, timeout.Token).ConfigureAwait(false);
+
+            NodeId SessionOf(Subscriber subscriber)
+            {
+                return m_server.CurrentInstance.SubscriptionManager.GetSubscriptions()
+                    .Single(subscription => subscription.Id == subscriber.SubscriptionId).Session.Id;
+            }
+        }
+
+        private sealed class SessionObserver : NodeManagerObserver
+        {
+            public ConcurrentQueue<NodeId> Sessions { get; } = new();
+
+            public override ValueTask OnMonitoredItemsTransferredAsync(
+                ServerSystemContext context,
+                ArrayOf<IMonitoredItem> monitoredItems,
+                CancellationToken cancellationToken)
+            {
+                foreach (IMonitoredItem item in monitoredItems)
+                {
+                    Sessions.Enqueue(item.Session.Id);
+                }
+                return default;
+            }
+        }
+
+        /// <summary>
         /// An item has left the old manager when its observers are told, so one that fails changes
         /// nothing. The observers of the new manager can refuse the item, which then ends.
         /// </summary>
@@ -976,10 +1028,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 m_subscriptionId = subscriptionId;
             }
 
-            public static async Task<Subscriber> CreateAsync(ProviderTierTestServer server)
+            public uint SubscriptionId => m_subscriptionId;
+
+            /// <summary>
+            /// Creates the session, on a secure channel when the application is named: only then can it
+            /// take over the subscription of another anonymous session.
+            /// </summary>
+            public static async Task<Subscriber> CreateAsync(
+                ProviderTierTestServer server,
+                string? applicationUri = null)
             {
                 (RequestHeader header, SecureChannelContext channel) = await server
-                    .CreateAndActivateSessionAsync(nameof(Subscriber)).ConfigureAwait(false);
+                    .CreateAndActivateSessionAsync(
+                        nameof(Subscriber),
+                        useSecurity: applicationUri != null,
+                        clientApplicationUri: applicationUri).ConfigureAwait(false);
                 header.Timestamp = DateTimeUtc.Now;
                 CreateSubscriptionResponse response = await server.CreateSubscriptionAsync(
                     channel, header, 50, 600, 10, 0, true, 0, RequestLifetime.None).ConfigureAwait(false);
@@ -1006,6 +1069,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     ],
                     RequestLifetime.None).ConfigureAwait(false);
                 return response.Results[0];
+            }
+
+            /// <summary>
+            /// Takes over the subscription of another session.
+            /// </summary>
+            public async Task TransferAsync(Subscriber source)
+            {
+                TransferSubscriptionsResponse response = await m_server.TransferSubscriptionsAsync(
+                    m_channel, Header(), [source.m_subscriptionId], false, RequestLifetime.None)
+                    .ConfigureAwait(false);
+                Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
             }
 
             public async Task<StatusCode> ModifyAsync(uint itemId, MonitoringFilter? filter)

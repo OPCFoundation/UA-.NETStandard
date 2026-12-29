@@ -68,6 +68,184 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A provider can put a node into its handles for itself. The host asks the provider for the
+        /// access and for the values nevertheless, also when an item is enabled again.
+        /// </summary>
+        [Test]
+        public async Task NodeInTheHandleDoesNotAnswerForTheProviderAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            raw.HandleNode = new BaseDataVariableState(null)
+            {
+                NodeId = raw.Id(SpeedPath),
+                DataType = DataTypeIds.Double,
+                ValueRank = ValueRanks.Scalar,
+                AccessLevel = AccessLevels.CurrentRead,
+                UserAccessLevel = AccessLevels.CurrentRead,
+                Value = Variant.From(-1.0)
+            };
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+
+                await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
+                raw.SetValue(SpeedPath, Variant.From(43.0));
+                await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Reporting).ConfigureAwait(false);
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(43.0));
+
+                raw.Overlays[SpeedPath] = DenyAccess;
+                raw.SetValue(SpeedPath, Variant.From(44.0));
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                raw.HandleNode = null;
+                raw.ClearOverlays();
+                raw.SetValue(SpeedPath, Variant.From(42.0));
+            }
+        }
+
+        /// <summary>
+        /// The provider does not read a value for a subscriber that may not see it: from the periodic
+        /// samples, and from the one that is taken at once when an item is enabled.
+        /// </summary>
+        [Test]
+        public async Task ValueIsNotReadWithoutAccessAsync([Values] bool enabled)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            try
+            {
+                if (enabled)
+                {
+                    await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
+                    await SamplingStoppedAsync(raw).ConfigureAwait(false);
+                }
+                raw.Overlays[SpeedPath] = DenyAccess;
+                if (enabled)
+                {
+                    await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Reporting).ConfigureAwait(false);
+                }
+
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                if (!enabled)
+                {
+                    raw.ForgetReceived();
+                }
+                await Task.Delay(300).ConfigureAwait(false);
+                Assert.That(raw.Received, Has.No.Member("Read " + SpeedPath));
+
+                raw.ClearOverlays();
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// An item is not sampled before its first value is queued, also when another request starts
+        /// the sampling of its own items meanwhile.
+        /// </summary>
+        [Test]
+        public async Task ItemIsNotSampledBeforeItsFirstValueAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await using Subscriber other = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            raw.BeforeRead = async () =>
+            {
+                // the first read is the one of the interval.
+                if (Interlocked.Increment(ref reads) == 2)
+                {
+                    entered.SetResult(true);
+                    await release.Task.ConfigureAwait(false);
+                }
+            };
+            Task<MonitoredItemCreateResult> creation = client.MonitorAsync(raw.Id(SpeedPath));
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await other.MonitorAsync(raw.Id(LevelPath)).ConfigureAwait(false);
+                await SampledAsync(raw).ConfigureAwait(false);
+                await Task.Delay(200).ConfigureAwait(false);
+
+                Assert.That(raw.Received, Has.No.Member("Read " + SpeedPath));
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                release.SetResult(true);
+            }
+            Assert.That((await creation.ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            raw.SetValue(SpeedPath, Variant.From(43.0));
+            try
+            {
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(43.0));
+            }
+            finally
+            {
+                raw.SetValue(SpeedPath, Variant.From(42.0));
+            }
+        }
+
+        /// <summary>
+        /// The provider can answer the first read of an attribute it does not have with the status of
+        /// the value. The item is refused like with an error.
+        /// </summary>
+        [Test]
+        public async Task AttributeRefusedWithTheStatusOfTheValueIsNotMonitoredAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () =>
+                {
+                    provider = new DictionaryNodeProvider(ReloadNamespaceUri);
+                    provider.OwnAttributes[Attributes.Description] = Variant.From(LocalizedText.From("Fast"));
+                    return provider;
+                },
+                timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client
+                .MonitorAsync(provider.Id(SpeedPath), attributeId: Attributes.Description).ConfigureAwait(false);
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That((await client.NextAsync().ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.Good));
+
+            await ReplaceProviderAsync(
+                slot,
+                () =>
+                {
+                    provider = new DictionaryNodeProvider(ReloadNamespaceUri);
+                    provider.AttributeStatuses[Attributes.Description] = StatusCodes.BadAttributeIdInvalid;
+                    return provider;
+                },
+                timeout.Token).ConfigureAwait(false);
+
+            // the item of the old provider ends, and the new one gets none.
+            Assert.That(StatusCode.IsBad((await client.NextAsync().ConfigureAwait(false)).StatusCode), Is.True);
+            await SamplingStoppedAsync(provider).ConfigureAwait(false);
+            item = await client
+                .MonitorAsync(provider.Id(SpeedPath), attributeId: Attributes.Description).ConfigureAwait(false);
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.BadAttributeIdInvalid));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The first value of an attribute that depends on the user is read once more for the
         /// subscriber. The provider can hide the node during that read too.
         /// </summary>
@@ -273,6 +451,34 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 raw.MinimumSamplingIntervals.Clear();
             }
+        }
+
+        /// <summary>
+        /// The items of stored subscriptions are restored before the server runs. The provider is not
+        /// read for them until then.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemIsNotSampledBeforeTheServerRunsAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var server = (ServerInternalData)m_server.CurrentInstance;
+            var items = new IMonitoredItem[1];
+            server.CurrentState = ServerState.Suspended;
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StoreItem(raw.Id(SpeedPath), 1)], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+                Assert.That(raw.Received, Has.No.Member("Read " + SpeedPath));
+            }
+            finally
+            {
+                server.CurrentState = ServerState.Running;
+            }
+            await SampledAsync(raw).ConfigureAwait(false);
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -744,6 +744,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(unresolved[0], Is.EqualTo(s_foreignId));
         }
 
+        /// <summary>
+        /// A shutdown that is cancelled already stops the provider when nothing is in its way.
+        /// </summary>
+        [Test]
+        public async Task CancelledShutdownStopsTheProviderAsync()
+        {
+            Mock<INodeProvider> provider = CreateProvider();
+            provider.As<IMonitoringNodeProvider>();
+            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+
+            await host.DeleteAddressSpaceAsync(new CancellationToken(canceled: true)).ConfigureAwait(false);
+
+            provider.Verify(p => p.StopAsync(It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Test]
         public async Task DisposingTheHostDisposesTheProviderAsync()
         {

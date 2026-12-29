@@ -184,6 +184,9 @@ namespace Opc.Ua.Server
                     await RollbackAsync(context, reservation, prepared, transferError).ConfigureAwait(false);
                     throw;
                 }
+
+                // before a session that closes, which waits for the transfer to end.
+                await prepared.NotifyCommittedAsync(cancellationToken).ConfigureAwait(false);
             }
             finally
             {

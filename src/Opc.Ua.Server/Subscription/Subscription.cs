@@ -1187,8 +1187,10 @@ namespace Opc.Ua.Server
             }
             else
             {
+                var transferOptions = new MonitoredItemTransferOptions { Committed = [] };
                 var fallbackTransaction = new ResendStateTransferTransaction(
-                    monitoredItems);
+                    monitoredItems,
+                    transferOptions);
                 try
                 {
                     // The non-coordinator contract has no commit callback.
@@ -1199,7 +1201,7 @@ namespace Opc.Ua.Server
                         sendInitialValues,
                         monitoredItems,
                         errors,
-                        new MonitoredItemTransferOptions(),
+                        transferOptions,
                         cancellationToken)
                         .ConfigureAwait(false);
                 }
@@ -1384,6 +1386,15 @@ namespace Opc.Ua.Server
             {
             }
 
+            /// <summary>
+            /// Tells the node managers of the monitored items that the transfer is committed.
+            /// </summary>
+            /// <param name="cancellationToken">The token of the request.</param>
+            public ValueTask NotifyCommittedAsync(CancellationToken cancellationToken)
+            {
+                return m_monitoredItemTransaction?.NotifyCommittedAsync(cancellationToken) ?? default;
+            }
+
             private readonly Subscription m_subscription;
             private readonly ISession? m_sourceSession;
             private readonly ISession m_destinationSession;
@@ -1397,9 +1408,13 @@ namespace Opc.Ua.Server
             /// Captures resend-data state so the legacy transfer path can be rolled back.
             /// </summary>
             /// <param name="monitoredItems">The monitored items whose resend state is captured.</param>
-            public ResendStateTransferTransaction(IList<IMonitoredItem> monitoredItems)
+            /// <param name="options">The options the node managers get.</param>
+            public ResendStateTransferTransaction(
+                IList<IMonitoredItem> monitoredItems,
+                MonitoredItemTransferOptions options)
             {
                 m_monitoredItems = monitoredItems;
+                m_options = options;
                 m_resendStates = new bool[monitoredItems.Count];
                 for (int ii = 0; ii < monitoredItems.Count; ii++)
                 {
@@ -1412,6 +1427,15 @@ namespace Opc.Ua.Server
             /// </summary>
             public void Commit()
             {
+            }
+
+            /// <summary>
+            /// Runs what the node managers deferred until the transfer is committed.
+            /// </summary>
+            /// <param name="cancellationToken">The token of the request.</param>
+            public ValueTask NotifyCommittedAsync(CancellationToken cancellationToken)
+            {
+                return m_options.NotifyCommittedAsync(cancellationToken);
             }
 
             /// <summary>
@@ -1435,6 +1459,7 @@ namespace Opc.Ua.Server
 
             private readonly IList<IMonitoredItem> m_monitoredItems;
             private readonly bool[] m_resendStates;
+            private readonly MonitoredItemTransferOptions m_options;
             private int m_rolledBack;
         }
 

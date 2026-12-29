@@ -141,6 +141,63 @@ namespace Opc.Ua.Server
             return monitoredItem;
         }
 
+        /// <summary>
+        /// Creates an item of a raw provider, which is not sampled yet. Every request applies the
+        /// changes of the shared sampling groups, so an item that was registered before its first
+        /// value is queued could report a newer sample first.
+        /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="handle">The handle of the node.</param>
+        /// <param name="subscriptionId">The subscription of the item.</param>
+        /// <param name="publishingInterval">The publishing interval of the subscription.</param>
+        /// <param name="timestampsToReturn">The timestamps the item reports.</param>
+        /// <param name="itemToCreate">The request.</param>
+        /// <param name="euRange">The range a deadband in percent refers to.</param>
+        /// <param name="filterToUse">The revised filter.</param>
+        /// <param name="samplingInterval">The revised sampling interval.</param>
+        /// <param name="createDurable">Whether the queue of the item is durable.</param>
+        /// <param name="monitoredItemIdFactory">Creates the id of the item.</param>
+        internal ISampledDataChangeMonitoredItem CreateUnsampledItem(
+            OperationContext context,
+            NodeHandle handle,
+            uint subscriptionId,
+            double publishingInterval,
+            TimestampsToReturn timestampsToReturn,
+            MonitoredItemCreateRequest itemToCreate,
+            Range euRange,
+            MonitoringFilter filterToUse,
+            double samplingInterval,
+            bool createDurable,
+            MonitoredItemIdFactory monitoredItemIdFactory)
+        {
+            uint monitoredItemId = monitoredItemIdFactory.GetNextId();
+            ISampledDataChangeMonitoredItem monitoredItem = m_samplingGroupManager.CreateUnsampledItem(
+                context,
+                subscriptionId,
+                publishingInterval,
+                timestampsToReturn,
+                monitoredItemId,
+                handle,
+                itemToCreate,
+                filterToUse,
+                euRange,
+                // 0 asks for the fastest rate.
+                samplingInterval > 0 ? samplingInterval : DataChangeMonitoredItem.PolledSourceInterval,
+                createDurable,
+                DataChangeMonitoredItem.PolledSourceInterval);
+            MonitoredItems[monitoredItemId] = monitoredItem;
+            return monitoredItem;
+        }
+
+        /// <summary>
+        /// Registers an item of <see cref="CreateUnsampledItem"/> for sampling, once its first value
+        /// is queued.
+        /// </summary>
+        internal void StartSampling(OperationContext context, ISampledDataChangeMonitoredItem monitoredItem)
+        {
+            m_samplingGroupManager.StartMonitoringWithInitialValue(context, monitoredItem);
+        }
+
         /// <inheritdoc/>
         ISampledDataChangeMonitoredItem ICustomMonitoredItemManager.CreateCustomMonitoredItem(
             IServerInternal server,
@@ -353,8 +410,9 @@ namespace Opc.Ua.Server
 
             // the value read below is the immediate update after enabling, so the
             // sampling group does not take another one. Without a NodeState to read
-            // it from, the group takes it.
-            enabled = enabled && handle?.Node != null;
+            // it from, the group takes it. A raw provider is always asked for the value:
+            // the NodeState it may keep in its handle is not what a client reads.
+            enabled = enabled && handle?.Node != null && m_nodeManager is not NodeProviderNodeManager;
             if (enabled)
             {
                 m_samplingGroupManager.MarkInitialValueQueued(monitoredItem);

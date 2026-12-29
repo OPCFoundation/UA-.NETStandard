@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -160,34 +161,29 @@ namespace Opc.Ua.Server
                     (MonitoredItemCreateOperation operation, NodeHandle handle,
                         AsyncCustomNodeManager.ValidateMonitoringFilterResult filter) = accepted[ii];
                     MonitoringParameters parameters = operation.Request.RequestedParameters;
-                    created.Add((operation, m_items.CreateMonitoredItem(
-                        Server,
-                        this,
-                        systemContext,
+                    created.Add((operation, m_items.CreateUnsampledItem(
+                        context,
                         handle,
                         subscriptionId,
                         publishingInterval,
-                        context.DiagnosticsMask,
                         timestampsToReturn,
                         operation.Request,
                         filter.Range,
                         filter.FilterToUse,
                         ReviseSamplingInterval(
                             parameters.SamplingInterval, publishingInterval, minimumIntervals[ii]),
-                        ReviseQueueSize(createDurable, parameters.QueueSize),
                         createDurable,
-                        monitoredItemIdFactory,
-                        s_addNoNode)));
+                        monitoredItemIdFactory)));
                 }
                 (DataValue[] values, ServiceResult[] errors) = await ReadItemsAsync(
                     context, created.ConvertAll(entry => entry.Item), cancellationToken).ConfigureAwait(false);
                 for (; completed < created.Count; completed++)
                 {
                     (MonitoredItemCreateOperation operation, ISampledDataChangeMonitoredItem item) = created[completed];
-                    if (IsFatal(errors[completed]))
+                    if (IsRefused(errors[completed], values[completed], out ServiceResult? refusal))
                     {
                         Discard(systemContext, item);
-                        operation.SetError(errors[completed]);
+                        operation.SetError(refusal);
                         continue;
                     }
                     // the provider can change the access to a node while it reads the value. The check
@@ -209,6 +205,7 @@ namespace Opc.Ua.Server
                         isDenied ? access.Status : errors[completed],
                         ignoreFilters: false,
                         initialValue: true);
+                    m_items.StartSampling(context, item);
                     operation.SetResult(item);
                 }
             }
@@ -645,9 +642,9 @@ namespace Opc.Ua.Server
             (DataValue[] values, ServiceResult[] errors) = await ReadAsync(
                 context, [item.GetReadValueId()], [handle], [item.IndexRange], cancellationToken)
                 .ConfigureAwait(false);
-            if (IsFatal(errors[0]))
+            if (IsRefused(errors[0], values[0], out ServiceResult? refusal))
             {
-                return (errors[0], null);
+                return (refusal, null);
             }
 
             // the provider can change the access to a node while it reads the value.
@@ -857,14 +854,25 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Whether the first read shows that the item cannot be monitored at all. Any other error
-        /// is the first value of the item.
+        /// is the first value of the item. A provider can answer with an error or with the status of
+        /// the value.
         /// </summary>
-        private static bool IsFatal(ServiceResult error)
+        private static bool IsRefused(
+            ServiceResult error,
+            in DataValue value,
+            [NotNullWhen(true)] out ServiceResult? refusal)
         {
-            StatusCode code = error?.StatusCode ?? StatusCodes.Good;
-            return code == StatusCodes.BadAttributeIdInvalid ||
-                code == StatusCodes.BadDataEncodingInvalid ||
-                code == StatusCodes.BadDataEncodingUnsupported;
+            bool isError = ServiceResult.IsBad(error);
+            StatusCode code = isError ? error.StatusCode : value.StatusCode;
+            if (code != StatusCodes.BadAttributeIdInvalid &&
+                code != StatusCodes.BadDataEncodingInvalid &&
+                code != StatusCodes.BadDataEncodingUnsupported)
+            {
+                refusal = null;
+                return false;
+            }
+            refusal = isError ? error : new ServiceResult(code);
+            return true;
         }
 
         private double ReviseSamplingInterval(double requested, double publishingInterval, double minimumInterval)

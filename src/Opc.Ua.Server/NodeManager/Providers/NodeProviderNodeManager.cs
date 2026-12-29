@@ -76,6 +76,12 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public virtual async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
+            // a change of a reference that has begun ends first; a later one finds the host stopped.
+            // A request that is cancelled already stops the provider when there is nothing to wait for.
+            if (!await m_referenceGate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
+            {
+                await m_referenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
             try
             {
                 if (!m_isStopped)
@@ -86,6 +92,7 @@ namespace Opc.Ua.Server
             finally
             {
                 EndService();
+                m_referenceGate.Release();
                 await m_provider.StopAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -93,7 +100,12 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public virtual async ValueTask DisposeAsync()
         {
-            EndService();
+            if (!m_isStopped)
+            {
+                await m_referenceGate.WaitAsync().ConfigureAwait(false);
+                EndService();
+                m_referenceGate.Release();
+            }
             switch (m_provider)
             {
                 case IAsyncDisposable asyncDisposable:
@@ -1397,11 +1409,16 @@ namespace Opc.Ua.Server
                     host.GetReplacements().Any(
                         replacement => replacement.m_provider is not IExternalReferenceTarget)))
             {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadNotSupported,
-                    "The provider of node {0} does not keep references other node managers add.",
-                    nodeId);
+                throw CreateNotKept(nodeId);
             }
+        }
+
+        private static ServiceResultException CreateNotKept(NodeId nodeId)
+        {
+            return ServiceResultException.Create(
+                StatusCodes.BadNotSupported,
+                "The provider of node {0} does not keep references other node managers add.",
+                nodeId);
         }
 
         /// <inheritdoc/>
@@ -1409,8 +1426,10 @@ namespace Opc.Ua.Server
         /// The server passes the references of all node managers at startup and after a reload, so
         /// the provider gets only those on its own nodes. One that the provider cannot keep must not
         /// fail those, so it is logged only. The dispatcher refuses a reference that is added to a
-        /// single node.
+        /// single node. A reference that the provider keeps and its replacement would lose is refused
+        /// here: the replacement can have been prepared after the dispatcher checked.
         /// </remarks>
+        /// <exception cref="ServiceResultException">The replacement does not keep a reference.</exception>
         public ValueTask AddReferencesAsync(
             ExternalReferences references,
             CancellationToken cancellationToken = default)
@@ -1421,10 +1440,25 @@ namespace Opc.Ua.Server
             async ValueTask AddAsync(NodeProviderNodeManager host, List<ReferenceChange>? changes)
             {
                 ExternalReferences added = references;
-                if (!ReferenceEquals(host, this))
+                if (ReferenceEquals(host, this))
+                {
+                    if (m_isStopped)
+                    {
+                        // the cleanup after the stop removes the other half, unless a replacement keeps it.
+                        m_addedReferences.UnionWith(GetOwnReferences(references));
+                        return;
+                    }
+                }
+                else
                 {
                     (added, _) = await SplitAsync(host, GetOwnReferences(references), cancellationToken)
                         .ConfigureAwait(false);
+                    if (m_provider is IExternalReferenceTarget &&
+                        host.m_provider is not IExternalReferenceTarget &&
+                        added.Declared.Any())
+                    {
+                        throw CreateNotKept(added.Sources.First());
+                    }
                 }
                 await host.AddOwnReferencesAsync(added, changes, cancellationToken).ConfigureAwait(false);
             }
@@ -1432,12 +1466,14 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Changes references at this provider, which serves, and then at its replacements. When one
-        /// of them fails, the change is taken back at the others: a request that failed must not take
-        /// effect with the replacement either.
+        /// of them fails, the change is taken back at all of them: a request that failed must not take
+        /// effect with the replacement either. A replacement that is stopped is left out: a host stops
+        /// with its gate held.
         /// </summary>
         /// <param name="isAddition">Whether the references are added.</param>
         /// <param name="change">
         /// Changes the references of one host, and records in the list what would have to be taken back.
+        /// This host can be stopped; its provider must not be called then.
         /// </param>
         /// <param name="cancellationToken">Cancels the change.</param>
         private async ValueTask ChangeReferencesAsync(
@@ -1460,13 +1496,9 @@ namespace Opc.Ua.Server
                     {
                         changes = [];
                     }
-                    try
+                    if (ii == 0 || !host.m_isStopped)
                     {
                         await change(host, changes).ConfigureAwait(false);
-                    }
-                    catch (Exception) when (ii > 0 && host.m_isStopped)
-                    {
-                        // its reload was given up, or it was replaced itself.
                     }
                     foreach (NodeProviderNodeManager replacement in host.GetReplacements())
                     {
@@ -1500,10 +1532,7 @@ namespace Opc.Ua.Server
             {
                 (NodeProviderNodeManager host, ExternalReference reference, bool existed, bool isRecorded) =
                     changes[ii];
-                if (host.m_isStopped || host.m_provider is not IExternalReferenceTarget target)
-                {
-                    continue;
-                }
+                var target = (IExternalReferenceTarget)host.m_provider;
                 try
                 {
                     if (isAddition && !existed)
@@ -1576,6 +1605,7 @@ namespace Opc.Ua.Server
             if (changes != null)
             {
                 // recorded first: a provider can fail after it has added some of them.
+                var additions = new List<ReferenceChange>(own.Count);
                 foreach (IGrouping<NodeId, ExternalReference> source in own.GroupBy(
                     reference => reference.SourceId))
                 {
@@ -1585,13 +1615,14 @@ namespace Opc.Ua.Server
                         : null;
                     foreach (ExternalReference reference in source)
                     {
-                        changes.Add(new ReferenceChange(
+                        additions.Add(new ReferenceChange(
                             this,
                             reference,
                             existing == null || existing.Contains(reference),
                             m_addedReferences.Contains(reference)));
                     }
                 }
+                changes.AddRange(additions);
             }
             if (keptSources.Count > 0)
             {
@@ -1609,7 +1640,16 @@ namespace Opc.Ua.Server
             List<ReferenceChange> changes,
             CancellationToken cancellationToken)
         {
-            bool existed = await ((IExternalReferenceTarget)m_provider)
+            bool isRecorded = m_addedReferences.Contains(reference);
+            // the provider has got a recorded one if it has the node; for its own ones it has to tell.
+            bool existed = isRecorded
+                ? await m_provider.ResolveAsync(reference.SourceId, cancellationToken).ConfigureAwait(false) != null
+                : (await FindReferencesAsync(reference.SourceId, cancellationToken).ConfigureAwait(false))
+                    .Contains(reference);
+            // recorded first: a provider can fail after it has removed the reference.
+            int index = changes.Count;
+            changes.Add(new ReferenceChange(this, reference, existed, isRecorded));
+            existed = await ((IExternalReferenceTarget)m_provider)
                 .RemoveReferenceAsync(
                     reference.SourceId,
                     reference.ReferenceTypeId,
@@ -1617,20 +1657,26 @@ namespace Opc.Ua.Server
                     reference.TargetId,
                     cancellationToken)
                 .ConfigureAwait(false);
-            changes.Add(new ReferenceChange(this, reference, existed, m_addedReferences.Remove(reference)));
+            changes[index] = changes[index] with { Existed = existed };
+            m_addedReferences.Remove(reference);
         }
 
         /// <summary>
         /// The references the provider has on a node, or none when it does not have the node.
         /// </summary>
+        /// <exception cref="ServiceResultException">The provider cannot tell.</exception>
         private async ValueTask<HashSet<ExternalReference>> FindReferencesAsync(
             NodeId sourceId,
             CancellationToken cancellationToken)
         {
             var found = new HashSet<ExternalReference>();
             NodeHandle? handle = await GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false);
-            (_, NodeMetadata? metadata) = await GetProviderMetadataAsync(null, handle, cancellationToken)
-                .ConfigureAwait(false);
+            (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
+                null, handle, cancellationToken).ConfigureAwait(false);
+            if (metadata == null && error.StatusCode != StatusCodes.BadNodeIdUnknown)
+            {
+                throw new ServiceResultException(error);
+            }
             if (metadata != null)
             {
                 ArrayOf<ProviderReference> references = await m_provider
@@ -1706,7 +1752,7 @@ namespace Opc.Ua.Server
 
             async ValueTask RemoveAsync(NodeProviderNodeManager host, List<ReferenceChange>? changes)
             {
-                if (host.m_provider is not IExternalReferenceTarget)
+                if (host.m_isStopped || host.m_provider is not IExternalReferenceTarget)
                 {
                     return;
                 }
@@ -1787,35 +1833,27 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Finds out which of the nodes other node managers declared references on belong to yet
         /// another node manager with the same namespace. Those references stay when this provider goes.
-        /// Only the provider can tell, so this runs before it stops.
+        /// Only the provider can tell, so this runs before it stops. The caller holds the gate.
         /// </summary>
         private async ValueTask FindForeignSourcesAsync(CancellationToken cancellationToken)
         {
-            await m_referenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            foreach (IGrouping<NodeId, ExternalReference> source in m_addedReferences.GroupBy(
+                reference => reference.SourceId))
             {
-                foreach (IGrouping<NodeId, ExternalReference> source in m_addedReferences.GroupBy(
-                    reference => reference.SourceId))
+                try
                 {
-                    try
+                    (ServiceResult error, NodeMetadata? metadata) = await FindNodeAsync(
+                        source.Key, cancellationToken).ConfigureAwait(false);
+                    if (metadata == null && error.StatusCode == StatusCodes.BadNodeIdUnknown)
                     {
-                        (ServiceResult error, NodeMetadata? metadata) = await FindNodeAsync(
-                            source.Key, cancellationToken).ConfigureAwait(false);
-                        if (metadata == null && error.StatusCode == StatusCodes.BadNodeIdUnknown)
-                        {
-                            m_foreignSources.Add(source.Key);
-                        }
-                    }
-                    catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
-                    {
-                        // a provider that cannot tell must be stopped nevertheless.
-                        m_logger.ReferenceTargetResolutionFailed(exception, source.Key);
+                        m_foreignSources.Add(source.Key);
                     }
                 }
-            }
-            finally
-            {
-                m_referenceGate.Release();
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // a provider that cannot tell must be stopped nevertheless.
+                    m_logger.ReferenceTargetResolutionFailed(exception, source.Key);
+                }
             }
         }
 
@@ -1935,7 +1973,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Ends the service of this node manager. The one it was prepared to replace, which goes on
-        /// serving when the reload was given up, does not keep it and its provider.
+        /// serving when the reload was given up, does not keep it and its provider. The caller holds
+        /// the gate of the references, so no change reaches a provider that stops.
         /// </summary>
         private void EndService()
         {
@@ -2742,9 +2781,9 @@ namespace Opc.Ua.Server
             bool Existed,
             bool IsRecorded);
 
-        // held while the provider changes a reference and the change is recorded and passed on. A
-        // change that reaches this host from the one it replaces can still hold it when the host is
-        // disposed, and it has no wait handle to free.
+        // held while the provider changes a reference and the change is recorded and passed on, and
+        // while the host stops. A change that reaches this host from the one it replaces can still
+        // enter it when the host is disposed, and it has no wait handle to free.
 #pragma warning disable CA2213
         private readonly SemaphoreSlim m_referenceGate = new(1, 1);
 #pragma warning restore CA2213

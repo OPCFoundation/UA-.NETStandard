@@ -2555,11 +2555,56 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(StatusCode.IsBad(back.Results[0].StatusCode), Is.True);
+                transaction.Verify(value => value.NotifyCommittedAsync(It.IsAny<CancellationToken>()), Times.Never);
                 Assert.That(subscription.Session, Is.SameAs(fixture.DestinationContext.Session));
                 Assert.That(
                     CountStatusMessages(manager, fixture.SourceContext.SessionId, subscription.Id),
                     Is.EqualTo(1));
             });
+        }
+
+        /// <summary>
+        /// What the node managers defer until the transfer is committed runs when the subscription
+        /// belongs to its new session, and not at all when the transfer fails.
+        /// </summary>
+        [Test]
+        public async Task DeferredTransferNotificationsRunAfterTheCommitAsync([Values] bool fails)
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+            var notified = new List<ISession>();
+            m_nodeManagerMock
+                .Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<IList<IMonitoredItem>>(),
+                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<MonitoredItemTransferOptions>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((
+                    OperationContext _,
+                    bool _,
+                    IList<IMonitoredItem> _,
+                    IList<ServiceResult> _,
+                    MonitoredItemTransferOptions options,
+                    CancellationToken _) =>
+                {
+                    options.Committed!.Enqueue(_ =>
+                    {
+                        notified.Add(subscription.Session);
+                        return default;
+                    });
+                    return fails ? throw new ServiceResultException(StatusCodes.BadOutOfMemory) : default;
+                });
+
+            TransferSubscriptionsResponse response = await manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
+
+            Assert.That(StatusCode.IsGood(response.Results[0].StatusCode), Is.Not.EqualTo(fails));
+            Assert.That(notified, Is.EqualTo(fails ? [] : new[] { fixture.DestinationSession }));
         }
 
         [Test]

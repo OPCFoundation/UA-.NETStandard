@@ -387,6 +387,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// </summary>
         public ConcurrentDictionary<uint, Variant> OwnAttributes { get; } = new();
 
+        /// <summary>
+        /// The attributes the provider answers with a bad status in the value instead of an error.
+        /// </summary>
+        public ConcurrentDictionary<uint, StatusCode> AttributeStatuses { get; } = new();
+
+        /// <summary>A node the provider puts into the handles of its own id, or nothing.</summary>
+        public NodeState? HandleNode { get; set; }
+
         /// <summary>The status of the values that are not good, by path.</summary>
         public ConcurrentDictionary<string, StatusCode> Statuses { get; } = new();
 
@@ -425,6 +433,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>Runs before every change of a reference another provider makes.</summary>
         public Func<ValueTask>? BeforeReferenceChange { get; set; }
+
+        /// <summary>Runs after every change of a reference another provider makes.</summary>
+        public Action? AfterReferenceChange { get; set; }
 
         /// <summary>The MinimumSamplingInterval of the variables that have one, by path.</summary>
         public ConcurrentDictionary<string, double> MinimumSamplingIntervals { get; } = new();
@@ -555,7 +566,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             bool exists = m_nodes.ContainsKey(path);
             // the form of the id says that it is a node of this provider, not that it exists.
             return new ValueTask<NodeHandle?>(exists || path.StartsWith("Remote.", StringComparison.Ordinal)
-                ? new NodeHandle { NodeId = nodeId, Validated = exists }
+                ? new NodeHandle
+                {
+                    NodeId = nodeId,
+                    Validated = exists,
+                    Node = HandleNode?.NodeId == nodeId ? HandleNode! : null!
+                }
                 : null);
         }
 
@@ -687,6 +703,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     operation.SetResult(new DataValue(Variant.From(interval)));
                 }
+                else if (AttributeStatuses.TryGetValue(operation.Request.AttributeId, out StatusCode refused))
+                {
+                    operation.SetResult(new DataValue(Variant.Null, refused));
+                }
                 else if (OwnAttributes.TryGetValue(operation.Request.AttributeId, out Variant value))
                 {
                     operation.SetResult(new DataValue(value));
@@ -761,6 +781,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }
                 }
             }
+            AfterReferenceChange?.Invoke();
         }
 
         public async ValueTask<bool> RemoveReferenceAsync(
@@ -778,10 +799,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 return false;
             }
+            bool removed;
             lock (node.References)
             {
-                return node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId));
+                removed = node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId));
             }
+            AfterReferenceChange?.Invoke();
+            return removed;
         }
 
         private void Add(string path, NodeClass nodeClass, NodeId typeDefinition, Variant value)

@@ -396,6 +396,10 @@ namespace Opc.Ua.Server
         /// Adds references other providers declare on nodes of this provider. The host leaves out
         /// every source for which <see cref="INodeProvider.ResolveAsync"/> returns no handle.
         /// </summary>
+        /// <remarks>
+        /// A node can have one of the references already, and must not get it twice: the host also
+        /// adds a reference again when its removal failed.
+        /// </remarks>
         ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken);
 
         /// <summary>

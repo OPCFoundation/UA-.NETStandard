@@ -394,6 +394,46 @@ namespace Opc.Ua.Server
             bool createDurable,
             double? sourceSamplingInterval = null)
         {
+            ISampledDataChangeMonitoredItem monitoredItem = CreateUnsampledItem(
+                context,
+                subscriptionId,
+                publishingInterval,
+                timestampsToReturn,
+                monitoredItemId,
+                managerHandle,
+                itemToCreate,
+                filterToUse,
+                range,
+                minimumSamplingInterval,
+                createDurable,
+                sourceSamplingInterval);
+
+            // the node manager reads and queues the initial value after creating the
+            // item, so the group does not take another immediate sample.
+            StartMonitoringWithInitialValue(context, monitoredItem);
+
+            // return item.
+            return monitoredItem;
+        }
+
+        /// <summary>
+        /// Creates a new monitored item with the server-revised filter. The caller starts the
+        /// monitoring, once the initial value of the item is queued.
+        /// </summary>
+        internal ISampledDataChangeMonitoredItem CreateUnsampledItem(
+            OperationContext context,
+            uint subscriptionId,
+            double publishingInterval,
+            TimestampsToReturn timestampsToReturn,
+            uint monitoredItemId,
+            NodeHandle managerHandle,
+            MonitoredItemCreateRequest itemToCreate,
+            MonitoringFilter filterToUse,
+            Range range,
+            double minimumSamplingInterval,
+            bool createDurable,
+            double? sourceSamplingInterval = null)
+        {
             _ = itemToCreate.RequestedParameters.Filter.TryGetValue(
                 out MonitoringFilter? originalFilter);
 
@@ -415,7 +455,7 @@ namespace Opc.Ua.Server
             }
 
             // create monitored item.
-            var monitoredItem = new DataChangeMonitoredItem(
+            return new DataChangeMonitoredItem(
                 m_server,
                 m_nodeManager,
                 managerHandle,
@@ -434,16 +474,22 @@ namespace Opc.Ua.Server
                 itemToCreate.RequestedParameters.DiscardOldest,
                 sourceSamplingInterval ?? minimumSamplingInterval,
                 createDurable);
+        }
 
-            // the node manager reads and queues the initial value after creating the
-            // item, so the group does not take another immediate sample.
-            MarkInitialValueQueued(monitoredItem);
-
-            // start sampling.
-            StartMonitoring(context, monitoredItem);
-
-            // return item.
-            return monitoredItem;
+        /// <summary>
+        /// Starts monitoring an item whose initial value the node manager queues itself, so the
+        /// group does not take an immediate sample.
+        /// </summary>
+        internal void StartMonitoringWithInitialValue(
+            OperationContext context,
+            ISampledDataChangeMonitoredItem monitoredItem)
+        {
+            // together: the changes another request applies in between would forget the mark.
+            lock (m_lock)
+            {
+                MarkInitialValueQueued(monitoredItem);
+                StartMonitoring(context, monitoredItem);
+            }
         }
 
         /// <summary>

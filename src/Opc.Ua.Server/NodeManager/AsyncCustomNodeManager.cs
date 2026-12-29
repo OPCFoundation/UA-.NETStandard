@@ -12439,6 +12439,38 @@ namespace Opc.Ua.Server
 
             // do any post processing.
             await OnMonitoredItemsTransferredAsync(systemContext, transferredItems, cancellationToken).ConfigureAwait(false);
+
+            if (transferredItems.Count == 0 || Definition.Observers.Count == 0)
+            {
+                return;
+            }
+            var transferred = transferredItems.ToArrayOf();
+            if (transferOptions.Committed is { } committed)
+            {
+                // the items still belong to the old session, and the transfer can fail.
+                committed.Enqueue(NotifyTransferredAsync);
+            }
+            else
+            {
+                await NotifyTransferredAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            async ValueTask NotifyTransferredAsync(CancellationToken ct)
+            {
+                try
+                {
+                    using NodeManagerOperation notification = BeginNodeManagerOperation();
+                    await NotifyObserversAsync(
+                        (systemContext, transferred),
+                        static (observer, items, token) => observer.OnMonitoredItemsTransferredAsync(
+                            items.systemContext, items.transferred, token),
+                        ct).ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // the manager is gone, and its items with it.
+                }
+            }
         }
 
         /// <summary>
@@ -12452,16 +12484,8 @@ namespace Opc.Ua.Server
             IList<IMonitoredItem> monitoredItems,
             CancellationToken cancellationToken = default)
         {
-            if (monitoredItems.Count == 0 || Definition.Observers.Count == 0)
-            {
-                return default;
-            }
-            IReadOnlyList<IMonitoredItem> transferred = [.. monitoredItems];
-            return NotifyObserversAsync(
-                (context, transferred),
-                static (observer, items, ct) => observer.OnMonitoredItemsTransferredAsync(
-                    items.context, items.transferred, ct),
-                cancellationToken);
+            // defined by the sub-class
+            return new ValueTask();
         }
 
         /// <summary>

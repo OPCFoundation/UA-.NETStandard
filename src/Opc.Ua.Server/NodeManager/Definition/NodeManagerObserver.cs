@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -112,9 +111,12 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Monitored items of the manager moved to another session with their subscription.
         /// </summary>
+        /// <remarks>
+        /// The items belong to the new session already. A transfer that fails is not reported.
+        /// </remarks>
         public virtual ValueTask OnMonitoredItemsTransferredAsync(
             ServerSystemContext context,
-            IReadOnlyList<IMonitoredItem> monitoredItems,
+            ArrayOf<IMonitoredItem> monitoredItems,
             CancellationToken cancellationToken)
         {
             return default;

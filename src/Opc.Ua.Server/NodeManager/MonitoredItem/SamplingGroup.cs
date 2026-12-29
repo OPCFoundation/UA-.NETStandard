@@ -428,8 +428,11 @@ namespace Opc.Ua.Server
                 {
                     m_backgroundWork.Run(
                         nameof(DoSampleAsync),
-                        async ct => await DoSampleAsync(itemsToSample, loopCts: null, ct)
-                            .ConfigureAwait(false));
+                        async ct =>
+                        {
+                            await WaitForServerAsync(itemsToSample, ct).ConfigureAwait(false);
+                            await DoSampleAsync(itemsToSample, loopCts: null, ct).ConfigureAwait(false);
+                        });
                 }
 
                 // remove items.
@@ -660,6 +663,29 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Delays the first sample of a raw provider until the server runs: the items of a stored
+        /// subscription are restored before that, when the provider may not be ready to be read.
+        /// Items that are deleted in the meantime are left out.
+        /// </summary>
+        private async ValueTask WaitForServerAsync(
+            List<ISampledDataChangeMonitoredItem> items,
+            CancellationToken cancellationToken)
+        {
+            if (m_providerHost == null || m_server.IsRunning)
+            {
+                return;
+            }
+            while (!m_server.IsRunning)
+            {
+                await Task.Delay(kServerPollInterval, cancellationToken).ConfigureAwait(false);
+            }
+            lock (m_lock)
+            {
+                items.RemoveAll(item => !m_items.ContainsKey(item.Id));
+            }
+        }
+
+        /// <summary>
         /// Samples the values of the items.
         /// </summary>
         /// <param name="items">The items to sample.</param>
@@ -726,6 +752,23 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2000
             OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(items[0], m_diagnosticsMask);
 #pragma warning restore CA2000
+            if (m_providerHost != null)
+            {
+                var readable = new List<ISampledDataChangeMonitoredItem>(items.Count);
+                foreach (ISampledDataChangeMonitoredItem item in items)
+                {
+                    if (!await DenyBeforeReadAsync(item, context, loopCts, sourceEmission, cancellationToken)
+                        .ConfigureAwait(false))
+                    {
+                        readable.Add(item);
+                    }
+                }
+                items = readable;
+                if (items.Count == 0)
+                {
+                    return;
+                }
+            }
             int count = items.Count;
             var itemsToRead = new ReadValueId[count];
             var handles = new NodeHandle?[count];
@@ -802,10 +845,45 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Resolves the exact sampled source, leaving provider-specific handles to their existing contracts.
+        /// Queues the denial of an item whose subscriber may not read it, so that a raw provider is
+        /// not read on behalf of that user. It can also change the access while it reads the value,
+        /// so the items it was read for are checked once more after that.
+        /// </summary>
+        /// <returns>Whether the item is not read in this cycle.</returns>
+        private async ValueTask<bool> DenyBeforeReadAsync(
+            ISampledDataChangeMonitoredItem item,
+            OperationContext context,
+            CancellationTokenSource? loopCts,
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission,
+            CancellationToken cancellationToken)
+        {
+            ServiceResult permission = await m_nodeManager.ValidateRolePermissionsAsync(
+                context,
+                item.NodeId,
+                MonitoredReadAuthorization.PermissionFor(item.AttributeId),
+                cancellationToken).ConfigureAwait(false);
+            if (!ServiceResult.IsBad(permission))
+            {
+                return false;
+            }
+            if (!IsSamplingStopped(loopCts, cancellationToken))
+            {
+                QueueSample(item, context, default, permission, permission, sourceEmission);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Resolves the exact sampled source, leaving provider-specific handles to their existing
+        /// contracts. The host of a raw provider checks the access with the metadata of the provider,
+        /// also when the provider keeps a node in its handle.
         /// </summary>
         private NodeState? ResolveSampledNode(ISampledDataChangeMonitoredItem item)
         {
+            if (m_providerHost != null)
+            {
+                return null;
+            }
             return item.ManagerHandle is { } handle
                 ? handle.Node
                 : (m_nodeManager as AsyncCustomNodeManager)?.Find(item.NodeId);
@@ -1541,6 +1619,29 @@ namespace Opc.Ua.Server
                     first, m_group.m_diagnosticsMask);
 #pragma warning restore CA2000
 
+                if (m_group.m_providerHost != null)
+                {
+                    operationCount = 0;
+                    for (int ii = 0; ii < items.Length; ii++)
+                    {
+                        if (!m_enabled[ii])
+                        {
+                            continue;
+                        }
+                        if (await m_group.DenyBeforeReadAsync(items[ii], context, m_loopCts, emission, cancellationToken)
+                            .ConfigureAwait(false))
+                        {
+                            m_enabled[ii] = false;
+                            continue;
+                        }
+                        m_operations[operationCount++] = new ReadOperation(m_batch, ii);
+                    }
+                    if (operationCount == 0)
+                    {
+                        return;
+                    }
+                }
+
                 await m_group.m_nodeManager.ReadAsync(
                     context, 0, new ReadOnlyMemory<ReadOperation>(m_operations, 0, operationCount), cancellationToken).ConfigureAwait(false);
 
@@ -1795,6 +1896,11 @@ namespace Opc.Ua.Server
         /// without revalidation, in milliseconds.
         /// </summary>
         private const double kPermissionRevalidationPeriod = 1000;
+
+        /// <summary>
+        /// How often a first sample that waits for the server checks whether it runs, in milliseconds.
+        /// </summary>
+        private const int kServerPollInterval = 50;
 
         private readonly Lock m_lock = new();
         private readonly ILogger m_logger;

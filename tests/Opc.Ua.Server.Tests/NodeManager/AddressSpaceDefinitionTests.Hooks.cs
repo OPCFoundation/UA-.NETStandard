@@ -89,11 +89,24 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await TransferAsync(own.Object, foreign.Object).ConfigureAwait(false);
             Assert.That(observer.Transferred, Is.EqualTo(new[] { own.Object }));
 
-            async Task TransferAsync(params IMonitoredItem[] items)
+            // a caller that commits the transfer later says when.
+            observer.Transferred.Clear();
+            var deferred = new MonitoredItemTransferOptions { Committed = [] };
+            await TransferWithAsync(deferred, own.Object).ConfigureAwait(false);
+            Assert.That(observer.Transferred, Is.Empty);
+            await deferred.NotifyCommittedAsync(CancellationToken.None).ConfigureAwait(false);
+            Assert.That(observer.Transferred, Is.EqualTo(new[] { own.Object }));
+
+            Task TransferAsync(params IMonitoredItem[] items)
+            {
+                return TransferWithAsync(new MonitoredItemTransferOptions(), items);
+            }
+
+            async Task TransferWithAsync(MonitoredItemTransferOptions options, params IMonitoredItem[] items)
             {
                 MonitoredItemOperation[] operations = NodeManagerOperations.CreateMonitoredItem(items, out _);
-                await h.Manager.TransferMonitoredItemsAsync(
-                    context, false, operations, new MonitoredItemTransferOptions()).ConfigureAwait(false);
+                await h.Manager.TransferMonitoredItemsAsync(context, false, operations, options)
+                    .ConfigureAwait(false);
             }
 
             static Mock<IMonitoredItem> CreateItem(ushort namespaceIndex)
@@ -476,10 +489,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public override ValueTask OnMonitoredItemsTransferredAsync(
                 ServerSystemContext context,
-                IReadOnlyList<IMonitoredItem> monitoredItems,
+                ArrayOf<IMonitoredItem> monitoredItems,
                 CancellationToken cancellationToken)
             {
-                Transferred.AddRange(monitoredItems);
+                Transferred.AddRange(monitoredItems.ToArray()!);
                 return default;
             }
         }
