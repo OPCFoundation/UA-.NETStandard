@@ -349,13 +349,13 @@ namespace Opc.Ua.Server.Historian
         /// <param name="capabilities">The capabilities the candidate used.</param>
         /// <param name="adjust">
         /// Runs in <see cref="AdjustNodesAsync"/> when the node is published with other capabilities,
-        /// which it gets together with a function that adds a new node to the address space.
+        /// which it gets together with the address space of the candidate.
         /// </param>
         internal void AdjustWhenPublished(
             InMemoryHistorianProvider provider,
             NodeId nodeId,
             HistorianNodeCapabilities capabilities,
-            Func<HistorianNodeCapabilities, Func<NodeState, ValueTask>, ValueTask> adjust)
+            Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> adjust)
         {
             lock (m_lock)
             {
@@ -366,6 +366,12 @@ namespace Opc.Ua.Server.Historian
                 }
             }
         }
+
+        /// <summary>
+        /// Completes when the candidate enters the address space, or with <c>false</c> when it is given
+        /// up. What is captured for its nodes waits for it.
+        /// </summary>
+        internal Task<bool> Published => m_publication.Task;
 
         /// <summary>
         /// Registers the nodes with their historians when the candidate enters the address space, so
@@ -384,15 +390,16 @@ namespace Opc.Ua.Server.Historian
                 }
                 m_nodeRegistrations.Clear();
                 foreach ((InMemoryHistorianProvider provider, NodeId nodeId, HistorianNodeCapabilities used,
-                    Func<HistorianNodeCapabilities, Func<NodeState, ValueTask>, ValueTask> adjust) in m_nodeAdjustments)
+                    Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> adjust) in m_nodeAdjustments)
                 {
                     if (published.TryGetValue((provider, nodeId), out HistorianNodeCapabilities? current) &&
                         !ReferenceEquals(current, used))
                     {
-                        m_publishedAdjustments.Enqueue((nodeId, addNode => adjust(current, addNode)));
+                        m_publishedAdjustments.Enqueue((nodeId, addressSpace => adjust(current, addressSpace)));
                     }
                 }
                 m_nodeAdjustments.Clear();
+                m_publication.TrySetResult(true);
             }
         }
 
@@ -400,18 +407,20 @@ namespace Opc.Ua.Server.Historian
         /// Adjusts the nodes that were published with other capabilities than the candidate used. It
         /// runs outside the publication, which other changes of the address space wait for.
         /// </summary>
-        /// <param name="addNode">Adds a node to the address space of the candidate.</param>
+        /// <param name="addressSpace">
+        /// The address space of the candidate, or null when it holds no nodes in memory.
+        /// </param>
         /// <param name="onFailure">
         /// Reports a node that does not show its capabilities. The candidate is published already, so
         /// this does not fail it.
         /// </param>
         internal async ValueTask AdjustNodesAsync(
-            Func<NodeState, ValueTask> addNode,
+            IAddressSpaceEditor? addressSpace,
             Action<NodeId, Exception> onFailure)
         {
             while (true)
             {
-                (NodeId NodeId, Func<Func<NodeState, ValueTask>, ValueTask> Run) adjustment;
+                (NodeId NodeId, Func<IAddressSpaceEditor?, ValueTask> Run) adjustment;
                 lock (m_lock)
                 {
                     if (m_publishedAdjustments.Count == 0)
@@ -422,7 +431,7 @@ namespace Opc.Ua.Server.Historian
                 }
                 try
                 {
-                    await adjustment.Run(addNode).ConfigureAwait(false);
+                    await adjustment.Run(addressSpace).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
@@ -509,6 +518,7 @@ namespace Opc.Ua.Server.Historian
                 m_nodeRegistrations.Clear();
                 m_nodeAdjustments.Clear();
                 m_publishedAdjustments.Clear();
+                m_publication.TrySetResult(false);
                 m_candidateRegistry.ExcludeSharedProviderOwnership(m_servingRegistry, m_owner);
                 m_candidateRegistry.Dispose();
                 m_disposed = true;
@@ -1060,13 +1070,20 @@ namespace Opc.Ua.Server.Historian
             InMemoryHistorianProvider Provider,
             NodeId NodeId,
             HistorianNodeCapabilities Capabilities,
-            Func<HistorianNodeCapabilities, Func<NodeState, ValueTask>, ValueTask> Adjust)> m_nodeAdjustments = [];
+            Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> Adjust)> m_nodeAdjustments = [];
 
         /// <summary>
         /// The adjustments of the nodes that were published with other capabilities.
         /// </summary>
-        private readonly Queue<(NodeId NodeId, Func<Func<NodeState, ValueTask>, ValueTask> Run)>
+        private readonly Queue<(NodeId NodeId, Func<IAddressSpaceEditor?, ValueTask> Run)>
             m_publishedAdjustments = new();
+
+        /// <summary>
+        /// Completes when the candidate enters the address space or is given up. It completes under
+        /// the lock, so what waits for it continues elsewhere.
+        /// </summary>
+        private readonly TaskCompletionSource<bool> m_publication =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>
         /// Whether the candidate entered the address space, so its nodes are registered at once.

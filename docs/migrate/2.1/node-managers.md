@@ -731,6 +731,8 @@ See [Provider tiers](../../NodeManagers.md#provider-tiers).
   capabilities of a node from the historian in `OnServerReadyAsync` or later.
   Capabilities the application sets with `SetCapabilities` before that stay, and
   the history configuration and the `EventNotifier` of the node then show those.
+  Values and events captured until then are written at that time, to any historian,
+  and dropped when the manager does not get that far.
 - The capabilities of the historians are added to the values a server sets on
   `HistoryServerCapabilities` itself, and only their part goes when a historian is
   removed. They used to replace the values of the server.

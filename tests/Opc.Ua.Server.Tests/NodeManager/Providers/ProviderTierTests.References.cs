@@ -157,7 +157,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 new ReadOnlyNodeProvider(new DictionaryNodeProvider(ProviderTierTestServer.RawNamespaceUri)
                 {
                     Omitted = "Plant.Line"
-                }));
+                }),
+                new ApplicationConfiguration());
             await next.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next).ConfigureAwait(false);
 

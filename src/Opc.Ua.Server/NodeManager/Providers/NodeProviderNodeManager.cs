@@ -626,7 +626,8 @@ namespace Opc.Ua.Server
                     ? StatusCodes.BadNotImplemented
                     : operation.Method == null
                         ? StatusCodes.BadMethodInvalid
-                        : ValidateExecutable(context, operation.Method);
+                        : await ValidateExecutableAsync(context, operation.Method, cancellationToken)
+                            .ConfigureAwait(false);
                 if (ServiceResult.IsBad(access))
                 {
                     operation.SetError(access);
@@ -1050,12 +1051,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The MinimumSamplingInterval of the nodes whose Value is monitored, or
         /// <see cref="MinimumSamplingIntervals.Indeterminate"/> for another attribute and when the
-        /// provider does not tell it.
+        /// provider does not tell it. It limits the item whether or not the user may read it.
         /// </summary>
-        /// <remarks>
-        /// The server reads it for itself and not for the subscriber: the interval says what the node
-        /// supports, so it applies to a subscriber that may not see the attribute too.
-        /// </remarks>
         protected async ValueTask<double[]> GetMinimumSamplingIntervalsAsync(
             List<(NodeHandle Handle, uint AttributeId)> nodes,
             CancellationToken cancellationToken)
@@ -2462,22 +2459,31 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Whether the user may run the method, as the in-memory tier checks it.
         /// </summary>
-        private ServiceResult ValidateExecutable(OperationContext context, MethodState method)
+        private async ValueTask<ServiceResult> ValidateExecutableAsync(
+            OperationContext context,
+            MethodState method,
+            CancellationToken cancellationToken)
         {
             ServerSystemContext systemContext = GetSystemContext(context);
-            ServiceResult result = ReadFlag(Attributes.Executable, StatusCodes.BadNotExecutable);
+            ServiceResult result = await ReadFlagAsync(Attributes.Executable, StatusCodes.BadNotExecutable)
+                .ConfigureAwait(false);
             return ServiceResult.IsBad(result)
                 ? result
-                : ReadFlag(Attributes.UserExecutable, StatusCodes.BadUserAccessDenied);
+                : await ReadFlagAsync(Attributes.UserExecutable, StatusCodes.BadUserAccessDenied)
+                    .ConfigureAwait(false);
 
-            ServiceResult ReadFlag(uint attributeId, StatusCode denied)
+            async ValueTask<ServiceResult> ReadFlagAsync(uint attributeId, StatusCode denied)
             {
-                var value = new DataValue();
-                ServiceResult read = method.ReadAttribute(
-                    systemContext, attributeId, default, QualifiedName.Null, ref value);
+                (ServiceResult read, DataValue value) = await method.ReadAttributeAsync(
+                    systemContext, attributeId, default, QualifiedName.Null, new DataValue(), cancellationToken)
+                    .ConfigureAwait(false);
                 if (ServiceResult.IsBad(read))
                 {
                     return read;
+                }
+                if (StatusCode.IsBad(value.StatusCode))
+                {
+                    return value.StatusCode;
                 }
                 return value.WrappedValue.TryGetValue(out bool allowed) && allowed ? ServiceResult.Good : denied;
             }

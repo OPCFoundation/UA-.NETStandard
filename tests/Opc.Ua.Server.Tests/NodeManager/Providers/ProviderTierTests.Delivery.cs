@@ -113,6 +113,38 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A provider that is removed is not stopped while the access to one of its values is checked:
+        /// the check asks the provider.
+        /// </summary>
+        [Test]
+        public async Task ProviderIsNotStoppedDuringTheCheckOfItsValuesAsync()
+        {
+            const string namespaceUri = "urn:opcfoundation.org:tests:providers:removedwhilechecking";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var provider = new PushingNodeProvider(namespaceUri) { FirstValue = 1.0 };
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Add(NodeProviders.CreateFactory((context, configuration) => provider, namespaceUri))],
+                timeout.Token).ConfigureAwait(false);
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+            await client.PublishAsync(1).ConfigureAwait(false);
+            Task removal;
+            using (HoldBackMetadata(provider))
+            {
+                provider.Push(2.0);
+                Assert.That(provider.IsCheckingDelivery, Is.True);
+                // a provider stays as long as its nodes are monitored.
+                await client.DeleteAsync().ConfigureAwait(false);
+                removal = m_server.NodeManagerLifecycle.ApplyAsync(
+                    [LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token).AsTask();
+                await Task.WhenAny(provider.Stopped, Task.Delay(500, timeout.Token)).ConfigureAwait(false);
+                Assert.That(provider.Stopped.IsCompleted, Is.False);
+            }
+            await removal.ConfigureAwait(false);
+            await provider.Stopped.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The server drops what it queued for an earlier identity of the session, also when the
         /// identity changes before the item is part of its subscription.
         /// </summary>
@@ -893,6 +925,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 m_header.Timestamp = DateTimeUtc.Now;
                 SetMonitoringModeResponse response = await m_server.SetMonitoringModeAsync(
                     m_channel, m_header, m_subscriptionId, mode, [m_monitoredItemId], RequestLifetime.None)
+                    .ConfigureAwait(false);
+                Assert.That(response.Results[0], Is.EqualTo(StatusCodes.Good));
+            }
+
+            public async Task DeleteAsync()
+            {
+                m_header.Timestamp = DateTimeUtc.Now;
+                DeleteMonitoredItemsResponse response = await m_server.DeleteMonitoredItemsAsync(
+                    m_channel, m_header, m_subscriptionId, [m_monitoredItemId], RequestLifetime.None)
                     .ConfigureAwait(false);
                 Assert.That(response.Results[0], Is.EqualTo(StatusCodes.Good));
             }

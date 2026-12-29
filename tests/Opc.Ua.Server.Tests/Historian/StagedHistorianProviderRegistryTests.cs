@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.Historian.InMemory;
@@ -449,6 +450,7 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(
                 () => candidate.RegisterWhenPublished(historian, NodeId.Null, staged), Throws.ArgumentException);
             await AssertStateAsync(before, isAdded: false).ConfigureAwait(false);
+            Assert.That(candidate.Published.IsCompleted, Is.False);
             if (publish)
             {
                 candidate.PublishNodes();
@@ -464,6 +466,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 candidate.Dispose();
                 await AssertStateAsync(before, isAdded: false).ConfigureAwait(false);
             }
+            Assert.That(await candidate.Published.ConfigureAwait(false), Is.EqualTo(publish));
 
             async Task AssertStateAsync(HistorianNodeCapabilities expected, bool isAdded)
             {
@@ -495,19 +498,21 @@ namespace Opc.Ua.Server.Tests.Historian
             using var serving = new HistorianProviderRegistry(namespaceTable);
             using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
             var adjusted = new List<string>();
-            var added = new List<NodeState>();
+            var addressSpaces = new List<IAddressSpaceEditor?>();
+            IAddressSpaceEditor editor = Mock.Of<IAddressSpaceEditor>();
             var failed = new List<NodeId>();
             foreach (NodeId nodeId in new[] { kept, failing, changed })
             {
                 candidate.RegisterWhenPublished(historian, nodeId, staged);
-                candidate.AdjustWhenPublished(historian, nodeId, staged, async (current, addNode) =>
+                candidate.AdjustWhenPublished(historian, nodeId, staged, (current, addressSpace) =>
                 {
                     adjusted.Add(nodeId.IdentifierAsString + " " + current.Definition);
                     if (nodeId == failing)
                     {
                         throw new InvalidOperationException("The node cannot change.");
                     }
-                    await addNode(new BaseObjectState(null) { NodeId = nodeId }).ConfigureAwait(false);
+                    addressSpaces.Add(addressSpace);
+                    return default;
                 });
             }
             historian.SetCapabilities(failing, newest);
@@ -521,17 +526,11 @@ namespace Opc.Ua.Server.Tests.Historian
 
             Assert.That(adjusted, Is.EqualTo(s_adjusted));
             Assert.That(failed, Is.EqualTo(new[] { failing }));
-            Assert.That(added.ConvertAll(node => node.NodeId), Is.EqualTo(new[] { changed }));
+            Assert.That(addressSpaces, Is.EqualTo(new[] { editor }));
 
             ValueTask AdjustAsync()
             {
-                return candidate.AdjustNodesAsync(
-                    node =>
-                    {
-                        added.Add(node);
-                        return default;
-                    },
-                    (nodeId, _) => failed.Add(nodeId));
+                return candidate.AdjustNodesAsync(editor, (nodeId, _) => failed.Add(nodeId));
             }
         }
 

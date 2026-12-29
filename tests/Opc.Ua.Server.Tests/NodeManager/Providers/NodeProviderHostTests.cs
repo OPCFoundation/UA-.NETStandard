@@ -51,13 +51,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             m_operationContext.Dispose();
         }
 
+        private IAsyncNodeManager Host(INodeProvider provider)
+        {
+            return NodeProviders.Host(m_context, provider, new ApplicationConfiguration());
+        }
+
+        /// <summary>
+        /// The provider gets the context of the request. The host reads the sampling interval itself,
+        /// so whether the user may read it makes no difference.
+        /// </summary>
         [Test]
         public async Task MonitoringServicesReachAMonitoringProviderAsync()
         {
             using var cancellation = new CancellationTokenSource();
             CancellationToken ct = cancellation.Token;
             var provider = new Mock<IMonitoringNodeProvider>(MockBehavior.Strict);
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             var ids = new MonitoredItemIdFactory();
             var options = new MonitoredItemTransferOptions { DeferInitialValues = true };
             ReadOnlyMemory<MonitoredItemCreateOperation> create = CreateItem(out _);
@@ -108,7 +117,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task DurableMonitoredItemsDoNotReachTheProviderAsync()
         {
             var provider = new Mock<IMonitoringNodeProvider>(MockBehavior.Strict);
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             MonitoredItemCreateOperation[] create = CreateItem(out ServiceResult[] errors);
 
             await host.CreateMonitoredItemsAsync(
@@ -153,7 +162,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }
                     return deletionFails ? throw new InvalidOperationException("The backend is gone.") : default;
                 });
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             MonitoredItemCreateOperation[] create = CreateItems(2, out ServiceResult[] errors);
 
             await host.CreateMonitoredItemsAsync(
@@ -445,7 +454,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Mock<INodeProvider> provider = CreateProvider();
             provider.Setup(p => p.ResolveAsync(s_nodeId, It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<NodeHandle?>(new NodeHandle { NodeId = s_nodeId }));
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             var references = new ExternalReferences();
             references.Add(s_nodeId, ReferenceTypeIds.Organizes, false, s_foreignId);
             references.Add(s_foreignId, ReferenceTypeIds.Organizes, true, s_nodeId);
@@ -472,7 +481,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     received.Add(references);
                     return default;
                 });
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             IAsyncNodeManager publisher = Mock.Of<IAsyncNodeManager>();
             var foreign = new ExternalReferences(publisher);
             foreign.Add(s_foreignId, ReferenceTypeIds.Organizes, true, s_nodeId);
@@ -513,7 +522,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 var provider = new Mock<IMonitoringNodeProvider>(MockBehavior.Strict);
                 SetupMetadata(provider, nodeClass);
-                IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+                IAsyncNodeManager host = Host(provider.Object);
                 MonitoredItemCreateOperation[] create = NodeManagerOperations.CreateMonitoredItemCreate(
                     [
                         new MonitoredItemCreateRequest
@@ -572,7 +581,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     operations.Span[1].SetError(StatusCodes.BadNoCommunication);
                     return default;
                 });
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             WriteOperation[] writes = NodeManagerOperations.CreateWrite(
                 Array.ConvertAll(nodeIds, nodeId => new WriteValue
                 {
@@ -643,7 +652,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }
                     return default;
                 });
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             MethodState?[] methods =
             [
                 new MethodState(null) { NodeId = new NodeId("Run", 2), Executable = true, UserExecutable = true },
@@ -688,7 +697,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 .Returns(new ValueTask<bool>(true))
                 .Returns(new ValueTask<bool>(false))
                 .Throws(new ServiceResultException(StatusCodes.BadNoCommunication));
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             var handle = new NodeHandle { NodeId = s_nodeId };
 
             for (int ii = 0; ii < 2; ii++)
@@ -706,7 +715,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         [Test]
         public async Task ServicesNoProviderCanAnswerAreRefusedAsync()
         {
-            IAsyncNodeManager host = NodeProviders.Host(m_context, CreateProvider().Object);
+            IAsyncNodeManager host = Host(CreateProvider().Object);
             var handle = new NodeHandle { NodeId = s_nodeId };
             var item = new Mock<IEventMonitoredItem>();
 
@@ -746,7 +755,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         [Test]
         public async Task BrowseReturnsRemoteTargetsOnlyWithoutANodeClassFilterAsync()
         {
-            IAsyncNodeManager host = NodeProviders.Host(m_context, CreateProvider().Object);
+            IAsyncNodeManager host = Host(CreateProvider().Object);
 
             var all = new List<ReferenceDescription>();
             using (ContinuationPoint point = CreateContinuationPoint(nodeClassMask: 0))
@@ -778,7 +787,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             provider.Setup(p => p.GetReferencesAsync(
                 It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ArrayOf<ProviderReference>>(references));
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             using ContinuationPoint point = CreateContinuationPoint(nodeClassMask: 0);
             point.MaxResultsToReturn = 10;
             var targets = new List<ExpandedNodeId>();
@@ -801,7 +810,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public void BrowseRejectsViewsAndNodesThatAreGone()
         {
             Mock<INodeProvider> provider = CreateProvider();
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
 
             using ContinuationPoint view = CreateContinuationPoint(nodeClassMask: 0);
             view.View = new ViewDescription { ViewId = s_foreignId };
@@ -826,7 +835,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Mock<INodeProvider> provider = CreateProvider(
                 new ProviderReference(ReferenceTypeIds.Organizes, false, s_foreignId),
                 new ProviderReference(ReferenceTypeIds.Organizes, true, s_nodeId));
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             var targets = new List<ExpandedNodeId>();
             var unresolved = new List<NodeId>();
 
@@ -855,7 +864,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             Mock<INodeProvider> provider = CreateProvider();
             provider.As<IMonitoringNodeProvider>();
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
 
             await host.DeleteAddressSpaceAsync(new CancellationToken(canceled: true)).ConfigureAwait(false);
 
@@ -883,7 +892,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 stopping.TrySetResult(true);
                 return new ValueTask(release.Task);
             });
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             Task[] calls;
             try
             {
@@ -920,7 +929,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             provider.SetupSequence(p => p.StopAsync(It.IsAny<CancellationToken>()))
                 .Throws(new InvalidOperationException("The device is busy."))
                 .Returns(default(ValueTask));
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
 
             await Assert.ThrowsAsync<InvalidOperationException>(
                 async () => await host.DeleteAddressSpaceAsync().ConfigureAwait(false)).ConfigureAwait(false);
@@ -947,7 +956,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     cancellation.Cancel();
                     throw new ServiceResultException(StatusCodes.BadRequestCancelledByClient);
                 });
-            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            IAsyncNodeManager host = Host(provider.Object);
             MonitoredItemCreateOperation[] create = CreateItem(out ServiceResult[] errors);
 
             await Assert.CatchAsync<OperationCanceledException>(async () => await host.CreateMonitoredItemsAsync(
@@ -992,8 +1001,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     .ConfigureAwait(false),
                 Throws.InvalidOperationException);
             Assert.That(() => NodeProviders.CreateFactory(null!), Throws.ArgumentNullException);
-            Assert.That(() => NodeProviders.Host(null!, provider), Throws.ArgumentNullException);
-            Assert.That(() => NodeProviders.Host(m_context, null!), Throws.ArgumentNullException);
+            var configuration = new ApplicationConfiguration();
+            Assert.That(() => NodeProviders.Host(null!, provider, configuration), Throws.ArgumentNullException);
+            Assert.That(() => NodeProviders.Host(m_context, null!, configuration), Throws.ArgumentNullException);
+            Assert.That(() => NodeProviders.Host(m_context, provider, null!), Throws.ArgumentNullException);
         }
 
         /// <summary>
@@ -1026,8 +1037,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             var server = new Mock<IServerInternal>();
             server.SetupGet(c => c.Telemetry).Returns(NUnitTelemetryContext.Create());
-            await ((IAsyncDisposable)NodeProviders.Host(server.Object.AsNodeProviderContext(), provider))
-                .DisposeAsync().ConfigureAwait(false);
+            IAsyncNodeManager host = NodeProviders.Host(
+                server.Object.AsNodeProviderContext(), provider, new ApplicationConfiguration());
+            await ((IAsyncDisposable)host).DisposeAsync().ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1130,7 +1142,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     return default;
                 });
             return (
-                new NodeProviderNodeManager(server.Object.AsNodeProviderContext(), provider.Object, configuration),
+                NodeProviders.Host(
+                    server.Object.AsNodeProviderContext(),
+                    provider.Object,
+                    configuration ?? new ApplicationConfiguration()),
                 deleted);
         }
 

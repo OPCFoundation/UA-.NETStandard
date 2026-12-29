@@ -196,7 +196,9 @@ namespace Opc.Ua.Server.Historian
         /// or per-node <see cref="IHistorianDataProvider.InsertAsync"/>.
         /// Pass <paramref name="autoCapture"/> = <c>false</c> to disable
         /// — only explicit HistoryUpdate Insert calls will populate the
-        /// archive in that case.
+        /// archive in that case. What is captured while the node manager is
+        /// being activated is written once it is published, and dropped when
+        /// the activation fails.
         /// </para>
         /// <para>
         /// Auto-capture requires <paramref name="systemContext"/>
@@ -251,8 +253,11 @@ namespace Opc.Ua.Server.Historian
                     capabilities ?? (Provider as InMemoryHistorianProvider)?.DefaultCapabilities;
                 if (registered != null)
                 {
-                    AdjustWhenPublished(systemContext, variable, variable.NodeId, registered, current =>
-                        EnsureAnnotationsProperty(systemContext, variable, current, historyAccessLevel));
+                    AdjustWhenPublished(systemContext, variable, variable.NodeId, registered, (current, _) =>
+                    {
+                        EnsureAnnotationsProperty(systemContext, variable, current, historyAccessLevel);
+                        return default;
+                    });
                 }
             }
 
@@ -299,8 +304,11 @@ namespace Opc.Ua.Server.Historian
                 systemContext,
                 variable,
                 configured);
-            AdjustWhenPublished(systemContext, configuration, variable.NodeId, configured, current =>
-                HistoricalDataConfigurationInstaller.Replace(systemContext, configuration, configured, current));
+            AdjustWhenPublished(systemContext, configuration, variable.NodeId, configured, (current, _) =>
+            {
+                HistoricalDataConfigurationInstaller.Replace(systemContext, configuration, configured, current);
+                return default;
+            });
             return this;
         }
 
@@ -361,7 +369,7 @@ namespace Opc.Ua.Server.Historian
                     notifier.EventNotifier |
                     historyBits);
             }
-            AdjustWhenPublished(systemContext, notifier, notifier.NodeId, effectiveCapabilities, current =>
+            AdjustWhenPublished(systemContext, notifier, notifier.NodeId, effectiveCapabilities, (current, _) =>
             {
                 capture?.ReplaceCapabilities(current);
                 if (!eventNotifier.HasValue)
@@ -369,6 +377,7 @@ namespace Opc.Ua.Server.Historian
                     notifier.EventNotifier = (byte)(
                         (notifier.EventNotifier & ~historyBits) | GetHistoryBits(current));
                 }
+                return default;
             });
             if (!installConfiguration)
             {
@@ -382,8 +391,9 @@ namespace Opc.Ua.Server.Historian
                 systemContext,
                 notifier,
                 configured);
-            AdjustWhenPublished(systemContext, configuration, notifier.NodeId, configured, current =>
-                HistoricalEventConfigurationInstaller.Replace(systemContext, configuration, configured, current));
+            AdjustWhenPublished(systemContext, configuration, notifier.NodeId, configured, (current, addressSpace) =>
+                HistoricalEventConfigurationInstaller.ReplaceAsync(
+                    systemContext, configuration, configured, current, addressSpace));
             return configuration;
         }
 
@@ -429,13 +439,15 @@ namespace Opc.Ua.Server.Historian
         /// <param name="node">The node to adjust; it can get new children.</param>
         /// <param name="nodeId">The registered node.</param>
         /// <param name="capabilities">The capabilities the node shows.</param>
-        /// <param name="adjust">Applies the current capabilities.</param>
+        /// <param name="adjust">
+        /// Applies the current capabilities, with the address space of the node manager if it has one.
+        /// </param>
         private void AdjustWhenPublished(
             ISystemContext systemContext,
             NodeState node,
             NodeId nodeId,
             HistorianNodeCapabilities capabilities,
-            Action<HistorianNodeCapabilities> adjust)
+            Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> adjust)
         {
             if (!m_provisionNodes ||
                 Provider is not InMemoryHistorianProvider historian ||
@@ -443,19 +455,25 @@ namespace Opc.Ua.Server.Historian
             {
                 return;
             }
-            candidate.AdjustWhenPublished(historian, nodeId, capabilities, async (current, addNode) =>
+            candidate.AdjustWhenPublished(historian, nodeId, capabilities, async (current, addressSpace) =>
             {
                 var children = new List<BaseInstanceState>();
                 node.GetChildren(systemContext, children);
                 var existing = new HashSet<BaseInstanceState>(children);
-                adjust(current);
+                await adjust(current, addressSpace).ConfigureAwait(false);
+                if (addressSpace == null)
+                {
+                    return;
+                }
                 children.Clear();
                 node.GetChildren(systemContext, children);
                 foreach (BaseInstanceState child in children)
                 {
                     if (!existing.Contains(child))
                     {
-                        await addNode(child).ConfigureAwait(false);
+                        _ = await addressSpace
+                            .AddNodeAsync(child, new AddNodeOptions { EmitModelChange = false })
+                            .ConfigureAwait(false);
                     }
                 }
             });
@@ -473,6 +491,12 @@ namespace Opc.Ua.Server.Historian
                 ? capabilities ?? inMemory.DefaultCapabilities
                 : await Provider!.GetCapabilitiesAsync(nodeId, cancellationToken).ConfigureAwait(false);
         }
+
+        /// <summary>
+        /// The publication of the node manager that uses the builder, or null when there is none to
+        /// wait for.
+        /// </summary>
+        private Task<bool>? Published => (Registry as StagedHistorianProviderRegistry)?.Published;
 
         private HistorianEventCapture AttachEventCapture(
             BaseObjectState notifier,
@@ -505,7 +529,8 @@ namespace Opc.Ua.Server.Historian
                         Provider!,
                         capabilities,
                         captureOptions,
-                        cleanupStarted: CreateProviderCleanupStartedHandler(Provider!));
+                        cleanupStarted: CreateProviderCleanupStartedHandler(Provider!),
+                        published: Published);
 #pragma warning restore CA2000
                     void handler(
                         ISystemContext context,
@@ -623,7 +648,8 @@ namespace Opc.Ua.Server.Historian
                         Provider!,
                         serverContext,
                         options,
-                        cleanupStarted: CreateProviderCleanupStartedHandler(Provider!));
+                        cleanupStarted: CreateProviderCleanupStartedHandler(Provider!),
+                        published: Published);
                     m_captureSinks.Add(sink);
                     m_captureSink ??= sink;
                 }

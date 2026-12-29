@@ -140,7 +140,6 @@ namespace Opc.Ua.Server
             List<ServiceResult>? existingErrors = null;
             ServiceResult? requiredError = m_requiredError;
             int requiredIndex = -1;
-            bool hasDroppedLastValue = HasDroppedLastValue;
 
             if (ItemsInQueue > 0)
             {
@@ -197,7 +196,6 @@ namespace Opc.Ua.Server
                     }
                 }
             }
-            HasDroppedLastValue |= hasDroppedLastValue;
         }
 
         /// <summary>
@@ -224,7 +222,6 @@ namespace Opc.Ua.Server
             m_required = default;
             m_requiredError = null;
             m_requiredIndex = -1;
-            HasDroppedLastValue = false;
             Schedule = Schedule.Restart();
         }
 
@@ -277,7 +274,6 @@ namespace Opc.Ua.Server
                 // The missing-node marker has to reach the Client, so it is never
                 // replaced. The sample arrived too soon to be queued in its own right,
                 // so it is dropped instead.
-                HasDroppedLastValue = true;
                 return false;
             }
 
@@ -302,7 +298,6 @@ namespace Opc.Ua.Server
             // is sampling, not a queue overflow: it is not counted as a discard
             // (Part 5 12.15 MonitoringQueueOverflowCount).
             m_dataValueQueue.OverwriteLastValue(replacement, error);
-            HasDroppedLastValue = false;
 
             return false;
         }
@@ -344,19 +339,9 @@ namespace Opc.Ua.Server
         internal bool HasRequiredValues => m_requiredIndex >= 0;
 
         /// <summary>
-        /// Whether the value queued last was dropped in favor of the one that is never discarded, so
-        /// it does not reach the Client.
+        /// Whether the next value would displace one or be dropped.
         /// </summary>
-        internal bool HasDroppedLastValue { get; private set; }
-
-        /// <summary>
-        /// Whether the queue drops the next value, because it is full and would have to discard the
-        /// one that is never discarded.
-        /// </summary>
-        internal bool DropsIncomingValue =>
-            HasRequiredValues &&
-            m_dataValueQueue.ItemsInQueue == m_dataValueQueue.QueueSize &&
-            m_requiredIndex == (m_discardOldest ? 0 : m_dataValueQueue.ItemsInQueue - 1);
+        internal bool IsFull => m_dataValueQueue.ItemsInQueue == m_dataValueQueue.QueueSize;
 
         /// <summary>
         /// Deques the last item
@@ -453,8 +438,6 @@ namespace Opc.Ua.Server
         /// <exception cref="ServiceResultException">A full queue cannot discard its oldest value.</exception>
         private bool Enqueue(DataValue value, ServiceResult error)
         {
-            HasDroppedLastValue = false;
-
             // check for empty queue.
             if (m_dataValueQueue.ItemsInQueue == 0)
             {
@@ -477,9 +460,10 @@ namespace Opc.Ua.Server
             }
 
             // check if queue is full.
-            if (m_dataValueQueue.ItemsInQueue == m_dataValueQueue.QueueSize)
+            if (IsFull)
             {
-                if (DropsIncomingValue)
+                if (HasRequiredValues &&
+                    m_requiredIndex == (m_discardOldest ? 0 : m_dataValueQueue.ItemsInQueue - 1))
                 {
                     // The missing-node marker has to reach the Client, so the incoming value is
                     // discarded instead of the marker, and the marker reports the loss.
@@ -561,7 +545,6 @@ namespace Opc.Ua.Server
                 if (m_required.StatusCode == value.StatusCode ||
                     !replaceExisting)
                 {
-                    HasDroppedLastValue = m_required.StatusCode != value.StatusCode;
                     return;
                 }
                 ReplaceRequired(value, error);
@@ -632,7 +615,6 @@ namespace Opc.Ua.Server
             m_discardedValueHandler?.Invoke();
             ServerUtils.ReportDiscardedValue(default, m_monitoredItemId, value);
             m_overflowIndex = markerIndex;
-            HasDroppedLastValue = true;
         }
 
         /// <summary>

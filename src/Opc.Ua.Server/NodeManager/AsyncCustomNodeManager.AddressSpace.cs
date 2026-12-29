@@ -526,17 +526,9 @@ namespace Opc.Ua.Server
                 while (pending.Count > 0)
                 {
                     BaseTypeState next = pending.Pop();
-                    NodeId borrowedTypeId = await BorrowSuperTypeAsync(next, cancellationToken).ConfigureAwait(false);
-                    try
+                    using (await BorrowSuperTypeAsync(next, cancellationToken).ConfigureAwait(false))
                     {
                         RegisterSourceType(next);
-                    }
-                    finally
-                    {
-                        if (!borrowedTypeId.IsNull)
-                        {
-                            Server.TypeTree.ReleaseBorrowedType(borrowedTypeId);
-                        }
                     }
                 }
             }

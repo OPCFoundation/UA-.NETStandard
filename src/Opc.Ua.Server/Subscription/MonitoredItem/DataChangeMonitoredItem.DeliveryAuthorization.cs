@@ -252,7 +252,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The first status in place of a value has to reach the client, whichever way the source
-        /// reported the value; see <see cref="QueueDroppedDenial"/> for one that finds no room in the
+        /// reported the value; see <see cref="TryKeepLocked"/> for one that finds no room in the
         /// queue. After any status the sampling starts anew, so the value of a subscriber who regains
         /// the access is neither delayed nor taken for the same sample.
         /// </remarks>
@@ -326,7 +326,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Checks and queues the waiting reports in their order. One check covers the reports that
-        /// were added before it started.
+        /// were added before it started. The source, whose node manager runs the check, is not taken
+        /// down before the reports are queued; what a source that is gone reported is dropped.
         /// </summary>
         private async Task DeliverAsync(StagedDeliveries staged, DeliveryScope scope)
         {
@@ -334,6 +335,17 @@ namespace Opc.Ua.Server
             {
                 try
                 {
+                    bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
+                        m_server,
+                        NodeManager,
+                        Generation,
+                        out NodeManagerEventSources.SourceEmissionAdmission? emission);
+                    using var emissionLease = emission;
+                    if (!admitted)
+                    {
+                        DropCovered(staged, scope);
+                        continue;
+                    }
                     ISession? session = Volatile.Read(ref m_subscription) == null ? staged.Session : Session;
                     _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, session);
                     // the shared context is owned by the session's entry and never disposed by callers.
@@ -355,13 +367,18 @@ namespace Opc.Ua.Server
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
                     m_logger.ValueDeliveryFailed(exception, Id, SubscriptionId);
-                    lock (m_lock)
-                    {
-                        if (ReferenceEquals(staged.Scope, scope))
-                        {
-                            staged.Complete(null);
-                        }
-                    }
+                    DropCovered(staged, scope);
+                }
+            }
+        }
+
+        private void DropCovered(StagedDeliveries staged, DeliveryScope scope)
+        {
+            lock (m_lock)
+            {
+                if (ReferenceEquals(staged.Scope, scope))
+                {
+                    staged.Complete(null);
                 }
             }
         }
@@ -441,8 +458,10 @@ namespace Opc.Ua.Server
                 }
                 // drops what another identity was to see, before the selection depends on it.
                 EnsureNotificationAuthorizationLocked();
+                QueueKeptReportsLocked();
 
                 bool isDenied = ServiceResult.IsBad(access.Status);
+                bool isRecovered = staged.IsDenied && !isDenied;
                 ReportSelection selection = staged.ReadsValue || isDenied
                     ? SelectOutcome(batch, access)
                     : batch.Expected;
@@ -450,7 +469,7 @@ namespace Opc.Ua.Server
                 {
                     staged.IsDenied = true;
                 }
-                else if (staged.IsDenied && selection.Reports.Count != 0)
+                else if (isRecovered && selection.Reports.Count != 0)
                 {
                     // the status in place of a value was no sample, so it does not hold back the
                     // first value of a subscriber who regained the access.
@@ -461,12 +480,15 @@ namespace Opc.Ua.Server
                 foreach (Report report in selection.Reports)
                 {
                     m_overflowPending |= report.Overflow && QueueSize > 1;
-                    QueueValueCore(
-                        report.Value,
-                        report.Error,
-                        ignoreFilters: true,
-                        report.InitialValue,
-                        tooSoon: report.TooSoon);
+                    if (!TryKeepLocked(staged, report, isDenied, isRecovered))
+                    {
+                        QueueValueCore(
+                            report.Value,
+                            report.Error,
+                            ignoreFilters: true,
+                            report.InitialValue,
+                            tooSoon: report.TooSoon);
+                    }
                 }
                 if (!NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization))
                 {
@@ -482,7 +504,7 @@ namespace Opc.Ua.Server
                 {
                     QueueOverflowHandler();
                 }
-                QueueDroppedDenial();
+                QueueKeptReportsLocked();
                 staged.Complete(selection);
                 // the next batch needs the state after the last report only.
                 selection.Reports.Clear();
@@ -490,20 +512,70 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Queues the status of a denied access that found no room in the queue, because the entry
-        /// before it is never discarded, as soon as there is some. The source need not report again:
-        /// it does not know that the client was not told. The caller holds the lock.
+        /// Keeps a report until the queue has room. An entry that is never discarded can take the room
+        /// of the status of a denied access, or of the first value of a subscriber who regained the
+        /// access. The source does not know that the client was not told, so it need not report again.
         /// </summary>
-        private void QueueDroppedDenial()
+        /// <returns><c>false</c> when the report goes to the queue at once.</returns>
+        private bool TryKeepLocked(StagedDeliveries staged, in Report report, bool isDenied, bool isRecovered)
         {
-            if (m_staged is { IsDenied: true } &&
-                m_dataChangeQueueHandler is { HasDroppedLastValue: true, DropsIncomingValue: false } queue &&
-                m_lastValue.WrappedValue.IsNull &&
-                StatusCode.IsBad(m_lastValue.StatusCode))
+            if (m_dataChangeQueueHandler is not { } queue ||
+                m_isDeleted ||
+                m_valuePublication != null ||
+                !CanQueueSourceEmission())
             {
-                queue.QueueUnsampledValue(m_lastValue, m_lastError!);
+                return false;
+            }
+            bool isBlocked = queue.HasRequiredValues && (isDenied || (isRecovered && queue.IsFull));
+            // what is kept already comes first.
+            if (!isBlocked && !staged.HasKept)
+            {
+                return false;
+            }
+            if (staged.Keep(new KeptReport(report.Value, report.Error, m_overflowPending), isDenied, report.TooSoon))
+            {
+                QueueOverflowHandler();
+            }
+            m_overflowPending = false;
+            m_lastValue = report.Value;
+            m_lastError = report.Error;
+            m_readyToPublish = true;
+            m_readyToTrigger = true;
+            SignalReady();
+            return true;
+        }
+
+        /// <summary>
+        /// Queues the reports that were kept, as far as there is room. The caller holds the lock.
+        /// </summary>
+        private void QueueKeptReportsLocked()
+        {
+            if (m_staged is not { HasKept: true } staged)
+            {
+                return;
+            }
+            if (m_dataChangeQueueHandler is not { } queue)
+            {
+                // without a queue the client gets the last value.
+                staged.ForgetKept();
+                return;
+            }
+            while (!queue.IsFull && staged.TryTakeKept(out KeptReport kept))
+            {
+                DataValue value = kept.Value;
+                ServiceResult error = kept.Error!;
+                if (kept.Overflow)
+                {
+                    DataChangeQueueHandler.SetOverflowBit(ref value, ref error);
+                }
+                queue.QueueSample(value, error, tooSoon: false);
             }
         }
+
+        /// <summary>
+        /// A report that waits for room in the queue.
+        /// </summary>
+        private readonly record struct KeptReport(DataValue Value, ServiceResult? Error, bool Overflow);
 
         /// <summary>
         /// Something the source reported.
@@ -788,10 +860,66 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
+            /// Whether reports wait for room in the queue.
+            /// </summary>
+            public bool HasKept => m_keptDenial != null || m_keptValue != null;
+
+            /// <summary>
+            /// Keeps a report: the status of a denied access, and the newest value after it.
+            /// </summary>
+            /// <returns>Whether a value was lost.</returns>
+            public bool Keep(in KeptReport report, bool isDenied, bool isSameSample)
+            {
+                bool isLost = m_keptValue != null && !isSameSample;
+                KeptReport kept = report with
+                {
+                    Overflow = report.Overflow || isLost || m_keptValue is { Overflow: true }
+                };
+                if (isDenied)
+                {
+                    m_keptDenial = kept with { Overflow = kept.Overflow || m_keptDenial is { Overflow: true } };
+                    m_keptValue = null;
+                }
+                else
+                {
+                    m_keptValue = kept;
+                }
+                return isLost;
+            }
+
+            /// <summary>
+            /// Takes the oldest report that waits for room.
+            /// </summary>
+            public bool TryTakeKept(out KeptReport report)
+            {
+                KeptReport? kept = m_keptDenial ?? m_keptValue;
+                if (m_keptDenial != null)
+                {
+                    m_keptDenial = null;
+                }
+                else
+                {
+                    m_keptValue = null;
+                }
+                report = kept.GetValueOrDefault();
+                return kept != null;
+            }
+
+            /// <summary>
+            /// Drops the reports that wait for room.
+            /// </summary>
+            public void ForgetKept()
+            {
+                m_keptDenial = null;
+                m_keptValue = null;
+            }
+
+            /// <summary>
             /// The subscriber does not see what the item queued before.
             /// </summary>
             public void Forget()
             {
+                ForgetKept();
                 Delivered = null;
                 // the waiting reports still follow those the check covers.
                 (Covered ?? Waiting)?.Restart();
@@ -802,6 +930,7 @@ namespace Opc.Ua.Server
             /// </summary>
             public void Reset()
             {
+                ForgetKept();
                 if (!IsDelivering)
                 {
                     return;
@@ -813,6 +942,9 @@ namespace Opc.Ua.Server
                 Scope = new DeliveryScope();
                 ended.Dispose();
             }
+
+            private KeptReport? m_keptDenial;
+            private KeptReport? m_keptValue;
         }
 
         private StagedDeliveries? m_staged;

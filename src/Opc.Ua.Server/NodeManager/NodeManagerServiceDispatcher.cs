@@ -549,12 +549,32 @@ namespace Opc.Ua.Server
             {
                 return StatusCodes.BadQueryTooComplex;
             }
-            context.Execution.TranslateBudget = budget;
 
+            // the caller can go on with the context.
+            TranslateBrowsePathBudget? previous = context.Execution.TranslateBudget;
+            context.Execution.TranslateBudget = budget;
+            try
+            {
+                return await ValidateAndTranslateBrowsePathAsync(
+                    context, browsePath!, result!, budget, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                context.Execution.TranslateBudget = previous;
+            }
+        }
+
+        private async ValueTask<ServiceResult> ValidateAndTranslateBrowsePathAsync(
+            OperationContext context,
+            BrowsePath browsePath,
+            BrowsePathResult result,
+            TranslateBrowsePathBudget budget,
+            CancellationToken cancellationToken)
+        {
             // check for valid start node.
             (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
                 context,
-                browsePath!.StartingNode,
+                browsePath.StartingNode,
                 cancellationToken)
                 .ConfigureAwait(false);
 
@@ -620,7 +640,7 @@ namespace Opc.Ua.Server
                 {
                     return walkResult;
                 }
-                result!.Targets = targets;
+                result.Targets = targets;
             }
 
             return serviceResult;

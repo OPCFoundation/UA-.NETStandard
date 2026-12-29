@@ -27,6 +27,8 @@ namespace Opc.Ua.Server.Tests
         private const uint kMaxQueueSize = 50;
 
         private static readonly double[] s_change = [12.0];
+        private static readonly double[] s_next = [4.0];
+        private static readonly string[] s_deniedThenNewest = ["denied", "3+"];
         private static readonly double[] s_changes = [2.0, 3.0, 4.0];
         private static readonly double[] s_newest = [997.0, 998.0, 999.0, 1000.0];
         private static readonly bool[] s_oldestReportsTheLoss = [true, false, false, false];
@@ -572,15 +574,7 @@ namespace Opc.Ua.Server.Tests
         public void DenialThatFoundNoRoomFollows(bool discardOldest)
         {
             using var source = new Source(queueSize: 2, discardOldest);
-            if (!discardOldest)
-            {
-                source.Report(0.0);
-            }
-            source.Item.QueueInitialValue(default, StatusCodes.BadNoCommunication, false);
-            if (discardOldest)
-            {
-                source.Report(0.0);
-            }
+            source.FillWithAStatus(discardOldest);
             source.Denial = StatusCodes.BadUserAccessDenied;
             source.Report(1.0);
             source.Report(2.0);
@@ -633,6 +627,94 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 source.Publish().ConvertAll(value => value.StatusCode.SetOverflow(false)),
                 Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A subscriber who regained the access before there was room for the status gets both the
+        /// status and the newest value after it.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ValueAfterADenialWithoutRoomFollowsIt(bool discardOldest)
+        {
+            using var source = new Source(queueSize: 2, discardOldest);
+            source.FillWithAStatus(discardOldest);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0);
+            source.Denial = StatusCodes.Good;
+            source.Report(2.0);
+            source.Report(3.0);
+
+            List<string> published = source.Publish().ConvertAll(Text);
+            Assert.That(published, Has.Count.EqualTo(4));
+            // the queue held only one value more, so the client learns that one is missing.
+            Assert.That(published.GetRange(2, 2), Is.EqualTo(s_deniedThenNewest));
+            Assert.That(source.Publish(), Is.Empty);
+
+            source.Report(4.0);
+            Assert.That(source.Publish().Select(Number), Is.EqualTo(s_next));
+        }
+
+        /// <summary>
+        /// The first value after the denial follows also when only the status found room.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void FirstValueAfterADenialThatFoundNoRoomFollows(bool discardOldest)
+        {
+            using var source = new Source(queueSize: 2, discardOldest);
+            source.Item.QueueInitialValue(default, StatusCodes.BadNoCommunication, false);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0);
+            source.Denial = StatusCodes.Good;
+            source.Report(4.0);
+
+            List<DataValue> published = source.Publish();
+            Assert.That(published, Has.Count.EqualTo(3));
+            Assert.That(published[1].StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
+            Assert.That(Number(published[2]), Is.EqualTo(4.0));
+            Assert.That(source.Publish(), Is.Empty);
+        }
+
+        /// <summary>
+        /// A value that still waits when the access is denied again is not for the subscriber any
+        /// more. The status says that one is missing.
+        /// </summary>
+        [Test]
+        public void ValueThatFoundNoRoomIsDroppedByTheNextDenial()
+        {
+            using var source = new Source(queueSize: 2);
+            source.FillWithAStatus(discardOldest: true);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0);
+            source.Denial = StatusCodes.Good;
+            source.Report(2.0);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(3.0);
+
+            List<string> published = source.Publish().ConvertAll(Text);
+            Assert.That(published, Has.Count.EqualTo(3));
+            Assert.That(published[2], Is.EqualTo("denied+"));
+            Assert.That(source.Publish(), Is.Empty);
+        }
+
+        /// <summary>
+        /// Nothing that waits for room survives that the client disables the item.
+        /// </summary>
+        [Test]
+        public void DenialThatFoundNoRoomIsDroppedWithTheQueue()
+        {
+            using var source = new Source(queueSize: 2);
+            source.FillWithAStatus(discardOldest: true);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0);
+
+            source.Item.SetMonitoringMode(MonitoringMode.Disabled);
+            source.Item.SetMonitoringMode(MonitoringMode.Reporting);
+
+            Assert.That(source.Publish(), Is.Empty);
+            source.Report(2.0);
+            Assert.That(source.Publish().Select(value => value.StatusCode), Is.EqualTo(s_denied));
         }
 
         /// <summary>
@@ -710,6 +792,17 @@ namespace Opc.Ua.Server.Tests
             var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using CancellationTokenRegistration registration = check.Register(() => cancelled.TrySetResult(true));
             await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The number of a value, or what its status tells, followed by a + if values are missing.
+        /// </summary>
+        private static string Text(DataValue value)
+        {
+            string text = value.StatusCode.SetOverflow(false) == StatusCodes.BadUserAccessDenied
+                ? "denied"
+                : value.WrappedValue.ToString();
+            return value.StatusCode.Overflow ? text + "+" : text;
         }
 
         private static double Number(DataValue value)
@@ -831,6 +924,23 @@ namespace Opc.Ua.Server.Tests
             {
                 m_reported = value;
                 Item.QueueValue(new DataValue(value), null);
+            }
+
+            /// <summary>
+            /// Fills a queue for two values with a value and a status that is never discarded, so there
+            /// is no room for another one.
+            /// </summary>
+            public void FillWithAStatus(bool discardOldest)
+            {
+                if (!discardOldest)
+                {
+                    Report(0.0);
+                }
+                Item.QueueInitialValue(default, StatusCodes.BadNoCommunication, false);
+                if (discardOldest)
+                {
+                    Report(0.0);
+                }
             }
 
             /// <summary>Applies a modification of the client without a filter.</summary>

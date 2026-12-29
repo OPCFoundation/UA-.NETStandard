@@ -46,41 +46,41 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Adds a type of a raw provider and its supertypes to the type tree, for a type in memory that
-        /// derives from it. They leave the type tree with the last type that needs them, and with
-        /// <see cref="TypeTable.ReleaseBorrowedType"/> when that is not registered after all. A type that
-        /// no provider has is left out.
+        /// derives from it. They leave the type tree with the last type that needs them. A type that no
+        /// provider has is left out.
         /// </summary>
+        /// <returns>
+        /// Keeps the type in the type tree until it is disposed, which the caller does once the type
+        /// that derives from it is registered; null when there is nothing to keep.
+        /// </returns>
         /// <exception cref="ServiceResultException">The provider of a type cannot tell its supertype.</exception>
-        public static async ValueTask AddToTypeTreeAsync(
+        public static async ValueTask<IDisposable?> AddToTypeTreeAsync(
             IServerInternal server,
             NodeId typeId,
             CancellationToken cancellationToken)
         {
+            // from the supertype last found to the type.
             var types = new Stack<(NodeId TypeId, QualifiedName ReferenceTypeName)>();
-            while (!server.TypeTree.IsKnown(typeId))
+            IDisposable? borrowed;
+            while (!server.TypeTree.TryBorrow(typeId, types, out borrowed))
             {
                 if (typeId.IsNull || types.Count == MaxDepth)
                 {
-                    return;
+                    return null;
                 }
                 (NodeHandle? handle, IAsyncNodeManager? owner) = await server.NodeManager
                     .ResolveManagerHandleAsync(null, typeId, cancellationToken)
                     .ConfigureAwait(false);
                 if (handle == null || owner is not NodeProviderNodeManager host)
                 {
-                    return;
+                    return null;
                 }
                 types.Push((
                     typeId,
                     await host.FindReferenceTypeNameAsync(handle, cancellationToken).ConfigureAwait(false)));
                 typeId = await host.FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false);
             }
-            while (types.Count > 0)
-            {
-                (NodeId next, QualifiedName referenceTypeName) = types.Pop();
-                server.TypeTree.AddBorrowedType(next, typeId, referenceTypeName);
-                typeId = next;
-            }
+            return borrowed;
         }
 
         /// <summary>

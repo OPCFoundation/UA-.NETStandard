@@ -67,10 +67,12 @@ namespace Opc.Ua.Types.Tests.Nodes
             QualifiedName name = new("Upper");
             TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
             TypeTable table = merge ? proposed : m_typeTable;
-            table.AddBorrowedType(upper, s_refTypeId, name);
-            table.AddBorrowedType(lower, upper, s_refBrowseName);
+            Assert.That(
+                table.TryBorrow(s_refTypeId, [(upper, name), (lower, s_refBrowseName)], out IDisposable? borrowed),
+                Is.True);
             table.AddReferenceSubtype(first, lower, new QualifiedName("First"));
             table.AddReferenceSubtype(second, lower, new QualifiedName("Second"));
+            borrowed!.Dispose();
             if (merge)
             {
                 table = m_typeTable.PrepareAdditiveMerge(proposed, source, revision);
@@ -81,7 +83,6 @@ namespace Opc.Ua.Types.Tests.Nodes
             // the name of another type stays with that one.
             Assert.That(table.FindReferenceType(s_refBrowseName), Is.EqualTo(s_refTypeId));
             table.Remove(first);
-            table.ReleaseBorrowedType(lower);
             Assert.That(table.IsTypeOf(second, upper), Is.True);
 
             table.Remove(second);
@@ -92,8 +93,89 @@ namespace Opc.Ua.Types.Tests.Nodes
         }
 
         /// <summary>
-        /// Verifies that a type its owner registers after it was borrowed stays, and that one without subtypes can
-        /// be released.
+        /// Verifies that a borrowed type stays while a type that derives from it through a removed one is left, also
+        /// after a merge.
+        /// </summary>
+        [Test]
+        public void BorrowedTypesStayForSubtypesOfARemovedType([Values] bool merge, [Values] bool copy)
+        {
+            NodeId borrowedTypeId = new(6000);
+            NodeId middle = new(6001);
+            NodeId lower = new(6002);
+            NodeId lowest = new(6003);
+            TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            TypeTable table = merge ? proposed : m_typeTable;
+            Borrow(table, borrowedTypeId).Dispose();
+            Assert.That(table.IsKnown(borrowedTypeId), Is.False);
+            using (Borrow(table, borrowedTypeId))
+            {
+                table.AddSubtype(middle, borrowedTypeId);
+            }
+            table.AddSubtype(lower, middle);
+            table.AddSubtype(lowest, lower);
+            if (merge)
+            {
+                table = m_typeTable.PrepareAdditiveMerge(proposed, source, revision);
+            }
+
+            table.Remove(middle);
+            if (copy)
+            {
+                table = table.CaptureSnapshot(out _, out _);
+            }
+            Assert.That(table.IsTypeOf(lower, borrowedTypeId), Is.True);
+            Assert.That(table.IsTypeOf(lowest, borrowedTypeId), Is.True);
+            table.Remove(lower);
+            Assert.That(table.IsTypeOf(lowest, borrowedTypeId), Is.True);
+            Assert.That(table.IsKnown(borrowedTypeId), Is.True);
+
+            table.Remove(lowest);
+            Assert.That(table.IsKnown(borrowedTypeId), Is.False);
+            Assert.That(table.IsKnown(s_rootTypeId), Is.True);
+        }
+
+        /// <summary>
+        /// Verifies that a borrowed type stays until the registration it was borrowed for is over, whatever else
+        /// changes meanwhile.
+        /// </summary>
+        [Test]
+        public void BorrowedTypeStaysUntilItIsReleased()
+        {
+            NodeId borrowedTypeId = new(6000);
+            NodeId other = new(6001);
+            using (Borrow(m_typeTable, borrowedTypeId))
+            {
+                m_typeTable.AddSubtype(other, borrowedTypeId);
+            }
+            // the table knows the type now, but only for the other one.
+            IDisposable first = Borrow(m_typeTable, borrowedTypeId);
+            Assert.That(m_typeTable.TryBorrow(borrowedTypeId, [], out IDisposable? second), Is.True);
+            m_typeTable.Remove(other);
+            Assert.That(m_typeTable.IsKnown(borrowedTypeId), Is.True);
+            first.Dispose();
+            first.Dispose();
+            Assert.That(m_typeTable.IsKnown(borrowedTypeId), Is.True);
+            second!.Dispose();
+            Assert.That(m_typeTable.IsKnown(borrowedTypeId), Is.False);
+
+            Assert.That(m_typeTable.TryBorrow(borrowedTypeId, [], out second), Is.False);
+            Assert.That(second, Is.Null);
+            Assert.That(m_typeTable.TryBorrow(NodeId.Null, [(other, default)], out second), Is.False);
+            Assert.That(m_typeTable.IsKnown(other), Is.False);
+            Assert.That(m_typeTable.TryBorrow(s_rootTypeId, [], out second), Is.True);
+            Assert.That(second, Is.Null);
+        }
+
+        private static IDisposable Borrow(TypeTable table, NodeId typeId)
+        {
+            Assert.That(table.TryBorrow(s_rootTypeId, [(typeId, default)], out IDisposable? borrowed), Is.True);
+            Assert.That(table.IsKnown(typeId), Is.True);
+            return borrowed!;
+        }
+
+        /// <summary>
+        /// Verifies that a type its owner registers after it was borrowed stays, and that one without subtypes
+        /// leaves the table when it is released.
         /// </summary>
         [Test]
         public void RegisteredTypeIsNotBorrowedAnyMore()
@@ -101,21 +183,20 @@ namespace Opc.Ua.Types.Tests.Nodes
             NodeId registered = new(6000);
             NodeId moved = new(6001);
             NodeId subtype = new(6002);
-            m_typeTable.AddBorrowedType(registered, s_rootTypeId, default);
-            m_typeTable.AddBorrowedType(moved, s_rootTypeId, default);
+            IDisposable borrowed = Borrow(m_typeTable, registered);
+            IDisposable borrowedMoved = Borrow(m_typeTable, moved);
             m_typeTable.AddSubtype(subtype, registered);
             m_typeTable.AddSubtype(registered, s_rootTypeId);
 
             // the subtype gets another supertype.
             m_typeTable.AddSubtype(subtype, moved);
+            borrowedMoved.Dispose();
             Assert.That(m_typeTable.IsKnown(registered), Is.True);
             m_typeTable.AddSubtype(subtype, s_rootTypeId);
             Assert.That(m_typeTable.IsKnown(moved), Is.False);
 
-            m_typeTable.AddBorrowedType(moved, s_rootTypeId, default);
-            m_typeTable.ReleaseBorrowedType(moved);
-            m_typeTable.ReleaseBorrowedType(registered);
-            m_typeTable.ReleaseBorrowedType(NodeId.Null);
+            Borrow(m_typeTable, moved).Dispose();
+            borrowed.Dispose();
             Assert.That(m_typeTable.IsKnown(moved), Is.False);
             Assert.That(m_typeTable.IsKnown(registered), Is.True);
         }

@@ -404,7 +404,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             await current.RestoreMonitoredItemsAsync([StoreItem(raw.Id(SpeedPath), 1)], items, new UserIdentity())
                 .ConfigureAwait(false);
             var provider = new DictionaryNodeProvider(ProviderTierTestServer.RawNamespaceUri);
-            IAsyncNodeManager host = NodeProviders.Host(m_server.CurrentInstance.AsNodeProviderContext(), provider);
+            IAsyncNodeManager host = NodeProviders.Host(
+                m_server.CurrentInstance.AsNodeProviderContext(), provider, new ApplicationConfiguration());
             await host.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             if (denied)
             {
@@ -685,7 +686,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Omitted = omitted,
                 Extra = extra
             };
-            IAsyncNodeManager host = NodeProviders.Host(m_server.CurrentInstance.AsNodeProviderContext(), provider);
+            IAsyncNodeManager host = NodeProviders.Host(
+                m_server.CurrentInstance.AsNodeProviderContext(), provider, new ApplicationConfiguration());
             await host.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             return (host, provider);
         }

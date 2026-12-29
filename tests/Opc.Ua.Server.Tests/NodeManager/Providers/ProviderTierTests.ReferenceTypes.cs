@@ -153,6 +153,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadQueryTooComplex));
                 Assert.That(result.Targets.Count, Is.Zero);
+
+                // the limit is that of the translation, not of what follows it with the same context.
+                using OperationContext context = CreateContext(RequestType.TranslateBrowsePathsToNodeIds);
+                (ArrayOf<BrowsePathResult> results, _) = await m_server.CurrentInstance.NodeManager
+                    .TranslateBrowsePathsToNodeIdsAsync(
+                        context,
+                        [
+                            new BrowsePath
+                            {
+                                StartingNode = raw.Id("Tools"),
+                                RelativePath = new RelativePath { Elements = [element] }
+                            }
+                        ]).ConfigureAwait(false);
+                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadQueryTooComplex));
+                Assert.That(context.Execution.TranslateBudget, Is.Null);
             }
             finally
             {

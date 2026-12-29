@@ -859,6 +859,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(
                     await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.Good));
+
+                // and when the provider returns a default of its own with it, which applies otherwise.
+                foreach (bool isExplicit in new[] { true, false })
+                {
+                    m_server.RawProvider.Overlays["Plant.Line.Station.Speed"] = metadata =>
+                    {
+                        metadata.DefaultAccessRestrictions = AccessRestrictionType.EncryptionRequired;
+                        if (isExplicit)
+                        {
+                            metadata.AccessRestrictions = AccessRestrictionType.None;
+                        }
+                    };
+                    Assert.That(
+                        await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
+                        Is.EqualTo(isExplicit ? StatusCodes.Good : StatusCodes.BadSecurityModeInsufficient));
+                }
             }
             finally
             {

@@ -75,6 +75,76 @@ namespace Opc.Ua.Server.Tests.Historian
             provider.VerifyNoOtherCalls();
         }
 
+        /// <summary>
+        /// What is captured before the node manager is published waits for it. A capture that ends
+        /// without a publication writes nothing, and its disposal waits for nothing.
+        /// </summary>
+        /// <param name="events">Whether to capture events rather than values.</param>
+        /// <param name="published">Whether the node manager is published or given up, or null for neither.</param>
+        [Test]
+        public async Task CaptureWaitsForThePublicationAsync(
+            [Values] bool events,
+            [Values(true, false, null)] bool? published)
+        {
+            ServerSystemContext context = CreateSystemContext();
+            var clock = new FakeTimeProvider(s_start);
+            int calls = 0;
+            var provider = new Mock<IHistorianProvider>();
+            provider.As<IHistorianEventProvider>().Setup(value => value.UpdateEventsAsync(
+                    It.IsAny<HistorianOperationContext>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<ArrayOf<HistorianEventRecord>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(() => WriteAsync<HistorianEventRecord>());
+            provider.As<IHistorianDataProvider>().Setup(value => value.InsertAsync(
+                    It.IsAny<HistorianOperationContext>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<ArrayOf<DataValue>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(() => WriteAsync<DataValue>());
+            var publication = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var options = new HistorianCaptureOptions { BatchTarget = 1 };
+            IAsyncDisposable capture;
+            if (events)
+            {
+                var pump = new HistorianEventCapture(
+                    context.Server,
+                    provider.Object,
+                    HistorianNodeCapabilities.EventReadWrite,
+                    options,
+                    clock,
+                    published: publication.Task);
+                capture = pump;
+                var notifier = new BaseObjectState(null) { NodeId = new NodeId("staged", 1) };
+                var reported = new BaseEventState(null);
+                reported.Initialize(context, notifier, EventSeverity.Medium, new LocalizedText("staged"));
+                pump.Enqueue(context, notifier, reported);
+            }
+            else
+            {
+                var pump = new HistorianCaptureSink(
+                    provider.Object, context, options, clock, published: publication.Task);
+                capture = pump;
+                pump.Enqueue(new NodeId("staged", 1), new DataValue(1));
+            }
+            await Task.Delay(100).ConfigureAwait(false);
+            Assert.That(Volatile.Read(ref calls), Is.Zero);
+
+            if (published is { } result)
+            {
+                publication.SetResult(result);
+            }
+            // the clock stands still, so the disposal does not run into its deadline.
+            await capture.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Assert.That(calls, Is.EqualTo(published == true ? 1 : 0));
+
+            ValueTask<HistorianUpdateOutcome<T>> WriteAsync<T>()
+            {
+                Interlocked.Increment(ref calls);
+                return new ValueTask<HistorianUpdateOutcome<T>>(new HistorianUpdateOutcome<T>([StatusCodes.Good]));
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task CaptureSurvivesProviderFailuresWithExactDropsAndBoundedLogsAsync(bool canceledByProvider)

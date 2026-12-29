@@ -478,30 +478,32 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Hosts a provider in a node manager the server can route to.
         /// </summary>
-        /// <remarks>
-        /// The queue limits and sampling rates of the server configuration apply to a provider that
-        /// a factory of <see cref="CreateFactory(Func{INodeProviderContext, ApplicationConfiguration, INodeProvider})"/>
-        /// hosts; this overload uses the defaults.
-        /// </remarks>
         /// <param name="context">The context the host created.</param>
         /// <param name="provider">The provider.</param>
+        /// <param name="configuration">
+        /// The configuration of the server, whose limits apply to the monitored items of the provider. A
+        /// node manager factory receives it together with the context.
+        /// </param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        public static IAsyncNodeManager Host(INodeProviderContext context, INodeProvider provider)
-        {
-            return Host(
-                context ?? throw new ArgumentNullException(nameof(context)),
-                provider ?? throw new ArgumentNullException(nameof(provider)),
-                null);
-        }
-
-        private static NodeProviderNodeManager Host(
+        public static IAsyncNodeManager Host(
             INodeProviderContext context,
             INodeProvider provider,
-            ApplicationConfiguration? configuration)
+            ApplicationConfiguration configuration)
         {
-            return provider is IMonitoringNodeProvider
-                ? new NodeProviderNodeManager(context, provider, configuration)
-                : new SampledNodeProviderNodeManager(context, provider, configuration);
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            if (configuration == null)
+            {
+                throw new ArgumentNullException(nameof(configuration));
+            }
+            return provider switch
+            {
+                null => throw new ArgumentNullException(nameof(provider)),
+                IMonitoringNodeProvider => new NodeProviderNodeManager(context, provider, configuration),
+                _ => new SampledNodeProviderNodeManager(context, provider, configuration)
+            };
         }
 
         private sealed class NodeProviderFactory(
