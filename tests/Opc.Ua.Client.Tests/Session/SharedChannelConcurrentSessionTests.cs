@@ -148,6 +148,102 @@ namespace Opc.Ua.Client.Tests
             }
         }
 
+        /// <summary>
+        /// The server decodes a repeated token only once per channel. The requests of
+        /// two sessions on one channel still reach their own session, and a token no
+        /// session has is still rejected right after a request with a valid one.
+        /// </summary>
+        [Test]
+        public async Task RequestsOnASharedChannelReachTheSessionOfTheirTokenAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            Endpoints = await ClientFixture.GetEndpointsAsync(ServerUrl).ConfigureAwait(false);
+            ConfiguredEndpoint endpoint = await ClientFixture
+                .GetEndpointAsync(ServerUrl, SecurityPolicies.Basic256Sha256, Endpoints)
+                .ConfigureAwait(false);
+            await using var manager = new ClientChannelManager(ClientFixture.Config, Telemetry);
+            Task<Client.Session> first = CreateSessionAsync(manager, endpoint, "First", timeout.Token);
+            await first.ConfigureAwait(false);
+            Task<Client.Session> second = CreateSessionAsync(manager, endpoint, "Second", timeout.Token);
+            try
+            {
+                Client.Session[] sessions = [await first.ConfigureAwait(false), await second.ConfigureAwait(false)];
+                Assert.That(manager.GetChannelDiagnostics(), Has.Count.EqualTo(1));
+                NodeId[] tokens = [.. sessions.Select(s => s.SaveSessionConfiguration().AuthenticationToken)];
+                Assert.That(tokens[0], Is.Not.EqualTo(tokens[1]));
+
+                // a subscription belongs to one session, so its id tells which session
+                // the server found for a token.
+                var subscriptionIds = new uint[2];
+                for (int ii = 0; ii < 2; ii++)
+                {
+                    CreateSubscriptionResponse created = await sessions[ii]
+                        .CreateSubscriptionAsync(null, 10000, 100, 10, 0, false, 0, timeout.Token)
+                        .ConfigureAwait(false);
+                    subscriptionIds[ii] = created.SubscriptionId;
+                }
+
+                ITransportChannel channel = sessions[0].TransportChannel;
+                Task<StatusCode>[] requests = [.. Enumerable.Range(0, 200).Select(ii => SetPublishingModeAsync(
+                    channel, tokens[ii % 2], subscriptionIds[ii / 2 % 2], timeout.Token))];
+                StatusCode[] results = await Task.WhenAll(requests).ConfigureAwait(false);
+                for (int ii = 0; ii < results.Length; ii++)
+                {
+                    bool own = ii % 2 == ii / 2 % 2;
+                    Assert.That(
+                        results[ii],
+                        Is.EqualTo(own ? StatusCodes.Good : StatusCodes.BadSubscriptionIdInvalid),
+                        $"Request {ii}");
+                }
+
+                var unknown = new NodeId(ByteString.From(new byte[32]));
+                for (int ii = 0; ii < 3; ii++)
+                {
+                    Assert.That(
+                        await SetPublishingModeAsync(channel, tokens[0], subscriptionIds[0], timeout.Token)
+                            .ConfigureAwait(false),
+                        Is.EqualTo(StatusCodes.Good));
+                    Assert.That(
+                        await SetPublishingModeAsync(channel, unknown, subscriptionIds[0], timeout.Token)
+                            .ConfigureAwait(false),
+                        Is.EqualTo(StatusCodes.BadSessionIdInvalid));
+                }
+            }
+            finally
+            {
+                await CloseCreatedAsync(second, timeout.Token).ConfigureAwait(false);
+                await CloseCreatedAsync(first, timeout.Token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Sends a request with the token on the channel and returns the result for the
+        /// subscription, or the result of the service if that failed.
+        /// </summary>
+        private static async Task<StatusCode> SetPublishingModeAsync(
+            ITransportChannel channel,
+            NodeId token,
+            uint subscriptionId,
+            CancellationToken ct)
+        {
+            IServiceResponse response = await channel.SendRequestAsync(
+                new SetPublishingModeRequest
+                {
+                    RequestHeader = new RequestHeader
+                    {
+                        AuthenticationToken = token,
+                        Timestamp = DateTime.UtcNow,
+                        TimeoutHint = 30000
+                    },
+                    PublishingEnabled = false,
+                    SubscriptionIds = [subscriptionId]
+                },
+                ct).ConfigureAwait(false);
+            return response is SetPublishingModeResponse { Results.Count: 1 } result
+                ? result.Results[0]
+                : response.ResponseHeader.ServiceResult;
+        }
+
         private Task<Client.Session> CreateSessionAsync(
             ClientChannelManager manager,
             ConfiguredEndpoint endpoint,
