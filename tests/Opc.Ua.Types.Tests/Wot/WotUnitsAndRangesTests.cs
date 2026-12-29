@@ -830,6 +830,27 @@ namespace Opc.Ua.Types.Tests.Wot
                 "Nothing is silently lost.");
         }
 
+        /// <summary>
+        /// Full-width integer payload bounds survive without manufacturing a rounded engineering range.
+        /// </summary>
+        [TestCase("0", "18446744073709551615")]
+        [TestCase("-9223372036854775808", "9223372036854775807")]
+        public void FullWidthPayloadBoundsRemainExact(string minimum, string maximum)
+        {
+            using WotDocument document = ParseThingModel(
+                "\"properties\":{\"count\":{\"type\":\"integer\",\"minimum\":" + minimum +
+                ",\"maximum\":" + maximum + "}}");
+            WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
+
+            Assert.That(result.Success, Is.True, WotAnalogTestData.Describe(result.Diagnostics));
+            Assert.That(WotNodeSetConverter.TryReadPropertyEngineeringRange(document, "count", out var range), Is.True);
+            Assert.That(range, Is.Null);
+            Assert.That(Variables(result.Value!).Any(variable => variable.BrowseName == "EURange"), Is.False);
+            using WotDocument restored = WotNodeSetConverter.FromNodeSet(result.Value!);
+            Assert.That(restored.Properties["count"].GetProperty("minimum").GetRawText(), Is.EqualTo(minimum));
+            Assert.That(restored.Properties["count"].GetProperty("maximum").GetRawText(), Is.EqualTo(maximum));
+        }
+
         [Test]
         public void ReversedRangeIsReportedRatherThanNarrowed()
         {

@@ -763,14 +763,12 @@ namespace Opc.Ua.Wot
                 {
                     range = (legacyRange.Low, legacyRange.High);
                 }
-                else if (legacy &&
-                    affordance.TryGetProperty(MinimumMember, out JsonElement minimum) &&
-                    affordance.TryGetProperty(MaximumMember, out JsonElement maximum) &&
-                    minimum.ValueKind == JsonValueKind.Number && maximum.ValueKind == JsonValueKind.Number)
+                else if (legacy && IsReversed(affordance))
                 {
                     invalidMember = MinimumMember;
                     return false;
                 }
+                // Ordered payload limits need not be representable as Double engineering endpoints.
                 return true;
             }
             if (declared.ValueKind != JsonValueKind.Object)
