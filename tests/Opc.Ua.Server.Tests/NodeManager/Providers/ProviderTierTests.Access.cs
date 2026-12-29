@@ -265,6 +265,101 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The type of an object inherits the declarations of its supertypes, also when a provider owns
+        /// the types.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CallOfADeclarationFollowsTheTypesOfTheProviderAsync(bool foreign)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            raw.Overlays["Tools"] = metadata => metadata.TypeDefinition = raw.Id("SpecialToolsType");
+            if (foreign)
+            {
+                raw.Overlays["Tools.Echo"] = metadata => metadata.BrowseName = new QualifiedName(BrowseNames.Open);
+            }
+            raw.ForgetReceived();
+            try
+            {
+                CallMethodResult called = await CallAsync(
+                    raw.Id("Tools"),
+                    foreign ? MethodIds.FileType_Open : raw.Id("ToolsType.Echo"),
+                    Variant.From(7)).ConfigureAwait(false);
+                Assert.That(called.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(raw.Received, Is.EqualTo(s_calledEcho));
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// Browse and TranslateBrowsePathsToNodeIds follow the subtypes of a reference type, also when a
+        /// provider owns the types.
+        /// </summary>
+        [Test]
+        public async Task ReferenceTypesOfAProviderHaveTheirSupertypesAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            NodeId target = raw.Id("Plant.Line.Station");
+            NodeId flows = raw.Id("Flows");
+            NodeId feeds = raw.Id("Feeds");
+            raw.Refer("Tools", feeds, target);
+            try
+            {
+                foreach (NodeId typeId in new[] { feeds, flows, ReferenceTypeIds.NonHierarchicalReferences })
+                {
+                    await ExpectAsync(typeId, includeSubtypes: true, found: true).ConfigureAwait(false);
+                    await ExpectAsync(typeId, includeSubtypes: false, found: typeId == feeds).ConfigureAwait(false);
+                }
+                await ExpectAsync(ReferenceTypeIds.HierarchicalReferences, includeSubtypes: true, found: false)
+                    .ConfigureAwait(false);
+
+                foreach (string path in new[] { "Circular", "ToolsType", "Plant", "Missing" })
+                {
+                    BrowseResult refused = await BrowseTypeAsync(raw.Id(path), includeSubtypes: true)
+                        .ConfigureAwait(false);
+                    Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadReferenceTypeIdInvalid), path);
+                }
+            }
+            finally
+            {
+                raw.ForgetReferences("Tools", feeds);
+            }
+
+            async Task ExpectAsync(NodeId typeId, bool includeSubtypes, bool found)
+            {
+                BrowseResult browsed = await BrowseTypeAsync(typeId, includeSubtypes).ConfigureAwait(false);
+                Assert.That(browsed.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(
+                    browsed.References.ToList().Exists(reference =>
+                        reference.NodeId == target && reference.ReferenceTypeId == feeds),
+                    Is.EqualTo(found),
+                    typeId.ToString());
+
+                RelativePathElement element = Element(typeId, "Station", raw.NamespaceIndex);
+                element.IncludeSubtypes = includeSubtypes;
+                BrowsePathResult translated = await TranslateAsync(tools, element).ConfigureAwait(false);
+                Assert.That(
+                    translated.StatusCode, Is.EqualTo(found ? StatusCodes.Good : StatusCodes.BadNoMatch));
+            }
+
+            async Task<BrowseResult> BrowseTypeAsync(NodeId typeId, bool includeSubtypes)
+            {
+                BrowseDescription description = Describe(tools, BrowseDirection.Forward);
+                description.ReferenceTypeId = typeId;
+                description.IncludeSubtypes = includeSubtypes;
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                BrowseResponse response = await m_server.BrowseAsync(
+                    m_secureChannelContext, m_requestHeader, null, 0, [description], RequestLifetime.None)
+                    .ConfigureAwait(false);
+                return response.Results[0];
+            }
+        }
+
+        /// <summary>
         /// Another node manager can replace the method of an object, so its rules apply.
         /// </summary>
         [Test]
@@ -666,6 +761,93 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 HistorianNodeCapabilities capabilities = await historian
                     .GetCapabilitiesAsync(nodeId, timeout.Token).ConfigureAwait(false);
                 return capabilities.Definition;
+            }
+        }
+
+        /// <summary>
+        /// The application sets the capabilities of the nodes while a node manager is activated. Those
+        /// stay, so what the node manager shows of them has to be the same.
+        /// </summary>
+        [Test]
+        public async Task HistoryConfigurationShowsTheCapabilitiesOfTheHistorianAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var historian = new InMemoryHistorianProvider();
+            DateTimeUtc start = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var stagedData = new HistorianNodeCapabilities { Definition = "staged", MaxTimeInterval = 10 };
+            var data = new HistorianNodeCapabilities
+            {
+                Definition = "newest",
+                Stepped = true,
+                MinTimeInterval = 5,
+                InsertAnnotation = true
+            };
+            var events = new HistorianNodeCapabilities
+            {
+                ReadEventHistory = true,
+                EventTypes = [ObjectTypeIds.SystemEventType],
+                StartOfArchive = start
+            };
+            BaseVariableState level = null!;
+            BaseObjectState notifier = null!;
+            HistoricalDataConfigurationState dataConfiguration = null!;
+            HistoricalEventConfigurationState eventConfiguration = null!;
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Add(new FluentNodeManagerFactory(
+                    definition => definition.ConfigureFluent(ConfigureAsync),
+                    "urn:opcfoundation.org:tests:providers:historyconfiguration"))],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                Assert.That(
+                    await historian.GetCapabilitiesAsync(level.NodeId, timeout.Token).ConfigureAwait(false),
+                    Is.SameAs(data));
+                Assert.That(dataConfiguration.Stepped!.Value, Is.True);
+                Assert.That(dataConfiguration.Definition!.Value, Is.EqualTo("newest"));
+                Assert.That(dataConfiguration.MaxTimeInterval!.Value, Is.Zero);
+                Assert.That(
+                    Value(await ReadValueAsync(dataConfiguration.MinTimeInterval!.NodeId).ConfigureAwait(false)),
+                    Is.EqualTo(5.0));
+                ArrayOf<ReferenceDescription> children = await BrowseAsync(level.NodeId, BrowseDirection.Forward)
+                    .ConfigureAwait(false);
+                Assert.That(
+                    children.ToList().ConvertAll(child => child.BrowseName.Name),
+                    Has.Member(BrowseNames.Annotations));
+
+                Assert.That(
+                    notifier.EventNotifier,
+                    Is.EqualTo(EventNotifiers.SubscribeToEvents | EventNotifiers.HistoryRead));
+                DataValue archive = await ReadValueAsync(eventConfiguration.StartOfArchive!.NodeId)
+                    .ConfigureAwait(false);
+                Assert.That(archive.WrappedValue, Is.EqualTo(Variant.From(start)));
+                Assert.That(
+                    eventConfiguration.EventTypes!.ReferenceExists(
+                        ReferenceTypeIds.Organizes, false, ObjectTypeIds.SystemEventType),
+                    Is.True);
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+
+            async ValueTask ConfigureAsync(INodeManagerBuilder nodes, CancellationToken cancellationToken)
+            {
+                level = nodes.AddVariable<double>("Level").Node;
+                notifier = (BaseObjectState)nodes.AddFolder("Notifier").Node;
+                notifier.EventNotifier = EventNotifiers.SubscribeToEvents;
+                HistorianBuilder builder = new HistorianBuilder(((ServerSystemContext)nodes.Context).Server)
+                    .UseProvider(historian);
+                await builder.HistorizeAsync(
+                    level, nodes.Context, capabilities: stagedData, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+                dataConfiguration = (HistoricalDataConfigurationState)level.FindChild(
+                    nodes.Context, QualifiedName.From(BrowseNames.HAConfiguration))!;
+                eventConfiguration = (await builder.HistorizeEventsAsync(
+                    notifier, nodes.Context, cancellationToken: cancellationToken).ConfigureAwait(false))!;
+                historian.SetCapabilities(level.NodeId, data);
+                historian.SetCapabilities(notifier.NodeId, events);
             }
         }
 

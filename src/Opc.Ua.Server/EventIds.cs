@@ -326,6 +326,11 @@ namespace Opc.Ua
         /// Event identifier offset for value monitoring (start/stop notifications of value sources).
         /// </summary>
         public const int ValueMonitoring = 760;
+
+        /// <summary>
+        /// Event identifier offset for the historian registrations of a staged node manager.
+        /// </summary>
+        public const int StagedHistorianProviderRegistry = 780;
     }
 
     /// <summary>

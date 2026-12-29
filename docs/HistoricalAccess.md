@@ -1629,7 +1629,7 @@ The bundled `InMemoryHistorianProvider` implements the interface and acquires it
 
 When at least one provider is registered, `Server.ServerCapabilities.HistoryServerCapabilities` is populated as the union of every provider's `GetCapabilitiesAsync(NodeId.Null, …)`. Clients can read this through normal `Read` requests or via `session.Historian().Session.ReadValueAsync(...)`.
 
-The rollup is added to the values the server sets on the node itself: a flag is set when either has it, and the lower of two limits applies. When a historian is removed, only what it added goes away.
+The rollup is added to the values the server sets on the node itself: a flag is set when either has it, and the lower of two limits applies. When a historian is removed, only what it added goes away. Every value the server assigns counts as its own, also when it is the one that is published already.
 
 The rollup runs both when the capabilities node is freshly created by the server's capabilities service (`IServerCapabilitiesRegistry.GetDefaultHistoryCapabilitiesAsync`, hosted by `ServerNodeManager`) and when it was loaded from the predefined nodeset XML — so the default server picks up the registered providers' capability set on every startup, without further wiring.
 

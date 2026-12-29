@@ -4,6 +4,7 @@
 #pragma warning disable CA2000
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -469,6 +470,65 @@ namespace Opc.Ua.Server.Tests.Historian
                     await historian.IsHistorizingAsync(added, default).ConfigureAwait(false), Is.EqualTo(isAdded));
             }
         }
+
+        /// <summary>
+        /// What a candidate derived from its capabilities follows the ones the application set until the
+        /// publication. A node that fails does not keep the others from it.
+        /// </summary>
+        [Test]
+        public async Task NodesFollowTheCapabilitiesTheyArePublishedWithAsync()
+        {
+            var kept = new NodeId("kept", 1);
+            var failing = new NodeId("failing", 1);
+            var changed = new NodeId("changed", 1);
+            var staged = new HistorianNodeCapabilities { Definition = "staged" };
+            var newest = new HistorianNodeCapabilities { Definition = "newest" };
+            var namespaceTable = new NamespaceTable();
+            using var historian = new InMemoryHistorianProvider();
+            using var serving = new HistorianProviderRegistry(namespaceTable);
+            using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
+            var adjusted = new List<string>();
+            var added = new List<NodeState>();
+            var failed = new List<NodeId>();
+            foreach (NodeId nodeId in new[] { kept, failing, changed })
+            {
+                candidate.RegisterWhenPublished(historian, nodeId, staged);
+                candidate.AdjustWhenPublished(historian, nodeId, staged, async (current, addNode) =>
+                {
+                    adjusted.Add(nodeId.IdentifierAsString + " " + current.Definition);
+                    if (nodeId == failing)
+                    {
+                        throw new InvalidOperationException("The node cannot change.");
+                    }
+                    await addNode(new BaseObjectState(null) { NodeId = nodeId }).ConfigureAwait(false);
+                });
+            }
+            historian.SetCapabilities(failing, newest);
+            historian.SetCapabilities(changed, newest);
+
+            await AdjustAsync().ConfigureAwait(false);
+            Assert.That(adjusted, Is.Empty);
+            candidate.PublishNodes();
+            await AdjustAsync().ConfigureAwait(false);
+            await AdjustAsync().ConfigureAwait(false);
+
+            Assert.That(adjusted, Is.EqualTo(s_adjusted));
+            Assert.That(failed, Is.EqualTo(new[] { failing }));
+            Assert.That(added.ConvertAll(node => node.NodeId), Is.EqualTo(new[] { changed }));
+
+            ValueTask AdjustAsync()
+            {
+                return candidate.AdjustNodesAsync(
+                    node =>
+                    {
+                        added.Add(node);
+                        return default;
+                    },
+                    (nodeId, _) => failed.Add(nodeId));
+            }
+        }
+
+        private static readonly string[] s_adjusted = ["failing newest", "changed newest"];
 
         [Test]
         public void CandidateRegistrationsRemainPrivateUntilPublishAndPreserveScopePrecedence()

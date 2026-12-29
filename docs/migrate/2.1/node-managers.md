@@ -729,6 +729,8 @@ See [Provider tiers](../../NodeManagers.md#provider-tiers).
   `InMemoryHistorianProvider` when the manager becomes part of the address space, not while
   it is configured. A reload that fails no longer changes the historian. Read the
   capabilities of a node from the historian in `OnServerReadyAsync` or later.
+  Capabilities the application sets with `SetCapabilities` before that stay, and
+  the history configuration and the `EventNotifier` of the node then show those.
 - The capabilities of the historians are added to the values a server sets on
   `HistoryServerCapabilities` itself, and only their part goes when a historian is
   removed. They used to replace the values of the server.

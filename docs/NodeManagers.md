@@ -668,8 +668,8 @@ the methods of the condition find the branch by the EventId.
   apply as if there were no wait, so no more values wait than its queue holds. The
   filter compares a value with the last one the subscriber was allowed to see. The
   client gets the status of a denied access once, not for every value, and the
-  sampling starts anew after it, so the first value it may see again is not delayed.
-  Pass the
+  sampling starts anew after it, so the first value it may see again is not delayed: it
+  does not wait for the end of the sampling interval either. Pass the
   cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
   when the item is disabled or deleted. The result of an operation has to be the item
   the factory created for it: the host refuses any other one with `Bad_NotSupported`
@@ -692,6 +692,15 @@ the methods of the condition find the branch by the EventId.
   the operation and sets the result. The items refuse a direct `ModifyAttributes`.
 - The queue of an item is never larger than `MaxNotificationQueueSize` of the server
   configuration, whatever size the provider passes on.
+- The sampling interval of an item is never shorter than `MinSupportedSamplingInterval`
+  of the server configuration and the `MinimumSamplingInterval` attribute of the node,
+  which the host reads with `ReadAsync`. No limit applies when that attribute is 0, for
+  a node that reports continuously. Sample the source with the
+  `SamplingInterval` of the item after `Create` or `Modify`, not with the value the
+  provider passed on.
+- A provider can own types. Return their supertype as an inverse `HasSubtype`
+  reference: the type tree of the server does not have them, so the host asks the
+  provider when a Browse, a path translation or a call depends on a subtype.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
   of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
   removal of the provider fails with a `NotSupportedException` while clients

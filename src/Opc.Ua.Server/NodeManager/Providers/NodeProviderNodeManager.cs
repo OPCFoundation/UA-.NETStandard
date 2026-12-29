@@ -35,6 +35,7 @@ namespace Opc.Ua.Server
             m_provider = provider;
             m_maxQueueSize = (uint)Math.Max(
                 configuration?.ServerConfiguration?.MaxNotificationQueueSize ?? kDefaultMaxQueueSize, 1);
+            m_minSamplingInterval = configuration?.ServerConfiguration?.MinSupportedSamplingInterval ?? 0;
             m_logger = context.Telemetry.CreateLogger<NodeProviderNodeManager>();
         }
 
@@ -440,6 +441,8 @@ namespace Opc.Ua.Server
                 .GetReferencesAsync(context, objectHandle!, cancellationToken)
                 .ConfigureAwait(false);
             var components = new List<NodeId>();
+            var isComponent = new ReferenceFilter(
+                this, context, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true);
             ExpandedNodeId typeDefinition = target.TypeDefinition;
             for (int ii = 0; ii < references.Count; ii++)
             {
@@ -448,7 +451,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                if (Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true))
+                if (await isComponent.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     components.Add((NodeId)reference.TargetId);
                 }
@@ -608,16 +611,18 @@ namespace Opc.Ua.Server
                 continuationPoint.Index = 0;
             }
 
+            var filter = new ReferenceFilter(
+                this,
+                context,
+                continuationPoint.BrowseDirection,
+                continuationPoint.ReferenceTypeId,
+                continuationPoint.IncludeSubtypes);
             for (int index = continuationPoint.Index; index < browsed.References.Count; index++)
             {
                 ProviderReference reference = ToLocal(browsed.References[index]);
                 // remote targets are only returned when no node class filter applies.
                 if ((reference.TargetId.IsAbsolute && continuationPoint.NodeClassMask != 0) ||
-                    !Matches(
-                        reference,
-                        continuationPoint.BrowseDirection,
-                        continuationPoint.ReferenceTypeId,
-                        continuationPoint.IncludeSubtypes))
+                    !await filter.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -682,14 +687,19 @@ namespace Opc.Ua.Server
 
             ArrayOf<ProviderReference> references = await GetReferencesAsync(
                 context, sourceHandle, cancellationToken).ConfigureAwait(false);
-            BrowseDirection direction = relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward;
+            var filter = new ReferenceFilter(
+                this,
+                context,
+                relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward,
+                relativePath.ReferenceTypeId,
+                relativePath.IncludeSubtypes);
             TranslateBrowsePathBudget? budget = context?.Execution.TranslateBudget;
             var found = new HashSet<ExpandedNodeId>(targetIds);
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ProviderReference reference = ToLocal(references[ii]);
                 if (reference.TargetId.IsAbsolute ||
-                    !Matches(reference, direction, relativePath.ReferenceTypeId, relativePath.IncludeSubtypes))
+                    !await filter.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -763,7 +773,9 @@ namespace Opc.Ua.Server
             }
             var items = new MonitoredItemFactory(
                 this, context, subscriptionId, publishingInterval, timestampsToReturn, monitoredItemIdFactory);
-            List<MonitoredItemCreateOperation>? allowed = null;
+            var allowed = new List<(
+                MonitoredItemCreateOperation Operation,
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)>(operations.Length);
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemCreateOperation operation = operations.Span[ii];
@@ -787,19 +799,28 @@ namespace Opc.Ua.Server
                 if (ServiceResult.IsBad(error))
                 {
                     operation.SetError(error);
-                    allowed ??= Take(operations, ii);
                     continue;
                 }
-                items.Validated.Add(operation.Batch, operation.Index, filter);
-                allowed?.Add(operation);
+                allowed.Add((operation, filter));
             }
-            if (allowed != null)
-            {
-                operations = allowed.ToArray();
-            }
-            if (operations.IsEmpty)
+            if (allowed.Count == 0)
             {
                 return;
+            }
+            double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
+                context,
+                allowed.ConvertAll(entry =>
+                    (entry.Operation.Handle!, entry.Operation.Request.ItemToMonitor.AttributeId)),
+                cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < allowed.Count; ii++)
+            {
+                (MonitoredItemCreateOperation operation,
+                    AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter) = allowed[ii];
+                items.Validated.Add(operation.Batch, operation.Index, new(filter, minimumIntervals[ii]));
+            }
+            if (allowed.Count < operations.Length)
+            {
+                operations = allowed.ConvertAll(entry => entry.Operation).ToArray();
             }
             try
             {
@@ -912,6 +933,82 @@ namespace Opc.Ua.Server
                 Attributes.IsValid(metadata.NodeClass, attributeId)
                 ? (error, metadata)
                 : (StatusCodes.BadAttributeIdInvalid, null);
+        }
+
+        /// <summary>
+        /// The MinimumSamplingInterval of the nodes whose Value is monitored, or
+        /// <see cref="MinimumSamplingIntervals.Indeterminate"/> for another attribute and when the
+        /// provider does not tell it.
+        /// </summary>
+        protected async ValueTask<double[]> GetMinimumSamplingIntervalsAsync(
+            OperationContext context,
+            List<(NodeHandle Handle, uint AttributeId)> nodes,
+            CancellationToken cancellationToken)
+        {
+            var intervals = new double[nodes.Count];
+            var indexes = new List<int>(nodes.Count);
+            for (int ii = 0; ii < intervals.Length; ii++)
+            {
+                intervals[ii] = MinimumSamplingIntervals.Indeterminate;
+                if (nodes[ii].AttributeId == Attributes.Value)
+                {
+                    indexes.Add(ii);
+                }
+            }
+            if (indexes.Count == 0)
+            {
+                return intervals;
+            }
+            var values = new DataValue[indexes.Count];
+            var errors = new ServiceResult[indexes.Count];
+            errors.AsSpan().Fill(new ServiceResult(StatusCodes.BadAttributeIdInvalid));
+            var batch = new OperationBatch<ReadValueId, DataValue>(
+                indexes
+                    .ConvertAll(index => new ReadValueId
+                    {
+                        NodeId = nodes[index].Handle.NodeId,
+                        AttributeId = Attributes.MinimumSamplingInterval
+                    })
+                    .ToArrayOf(),
+                indexes.ConvertAll<NodeHandle?>(index => nodes[index].Handle).ToArray(),
+                null,
+                values,
+                errors);
+            var operations = new ReadOperation[indexes.Count];
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                operations[ii] = new ReadOperation(batch, ii);
+            }
+            try
+            {
+                await ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+            {
+                // the minimum of the server applies, as for a node without the attribute.
+                m_logger.MinimumSamplingIntervalNotRead(exception);
+                return intervals;
+            }
+            for (int ii = 0; ii < values.Length; ii++)
+            {
+                if (!ServiceResult.IsBad(errors[ii]) &&
+                    !StatusCode.IsBad(values[ii].StatusCode) &&
+                    values[ii].WrappedValue.TryGetValue(out double interval))
+                {
+                    intervals[indexes[ii]] = interval;
+                }
+            }
+            return intervals;
+        }
+
+        /// <summary>
+        /// The sampling interval of an item: what the provider chose, but no less than the server and
+        /// the node support, as for the items of every other node manager.
+        /// </summary>
+        protected double ReviseSamplingInterval(double samplingInterval, double publishingInterval, double minimumInterval)
+        {
+            return SubscriptionManager.CalculateRevisedSamplingInterval(
+                samplingInterval, publishingInterval, minimumInterval, m_minSamplingInterval);
         }
 
         /// <summary>
@@ -1031,11 +1128,13 @@ namespace Opc.Ua.Server
         {
             ArrayOf<ProviderReference> references = await GetReferencesAsync(
                 context, parent, cancellationToken).ConfigureAwait(false);
+            var isProperty = new ReferenceFilter(
+                this, context, BrowseDirection.Forward, ReferenceTypeIds.HasProperty, includeSubtypes: true);
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ProviderReference reference = ToLocal(references[ii]);
                 if (reference.TargetId.IsAbsolute ||
-                    !Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasProperty, includeSubtypes: true))
+                    !await isProperty.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -1197,8 +1296,10 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            var items = new MonitoredItemModifier(context, timestampsToReturn);
-            List<MonitoredItemModifyOperation>? allowed = null;
+            var items = new MonitoredItemModifier(this, context, timestampsToReturn);
+            var allowed = new List<(
+                MonitoredItemModifyOperation Operation,
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)>(operations.Length);
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemModifyOperation operation = operations.Span[ii];
@@ -1211,19 +1312,29 @@ namespace Opc.Ua.Server
                 if (ServiceResult.IsBad(error))
                 {
                     operation.SetError(error);
-                    allowed ??= Take(operations, ii);
                     continue;
                 }
-                items.Validated.Add(operation.Batch, operation.Index, filter);
-                allowed?.Add(operation);
+                allowed.Add((operation, filter));
             }
-            if (allowed != null)
-            {
-                operations = allowed.ToArray();
-            }
-            if (operations.IsEmpty)
+            if (allowed.Count == 0)
             {
                 return;
+            }
+            double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
+                context,
+                allowed.ConvertAll(entry => (
+                    entry.Operation.MonitoredItem.ManagerHandle!,
+                    ((DataChangeMonitoredItem)entry.Operation.MonitoredItem).AttributeId)),
+                cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < allowed.Count; ii++)
+            {
+                (MonitoredItemModifyOperation operation,
+                    AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter) = allowed[ii];
+                items.Validated.Add(operation.Batch, operation.Index, new(filter, minimumIntervals[ii]));
+            }
+            if (allowed.Count < operations.Length)
+            {
+                operations = allowed.ConvertAll(entry => entry.Operation).ToArray();
             }
             try
             {
@@ -2332,13 +2443,15 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             ServiceResultException? failure = null;
+            var isProperty = new ReferenceFilter(
+                this, context, BrowseDirection.Forward, ReferenceTypeIds.HasProperty, includeSubtypes: true);
             ArrayOf<ProviderReference> references = await GetReferencesAsync(
                 context, parent, cancellationToken).ConfigureAwait(false);
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ProviderReference reference = ToLocal(references[ii]);
                 if (reference.TargetId.IsAbsolute ||
-                    !Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasProperty, includeSubtypes: true))
+                    !await isProperty.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -2381,8 +2494,6 @@ namespace Opc.Ua.Server
             MethodState method,
             CancellationToken cancellationToken)
         {
-            // a malformed address space can have a circular type hierarchy.
-            const int maxDepth = 100;
             var element = new RelativePathElement
             {
                 ReferenceTypeId = ReferenceTypeIds.HasComponent,
@@ -2390,7 +2501,7 @@ namespace Opc.Ua.Server
                 TargetName = method.BrowseName
             };
             var typeId = ExpandedNodeId.ToNodeId(typeDefinition, m_context.NamespaceUris);
-            for (int depth = 0; depth < maxDepth && !typeId.IsNull; depth++)
+            for (int depth = 0; depth < ProviderTypeHierarchy.MaxDepth && !typeId.IsNull; depth++)
             {
                 (NodeHandle? handle, IAsyncNodeManager? owner) = await m_context.GetServer().NodeManager
                     .ResolveManagerHandleAsync(context, typeId, cancellationToken)
@@ -2408,7 +2519,9 @@ namespace Opc.Ua.Server
                         return true;
                     }
                 }
-                typeId = m_context.TypeTree.FindSuperType(typeId);
+                typeId = await ProviderTypeHierarchy
+                    .FindSuperTypeAsync(m_context.GetServer(), context, typeId, cancellationToken)
+                    .ConfigureAwait(false);
             }
             return false;
         }
@@ -2468,6 +2581,27 @@ namespace Opc.Ua.Server
                 taken.Add(operation);
             }
             return taken;
+        }
+
+        /// <summary>
+        /// The supertype of a type of the provider, or a null NodeId when it has none. It is the same
+        /// for every user.
+        /// </summary>
+        internal async ValueTask<NodeId> FindSuperTypeAsync(NodeHandle handle, CancellationToken cancellationToken)
+        {
+            ArrayOf<ProviderReference> references = await GetReferencesAsync(null, handle, cancellationToken)
+                .ConfigureAwait(false);
+            for (int ii = 0; ii < references.Count; ii++)
+            {
+                ProviderReference reference = ToLocal(references[ii]);
+                if (reference.IsInverse &&
+                    reference.ReferenceTypeId == ReferenceTypeIds.HasSubtype &&
+                    !reference.TargetId.IsAbsolute)
+                {
+                    return (NodeId)reference.TargetId;
+                }
+            }
+            return NodeId.Null;
         }
 
         /// <summary>
@@ -2549,22 +2683,65 @@ namespace Opc.Ua.Server
             }
         }
 
-        private bool Matches(
-            ProviderReference reference,
+        /// <summary>
+        /// The references of a node an operation asks for. A reference type that only its provider
+        /// knows is looked up once per operation.
+        /// </summary>
+        private sealed class ReferenceFilter(
+            NodeProviderNodeManager host,
+            OperationContext? context,
             BrowseDirection direction,
             NodeId referenceTypeId,
             bool includeSubtypes)
         {
-            if ((direction == BrowseDirection.Forward && reference.IsInverse) ||
-                (direction == BrowseDirection.Inverse && !reference.IsInverse))
+            public ValueTask<bool> MatchesAsync(ProviderReference reference, CancellationToken cancellationToken)
             {
-                return false;
+                if ((direction == BrowseDirection.Forward && reference.IsInverse) ||
+                    (direction == BrowseDirection.Inverse && !reference.IsInverse))
+                {
+                    return new ValueTask<bool>(false);
+                }
+                if (referenceTypeId.IsNull || referenceTypeId == reference.ReferenceTypeId)
+                {
+                    return new ValueTask<bool>(true);
+                }
+                if (!includeSubtypes)
+                {
+                    return new ValueTask<bool>(false);
+                }
+                TypeTable typeTree = host.m_context.TypeTree;
+                if (typeTree.IsTypeOf(reference.ReferenceTypeId, referenceTypeId))
+                {
+                    return new ValueTask<bool>(true);
+                }
+                return typeTree.IsKnown(reference.ReferenceTypeId)
+                    ? new ValueTask<bool>(false)
+                    : IsSubtypeAsync(reference.ReferenceTypeId, cancellationToken);
             }
-            if (referenceTypeId.IsNull || referenceTypeId == reference.ReferenceTypeId)
+
+            private async ValueTask<bool> IsSubtypeAsync(NodeId typeId, CancellationToken cancellationToken)
             {
-                return true;
+                if (m_subtypes.TryGetValue(typeId, out bool isSubtype))
+                {
+                    return isSubtype;
+                }
+                try
+                {
+                    isSubtype = await ProviderTypeHierarchy
+                        .IsTypeOfAsync(host.m_context.GetServer(), context, typeId, referenceTypeId, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception)
+                {
+                    // one type that fails does not hide the references of the others.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    host.m_logger.ReferenceTargetResolutionFailed(exception, typeId);
+                }
+                m_subtypes[typeId] = isSubtype;
+                return isSubtype;
             }
-            return includeSubtypes && m_context.TypeTree.IsTypeOf(reference.ReferenceTypeId, referenceTypeId);
+
+            private readonly Dictionary<NodeId, bool> m_subtypes = [];
         }
 
         /// <summary>
@@ -2573,8 +2750,17 @@ namespace Opc.Ua.Server
         private sealed record BrowsedReferences(ArrayOf<ProviderReference> References);
 
         /// <summary>
-        /// The operations of a request that passed the validation, with the filter of each. Until the
-        /// request completes, the provider can apply them from any thread.
+        /// What the host validated for an operation.
+        /// </summary>
+        /// <param name="Filter">The validated filter, or null when the client requests none.</param>
+        /// <param name="MinimumSamplingInterval">The MinimumSamplingInterval of the node.</param>
+        private readonly record struct ValidatedParameters(
+            AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter,
+            double MinimumSamplingInterval);
+
+        /// <summary>
+        /// The operations of a request that passed the validation, with the parameters of each. Until
+        /// the request completes, the provider can apply them from any thread.
         /// </summary>
         private sealed class ValidatedOperations
         {
@@ -2586,20 +2772,19 @@ namespace Opc.Ua.Server
             /// request: a client in the process can use the same object for two requests.
             /// </param>
             /// <param name="index">The index of the operation.</param>
-            /// <param name="filter">The validated filter, or null when the client requests none.</param>
-            public void Add(object batch, int index, AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter)
+            /// <param name="parameters">What the host validated for the operation.</param>
+            public void Add(object batch, int index, ValidatedParameters parameters)
             {
-                m_operations[(batch, index)] = filter;
+                m_operations[(batch, index)] = parameters;
             }
 
             /// <summary>
-            /// Runs an action with the filter of an operation.
+            /// Runs an action with the validated parameters of an operation.
             /// </summary>
             /// <typeparam name="T">The result of the action.</typeparam>
             /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
             /// <exception cref="InvalidOperationException">The request has completed.</exception>
-            public T Apply<T>(
-                object batch, int index, Func<AsyncCustomNodeManager.ValidateMonitoringFilterResult?, T> action)
+            public T Apply<T>(object batch, int index, Func<ValidatedParameters, T> action)
             {
                 lock (m_lock)
                 {
@@ -2607,12 +2792,11 @@ namespace Opc.Ua.Server
                     {
                         throw new InvalidOperationException("The request has completed.");
                     }
-                    if (!m_operations.TryGetValue(
-                        (batch, index), out AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter))
+                    if (!m_operations.TryGetValue((batch, index), out ValidatedParameters parameters))
                     {
                         throw new ArgumentException("The operation is not part of the request.");
                     }
-                    return action(filter);
+                    return action(parameters);
                 }
             }
 
@@ -2628,8 +2812,7 @@ namespace Opc.Ua.Server
             }
 
             private readonly Lock m_lock = new();
-            private readonly Dictionary<
-                (object Batch, int Index), AsyncCustomNodeManager.ValidateMonitoringFilterResult?> m_operations = [];
+            private readonly Dictionary<(object Batch, int Index), ValidatedParameters> m_operations = [];
             private bool m_isComplete;
         }
 
@@ -2637,6 +2820,7 @@ namespace Opc.Ua.Server
         /// Modifies the monitored items of one request.
         /// </summary>
         private sealed class MonitoredItemModifier(
+            NodeProviderNodeManager host,
             OperationContext context,
             TimestampsToReturn timestampsToReturn) : IProviderMonitoredItemModifier
         {
@@ -2646,18 +2830,23 @@ namespace Opc.Ua.Server
 
             public void Modify(MonitoredItemModifyOperation operation, double samplingInterval, uint queueSize)
             {
-                _ = Validated.Apply(operation.Batch, operation.Index, filter =>
+                _ = Validated.Apply(operation.Batch, operation.Index, validated =>
                 {
+                    var item = (DataChangeMonitoredItem)operation.MonitoredItem;
                     MonitoringParameters parameters = operation.Request.RequestedParameters;
                     _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
-                    operation.SetError(((DataChangeMonitoredItem)operation.MonitoredItem).ModifyValidatedAttributes(
+                    double publishingInterval = item.SubscriptionCallback is ISubscription subscription
+                        ? subscription.PublishingInterval
+                        : item.SamplingInterval;
+                    operation.SetError(item.ModifyValidatedAttributes(
                         context.DiagnosticsMask,
                         timestampsToReturn,
                         parameters.ClientHandle,
                         originalFilter,
-                        filter?.FilterToUse,
-                        filter?.Range,
-                        samplingInterval,
+                        validated.Filter?.FilterToUse,
+                        validated.Filter?.Range,
+                        host.ReviseSamplingInterval(
+                            samplingInterval, publishingInterval, validated.MinimumSamplingInterval),
                         queueSize,
                         parameters.DiscardOldest));
                     return m_modified.Add(operation.Index);
@@ -2709,9 +2898,9 @@ namespace Opc.Ua.Server
                 double samplingInterval,
                 uint queueSize)
             {
-                return Validated.Apply(operation.Batch, operation.Index, filter =>
+                return Validated.Apply(operation.Batch, operation.Index, validated =>
                 {
-                    DataChangeMonitoredItem item = Create(operation, filter, samplingInterval, queueSize);
+                    DataChangeMonitoredItem item = Create(operation, validated, samplingInterval, queueSize);
                     m_created.Add(item, operation.Index);
                     operation.SetResult(item);
                     return item;
@@ -2720,18 +2909,20 @@ namespace Opc.Ua.Server
 
             private DataChangeMonitoredItem Create(
                 MonitoredItemCreateOperation operation,
-                AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter,
+                ValidatedParameters validated,
                 double samplingInterval,
                 uint queueSize)
             {
+                // the item keeps the check of its deliveries, which must not keep the request.
+                NodeProviderNodeManager owner = host;
                 // the validation resolved the node with the handle.
                 NodeHandle handle = operation.Handle!;
                 ReadValueId itemToMonitor = operation.Request.ItemToMonitor;
                 MonitoringParameters parameters = operation.Request.RequestedParameters;
                 _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
                 var item = new DataChangeMonitoredItem(
-                    host.m_context.GetServer(),
-                    host,
+                    owner.m_context.GetServer(),
+                    owner,
                     handle,
                     subscriptionId,
                     ids.GetNextId(),
@@ -2741,16 +2932,17 @@ namespace Opc.Ua.Server
                     operation.Request.MonitoringMode,
                     parameters.ClientHandle,
                     originalFilter,
-                    filter?.FilterToUse,
-                    filter?.Range,
-                    samplingInterval,
-                    Math.Min(queueSize, host.m_maxQueueSize),
+                    validated.Filter?.FilterToUse,
+                    validated.Filter?.Range,
+                    owner.ReviseSamplingInterval(
+                        samplingInterval, publishingInterval, validated.MinimumSamplingInterval),
+                    Math.Min(queueSize, owner.m_maxQueueSize),
                     parameters.DiscardOldest,
                     sourceSamplingInterval: 0);
                 item.CheckDeliveries(
                     context.Session,
-                    host.m_maxQueueSize,
-                    (subscriber, ct) => host.CheckDeliveryAsync(subscriber, handle, itemToMonitor, ct));
+                    owner.m_maxQueueSize,
+                    (subscriber, ct) => owner.CheckDeliveryAsync(subscriber, handle, itemToMonitor, ct));
                 return item;
             }
 
@@ -2796,6 +2988,7 @@ namespace Opc.Ua.Server
         private readonly INodeProviderContext m_context;
         private readonly INodeProvider m_provider;
         private readonly uint m_maxQueueSize;
+        private readonly double m_minSamplingInterval;
         private readonly ILogger m_logger;
     }
 
@@ -2815,5 +3008,9 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 8, Level = LogLevel.Error,
             Message = "The change of a reference of node {NodeId} failed at one provider and was not taken back at another.")]
         public static partial void ReferenceChangeNotTakenBack(this ILogger logger, Exception exception, NodeId nodeId);
+
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 9, Level = LogLevel.Warning,
+            Message = "A provider cannot tell the MinimumSamplingInterval of its nodes; the minimum of the server applies.")]
+        public static partial void MinimumSamplingIntervalNotRead(this ILogger logger, Exception exception);
     }
 }

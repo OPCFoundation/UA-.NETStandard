@@ -30,7 +30,6 @@ namespace Opc.Ua.Server
             if (configuration?.ServerConfiguration is { } limits)
             {
                 m_maxDurableQueueSize = (uint)limits.MaxDurableNotificationQueueSize;
-                m_minSamplingInterval = limits.MinSupportedSamplingInterval;
                 m_samplingRates = limits.AvailableSamplingRates.ToArray() ?? [];
             }
             m_requestWork = new BackgroundTaskScope(nameof(SampledNodeProviderNodeManager), context.Telemetry);
@@ -723,34 +722,13 @@ namespace Opc.Ua.Server
             List<(NodeHandle Handle, uint AttributeId)> nodes,
             CancellationToken cancellationToken)
         {
-            var intervals = new double[nodes.Count];
-            var requests = new List<ReadValueId>(nodes.Count);
-            var handles = new List<NodeHandle?>(nodes.Count);
-            var indexes = new List<int>(nodes.Count);
+            double[] intervals = await GetMinimumSamplingIntervalsAsync(context, nodes, cancellationToken)
+                .ConfigureAwait(false);
             for (int ii = 0; ii < intervals.Length; ii++)
             {
-                intervals[ii] = MinimumSamplingIntervals.Indeterminate;
-                if (nodes[ii].AttributeId == Attributes.Value)
+                if (intervals[ii] <= 0)
                 {
-                    requests.Add(new ReadValueId
-                    {
-                        NodeId = nodes[ii].Handle.NodeId,
-                        AttributeId = Attributes.MinimumSamplingInterval
-                    });
-                    handles.Add(nodes[ii].Handle);
-                    indexes.Add(ii);
-                }
-            }
-            (DataValue[] values, ServiceResult[] errors) = await ReadAsync(
-                context, [.. requests], [.. handles], null, cancellationToken).ConfigureAwait(false);
-            for (int ii = 0; ii < values.Length; ii++)
-            {
-                if (!ServiceResult.IsBad(errors[ii]) &&
-                    !StatusCode.IsBad(values[ii].StatusCode) &&
-                    values[ii].WrappedValue.TryGetValue(out double interval) &&
-                    interval > 0)
-                {
-                    intervals[indexes[ii]] = interval;
+                    intervals[ii] = MinimumSamplingIntervals.Indeterminate;
                 }
             }
             return intervals;
@@ -875,12 +853,6 @@ namespace Opc.Ua.Server
             return true;
         }
 
-        private double ReviseSamplingInterval(double requested, double publishingInterval, double minimumInterval)
-        {
-            return SubscriptionManager.CalculateRevisedSamplingInterval(
-                requested, publishingInterval, minimumInterval, m_minSamplingInterval);
-        }
-
         private uint ReviseQueueSize(bool isDurable, uint requested)
         {
             return SubscriptionManager.CalculateRevisedQueueSize(
@@ -972,7 +944,6 @@ namespace Opc.Ua.Server
         private readonly CancellationToken m_stopping;
         private readonly Lock m_stopLock = new();
         private readonly uint m_maxDurableQueueSize = 200000;
-        private readonly double m_minSamplingInterval;
         private readonly SamplingRateGroup[] m_samplingRates = [];
         private readonly SamplingGroupMonitoredItemManager m_items;
         private Task? m_samplingStopped;

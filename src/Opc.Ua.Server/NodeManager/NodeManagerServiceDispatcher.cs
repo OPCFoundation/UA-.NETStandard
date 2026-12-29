@@ -1174,10 +1174,10 @@ namespace Opc.Ua.Server
                                 null, true, cancellationToken).ConfigureAwait(false);
                         }
                         // the ReferenceType can be deleted between the Browse and the BrowseNext.
-                        if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null &&
-                            !IsValidReferenceType(cp.ReferenceTypeId))
+                        if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null)
                         {
-                            error = StatusCodes.BadReferenceTypeIdInvalid;
+                            error = await ValidateReferenceTypeAsync(
+                                context, cp.ReferenceTypeId, cancellationToken).ConfigureAwait(false);
                         }
 
                         if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null)
@@ -1273,15 +1273,46 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether a Browse can use the ReferenceType: it exists in the address space, or it is
-        /// null or the base type to browse all References.
+        /// Validates that a Browse can use the ReferenceType: it exists in the address space, or it
+        /// is null or the base type to browse all References.
         /// </summary>
-        private bool IsValidReferenceType(NodeId referenceTypeId)
+        private ValueTask<ServiceResult> ValidateReferenceTypeAsync(
+            OperationContext? context, NodeId referenceTypeId, CancellationToken cancellationToken)
         {
-            return referenceTypeId.IsNull ||
-                referenceTypeId == ReferenceTypeIds.References ||
-                (Server.TypeTree.IsKnown(referenceTypeId) &&
-                    Server.TypeTree.IsTypeOf(referenceTypeId, ReferenceTypeIds.References));
+            if (referenceTypeId.IsNull || referenceTypeId == ReferenceTypeIds.References)
+            {
+                return new ValueTask<ServiceResult>(ServiceResult.Good);
+            }
+            if (!Server.TypeTree.IsKnown(referenceTypeId))
+            {
+                return ValidateProviderReferenceTypeAsync(context, referenceTypeId, cancellationToken);
+            }
+            return new ValueTask<ServiceResult>(
+                Server.TypeTree.IsTypeOf(referenceTypeId, ReferenceTypeIds.References)
+                    ? ServiceResult.Good
+                    : new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid));
+        }
+
+        /// <summary>
+        /// Validates a ReferenceType the type tree does not know, because a raw provider can own it.
+        /// </summary>
+        private async ValueTask<ServiceResult> ValidateProviderReferenceTypeAsync(
+            OperationContext? context, NodeId referenceTypeId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await ProviderTypeHierarchy
+                    .IsTypeOfAsync(
+                        Server, context, referenceTypeId, ReferenceTypeIds.References, cancellationToken)
+                    .ConfigureAwait(false)
+                        ? ServiceResult.Good
+                        : new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
+            }
+            catch (ServiceResultException exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return new ServiceResult(exception);
+            }
         }
 
         /// <summary>
@@ -1310,9 +1341,11 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadNodeIdUnknown;
             }
 
-            if (!IsValidReferenceType(nodeToBrowse.ReferenceTypeId))
+            ServiceResult referenceTypeResult = await ValidateReferenceTypeAsync(
+                context, nodeToBrowse.ReferenceTypeId, cancellationToken).ConfigureAwait(false);
+            if (ServiceResult.IsBad(referenceTypeResult))
             {
-                return StatusCodes.BadReferenceTypeIdInvalid;
+                return referenceTypeResult;
             }
 
             if (nodeToBrowse.BrowseDirection is < BrowseDirection.Forward or > BrowseDirection.Both)

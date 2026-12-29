@@ -144,11 +144,13 @@ namespace Opc.Ua.Server.Historian.InMemory
         }
 
         /// <summary>
-        /// Prepares what <see cref="Register"/> does for the time the returned action runs. The action
-        /// leaves a node alone whose capabilities were set in the meantime, because those are newer.
+        /// Prepares what <see cref="Register"/> does for the time the returned function runs. It
+        /// leaves a node alone whose capabilities were set in the meantime, because those are newer,
+        /// and returns the capabilities the node then has.
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="nodeId"/> is null.</exception>
-        internal Action PrepareRegistration(NodeId nodeId, HistorianNodeCapabilities? capabilities)
+        internal Func<HistorianNodeCapabilities> PrepareRegistration(
+            NodeId nodeId, HistorianNodeCapabilities? capabilities)
         {
             if (nodeId.IsNull)
             {
@@ -160,10 +162,12 @@ namespace Opc.Ua.Server.Historian.InMemory
                 lock (m_lock)
                 {
                     _ = m_capabilities.TryGetValue(nodeId, out HistorianNodeCapabilities? current);
-                    if (ReferenceEquals(before, current))
+                    if (current == null || ReferenceEquals(before, current))
                     {
                         Register(nodeId, capabilities);
+                        return m_capabilities[nodeId];
                     }
+                    return current;
                 }
             };
         }
