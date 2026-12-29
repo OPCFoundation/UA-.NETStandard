@@ -546,7 +546,16 @@ namespace Opc.Ua.Client.WebApi
                     using var opening = CancellationTokenSource.CreateLinkedTokenSource(ct, ShutdownToken);
                     try
                     {
-                        await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+#if NET
+                        if (Quotas.CertificateValidator != null)
+                        {
+                            await OfflineTls.ConnectAsync(Socket, endpointUrl, opening.Token).ConfigureAwait(false);
+                        }
+                        else
+#endif
+                        {
+                            await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+                        }
                     }
                     catch (WebSocketException ex) when (IsSubProtocolError(ex, bearerProtocol))
                     {

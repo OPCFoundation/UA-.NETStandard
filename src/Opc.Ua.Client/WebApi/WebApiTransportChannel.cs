@@ -559,7 +559,18 @@ namespace Opc.Ua.Client.WebApi
                 return new WebApiClient(httpClient, NormalizeHttpUrl(baseAddress), options);
             }
 
-            return WebApiClient.Create(baseAddress, options);
+            try
+            {
+                return WebApiClient.Create(baseAddress, options);
+            }
+            catch
+            {
+                if (!ReferenceEquals(options.HttpMessageHandler, m_userOptions.HttpMessageHandler))
+                {
+                    options.HttpMessageHandler?.Dispose();
+                }
+                throw;
+            }
         }
 
         private bool CanUseHttpClientFactory(
@@ -593,26 +604,54 @@ namespace Opc.Ua.Client.WebApi
             return url;
         }
 
-        private HttpClientHandler CreateTlsHandler(TransportChannelSettings settings)
+        /// <summary>
+        /// Creates the handler for the TLS connections. Disposing it also
+        /// disposes its copy of the client certificate.
+        /// </summary>
+        internal HttpMessageHandler CreateTlsHandler(TransportChannelSettings settings)
         {
+            X509Certificate2? clientCertificate = settings.ClientCertificate?.AsX509Certificate2();
+            if (clientCertificate == null)
+            {
+                return CreateTlsHandler(settings, null);
+            }
+            var handler = new ClientCertificateHandler(clientCertificate);
+            try
+            {
+                handler.InnerHandler = CreateTlsHandler(settings, clientCertificate);
+                return handler;
+            }
+            catch
+            {
+                handler.Dispose();
+                throw;
+            }
+        }
+
+#pragma warning disable CA1859 // the handler type depends on the target framework
+        private HttpMessageHandler CreateTlsHandler(
+            TransportChannelSettings settings,
+            X509Certificate2? clientCertificate)
+#pragma warning restore CA1859
+        {
+#if NET
+            if (settings.CertificateValidator != null)
+            {
+                return OfflineTls.CreateHttpHandler(
+                    (_, certificate, chain, errors) => ValidateServerCertificate(
+                        null, certificate as X509Certificate2, chain, errors),
+                    clientCertificate);
+            }
+#endif
             var handler = new HttpClientHandler
             {
                 ClientCertificateOptions = ClientCertificateOption.Manual,
                 AllowAutoRedirect = false
             };
 
-            if (settings.ClientCertificate != null)
+            if (clientCertificate != null)
             {
-                Certificate cert = settings.ClientCertificate.AddRef();
-                try
-                {
-                    X509Certificate2 x509 = cert.AsX509Certificate2();
-                    handler.ClientCertificates.Add(x509);
-                }
-                finally
-                {
-                    cert.Dispose();
-                }
+                handler.ClientCertificates.Add(clientCertificate);
             }
 
             // Install a server-cert validation callback so the OPC UA
@@ -630,7 +669,7 @@ namespace Opc.Ua.Client.WebApi
         }
 
         private bool ValidateServerCertificate(
-            HttpRequestMessage request,
+            HttpRequestMessage? request,
             X509Certificate2? certificate,
             X509Chain? chain,
             SslPolicyErrors sslPolicyErrors)
@@ -706,6 +745,28 @@ namespace Opc.Ua.Client.WebApi
                 return builder.Uri;
             }
             return url;
+        }
+
+        /// <summary>
+        /// Disposes the client certificate after the handler that uses it.
+        /// </summary>
+        internal sealed class ClientCertificateHandler : DelegatingHandler
+        {
+            public ClientCertificateHandler(X509Certificate2 certificate)
+            {
+                Certificate = certificate;
+            }
+
+            public X509Certificate2 Certificate { get; }
+
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (disposing)
+                {
+                    Certificate.Dispose();
+                }
+            }
         }
 
         private void ThrowIfDisposed()

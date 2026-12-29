@@ -20,6 +20,7 @@ using Opc.Ua.Client.Historian;
 using Opc.Ua.Client.Subscriptions.Fakes;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Client.WebApi;
+using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Client.Tests.WebApi
@@ -91,6 +92,29 @@ namespace Opc.Ua.Client.Tests.WebApi
                 async () => await channel.OpenAsync((ITransportWaitingConnection)null!, settings, CancellationToken.None)
                     .ConfigureAwait(false),
                 Throws.TypeOf<ArgumentNullException>());
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void DisposingTheTlsHandlerDisposesItsClientCertificate(bool validateServer)
+        {
+            using Certificate certificate = CertificateBuilder.Create("CN=WebApiClient")
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+            using var channel = new WebApiTransportChannel(NUnitTelemetryContext.Create());
+            var settings = new TransportChannelSettings
+            {
+                ClientCertificate = certificate,
+                CertificateValidator = validateServer ? Mock.Of<ICertificateValidatorEx>() : null
+            };
+
+            var handler = (WebApiTransportChannel.ClientCertificateHandler)channel.CreateTlsHandler(settings);
+            Assert.That(handler.Certificate.Handle, Is.Not.EqualTo(IntPtr.Zero));
+
+            handler.Dispose();
+
+            Assert.That(handler.Certificate.Handle, Is.EqualTo(IntPtr.Zero));
+            Assert.That(certificate.HasPrivateKey, Is.True, "The certificate of the caller is not affected.");
         }
 
         [Test]

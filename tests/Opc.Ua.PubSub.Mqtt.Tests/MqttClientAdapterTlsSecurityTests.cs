@@ -253,6 +253,22 @@ namespace Opc.Ua.PubSub.Mqtt.Tests
         }
 
         /// <summary>
+        /// An intermediate that only the broker supplies links it to the configured root.
+        /// </summary>
+        [Test]
+        public void LegacyTrustUsesIntermediateSentByBroker()
+        {
+            using X509Certificate2 root = CreateIssuer("CN=Configured Root");
+            using X509Certificate2 intermediate = CreateIssuer("CN=Broker Intermediate", root);
+            using X509Certificate2 broker = CreateBrokerCertificate(intermediate);
+            using X509Chain platformChain = CreatePlatformChain(intermediate, broker);
+            MqttClientTcpOptions channel = CreateTlsChannel(new X509Certificate2Collection(root));
+
+            Assert.That(InvokeInstalledValidation(
+                channel, broker, platformChain, SslPolicyErrors.RemoteCertificateChainErrors), Is.True);
+        }
+
+        /// <summary>
         /// The installed callback cannot accept a chain from an unconfigured issuer.
         /// </summary>
         [Test]
@@ -321,6 +337,24 @@ namespace Opc.Ua.PubSub.Mqtt.Tests
             MqttClientTcpOptions channel = CreateTlsChannel(new X509Certificate2Collection(issuer));
 
             Assert.That(InvokeInstalledValidation(channel, null, null, SslPolicyErrors.None), Is.False);
+        }
+
+        /// <summary>
+        /// A validation that is still running when the adapter releases its issuers has the same result.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public void SecurityF05LegacyTrustOutlivesDisposedTrustChain()
+        {
+            using X509Certificate2 issuer = CreateIssuer("CN=SecurityF05 Trusted Issuer");
+            using X509Certificate2 broker = CreateBrokerCertificate(issuer);
+            using X509Chain platformChain = CreatePlatformChain(issuer, broker);
+            var trustChain = new X509Certificate2Collection(X509CertificateLoader.LoadCertificate(issuer.RawData));
+            MqttClientTcpOptions channel = CreateTlsChannel(trustChain);
+            trustChain[0].Dispose();
+
+            Assert.That(InvokeInstalledValidation(
+                channel, broker, platformChain, SslPolicyErrors.RemoteCertificateChainErrors), Is.True);
         }
 
         /// <summary>
