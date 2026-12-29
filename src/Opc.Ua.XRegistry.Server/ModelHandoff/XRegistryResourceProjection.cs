@@ -13,16 +13,18 @@ namespace Opc.Ua.XRegistry.Server
     internal sealed class XRegistryResourceProjection
     {
         /// <summary>
-        /// Binds the stage to the exact qualified Group and its native Registry owner.
+        /// Binds the stage to the exact qualified Group and the owner's live index of published nodes.
+        /// The owner serializes staging and publication, including any rollback, between placements.
         /// </summary>
         public XRegistryResourceProjection(
             ISystemContext context, RegistryState registry, XRegistryEntityKey registryKey,
-            GroupState group, XRegistryEntityKey groupKey)
+            GroupState group, XRegistryEntityKey groupKey, IReadOnlyDictionary<NodeId, NodeState> nodes)
         {
             m_context = context ?? throw new ArgumentNullException(nameof(context));
             m_registry = registry ?? throw new ArgumentNullException(nameof(registry));
             m_group = group ?? throw new ArgumentNullException(nameof(group));
             m_key = groupKey ?? throw new ArgumentNullException(nameof(groupKey));
+            m_nodes = nodes ?? throw new ArgumentNullException(nameof(nodes));
             if (context.NodeIdFactory is null || context.TypeTable is null ||
                 registryKey is null || registryKey.Role != XRegistryEntityRole.Registry ||
                 groupKey.Role != XRegistryEntityRole.Group || groupKey.Registry != registryKey ||
@@ -54,7 +56,22 @@ namespace Opc.Ua.XRegistry.Server
             {
                 throw new InvalidOperationException("The collection name is already in use.");
             }
-            RequireNewId(CollectIds(), id);
+            HashSet<NodeId>? pending = null;
+            if (!m_nodes.ContainsKey(m_group.NodeId))
+            {
+                // A new Group is published together with this collection. Only its generated
+                // children are still missing from the owner's index.
+                pending = [m_group.NodeId];
+                for (int i = 0; i < children.Count; i++)
+                {
+                    BaseInstanceState child = children[i];
+                    if (pending.Add(child.NodeId))
+                    {
+                        child.GetChildren(m_context, children);
+                    }
+                }
+            }
+            RequireNewId(id, pending);
             ResourceCollectionState collection = m_context.CreateInstanceOfResourceCollectionType(m_group);
             collection.CollectionName!.Value = key.Name;
             PrepareChild(collection, id, browseName, ReferenceTypeIds.Organizes);
@@ -90,7 +107,7 @@ namespace Opc.Ua.XRegistry.Server
                 throw new ArgumentException("A federation Proxy cannot expose local Versions.", nameof(logical));
             }
 
-            RequireNewId(CollectIds(), logicalId);
+            RequireNewId(logicalId);
             PrepareChild(logical, logicalId, name, ReferenceTypeIds.Organizes);
             xid.Value = key.Xid;
             collection.AddChild(logical);
@@ -118,9 +135,9 @@ namespace Opc.Ua.XRegistry.Server
             NodeId versionsType = RequireConcrete(placement.VersionsType, ObjectTypeIds.ResourceVersionsType);
             QualifiedName logicalName = EntityName(key);
             PropertyState<string> xid = RequireLogical(key, collection, logical, type, logicalName);
-            HashSet<NodeId> ids = CollectIds();
-            RequireNewId(ids, logicalId);
-            RequireNewId(ids, versionsId);
+            var ids = new HashSet<NodeId>();
+            RequireNewId(logicalId, ids);
+            RequireNewId(versionsId, ids);
             var admittedKeys = new HashSet<XRegistryEntityKey>();
             foreach (VersionPlacement row in exactVersions)
             {
@@ -129,7 +146,7 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     throw new ArgumentException("Every Version must be unique and owned by this exact Resource.");
                 }
-                RequireNewId(ids, row.NodeId);
+                RequireNewId(row.NodeId, ids);
             }
             if (designatedDefault is not null && !admittedKeys.Contains(designatedDefault))
             {
@@ -189,9 +206,7 @@ namespace Opc.Ua.XRegistry.Server
                 throw new ArgumentException("Expected a private logical Resource under its admitted collection.",
                     nameof(logical));
             }
-            var children = new List<BaseInstanceState>();
-            collection.GetChildren(m_context, children);
-            if (children.Exists(child => child.BrowseName == browseName))
+            if (collection.FindChildWithQualifiedName(m_context, browseName) is not null)
             {
                 throw new ArgumentException("The logical Resource BrowseName is already in use.", nameof(logical));
             }
@@ -208,10 +223,8 @@ namespace Opc.Ua.XRegistry.Server
 
         private bool Owns(NodeState parent, BaseInstanceState child, NodeId reference)
         {
-            var children = new List<BaseInstanceState>();
-            parent.GetChildren(m_context, children);
             return ReferenceEquals(child.Parent, parent) && child.ReferenceTypeId == reference &&
-                children.Exists(node => ReferenceEquals(node, child));
+                ReferenceEquals(parent.FindChildWithQualifiedName(m_context, child.BrowseName), child);
         }
 
         private NodeId RequireConcrete(ExpandedNodeId concrete, ExpandedNodeId basis)
@@ -236,34 +249,10 @@ namespace Opc.Ua.XRegistry.Server
             m_context.AssignInstanceChildNodeIds(child, prior);
         }
 
-        private HashSet<NodeId> CollectIds()
+        private void RequireNewId(NodeId id, HashSet<NodeId>? pending = null)
         {
-            var claims = new HashSet<NodeId>();
-            var seen = new HashSet<NodeState>();
-            var children = new List<BaseInstanceState>();
-            var pending = new Stack<NodeState>();
-            pending.Push(m_registry);
-            while (pending.Count != 0)
-            {
-                NodeState node = pending.Pop();
-                if (!seen.Add(node))
-                {
-                    continue;
-                }
-                claims.Add(node.NodeId);
-                children.Clear();
-                node.GetChildren(m_context, children);
-                foreach (BaseInstanceState child in children)
-                {
-                    pending.Push(child);
-                }
-            }
-            return claims;
-        }
-
-        private void RequireNewId(HashSet<NodeId> ids, NodeId id)
-        {
-            if (id.IsNull || string.IsNullOrEmpty(m_context.NamespaceUris.GetString(id.NamespaceIndex)) || !ids.Add(id))
+            if (id.IsNull || string.IsNullOrEmpty(m_context.NamespaceUris.GetString(id.NamespaceIndex)) ||
+                m_nodes.ContainsKey(id) || pending?.Add(id) == false)
             {
                 throw new ArgumentException("A distinct assigned instance NodeId is required.", nameof(id));
             }
@@ -315,5 +304,6 @@ namespace Opc.Ua.XRegistry.Server
         private readonly RegistryState m_registry;
         private readonly GroupState m_group;
         private readonly XRegistryEntityKey m_key;
+        private readonly IReadOnlyDictionary<NodeId, NodeState> m_nodes;
     }
 }

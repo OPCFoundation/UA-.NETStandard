@@ -415,12 +415,12 @@ Document bytes live behind an injectable `IXRegistryResourceStore`. Because a re
 `ResourceType`, which *is* a `FileType`, the store mirrors the file access model: reads and writes are
 **offset and length based**, so a document never has to be materialized as a whole.
 
+Set the store on the [configured registration options](#server-side-usage)
+before constructing the manager:
+
 ```csharp
-var options = new XRegistryServerOptions
-{
-    // Keeps the documents in the server process (the default).
-    ResourceStore = new InMemoryResourceStore()
-};
+// Keeps the documents in the server process (the default).
+options.ResourceStore = new InMemoryResourceStore();
 
 // Or back them with files so they outlive the process and a shared volume can serve a cluster.
 options.ResourceStore = new FileSystemResourceStore("/var/lib/xregistry");
@@ -440,7 +440,11 @@ The server pieces are also wired for dependency injection, with direct construct
 services
     .AddXRegistryContentIdProvider<MyContentIdProvider>()
     .AddXRegistryFileSystemResourceStore("/var/lib/xregistry")
-    .AddXRegistryServer(options => options.RequireEncryptionForReads = true);
+    .AddXRegistryServer(options =>
+    {
+        ConfigureRegistration(options);
+        options.RequireEncryptionForReads = true;
+    });
 ```
 
 `XRegistryServerOptions` is sealed. The three node managers are deliberately **not** sealed:
@@ -514,10 +518,7 @@ Reads are permitted on any secure channel by default, because a registry is usua
 catalogue. Set `RequireEncryptionForReads` when the documents themselves are confidential:
 
 ```csharp
-var options = new XRegistryServerOptions
-{
-    RequireEncryptionForReads = true
-};
+options.RequireEncryptionForReads = true;
 ```
 
 The encrypted-read option covers both FileType access and the complete document
@@ -572,7 +573,7 @@ registry-root NodeId and assigned logical Resource identity from trusted configu
 const string remoteNamespace = "urn:example:remote-registry:nodes";
 const string applicationUri = "urn:example:remote-registry";
 var binding = new XRegistryFederationTarget(
-    new RegistryOriginDataType
+    new OriginDataType
     {
         OriginUri = string.Empty,
         ServerUri = applicationUri,
@@ -586,12 +587,17 @@ var remote = new GenericXRegistryClient(remoteSession, remoteNamespace, telemetr
 var options = new XRegistryServerOptions
 {
     PublishFederationProxy = true,
+    FederationProxyOwner = registration,
     FederationTarget = binding,
     FederationProvider = remote,
     RemoteEndpointUrl = authorizedEndpointUrl
 };
 var federation = new XRegistryFederationNodeManager(server, configuration, options);
 ```
+
+Here `registration` is the running [Registry owner](#registry-owned-proxy-admission)
+with a state store, an admission policy and an existing local Group. These
+options are for the federation manager, not a second Registration manager.
 
 Use the actual assigned remote NodeIds and Xid, not identifiers derived from document bytes or an
 endpoint path. Portable NodeIds carry a namespace URI and no session-local namespace/server index.
@@ -618,6 +624,7 @@ services.AddSingleton<IXRegistryFederationProvider>(remote);
 services.AddXRegistryServer(options =>
 {
     options.PublishFederationProxy = true;
+    options.FederationProxyOwner = registration;
     options.FederationTarget = binding;
     options.RemoteEndpointUrl = authorizedEndpointUrl;
 });
@@ -662,6 +669,10 @@ verifier)` requires the exact binding to be selected durable state before any re
 re-verification through the recorded locator (a failure returns `NotVerified` and places nothing), then
 policy authorization of the current revision. It re-exposes the logical Proxy without publishing a revision.
 Federation startup with the same configured binding takes the same path after its own verification.
+If the configured endpoint differs from the stored endpoint, startup fails with
+`Bad_InvalidState` and leaves the binding unchanged. After relocation, configure
+the stored endpoint and its verification provider before restarting. Only an
+explicit `UpdateEndpointAsync` can change the locator.
 Withdrawal of a binding and removal on shutdown are not yet implemented.
 
 Standalone Groups are persisted by a separate `GroupAdmissionPolicy` (`IXRegistryGroupAdmissionPolicy`)
@@ -773,14 +784,11 @@ Generic event publication is disabled by default. Enable it only with a stable a
 and the concrete registry's canonical collection/document attribute names:
 
 ```csharp
-var options = new XRegistryServerOptions
-{
-    EventsEnabled = true,
-    EventSourceUrl = "https://registry.example.com",
-    GroupsAttributeName = "groups",
-    ResourcesAttributeName = "resources",
-    ResourceDocumentAttributeName = "schema"
-};
+options.EventsEnabled = true;
+options.EventSourceUrl = "https://registry.example.com";
+options.GroupsAttributeName = "groups";
+options.ResourcesAttributeName = "resources";
+options.ResourceDocumentAttributeName = "schema";
 ```
 
 Incomplete enabled configuration throws during node-manager construction. `SourceUrl` is the
@@ -859,14 +867,51 @@ uses these capabilities without adding retention or activation options to the ge
 
 ## Server-side usage
 
-Configure the node managers through `XRegistryServerOptions` and add them to the server's node
-manager list. The options object carries the registry namespace, the content-id provider, the
-optional seed and federation resources, and the resource-exhaustion bounds:
+The Registration manager requires exactly one of `RegistrationModel` and
+`RegistrationMount`. This standalone example assumes a domain NodeSet that
+declares concrete subtypes of `RegistryType`, `GroupType`, `ResourceType` and
+`ResourceVersionsType` with numeric identifiers 101–104, respectively. Use the
+identifiers, namespace and collection names from your own model. For an existing
+facility component, [configure a mount instead](#registration-lifecycle-and-auto-bootstrap).
+
+```csharp
+static void ConfigureRegistration(XRegistryServerOptions options)
+{
+    const string domain = "http://example.org/UA/MyRegistry/";
+    options.RegistryNamespaceUri = domain;
+    options.GroupsAttributeName = "groups";
+    options.ResourcesAttributeName = "resources";
+    options.RegistrationModel = new XRegistryRegistrationModel(
+        new ExpandedNodeId(101u, domain),
+        new ExpandedNodeId(102u, domain),
+        new ExpandedNodeId(103u, domain),
+        new ExpandedNodeId(104u, domain));
+}
+```
+
+The identifiers alone do not load the declarations. The base manager loads
+the generated xRegistry model. Add the domain model in the same manager's
+`DefineAddressSpace` override. Here `AddMyRegistry` is the loader generated
+from the example domain NodeSet:
+
+```csharp
+public sealed class MyRegistrationNodeManager(
+    INodeProviderContext server, ApplicationConfiguration configuration, XRegistryServerOptions options)
+    : XRegistryRegistrationNodeManager(server, configuration, options)
+{
+    protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+    {
+        base.DefineAddressSpace(definition);
+        definition.AddNodes(static context => new NodeStateCollection().AddMyRegistry(context));
+    }
+}
+```
+
+Configure the options before constructing the managers:
 
 ```csharp
 var options = new XRegistryServerOptions
 {
-    RegistryNamespaceUri = "http://example.org/UA/MyRegistry/",
     ContentIdProvider = new MyContentIdProvider(),
 
     // Optional: pre-publish one resource on the fast path at start-up.
@@ -874,8 +919,9 @@ var options = new XRegistryServerOptions
     SeedDocument = seedBytes,
     SeedFormat = "avro",
 };
+ConfigureRegistration(options);
 
-var registration = new XRegistryRegistrationNodeManager(server, configuration, options);
+var registration = new MyRegistrationNodeManager(server, configuration, options);
 var fastPath = new XRegistryFastPathNodeManager(server, configuration, options);
 var federation = new XRegistryFederationNodeManager(server, configuration, options);
 ```
@@ -890,19 +936,7 @@ The registry's companion model is **compiled into the assembly** by the OPC UA m
 generator: `Opc.Ua.XRegistry.NodeSet2.xml` is a generator input (`AdditionalFiles`), so the
 ObjectTypes, Methods, Variables, NodeId constants, `NodeState` classes and typed
 [ObjectType proxies](../tools/Opc.Ua.SourceGeneration/readme.md) are emitted at build time. No
-NodeSet2 XML is parsed at runtime — each node manager simply returns the generated model from
-`LoadPredefinedNodesAsync`:
-
-```csharp
-protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-    ISystemContext context,
-    CancellationToken cancellationToken = default)
-{
-    cancellationToken.ThrowIfCancellationRequested();
-    return new ValueTask<NodeStateCollection>(
-        new NodeStateCollection().AddOpcUaXRegistry(context));
-}
-```
+NodeSet2 XML is parsed at runtime.
 
 A concrete registry composes its own companion model on top of the base model in dependency
 order, declaring `RequiredModel` on the xRegistry namespace in its NodeSet.
@@ -910,7 +944,7 @@ order, declaring `RequiredModel` on the xRegistry namespace in its NodeSet.
 ### Async lifecycle
 
 Custom subclasses override the async lifecycle hooks and await their base implementations.
-Use `AddPredefinedNodeAsync` and `DeleteNodeAsync` for runtime graph mutations. In-memory lookups
+Use `AddressSpace.AddNodeAsync` and `AddressSpace.RemoveNodeAsync` for runtime graph mutations. In-memory lookups
 such as `Find` and `FindPredefinedNode<T>` are synchronous. Hosting and custom callbacks use the
 async interface without blocking on tasks.
 

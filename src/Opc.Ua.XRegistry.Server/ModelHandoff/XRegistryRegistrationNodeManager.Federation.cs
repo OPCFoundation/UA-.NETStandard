@@ -96,12 +96,13 @@ namespace Opc.Ua.XRegistry.Server
                     }
                     var binding = new XRegistryProxyBinding(
                         key, request.Target, request.EndpointUrl, request.Format, authorityKey);
-                    if ((recorded is null && relocation) ||
-                        (recorded is not null && !recorded.HasSameIdentity(binding)))
+                    // Startup verifies the configured locator, not a replacement for the durable one.
+                    if ((relocation && (recorded is null || !recorded.HasSameIdentity(binding))) ||
+                        (!relocation && recorded is not null && !recorded.Matches(binding)))
                     {
                         return XRegistryProxyAdmissionResult.Denied(StatusCodes.BadInvalidState);
                     }
-                    bool restoration = !relocation && recorded is not null && recorded.Matches(binding);
+                    bool restoration = !relocation && recorded is not null;
                     var admission = new XRegistryProxyAdmission(key, request, relocation, restoration);
                     string? viewKey = await policy.AuthorizeAsync(current.Revision, admission, cancellationToken)
                         .ConfigureAwait(false);
@@ -494,7 +495,7 @@ namespace Opc.Ua.XRegistry.Server
 
             var projection = new XRegistryResourceProjection(
                 SystemContext, m_registry!, m_registryKey, group,
-                XRegistryEntityKey.CreateGroup(StandaloneGroupsKey, request.GroupId));
+                XRegistryEntityKey.CreateGroup(StandaloneGroupsKey, request.GroupId), PredefinedNodes);
             projection.AddProxy(key, collection, proxy, NextInstanceId(), StandaloneModel.ResourceType);
             bool published = false;
             try
