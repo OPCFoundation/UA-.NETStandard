@@ -334,11 +334,29 @@ manager can opt in to a smaller representation for optional inline data:
 - Set `BaseVariableState.OmitValueOnResponseOverflow` only when the client can
   retrieve the value separately. If a Read or Publish response would overflow,
   the server can return a null payload with `BadEncodingLimitsExceeded` instead.
-  It preserves timestamps and status flags. Publish makes this choice on first
-  delivery, never for a tracked final observation or on Republish.
+  It preserves timestamps and status flags. The server reserves space for
+  required data, metadata, diagnostics and the smallest representation of
+  each optional value. It omits the payloads that save the most bytes first,
+  keeping earlier entries on ties. It never omits a payload if reporting the
+  error would cost as much or more, and it does not split notifications.
+  Configure this option before
+  monitoring starts: the built-in data change item captures the setting on
+  creation, restoration or source rebind. Queued samples retain their original
+  policy across a rebind. Publish chooses the representation on first delivery,
+  never for a tracked final observation or on Republish. See the
+  [store migration notes](MigrationGuide.md#subscription-snapshots-and-retransmission-mirrors)
+  for durable subscriptions and failover.
+- Custom sampled items can implement `IOptionalDataChangeMonitoredItem`.
+  `PublishWithOmissionPolicy` returns one flag per appended notification, in
+  the same order. Record that flag when queuing each sample, not from the
+  current source at Publish time. Never mark a required final observation
+  optional. Without explicit, aligned flags the server keeps all the item's
+  payloads. An unusable stored map or encoding error during fitting also
+  leaves the original message for normal delivery and transport checks.
 - Set `MethodState.OnResponseBudgetFallback` to project smaller outputs from
   the successful result. Keep the output signature and do not repeat the
-  method's side effects. The dispatcher considers the whole batch, including
+  method's side effects. The dispatcher can project a result during dispatch
+  to bound retained output bytes. It also checks the completed batch, including
   failed calls and diagnostics. If it still cannot fit, the service fails
   with `BadResponseTooLarge` without calling the methods again.
 
@@ -608,11 +626,14 @@ setpoint.ValueSource = new CallbackValueSource(
         new AttributeWriteResult(await plc.WriteAsync(request.Value, context.CancellationToken)));
 ```
 
-An `IValueIo` receives every Value read of one Read request that
-targets it in a single `ReadAsync` batch, in request order, and
-`AsyncCustomNodeManager` estimates the response size as it reads each value.
-The dispatcher checks the results after selecting translations and timestamps
-and adding operation diagnostics.
+An `IValueIo` normally receives its Value reads in one `ReadAsync` batch in
+request order. For a budgeted Read, an optional value after an intervening
+provider can start another batch. For example, with providers A, B, A and an
+optional last value, the manager completes the first A and B before reading
+the last A. This preserves middleware order without accumulating optional
+payloads across providers. It selects the session's translation before
+deciding whether to retain a payload. The dispatcher checks the final
+response after applying timestamps and adding operation diagnostics.
 A node with node middleware is read on its own so the middleware sees it.
 Writes are batched the same way: the Value writes of one Write request to
 variables of one `IValueIo` (without node middleware, writable) reach a single

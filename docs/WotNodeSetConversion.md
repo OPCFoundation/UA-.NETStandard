@@ -1011,7 +1011,9 @@ value; `uav:unitProperty` makes the affordance it names a `HasProperty` child of
 the annotated Variable, unless that affordance states its own `uav:componentOf`;
 `uav:instrumentRange` materializes the `InstrumentRange` Property. Valid legacy
 engineering bounds or explicit `uav:euRange` fill an established, declared
-`EURange` only. In `uav:euRange`, an omitted endpoint is unknown, an empty
+`EURange` only. Ordered payload bounds that cannot round-trip through `Double`,
+such as the full `UInt64` interval, remain payload constraints and do not
+establish an engineering range. In `uav:euRange`, an omitted endpoint is unknown, an empty
 object has two unknown endpoints, and a missing annotation advertises no
 separate range. Without native ownership evidence the converter retains this
 JSON as residue instead of creating a Property. A preserved native value

@@ -34,6 +34,7 @@
   <!-- Artist-authored USD layers embedded so the server ships (and serves) its own
        twin geometry: Plant.usda (RootLayer) + pump.usda (Reference). -->
   <ItemGroup>
+    <Compile Include="..\..\OpenUsd\Shared\SampleOpenUsdStage.cs" Link="SampleOpenUsdStage.cs" />
     <EmbeddedResource Include="Assets\Plant.usda"><LogicalName>Plant.usda</LogicalName></EmbeddedResource>
     <EmbeddedResource Include="Assets\pump.usda"><LogicalName>pump.usda</LogicalName></EmbeddedResource>
   </ItemGroup>

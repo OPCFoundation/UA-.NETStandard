@@ -422,6 +422,52 @@ namespace Opc.Ua.Vision.Tests
             });
         }
 
+        /// <summary>
+        /// A reference-only caller cannot erase another subscriber's bytes for the same frame.
+        /// </summary>
+        [TestCase("first", true)]
+        [TestCase("next", false)]
+        public async Task ReferenceOnlyGetClipPreservesOnlyTheSameAcquisition(string nextId, bool same)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new MediaHarness(118, 520, true, 4096, provider.Object);
+            ByteString bytes = ByteString.From([1, 2, 3]);
+            var first = new VisionImageReferenceDataType
+            {
+                Uri = "urn:test:first",
+                AcquisitionId = "first",
+                Timestamp = s_acquisition,
+                DigestAlgorithm = "SHA-256",
+                Digest = ByteString.From(Convert.FromBase64String("A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E=")),
+                SizeBytes = (uint)bytes.Length
+            };
+            var next = (VisionImageReferenceDataType)first.Clone();
+            next.AcquisitionId = nextId;
+            provider.SetupSequence(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new VisionClipResult(ServiceResult.Good, first, NodeId.Null, bytes))
+                .ReturnsAsync(new VisionClipResult(ServiceResult.Good, next, NodeId.Null, default));
+
+            await harness.InvokeGetClip(harness.EndpointNodeId, "first", requestInline: true).ConfigureAwait(false);
+            GetClipMethodStateResult result = await harness.InvokeGetClip(
+                harness.EndpointNodeId, nextId, requestInline: false).ConfigureAwait(false);
+
+            Assert.That(result.InlineImage.IsNull, Is.True);
+            Assert.That(harness.Clip.LatestClipMetadata!.Value.AcquisitionId, Is.EqualTo(nextId));
+            StatusCode expected = same ? StatusCodes.Good : StatusCodes.BadNoDataAvailable;
+            Assert.That(harness.Clip.LatestClip!.StatusCode, Is.EqualTo(expected));
+            Assert.That(harness.Clip.LatestClipEnvelope!.StatusCode, Is.EqualTo(expected));
+            if (same)
+            {
+                Assert.That(harness.Clip.LatestClip.Value, Is.EqualTo(bytes));
+                Assert.That(harness.Clip.LatestClipEnvelope.Value.Bytes, Is.EqualTo(bytes));
+            }
+            else
+            {
+                Assert.That(harness.Clip.LatestClip.Value.IsEmpty, Is.True);
+                Assert.That(harness.Clip.LatestClipEnvelope.Value, Is.Null);
+            }
+        }
+
         [Test]
         public async Task ReusingProviderBuffersDoesNotChangeTheReturnedOrPublishedAcquisition()
         {

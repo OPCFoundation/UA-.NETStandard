@@ -6111,8 +6111,7 @@ namespace Opc.Ua.Server
             // request; created by the first validation.
             IDictionary<NodeId, NodeState>? operationCache = null;
 
-            // The Value reads of variables with an external source, read with one call of
-            // each provider after the other operations.
+            // The Value reads of variables with an external source, batched by provider.
             List<ExternalReadOperation>? externalReads = null;
 
             // a read whose values exceed the response byte budget fails as a whole, so the
@@ -6231,7 +6230,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                operation.SetResult(value, error);
+                responseBytes += SetReadResult(context, operation, variable, value, error, responseBytesLeft);
 #if DEBUG
                 if (nodeToRead.AttributeId == Attributes.Value)
                 {
@@ -6239,22 +6238,16 @@ namespace Opc.Ua.Server
                 }
 #endif
 
-                if (responseBytesLeft >= 0)
+                if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(
-                        variable?.OmitValueOnResponseOverflow == true
-                            ? ResponseSizeEstimator.OmitInlineValue(value)
-                            : value);
-                    if (responseBytes > responseBytesLeft)
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
 
             if (externalReads != null)
             {
                 await ReadExternalValuesAsync(
+                    context,
                     systemContext,
                     middleware,
                     operations,
@@ -6394,11 +6387,33 @@ namespace Opc.Ua.Server
             return value;
         }
 
+        private long SetReadResult(
+            OperationContext context,
+            ReadOperation operation,
+            BaseVariableState? variable,
+            in DataValue value,
+            ServiceResult? error,
+            long limit)
+        {
+            if (limit >= 0 && variable?.OmitValueOnResponseOverflow == true &&
+                ServiceResult.IsGoodOrUncertain(error) && StatusCode.IsNotBad(value.StatusCode) &&
+                !value.WrappedValue.IsNull)
+            {
+                DataValue translated = NodeManagerServiceDispatcher.TranslateValue(Server, context, value);
+                operation.SetOptionalResult(translated, error, Server.MessageContext, limit);
+                // Even a reduced result retains its DataValue encoding mask.
+                return 1;
+            }
+            operation.SetResult(value, error);
+            return limit >= 0 ? ResponseSizeEstimator.EstimateValue(value) : 0;
+        }
+
         /// <summary>
-        /// Reads the values of the variables with an external source with one call of each
-        /// provider, and completes their operations in request order.
+        /// Batches external reads by provider and completes them in request order.
+        /// A budgeted optional result must be consumed before calling another provider.
         /// </summary>
         private async ValueTask ReadExternalValuesAsync(
+            OperationContext context,
             ServerSystemContext systemContext,
             AttributeMiddleware[]? middleware,
             ReadOnlyMemory<ReadOperation> operations,
@@ -6409,6 +6424,8 @@ namespace Opc.Ua.Server
             var callbackContext = new NodeCallbackContext(systemContext, cancellationToken);
             var results = new ValueReadResult[externalReads.Count];
             var done = new bool[externalReads.Count];
+            long responseBytes = 0;
+            int next = 0;
             for (int ii = 0; ii < externalReads.Count; ii++)
             {
                 if (done[ii])
@@ -6419,13 +6436,28 @@ namespace Opc.Ua.Server
                 // the reads of one value I/O, in request order.
                 IValueIo provider = externalReads[ii].Source.Io;
                 var indexes = new List<int>();
+                bool gap = false;
                 for (int jj = ii; jj < externalReads.Count; jj++)
                 {
-                    if (!done[jj] && ReferenceEquals(externalReads[jj].Source.Io, provider))
+                    if (done[jj])
                     {
-                        indexes.Add(jj);
-                        done[jj] = true;
+                        continue;
                     }
+                    ExternalReadOperation read = externalReads[jj];
+                    if (!ReferenceEquals(read.Source.Io, provider))
+                    {
+                        gap = true;
+                        continue;
+                    }
+                    // An intervening provider prevents ordered completion of this sample.
+                    // Defer the read itself instead of keeping the full payload across the gap.
+                    if (gap && responseBytesLeft >= 0 &&
+                        read.Access.Node is BaseVariableState { OmitValueOnResponseOverflow: true })
+                    {
+                        break;
+                    }
+                    indexes.Add(jj);
+                    done[jj] = true;
                 }
 
                 var batch = new ValueIoRead[indexes.Count];
@@ -6454,27 +6486,21 @@ namespace Opc.Ua.Server
                 for (int jj = 0; jj < batch.Length; jj++)
                 {
                     results[indexes[jj]] = batch[jj].Result;
+                    batch[jj] = default;
                 }
-            }
 
-            long responseBytes = 0;
-            for (int ii = 0; ii < externalReads.Count; ii++)
-            {
-                ExternalReadOperation read = externalReads[ii];
-                var variable = (BaseVariableState)read.Access.Node;
-                (ServiceResult error, DataValue value) = variable.CompleteValueRead(
-                    systemContext, read.Request, results[ii], new DataValue());
-                AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
-                value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
-
-                ReadOperation operation = operations.Span[read.Index];
-                operation.SetResult(value, error);
-
-                if (responseBytesLeft >= 0)
+                while (next < externalReads.Count && done[next])
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(
-                        variable.OmitValueOnResponseOverflow ? ResponseSizeEstimator.OmitInlineValue(value) : value);
-                    if (responseBytes > responseBytesLeft)
+                    ExternalReadOperation read = externalReads[next];
+                    var variable = (BaseVariableState)read.Access.Node;
+                    (ServiceResult error, DataValue value) = variable.CompleteValueRead(
+                        systemContext, read.Request, results[next], new DataValue());
+                    results[next++] = default;
+                    AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
+                    value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
+                    responseBytes += SetReadResult(
+                        context, operations.Span[read.Index], variable, value, error, responseBytesLeft);
+                    if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                     {
                         return;
                     }
@@ -9409,14 +9435,15 @@ namespace Opc.Ua.Server
                 // call the method.
                 var result = new CallMethodResult();
                 CallResultContext? pending = DeferCallCompletion ? new CallResultContext(systemContext) : null;
+                ServiceResult error;
                 try
                 {
-                    operation.SetResult(result, await CallAsync(
+                    error = await CallAsync(
                         pending ?? systemContext,
                         operation.Request,
                         method,
                         result,
-                        cancellationToken).ConfigureAwait(false));
+                        cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -9426,6 +9453,14 @@ namespace Opc.Ua.Server
                         pending.Completion = null;
                     }
                 }
+                if (method.OnResponseBudgetFallback is { } fallback &&
+                    ServiceResult.IsGoodOrUncertain(error) && !result.OutputArguments.IsEmpty &&
+                    context.Execution.ResponseBytesRemaining >= 0)
+                {
+                    MethodCallResultBuilder.RetainOutputs(
+                        context, operation, result, fallback, Server.MessageContext, m_logger);
+                }
+                operation.SetResult(result, error);
             }
         }
 

@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.IO;
 using System.Reflection;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -20,8 +23,32 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         /// <summary>
         /// Hosts endpoint requests in a single-worker queue so queued and executing states are deterministic.
         /// </summary>
-        private sealed class TestServer : ServerBase
+        private sealed class TestServer : ServerBase, ISessionlessInvokeServer
         {
+            /// <summary>
+            /// The result of checking a SessionlessInvoke envelope.
+            /// </summary>
+            public StatusCode EnvelopeResult { get; set; } = StatusCodes.Good;
+
+            /// <summary>
+            /// The UrisVersion of the server.
+            /// </summary>
+            public uint UrisVersion { get; set; } = 7;
+
+            IServiceRequest ISessionlessInvokeServer.ValidateSessionlessInvoke(
+                SessionlessInvokeRequest envelope,
+                SecureChannelContext secureChannelContext)
+            {
+                return StatusCode.IsGood(EnvelopeResult)
+                    ? envelope.Request!
+                    : throw new ServiceResultException(EnvelopeResult);
+            }
+
+            bool ISessionlessInvokeServer.IsCurrentUrisVersion(uint urisVersion)
+            {
+                return urisVersion == UrisVersion;
+            }
+
             /// <summary>
             /// Initializes message context and installs the single-worker queue owned by this server.
             /// </summary>
@@ -162,6 +189,132 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var incoming = (IEndpointIncomingRequest)endpoint.CreateIncomingRequest(req, ctx);
             Assert.That(incoming.Request, Is.SameAs(req));
             Assert.That(incoming.SecureChannelContext, Is.SameAs(ctx));
+        }
+
+        /// <summary>
+        /// The queue, the response mutator and the Service see the request and the response of
+        /// the Service. Only the client sees the SessionlessInvoke envelope.
+        /// </summary>
+        [Test]
+        public async Task EnvelopeIsOpenedBeforeTheQueueAndClosedAfterTheMutatorAsync()
+        {
+            using var server = new TestServer();
+            var endpoint = new TestEndpointBase(server);
+            var context = new SecureChannelContext("1", new EndpointDescription(), RequestEncoding.Binary);
+            var read = new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 5 } };
+            var mutated = new ReadResponse();
+            var mutator = new Mock<IServiceResponseMutator>();
+            mutator
+                .Setup(value => value.MutateResponseAsync(
+                    It.IsAny<IServiceRequest>(), It.IsAny<IServiceResponse>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(mutated);
+            server.ResponseMutator = mutator.Object;
+            IServiceRequest? queued = null;
+            server.OnScheduleIncomingRequest = request =>
+            {
+                queued = request.Request;
+                _ = Task.Run(async () => await request.CallAsync().ConfigureAwait(false));
+            };
+            var response = new ReadResponse();
+            IServiceRequest? invoked = null;
+            SecureChannelContext? invokedContext = null;
+            endpoint.AddServiceLocal(
+                DataTypeIds.ReadRequest,
+                typeof(ReadRequest),
+                (request, requestContext, _) =>
+                {
+                    invoked = request;
+                    invokedContext = requestContext;
+                    return new ValueTask<IServiceResponse>(response);
+                });
+
+            IServiceResponse result = await endpoint.ProcessRequestAsync(
+                context,
+                new SessionlessInvokeRequest { Request = read, UrisVersion = 7, LocaleIds = ["de"] })
+                .ConfigureAwait(false);
+
+            Assert.That(queued, Is.SameAs(read));
+            Assert.That(invoked, Is.SameAs(read));
+            Assert.That(invokedContext!.SessionlessInvokeUrisVersion, Is.EqualTo(7u));
+            Assert.That(string.Join(",", invokedContext.LocaleIds.ToArray()!), Is.EqualTo("de"));
+            mutator.Verify(value => value.MutateResponseAsync(
+                read, response, It.IsAny<CancellationToken>()), Times.Once);
+            Assert.That(result, Is.TypeOf<SessionlessInvokeResponse>());
+            Assert.That(((SessionlessInvokeResponse)result).Response, Is.SameAs(mutated));
+
+            // the same request without the envelope
+            result = await endpoint.ProcessRequestAsync(context, read).ConfigureAwait(false);
+            Assert.That(result, Is.SameAs(mutated));
+            Assert.That(invokedContext, Is.SameAs(context));
+        }
+
+        /// <summary>
+        /// The response leaves the URIs out for a client that has them. It does not have those
+        /// of a table that changed while the Service ran.
+        /// </summary>
+        [TestCase(0u, false, true)]
+        [TestCase(7u, false, false)]
+        [TestCase(7u, true, true)]
+        public async Task EnvelopeOfTheResponseHasTheUrisTheClientDoesNotKnowAsync(
+            uint urisVersion, bool tableChanges, bool expected)
+        {
+            using var server = new TestServer();
+            var endpoint = new TestEndpointBase(server);
+            var context = new SecureChannelContext("1", new EndpointDescription(), RequestEncoding.Binary);
+            endpoint.AddServiceLocal(
+                DataTypeIds.ReadRequest,
+                typeof(ReadRequest),
+                (_, _, _) =>
+                {
+                    if (tableChanges)
+                    {
+                        server.UrisVersion++;
+                    }
+                    return new ValueTask<IServiceResponse>(new ReadResponse());
+                });
+
+            IServiceResponse result = await endpoint.ProcessRequestAsync(
+                context,
+                new SessionlessInvokeRequest { Request = new ReadRequest(), UrisVersion = urisVersion })
+                .ConfigureAwait(false);
+
+            var serverContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
+            serverContext.NamespaceUris.Append("urn:envelope:namespace");
+            using var stream = new MemoryStream();
+            using (var encoder = new JsonEncoder(stream, serverContext, JsonEncoderOptions.Compact))
+            {
+                encoder.EncodeMessage(result, result.TypeId);
+            }
+            using var message = JsonDocument.Parse(stream.ToArray());
+            Assert.That(
+                message.RootElement.TryGetProperty("NamespaceUris", out JsonElement uris) && uris.GetArrayLength() > 0,
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// An envelope that is not accepted is answered with a ServiceFault, which has no
+        /// envelope and the RequestHandle of the request, and never reaches the queue.
+        /// </summary>
+        [Test]
+        public async Task RefusedEnvelopeIsAnsweredWithAFaultAsync([Values] bool direct)
+        {
+            using var server = new TestServer { EnvelopeResult = StatusCodes.BadSecurityModeInsufficient };
+            var endpoint = new TestEndpointBase(server);
+            var context = new SecureChannelContext("1", new EndpointDescription(), RequestEncoding.Binary);
+            server.OnScheduleIncomingRequest = _ => Assert.Fail("The request was queued.");
+            var envelope = new SessionlessInvokeRequest
+            {
+                Request = new ReadRequest(),
+                RequestHeader = new RequestHeader { RequestHandle = 4711 }
+            };
+
+            IServiceResponse result = direct
+                ? await endpoint.ProcessRequestAsync(envelope, context).ConfigureAwait(false)
+                : await endpoint.ProcessRequestAsync(context, envelope).ConfigureAwait(false);
+
+            Assert.That(result, Is.TypeOf<ServiceFault>());
+            Assert.That(result.ResponseHeader.ServiceResult, Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
+            Assert.That(result.ResponseHeader.RequestHandle, Is.EqualTo(4711));
         }
 
         [Test]

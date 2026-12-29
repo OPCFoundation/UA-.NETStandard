@@ -15,10 +15,16 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Stores a retransmission queue delta for a subscription.
         /// </summary>
+        /// <remarks>
+        /// Apply removals before additions. A sequence number in both lists replaces the
+        /// retained payload in place: first Publish omitted optional values from a queued
+        /// message. Make the replacement visible before advancing the send boundary, so
+        /// Republish returns exactly what Publish returned.
+        /// </remarks>
         /// <param name="subscriptionId">The subscription id.</param>
         /// <param name="nextSequenceNumber">The next sequence number to assign.</param>
-        /// <param name="addedMessages">The newly sent notifications available for republish.</param>
-        /// <param name="removedSequenceNumbers">Sequence numbers no longer available for republish.</param>
+        /// <param name="addedMessages">New or replacement messages, including queued notifications.</param>
+        /// <param name="removedSequenceNumbers">Sequence numbers to remove before applying additions.</param>
         void StoreRetransmissionStateDelta(
             uint subscriptionId,
             uint nextSequenceNumber,

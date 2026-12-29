@@ -186,7 +186,7 @@ namespace Opc.Ua.XRegistry.Server
             try
             {
                 var resourceProjection = new XRegistryResourceProjection(SystemContext, registry, m_registryKey,
-                    group, groupKey);
+                    group, groupKey, PredefinedNodes);
                 var name = new QualifiedName(resources.Name,
                     (ushort)SystemContext.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri));
                 resourceProjection.AddCollection(resources, NextInstanceId(), name);
@@ -218,7 +218,7 @@ namespace Opc.Ua.XRegistry.Server
             ResourceState logical = SystemContext.CreateInstanceOfResourceType(collection);
             logical.TypeDefinitionId = m_resourceType;
             var projection = new XRegistryResourceProjection(SystemContext, m_registry!, m_registryKey,
-                group, groupKey);
+                group, groupKey, PredefinedNodes);
             XRegistryResourceProjection.Payload result = projection.AddPayload(
                 placement, key, collection, logical, NextInstanceId(), NextInstanceId(),
                 [new(exactKey, NextInstanceId())], designatedDefault: null);

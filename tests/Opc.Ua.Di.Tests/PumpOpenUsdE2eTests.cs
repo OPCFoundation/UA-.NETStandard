@@ -11,7 +11,8 @@ using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Client;
-using Opc.Ua.OpenUsd.Tests;
+using Opc.Ua.OpenUsd.Server;
+using Pumps;
 
 namespace Opc.Ua.Di.Tests
 {
@@ -33,7 +34,6 @@ namespace Opc.Ua.Di.Tests
     {
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_host;
-        private StagedOpenUsdHost? m_mount;
         /// <summary>
         /// Pumps the fixture's server materialises, which is the
         /// PumpDeviceIntegrationOptions default.
@@ -104,7 +104,6 @@ namespace Opc.Ua.Di.Tests
             HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
             hostBuilder.Logging.ClearProviders();
             hostBuilder.Logging.SetMinimumLevel(LogLevel.Warning);
-            m_mount = await DiOpenUsdMounts.CreatePumpAsync().ConfigureAwait(false);
             hostBuilder.Services
                 .AddOpcUa()
                 .AddServer(o =>
@@ -114,7 +113,6 @@ namespace Opc.Ua.Di.Tests
                     o.PkiRoot = System.IO.Path.Combine(pkiRoot, "server");
                     o.AutoAcceptUntrustedCertificates = true;
                     o.IncludeUnsecurePolicyNone = false;
-                    o.AnonymousAccess = Opc.Ua.Server.Hosting.AnonymousAccess.Unrestricted;
                     o.EndpointUrls.Add(serverUrl);
                     o.UserTokenPolicies.Add(new Opc.Ua.Server.Hosting.OpcUaUserTokenPolicy
                     {
@@ -125,7 +123,7 @@ namespace Opc.Ua.Di.Tests
                         TokenType = UserTokenType.UserName
                     });
                 })
-                .AddDiOpenUsdMount(m_mount)
+                .AddPumpOpenUsd()
                 .AddIdentityAuthenticator<TestUserAuthenticator>()
                 .AddNodeManager<global::Pumps.PumpNodeManagerFactory>();
             m_host = hostBuilder.Build();
@@ -239,10 +237,27 @@ namespace Opc.Ua.Di.Tests
                 m_host.Dispose();
                 m_host = null;
             }
-            if (m_mount != null)
+        }
+
+        /// <summary>
+        /// The normal sample registration must not authorize an unrelated stage or replacement layer.
+        /// </summary>
+        [Test]
+        public async Task SampleProviderRejectsOtherScopesAndChangedContentAsync()
+        {
+            IOpenUsdHostedStageProvider provider = m_host!.Services.GetRequiredService<IOpenUsdHostedStageProvider>();
+            Assert.That(provider.FindMount("robots"), Is.Null);
+            OpenUsdHostedStageMount mount = provider.FindMount("pumps")!;
+            Assert.That(mount.Stage.ClosureId!.Value, Is.Not.Empty);
+            var group = await mount.Owner.AdmitLocalGroupAsync(mount.Group).ConfigureAwait(false);
+            var replacement = new XRegistry.Server.XRegistryLocalPayloadRequest(
+                group.Selection!.ResourceCollections[0], "Plant.usda", "model/vnd.usda", ByteString.From("changed"u8))
             {
-                await m_mount.DisposeAsync().ConfigureAwait(false);
-            }
+                DomainKind = (int)OpenUsd.OpenUsdAssetKindEnum.RootLayer
+            };
+            var result = await mount.Owner.AdmitLocalPayloadAsync(replacement).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
+            Assert.That(result.Selection, Is.Null);
         }
 
         [Test]
@@ -1028,7 +1043,7 @@ namespace Opc.Ua.Di.Tests
             // §5.15 asset content delivery: the server serves its USD layer closure
             // (Plant.usda RootLayer + pump.usda) via Part 5 FileType;
             // the connector streams, verifies each digest, and caches them locally.
-            var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
+            await using var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
             string cacheDir = System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(), "PumpAssetCache", System.IO.Path.GetRandomFileName());
             try
@@ -1037,6 +1052,14 @@ namespace Opc.Ua.Di.Tests
                     await connector.FetchServedAssetsAsync(cacheDir, CancellationToken.None).ConfigureAwait(false);
 
                 OpenUsdConnector.FetchedAsset? root = assets.Find(a => a.Kind == OpenUsdAssetKind.RootLayer);
+                foreach (OpenUsdConnector.FetchedAsset asset in assets)
+                {
+                    using System.IO.Stream embedded = typeof(global::Pumps.PumpNodeManager).Assembly
+                        .GetManifestResourceStream(asset.Identifier)!;
+                    using var expected = new System.IO.MemoryStream();
+                    await embedded.CopyToAsync(expected).ConfigureAwait(false);
+                    Assert.That(System.IO.File.ReadAllBytes(asset.LocalPath), Is.EqualTo(expected.ToArray()));
+                }
                 Assert.Multiple(() =>
                 {
                     Assert.That(assets, Has.Count.EqualTo(2), "Expected 2 served layers.");

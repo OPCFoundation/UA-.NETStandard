@@ -1452,17 +1452,6 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 if (inTriple)
                 {
-                    if (inAsset || text[i] == '@')
-                    {
-                        inAsset = text[i] == '@' ? !inAsset : inAsset;
-                        i++;
-                        continue;
-                    }
-                    if (text[i] == '#')
-                    {
-                        i = SkipComment(text, i);
-                        continue;
-                    }
                     if (IsTripleQuote(text, i))
                     {
                         inTriple = false;
@@ -1484,6 +1473,22 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                         inQuote = false;
                     }
                     i++;
+                    continue;
+                }
+                if (text[i] == '@')
+                {
+                    inAsset = !inAsset;
+                    i++;
+                    continue;
+                }
+                if (inAsset)
+                {
+                    i++;
+                    continue;
+                }
+                if (text[i] == '#')
+                {
+                    i = SkipComment(text, i);
                     continue;
                 }
                 if (IsTripleQuote(text, i))

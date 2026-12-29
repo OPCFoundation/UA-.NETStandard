@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
@@ -14,7 +16,7 @@ namespace Opc.Ua.Server
         public uint NextSequenceNumber { get; set; }
 
         /// <summary>
-        /// Sent notifications that remain available for republish.
+        /// Retained notifications, including messages still queued for first Publish.
         /// </summary>
         public ArrayOf<NotificationMessage> SentMessages { get; set; } = [];
 
@@ -27,5 +29,8 @@ namespace Opc.Ua.Server
         /// Populated by stores that implement <see cref="ISubscriptionRetransmissionSendStateStore"/>.
         /// </remarks>
         public uint FirstUnsentSequenceNumber { get; set; }
+
+        /// <inheritdoc cref="IStoredSubscriptionOmissions.OptionalNotificationIndices"/>
+        public IReadOnlyDictionary<uint, ArrayOf<int>>? OptionalNotificationIndices { get; set; }
     }
 }

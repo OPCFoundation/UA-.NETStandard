@@ -24,7 +24,8 @@ namespace Quickstarts.Servers
 
         private const string kFilename = "subscriptionsStore.bin";
         private const uint kStoreMagic = 0x44535541;
-        private const uint kStoreVersion = 4;
+        private const uint kStoreVersion = 5;
+        private const uint kTriggeringLinksStoreVersion = 4;
         private const uint kOwnerStateStoreVersion = 3;
         private const uint kLegacyStoreVersion = 1;
         private readonly DurableMonitoredItemQueueFactory? m_durableMonitoredItemQueueFactory;
@@ -299,6 +300,16 @@ namespace Quickstarts.Servers
             }
 
             EncodeTriggeringLinks(encoder, subscription.TriggeringLinks);
+            IReadOnlyDictionary<uint, ArrayOf<int>>? indices = subscription.OptionalNotificationIndices;
+            encoder.WriteInt32(null, indices?.Count ?? 0);
+            if (indices != null)
+            {
+                foreach (KeyValuePair<uint, ArrayOf<int>> entry in indices)
+                {
+                    encoder.WriteUInt32(null, entry.Key);
+                    encoder.WriteInt32Array(null, entry.Value);
+                }
+            }
         }
 
         /// <summary>
@@ -446,9 +457,22 @@ namespace Quickstarts.Servers
                 items.Add(DecodeMonitoredItem(decoder));
             }
             subscription.MonitoredItems = items;
-            if (version >= kStoreVersion)
+            if (version >= kTriggeringLinksStoreVersion)
             {
                 subscription.TriggeringLinks = DecodeTriggeringLinks(decoder);
+            }
+            if (version >= kStoreVersion)
+            {
+                int count = decoder.ReadInt32(null);
+                if (count > 0)
+                {
+                    var indices = new Dictionary<uint, ArrayOf<int>>();
+                    for (int ii = 0; ii < count; ii++)
+                    {
+                        indices.Add(decoder.ReadUInt32(null), decoder.ReadInt32Array(null));
+                    }
+                    subscription.OptionalNotificationIndices = indices;
+                }
             }
             return subscription;
         }
@@ -549,7 +573,8 @@ namespace Quickstarts.Servers
         /// <exception cref="InvalidDataException">The supplied store version is not supported.</exception>
         private static void ValidateStoreVersion(uint version)
         {
-            if (version is not kLegacyStoreVersion and not kOwnerStateStoreVersion and not kStoreVersion)
+            if (version is not kLegacyStoreVersion and not kOwnerStateStoreVersion and
+                not kTriggeringLinksStoreVersion and not kStoreVersion)
             {
                 throw new InvalidDataException(
                     $"Unsupported durable subscription store version {version}.");

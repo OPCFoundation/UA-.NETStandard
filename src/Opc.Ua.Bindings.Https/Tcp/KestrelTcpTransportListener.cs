@@ -161,7 +161,7 @@ namespace Opc.Ua.Bindings
             var messageContext = new ServiceMessageContext(Telemetry, settings.Factory!)
             {
                 NamespaceUris = settings.NamespaceUris!,
-                ServerUris = new StringTable()
+                ServerUris = settings.ServerUris ?? new StringTable()
             };
             m_quotas = new ChannelQuotas(messageContext)
             {

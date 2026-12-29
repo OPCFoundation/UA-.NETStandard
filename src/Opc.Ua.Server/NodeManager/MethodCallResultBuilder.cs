@@ -80,6 +80,32 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Projects the current result as soon as retaining more original outputs would exceed
+        /// the budget. Its final representation is then required, like any non-projectable result.
+        /// </summary>
+        internal static void RetainOutputs(
+            OperationContext context,
+            CallOperation operation,
+            CallMethodResult result,
+            Func<ArrayOf<Variant>, ArrayOf<Variant>> fallback,
+            IServiceMessageContext messageContext,
+            ILogger logger)
+        {
+            long remaining = context.Execution.ResponseBytesRemaining;
+            long limit = remaining + ResponseSizeEstimator.MinCallMethodResultSize;
+            long size = ResponseSizeEstimator.Measure(result, messageContext, limit);
+            if (operation.TryRetainOutputs(size - ResponseSizeEstimator.MinCallMethodResultSize, remaining))
+            {
+                return;
+            }
+            size = Project(result, fallback, messageContext, limit, size, logger);
+            if (!context.Execution.TryChargeResponse(size - ResponseSizeEstimator.MinCallMethodResultSize))
+            {
+                result.OutputArguments = default;
+            }
+        }
+
+        /// <summary>
         /// Fits the finalized batch, including failed operations, argument diagnostics and
         /// header strings. A result is projected at most once, without repeating its method.
         /// </summary>
@@ -89,14 +115,21 @@ namespace Opc.Ua.Server
             long limit,
             CallMethodResult[] results,
             MethodState?[] methods,
+            long[]? projections,
             ArrayOf<DiagnosticInfo> diagnostics,
             ILogger logger)
         {
             // The empty results array contributes its length. Each entry is encoded separately
             // so reducing several entries never requires repeatedly encoding the entire batch.
             var envelope = new CallResponse { DiagnosticInfos = diagnostics };
-            long size = ResponseSizeEstimator.Measure(
-                envelope, messageContext, limit, context.Execution.CreatedStringTable);
+            StringTable? strings = context.Execution.CreatedStringTable;
+            if (context.Execution.GetResponseHeader(context) is { } header)
+            {
+                envelope.ResponseHeader = header;
+                strings = null;
+            }
+            messageContext = ResponseSizeEstimator.BoundStrings(messageContext, limit);
+            long size = ResponseSizeEstimator.Measure(envelope, messageContext, limit, strings);
             for (int i = 0; i < results.Length; i++)
             {
                 size += ResponseSizeEstimator.Measure(results[i], messageContext, limit);
@@ -107,34 +140,13 @@ namespace Opc.Ua.Server
             for (int i = results.Length - 1; size > limit && i >= 0; i--)
             {
                 CallMethodResult result = results[i];
-                if (StatusCode.IsBad(result.StatusCode) || result.OutputArguments.IsEmpty ||
+                if (projections?[i] == -1 || StatusCode.IsBad(result.StatusCode) || result.OutputArguments.IsEmpty ||
                     methods[i]?.OnResponseBudgetFallback is not { } fallback)
                 {
                     continue;
                 }
-                ArrayOf<Variant> original = result.OutputArguments;
-                ArrayOf<Variant> smaller;
-                try
-                {
-                    smaller = fallback(original);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    logger.ResponseBudgetFallbackFailed(ex);
-                    continue;
-                }
-                if (smaller.IsNull || smaller.Count != original.Count)
-                {
-                    continue;
-                }
                 long before = ResponseSizeEstimator.Measure(result, messageContext, limit);
-                result.OutputArguments = smaller;
-                long after = ResponseSizeEstimator.Measure(result, messageContext, limit);
-                if (after >= before)
-                {
-                    result.OutputArguments = original;
-                    continue;
-                }
+                long after = Project(result, fallback, messageContext, limit, before, logger);
                 size -= before - after;
             }
 
@@ -145,6 +157,36 @@ namespace Opc.Ua.Server
                     StatusCodes.BadResponseTooLarge,
                     "The results of the Call exceed the response size limit.");
             }
+        }
+
+        private static long Project(
+            CallMethodResult result,
+            Func<ArrayOf<Variant>, ArrayOf<Variant>> fallback,
+            IServiceMessageContext context,
+            long limit,
+            long originalSize,
+            ILogger logger)
+        {
+            ArrayOf<Variant> original = result.OutputArguments;
+            try
+            {
+                ArrayOf<Variant> smaller = fallback(original);
+                if (!smaller.IsNull && smaller.Count == original.Count)
+                {
+                    result.OutputArguments = smaller;
+                    long size = ResponseSizeEstimator.Measure(result, context, limit);
+                    if (size < originalSize)
+                    {
+                        return size;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                logger.ResponseBudgetFallbackFailed(ex);
+            }
+            result.OutputArguments = original;
+            return originalSize;
         }
 
         /// <summary>

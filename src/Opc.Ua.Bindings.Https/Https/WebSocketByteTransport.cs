@@ -668,7 +668,16 @@ namespace Opc.Ua.Bindings
                 // where the UA validator is honored.
 #endif
 
-                await ws.ConnectAsync(wsUrl, ct).ConfigureAwait(false);
+#if NET
+                if (CertificateValidator != null)
+                {
+                    await OfflineTls.ConnectAsync(ws, wsUrl, ct).ConfigureAwait(false);
+                }
+                else
+#endif
+                {
+                    await ws.ConnectAsync(wsUrl, ct).ConfigureAwait(false);
+                }
 
                 if (!string.Equals(
                         ws.SubProtocol,

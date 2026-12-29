@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -45,8 +44,14 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             {
                 OpenUsdStageState stage = factory.Stage;
                 NodeId assets = stage.Assets!.NodeId;
+                var missingPayload = new ServedAsset(AssetRequest.SourceIdentity, OpenUsdAssetKindEnum.RootLayer,
+                    default, AssetRequest.ContentType);
+                XRegistryLocalPayloadResult invalid = await UsdAssetDelivery.AttachStageAssetAsync(
+                    factory.Manager, stage, AssetCollection, missingPayload, ct).ConfigureAwait(false);
+                Assert.That(invalid.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
+                ByteString buffer = ByteString.Combine(ByteString.From("prefix"u8), AssetRequest.Content);
                 var layer = new ServedAsset("./" + AssetRequest.SourceIdentity, OpenUsdAssetKindEnum.RootLayer,
-                    AssetRequest.Content.ToArray()!, AssetRequest.ContentType);
+                    buffer.Slice("prefix"u8.Length), AssetRequest.ContentType);
                 var deniedLayer = new ServedAsset(layer.Identifier, OpenUsdAssetKindEnum.Reference,
                     layer.Bytes, layer.MediaType);
                 XRegistryLocalPayloadResult denied = await UsdAssetDelivery.AttachStageAssetAsync(
@@ -126,18 +131,18 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             OpenUsdStageClosureMember[] plan =
             [
                 new(AssetCollection, new ServedAsset(root, OpenUsdAssetKindEnum.Layer,
-                    Encoding.UTF8.GetBytes("#usda 1.0\n(\n subLayers = [@./layers/Fan.usda@]\n)\n")),
+                    ByteString.From("#usda 1.0\n(\n subLayers = [@./layers/Fan.usda@]\n)\n"u8)),
                     ["./layers/Fan.usda"]),
                 new(AssetCollection, new ServedAsset(nested, OpenUsdAssetKindEnum.RootLayer,
-                    Encoding.UTF8.GetBytes("#usda 1.0\n(\n subLayers = [@../shared/Fan.usda@]\n)\n")),
+                    ByteString.From("#usda 1.0\n(\n subLayers = [@../shared/Fan.usda@]\n)\n"u8)),
                     ["../shared/Fan.usda"]),
                 new(AssetCollection, new ServedAsset(leaf, OpenUsdAssetKindEnum.SubLayer,
-                    Encoding.UTF8.GetBytes("#usda 1.0\ndef Xform \"SharedFan\" {}\n")),
+                    ByteString.From("#usda 1.0\ndef Xform \"SharedFan\" {}\n"u8)),
                     [])
             ];
             ArrayOf<XRegistryLocalPayloadRequest> definitions = [.. plan.Select(member =>
                 new XRegistryLocalPayloadRequest(member.Collection, member.Asset.Identifier, member.Asset.MediaType,
-                    ByteString.From(member.Asset.Bytes.AsSpan())) { DomainKind = (int)member.Asset.Kind })];
+                    member.Asset.Bytes) { DomainKind = (int)member.Asset.Kind })];
             using var journal = new MountedPayloadJournal(definitions, admitInitialGroup: true);
             using FileXRegistryStateStore store = await journal.InitializeAsync().ConfigureAwait(false);
             await using var domain = new FixturePayloadDomain(definitions: definitions);
@@ -214,7 +219,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                 await AssertIncompleteAsync().ConfigureAwait(false);
 
                 var changedRoot = new ServedAsset(root, OpenUsdAssetKindEnum.Layer,
-                    Encoding.UTF8.GetBytes("#usda 1.0\ndef Xform \"Different\" {}\n"));
+                    ByteString.From("#usda 1.0\ndef Xform \"Different\" {}\n"u8));
                 OpenUsdStageClosureResult mismatch = await UsdAssetDelivery.PublishStageClosureAsync(
                     factory.Manager, stage, [plan[0] with { Asset = changedRoot }, plan[1], plan[2]], ct)
                     .ConfigureAwait(false);
@@ -305,7 +310,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                     {
                         ServedAsset supplied = plan.Single(member => member.Asset.Identifier == asset.Identifier).Asset;
                         Assert.That(asset.DigestVerified, Is.True);
-                        Assert.That(File.ReadAllBytes(asset.LocalPath), Is.EqualTo(supplied.Bytes));
+                        Assert.That(File.ReadAllBytes(asset.LocalPath), Is.EqualTo(supplied.Bytes.ToArray()));
                     }
                     OpenUsdConnector.RepresentationInfo rep =
                         (await connector.DiscoverRepresentationAsync(ct).ConfigureAwait(false))!;
@@ -391,7 +396,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             await WithHostedAssetWireAsync(factory, async (session, telemetry, ct) =>
             {
                 var asset = new ServedAsset(AssetRequest.SourceIdentity, OpenUsdAssetKindEnum.RootLayer,
-                    AssetRequest.Content.ToArray()!, AssetRequest.ContentType);
+                    AssetRequest.Content, AssetRequest.ContentType);
                 OpenUsdStageClosureResult closure = await UsdAssetDelivery.PublishStageClosureAsync(
                     factory.Manager, factory.Stage, [new(AssetCollection, asset, [])], ct).ConfigureAwait(false);
                 Assert.That(closure.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));

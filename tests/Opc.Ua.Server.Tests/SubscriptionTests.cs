@@ -19,7 +19,7 @@ namespace Opc.Ua.Server.Tests
     [TestFixture]
     [Category("Subscription")]
     [Parallelizable]
-    public class SubscriptionTests
+    public partial class SubscriptionTests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<ISession> m_sessionMock;
@@ -449,23 +449,24 @@ namespace Opc.Ua.Server.Tests
 
         private static void SetExpiryTime(Subscription subscription, long expiryTime)
         {
-            FieldInfo field = typeof(Subscription).GetField("m_publishTimerExpiry", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_publishTimerExpiry not found");
-            field.SetValue(subscription, expiryTime);
+            SetPrivateField(subscription, "m_cycle.m_publishTimerExpiry", expiryTime);
         }
 
         private static T GetPrivateField<T>(
             object instance,
             string fieldName)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
-                BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException(
-                    $"Field {fieldName} not found.");
-            return (T)(field.GetValue(instance) ??
-                throw new InvalidOperationException(
-                    $"Field {fieldName} is null."));
+            // A dotted path reaches the field of a collaborator.
+            object? value = instance;
+            foreach (string name in fieldName.Split('.'))
+            {
+                FieldInfo field = value!.GetType().GetField(
+                    name,
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException($"Field {name} not found.");
+                value = field.GetValue(value);
+            }
+            return (T)(value ?? throw new InvalidOperationException($"Field {fieldName} is null."));
         }
 
         private static void SetPrivateField<T>(
@@ -473,24 +474,30 @@ namespace Opc.Ua.Server.Tests
             string fieldName,
             T value)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
+            // A dotted path reaches the field of a collaborator.
+            string[] path = fieldName.Split('.');
+            object owner = path.Length == 1
+                ? instance
+                : GetPrivateField<object>(instance, string.Join(".", path, 0, path.Length - 1));
+            string name = path[^1];
+            FieldInfo field = owner.GetType().GetField(
+                name,
                 BindingFlags.Instance | BindingFlags.NonPublic)
                 ?? throw new InvalidOperationException(
-                    $"Field {fieldName} not found.");
-            field.SetValue(instance, value);
+                    $"Field {name} not found.");
+            field.SetValue(owner, value);
         }
 
         private static void ExpireOnNextPublishTimer(Subscription subscription)
         {
             uint maxLifetimeCount = GetPrivateField<uint>(
                 subscription,
-                "m_maxLifetimeCount");
+                "m_cycle.m_maxLifetimeCount");
             SetPrivateField(
                 subscription,
-                "m_lifetimeCounter",
+                "m_cycle.m_lifetimeCounter",
                 maxLifetimeCount - 1);
-            SetPrivateField(subscription, "m_waitingForPublish", true);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", true);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -503,7 +510,7 @@ namespace Opc.Ua.Server.Tests
             NodeIdDictionary<SessionPublishQueue> publishQueues =
                 GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(
                     manager,
-                    "m_publishQueues");
+                    "m_registry.m_publishQueues");
             return publishQueues[sessionId];
         }
 
@@ -588,32 +595,20 @@ namespace Opc.Ua.Server.Tests
 
         private static void ResetKeepAlive(Subscription subscription)
         {
-            FieldInfo field = typeof(Subscription).GetField("m_keepAliveCounter", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_keepAliveCounter not found");
-            field.SetValue(subscription, (uint)0);
+            SetPrivateField(subscription, "m_cycle.m_keepAliveCounter", 0u);
         }
 
         private static void AddTriggerLink(Subscription subscription, uint triggeringId, ITriggeredMonitoredItem triggeredItem)
         {
-            // private readonly Dictionary<uint, List<ITriggeredMonitoredItem>> m_itemsToTrigger;
-            FieldInfo itemsToTriggerField = typeof(Subscription).GetField("m_itemsToTrigger", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToTrigger not found");
-            var itemsToTrigger = (System.Collections.IDictionary)itemsToTriggerField.GetValue(subscription)!;
-
-            if (!itemsToTrigger!.Contains(triggeringId))
-            {
-                itemsToTrigger.Add(triggeringId, new List<ITriggeredMonitoredItem>());
-            }
-            var list = (List<ITriggeredMonitoredItem>)itemsToTrigger[triggeringId]!;
-            list!.Add(triggeredItem);
+            TriggeringLinkTable.LinkEdit edit =
+                GetPrivateField<SubscriptionItemTable>(subscription, "m_items").Links.Edit(triggeringId);
+            Assert.That(edit.TryAdd(triggeredItem), Is.True);
+            edit.Complete();
         }
 
         private static int GetItemsToPublishCount(Subscription subscription)
         {
-            FieldInfo itemsToPublishField = typeof(Subscription).GetField("m_itemsToPublish", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToPublish not found");
-            var itemsToPublish = (LinkedList<IMonitoredItem>)itemsToPublishField.GetValue(subscription)!;
-            return itemsToPublish!.Count;
+            return GetPrivateField<SubscriptionItemTable>(subscription, "m_items").ToPublishCount;
         }
 
         [Test]
@@ -801,10 +796,7 @@ namespace Opc.Ua.Server.Tests
 
         private static void AddMonitoredItemToPublish(Subscription subscription, IMonitoredItem item)
         {
-            FieldInfo itemsToPublishField = typeof(Subscription).GetField("m_itemsToPublish", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToPublish not found");
-            var itemsToPublish = (LinkedList<IMonitoredItem>)itemsToPublishField.GetValue(subscription)!;
-            itemsToPublish!.AddLast(item);
+            GetPrivateField<LinkedList<IMonitoredItem>>(subscription, "m_items.m_itemsToPublish").AddLast(item);
         }
 
         /// <summary>
@@ -1389,11 +1381,11 @@ namespace Opc.Ua.Server.Tests
             // Shutdown clears the manager's task field after draining the worker.
             Task publishWorker = GetPrivateField<Task>(
                 manager,
-                "m_publishWorkerTask");
+                "m_publishSweep.m_workerTask");
             Assert.That(publishWorker.IsCompleted, Is.False);
             SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(
                 manager,
-                "m_semaphoreSlim");
+                "m_registry.m_gate");
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task shutdown = manager.ShutdownAsync().AsTask();
             try
@@ -1591,7 +1583,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
 
             Assert.Multiple(() =>
             {
@@ -1614,8 +1606,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue sourceQueue = GetPublishQueue(
                 manager,
                 fixture.SourceContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -1839,8 +1831,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue destinationQueue = GetPublishQueue(
                 manager,
                 fixture.DestinationContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -1944,8 +1936,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue destinationQueue = GetPublishQueue(
                 manager,
                 fixture.DestinationContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -2133,16 +2125,16 @@ namespace Opc.Ua.Server.Tests
             linkedItem.QueueValue(new DataValue(new Variant(7)), null);
             monitoredItem.QueueValue(new DataValue(new Variant(41)), null);
             monitoredItem.QueueValue(new DataValue(new Variant(42)), null);
-            uint maxKeepAliveCount = GetPrivateField<uint>(subscription, "m_maxKeepAliveCount");
+            uint maxKeepAliveCount = GetPrivateField<uint>(subscription, "m_cycle.m_maxKeepAliveCount");
             for (uint ii = 0; ii < maxKeepAliveCount; ii++)
             {
                 SetExpiryTime(
                     subscription,
                     TimeProvider.System.GetTimestampMilliseconds() - 100);
-                manager.ProcessAbandonedPublishTimers(
-                    manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(
+                    manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
             }
-            Assert.That(GetPrivateField<bool>(subscription, "m_waitingForPublish"), Is.True);
+            Assert.That(GetPrivateField<bool>(subscription, "m_cycle.m_waitingForPublish"), Is.True);
 
             TransferSubscriptionsResponse transferred = await manager.TransferSubscriptionsAsync(
                 fixture.DestinationContext,
@@ -2353,7 +2345,7 @@ namespace Opc.Ua.Server.Tests
 
             // Hold the status-messages lock on a dedicated thread, so the commit stops
             // at the destination status queue with the destination entry added.
-            Lock statusMessagesLock = GetPrivateField<Lock>(manager, "m_statusMessagesLock");
+            Lock statusMessagesLock = GetPrivateField<Lock>(manager, "m_statusMessages.m_lock");
             using var lockHeld = new ManualResetEventSlim();
             using var releaseLock = new ManualResetEventSlim();
             var lockThread = new Thread(() =>
@@ -2385,7 +2377,7 @@ namespace Opc.Ua.Server.Tests
                     sendInitialValues: false).AsTask());
 
                 NodeIdDictionary<SessionPublishQueue> publishQueues =
-                    GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_publishQueues");
+                    GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_registry.m_publishQueues");
                 Assert.That(
                     SpinWait.SpinUntil(
                         () => publishQueues.TryGetValue(destinationSessionId, out destinationQueue) &&
@@ -2425,7 +2417,7 @@ namespace Opc.Ua.Server.Tests
 
         private static int CountStatusMessages(SubscriptionManager manager, NodeId sessionId, uint subscriptionId)
         {
-            object statusMessages = GetPrivateField<object>(manager, "m_statusMessages");
+            object statusMessages = GetPrivateField<object>(manager, "m_statusMessages.m_statusMessages");
             object?[] arguments = [sessionId, null];
             bool found = (bool)statusMessages.GetType().GetMethod("TryGetValue")!.Invoke(statusMessages, arguments)!;
             if (!found || arguments[1] is not System.Collections.IEnumerable queue)
@@ -2435,8 +2427,8 @@ namespace Opc.Ua.Server.Tests
             int count = 0;
             foreach (object message in queue)
             {
-                FieldInfo idField = message.GetType().GetField("SubscriptionId")!;
-                if ((uint)idField.GetValue(message)! == subscriptionId)
+                PropertyInfo idProperty = message.GetType().GetProperty("SubscriptionId")!;
+                if ((uint)idProperty.GetValue(message)! == subscriptionId)
                 {
                     count++;
                 }
@@ -2516,7 +2508,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(() => default(ValueTask));
 
             ExpireOnNextPublishTimer(subscription);
-            manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+            manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
 
             TransferSubscriptionsResponse transferred = await manager.TransferSubscriptionsAsync(
                 fixture.DestinationContext,
@@ -2668,7 +2660,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
             Assert.Multiple(() =>
             {
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfMemory));
@@ -2732,10 +2724,10 @@ namespace Opc.Ua.Server.Tests
                 async () =>
                 {
                     IReadOnlyList<ISubscriptionPublishPipeline> snapshot =
-                        manager.CaptureAbandonedPublishTimerSnapshot();
+                        manager.Expiry.CaptureAbandonedPublishTimerSnapshot();
                     snapshotCaptured.TrySetResult(true);
                     await releaseSnapshot.Task.ConfigureAwait(false);
-                    manager.ProcessAbandonedPublishTimers(snapshot);
+                    manager.Expiry.ProcessAbandonedPublishTimers(snapshot);
                 });
 
             Task captured = await Task.WhenAny(
@@ -2763,7 +2755,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
 
             Assert.Multiple(() =>
             {
@@ -2818,8 +2810,8 @@ namespace Opc.Ua.Server.Tests
 
             if (abandonBeforeExpiration)
             {
-                manager.ProcessAbandonedPublishTimers(
-                    manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(
+                    manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
             }
             else
             {
@@ -2901,7 +2893,7 @@ namespace Opc.Ua.Server.Tests
                     ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                         GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                             manager,
-                            "m_abandonedSubscriptions");
+                            "m_registry.m_abandonedSubscriptions");
                     Assert.That(
                         abandonedSubscriptions.TryGetValue(
                             subscription.Id,
@@ -3405,7 +3397,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
             Assert.Multiple(() =>
             {
                 Assert.That(failed.Results, Has.Count.EqualTo(1));
@@ -3771,13 +3763,90 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A custom sampled item opts into omission through its variable, without diagnostics.
+        /// Changing the variable does not change the active item's policy until its source is rebound.
         /// </summary>
         [Test]
-        public async Task PublishOmitsOptionalValueFromCustomSampledItemAsync()
+        public async Task PublishRefreshesOptionalValuePolicyOnSourceRebindAsync()
         {
-            var reduced = await PublishCustomSampleAsync(512, null, omitted: true).ConfigureAwait(false);
-            Assert.That(reduced.Total, Is.LessThanOrEqualTo(512));
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem item = CreateOptionalItem(subscription, 1);
+            await RegisterMonitoredItemsAsync(subscription, item).ConfigureAwait(false);
+            NodeHandle handle = item.ManagerHandle!;
+            var variable = (BaseVariableState)handle.Node;
+            variable.OmitValueOnResponseOverflow = false;
+            PublishSample(1, omitted: true);
+
+            var binding = (IMonitoredItemGenerationBinding)item;
+            Assert.That(binding.TryBindSource(binding.SourceRevision, item.NodeManager!, handle, out _), Is.True);
+            PublishSample(2, omitted: false);
+
+            void PublishSample(byte marker, bool omitted)
+            {
+                DataValue sample = LargeSample(clock, marker);
+                item.QueueValue(sample, null);
+                AdvancePublishTimer(subscription, clock);
+                using OperationContext context = BudgetContext(512);
+                NotificationMessage message = subscription.Publish(context, out _, out _)!;
+                AssertSample(GetChanges(message).MonitoredItems[0], 1, sample, omitted);
+            }
+        }
+
+        /// <summary>
+        /// Only an explicit per-sample opt-in permits omission, even for an optional current source.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task PublishOmitsOptionalValueFromCustomSampledItemAsync(bool reportsPolicy)
+        {
+            var result = await PublishCustomSampleAsync(512, null, reportsPolicy, reportsPolicy).ConfigureAwait(false);
+            Assert.That(result.Total <= 512, Is.EqualTo(reportsPolicy));
+        }
+
+        /// <summary>
+        /// Old-source and final samples remain required even when their neighbor can be dropped.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PublishHonorsOnlyAlignedCustomSamplePoliciesAsync(bool wrongLength)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            var item = new Mock<IOptionalDataChangeMonitoredItem>();
+            item.SetupGet(i => i.Id).Returns(1);
+            item.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
+            item.SetupGet(i => i.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
+            item.SetupGet(i => i.AttributeId).Returns(Attributes.Value);
+            item.SetupGet(i => i.ManagerHandle).Returns(OptionalValueHandle(1));
+            item.SetupGet(i => i.IsReadyToPublish).Returns(true);
+            DataValue[] samples = [LargeSample(clock, 1), LargeSample(clock, 2), LargeSample(clock, 3)];
+            item.Setup(i => i.PublishWithOmissionPolicy(
+                    It.IsAny<OperationContext>(), It.IsAny<Queue<MonitoredItemNotification>>(),
+                    It.IsAny<Queue<DiagnosticInfo>>(), It.IsAny<uint>(),
+                    It.IsAny<Microsoft.Extensions.Logging.ILogger>(),
+                    out It.Ref<ArrayOf<bool>>.IsAny))
+                .Returns(new PublishWithPolicy((
+                    OperationContext _, Queue<MonitoredItemNotification> values, Queue<DiagnosticInfo> diagnostics,
+                    uint _, Microsoft.Extensions.Logging.ILogger _, out ArrayOf<bool> optional) =>
+                {
+                    foreach (DataValue sample in samples)
+                    {
+                        values.Enqueue(new MonitoredItemNotification { ClientHandle = 1, Value = sample });
+                        diagnostics.Enqueue(null!);
+                    }
+                    optional = wrongLength ? [true] : [false, true, false];
+                    return false;
+                }));
+            await RegisterMonitoredItemsAsync(subscription, item.Object).ConfigureAwait(false);
+            AdvancePublishTimer(subscription, clock);
+            using OperationContext context = BudgetContext(9000);
+            NotificationMessage message = subscription.Publish(context, out _, out _)!;
+            DataChangeNotification changes = GetChanges(message, 3);
+            AssertSample(changes.MonitoredItems[0], 1, samples[0], omitted: false);
+            AssertSample(changes.MonitoredItems[1], 1, samples[1], omitted: !wrongLength);
+            AssertSample(changes.MonitoredItems[2], 1, samples[2], omitted: false);
         }
 
         /// <summary>
@@ -3827,6 +3896,31 @@ namespace Opc.Ua.Server.Tests
             Assert.That(change.Value.StatusCode.SemanticsChanged, Is.True);
             Assert.That(change.Value.StatusCode.StructureChanged, Is.True);
             Assert.That(change.Value.StatusCode.Overflow, Is.True);
+        }
+
+        /// <summary>
+        /// The additional header of the server override can tip the full notification over the limit.
+        /// </summary>
+        [Test]
+        public async Task PublishUsesFinalResponseHeaderAsync()
+        {
+            using var server = new StandardServerResponseStringTableTests.HookServer();
+            server.AddResponseOverhead();
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem item = CreateOptionalItem(subscription, 1);
+            await RegisterMonitoredItemsAsync(subscription, item).ConfigureAwait(false);
+            DataValue sample = LargeSample(clock, 1);
+            item.QueueValue(sample, null);
+            AdvancePublishTimer(subscription, clock);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
+            server.StartResponseBudget(context, new RequestHeader(), FirstPublishSize(sample) + 64);
+            NotificationMessage message = subscription.Publish(context, out _, out _)!;
+            AssertSample(GetChanges(message).MonitoredItems[0], 1, sample, omitted: true);
+            Assert.That(server.HeaderCalls, Is.EqualTo(1));
+            Assert.That(context.Execution.GetResponseHeader(context)!.AdditionalHeader.IsNull, Is.False);
+            Assert.That(server.HeaderCalls, Is.EqualTo(1));
         }
 
         /// <summary>
@@ -3892,14 +3986,149 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        // The middle status is already encoded, so its 4092-byte payload ties 4096 bytes with plain Good.
+        [TestCase(4094, false)]
+        [TestCase(4092, false)]
+        [TestCase(4090, false)]
+        [TestCase(4092, true)]
+        public async Task PublishOmitsLargestSavingFirstAndKeepsEarlierTiesAsync(int middleLength, bool oneByteShort)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem firstItem = CreateOptionalItem(subscription, 1);
+            using DataChangeMonitoredItem middleItem = CreateOptionalItem(subscription, 2);
+            using DataChangeMonitoredItem smallItem = CreateOptionalItem(subscription, 3);
+            using DataChangeMonitoredItem flagItem = CreateOptionalItem(subscription, 4);
+            using DataChangeMonitoredItem requiredItem = CreateRequiredItem(subscription, 5);
+            await RegisterMonitoredItemsAsync(subscription, firstItem, middleItem, smallItem, flagItem, requiredItem)
+                .ConfigureAwait(false);
+            DataValue first = LargeSample(clock, 1);
+            DataValue middle = LargeSample(clock, 2).WithWrappedValue(ByteString.From(new byte[middleLength]))
+                .WithStatus(StatusCodes.Good.SetSemanticsChanged(true));
+            DataValue small = LargeSample(clock, 3).WithWrappedValue(ByteString.From(3, 4, 5));
+            DataValue flag = LargeSample(clock, 4).WithWrappedValue(true);
+            DataValue required = LargeSample(clock, 5);
+            firstItem.QueueValue(first, null);
+            middleItem.QueueValue(middle, null);
+            smallItem.QueueValue(small, null);
+            flagItem.QueueValue(flag, null);
+            requiredItem.QueueValue(required, null);
+            AdvancePublishTimer(subscription, clock);
+
+            int keepFirst = FirstPublishSize(first, Omitted(middle), small, flag, required);
+            int keepMiddle = FirstPublishSize(Omitted(first), middle, small, flag, required);
+            int budget = Math.Min(keepFirst, keepMiddle) - (oneByteShort ? 1 : 0);
+            Assert.That(FirstPublishSize(first, Omitted(middle), Omitted(small), flag, required),
+                Is.LessThanOrEqualTo(budget));
+            Assert.That(FirstPublishSize(Omitted(first), middle, Omitted(small), flag, required),
+                Is.LessThanOrEqualTo(budget));
+            using OperationContext context = BudgetContext(budget);
+            NotificationMessage message = subscription.Publish(context, out ArrayOf<uint> available, out bool more)!;
+
+            Assert.That(more, Is.False);
+            Assert.That(message.SequenceNumber, Is.EqualTo(1u));
+            Assert.That(available.ToArray(), Is.EqualTo(new uint[] { 1 }));
+            DataChangeNotification changes = GetChanges(message, 5);
+            AssertSample(changes.MonitoredItems[0], 1, first, omitted: oneByteShort || keepFirst > keepMiddle);
+            AssertSample(changes.MonitoredItems[1], 2, middle, omitted: oneByteShort || keepFirst <= keepMiddle);
+            Assert.That(changes.MonitoredItems[1].Value.StatusCode.SemanticsChanged, Is.True);
+            AssertSample(changes.MonitoredItems[2], 3, small, omitted: false);
+            AssertSample(changes.MonitoredItems[3], 4, flag, omitted: false);
+            AssertSample(changes.MonitoredItems[4], 5, required, omitted: false);
+            byte[] bytes = EncodeNotification(message);
+            int bothOmitted = FirstPublishSize(Omitted(first), Omitted(middle), small, flag, required);
+            Assert.That(bytes.Length + (sizeof(uint) * available.Count),
+                Is.EqualTo(oneByteShort ? bothOmitted : budget));
+            using OperationContext replay = BudgetContext(bothOmitted - 1);
+            Assert.That(EncodeNotification(subscription.Republish(replay, 1)), Is.EqualTo(bytes));
+        }
+
+        [Test]
+        public async Task PublishPreservesRequiredQueuedSampleAcrossOptionalRebindAsync([Values] bool oneByteShort)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem item = CreateRequiredItem(subscription, 1, queueSize: 2);
+            await RegisterMonitoredItemsAsync(subscription, item).ConfigureAwait(false);
+            DataValue oldValue = LargeSample(clock, 1);
+            DataValue newValue = LargeSample(clock, 2);
+            item.QueueValue(oldValue, null);
+            var binding = (IMonitoredItemGenerationBinding)item;
+            Assert.That(binding.TryBindSource(
+                binding.SourceRevision, item.NodeManager!, OptionalValueHandle(1), out _), Is.True);
+            item.QueueValue(newValue, null);
+            AdvancePublishTimer(subscription, clock);
+
+            // If the only legal reduction misses by one byte, Publish must leave the original message intact.
+            int budget = FirstPublishSize(oldValue, Omitted(newValue)) - (oneByteShort ? 1 : 0);
+            using OperationContext context = BudgetContext(budget);
+            NotificationMessage message = subscription.Publish(context, out _, out bool more)!;
+            Assert.That(more, Is.False);
+            DataChangeNotification changes = GetChanges(message, 2);
+            AssertSample(changes.MonitoredItems[0], 1, oldValue, omitted: false);
+            AssertSample(changes.MonitoredItems[1], 1, newValue, omitted: !oneByteShort);
+        }
+
+        private DataChangeMonitoredItem CreateRequiredItem(Subscription subscription, uint id, uint queueSize = 1)
+        {
+            var variable = new BaseDataVariableState(null) { NodeId = new NodeId(id, 2) };
+            // A zero sampling interval keeps consecutive samples from coalescing across a rebind.
+            return new DataChangeMonitoredItem(
+                m_serverMock.Object, new Mock<IAsyncNodeManager>().Object, new NodeHandle { Node = variable },
+                subscription.Id, id, new ReadValueId { NodeId = variable.NodeId, AttributeId = Attributes.Value },
+                DiagnosticsMasks.None, TimestampsToReturn.Both, MonitoringMode.Reporting, id,
+                null, null, null, 0, queueSize, true, 0);
+        }
+
+        private static DataValue Omitted(DataValue sample)
+        {
+            return new DataValue(Variant.Null, StatusCodes.BadEncodingLimitsExceeded,
+                sample.SourceTimestamp, sample.ServerTimestamp);
+        }
+
+        private int FirstPublishSize(params DataValue[] samples)
+        {
+            var items = new MonitoredItemNotification[samples.Length];
+            for (int i = 0; i < samples.Length; i++)
+            {
+                items[i] = new MonitoredItemNotification { ClientHandle = (uint)i + 1, Value = samples[i] };
+            }
+            var message = new NotificationMessage
+            {
+                NotificationData = [new ExtensionObject(new DataChangeNotification { MonitoredItems = items })]
+            };
+            return EncodeNotification(message).Length + sizeof(uint); // One available sequence number.
+        }
+
+        private delegate bool PublishWithPolicy(
+            OperationContext context, Queue<MonitoredItemNotification> values, Queue<DiagnosticInfo> diagnostics,
+            uint limit, Microsoft.Extensions.Logging.ILogger logger, out ArrayOf<bool> optional);
+
         private async Task<(int WithoutStrings, int Total)> PublishCustomSampleAsync(
-            int budget, string? symbol, bool omitted)
+            int budget, string? symbol, bool omitted, bool reportsPolicy = true)
         {
             var clock = new FakeTimeProvider();
             using var queueFactory = ConfigureBudgetQueues();
             using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
             DataValue sample = LargeSample(clock, 7);
             var item = new Mock<ISampledDataChangeMonitoredItem>().WithDataChangeFacet();
+            if (reportsPolicy)
+            {
+                item.As<IOptionalDataChangeMonitoredItem>().Setup(i => i.PublishWithOmissionPolicy(
+                        It.IsAny<OperationContext>(), It.IsAny<Queue<MonitoredItemNotification>>(),
+                        It.IsAny<Queue<DiagnosticInfo>>(), It.IsAny<uint>(),
+                        It.IsAny<Microsoft.Extensions.Logging.ILogger>(), out It.Ref<ArrayOf<bool>>.IsAny))
+                    .Returns(new PublishWithPolicy((
+                        OperationContext ctx, Queue<MonitoredItemNotification> values,
+                        Queue<DiagnosticInfo> diagnostics,
+                        uint limit, Microsoft.Extensions.Logging.ILogger logger, out ArrayOf<bool> optional) =>
+                    {
+                        optional = [true];
+                        return item.Object.Publish(ctx, values, diagnostics, limit, logger);
+                    }));
+            }
             item.SetupGet(i => i.Id).Returns(1);
             item.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             item.SetupGet(i => i.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);

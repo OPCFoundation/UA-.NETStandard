@@ -60,6 +60,7 @@ builder.Services
         o.MinCertificateKeySize = 2048;
         o.EndpointUrls.Add($"opc.tcp://{host}:{port}/GeneratorServer");
     })
+    .AddGeneratorOpenUsd()
     .AddNodeManager<GeneratorNodeManagerFactory>()
     // Demonstrate the declarative DI topology-element builder once the node
     // manager has materialised and wired every set. Registering this also puts

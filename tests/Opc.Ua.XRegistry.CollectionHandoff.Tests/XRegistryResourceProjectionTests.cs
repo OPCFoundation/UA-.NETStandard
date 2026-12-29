@@ -69,6 +69,34 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
         }
 
         /// <summary>
+        /// The owner can publish and withdraw other nodes between attempts. A refused placement
+        /// must leave the candidate ids free for the next attempt.
+        /// </summary>
+        [Test]
+        public void PlacementObservesLiveNodeIdsAndDoesNotReserveFailedCandidates()
+        {
+            var f = new Fixture();
+            ResourceState logical = f.NewLogical(f.Collection);
+            var dynamicNode = new BaseObjectState(null) { NodeId = f.Id(7) };
+            f.Nodes.Add(dynamicNode.NodeId, dynamicNode);
+
+            Assert.That(() => f.Projection.AddPayload(f.Placement, f.ResourceKey, f.Collection,
+                logical, f.Id(5), f.Id(6), [new(f.ExactKey, f.Id(7))], f.ExactKey), Throws.ArgumentException);
+            Assert.That(logical.Versions, Is.Null);
+            Assert.That(() => f.Projection.AddProxy(f.ResourceKey, f.Collection,
+                logical, f.Group.Xid!.NodeId, f.PortableResourceType), Throws.ArgumentException);
+            Assert.That(f.Nodes[dynamicNode.NodeId], Is.SameAs(dynamicNode));
+
+            f.Nodes.Remove(dynamicNode.NodeId);
+            XRegistryResourceProjection.Payload result = f.Projection.AddPayload(
+                f.Placement, f.ResourceKey, f.Collection, logical, f.Id(5), f.Id(6),
+                [new(f.ExactKey, f.Id(7))], f.ExactKey);
+            Assert.That(result.ResolveExisting(XRegistryVersionSelection.ForDefault(f.ResourceKey), out var exact),
+                Is.EqualTo(StatusCodes.Good));
+            Assert.That(exact!.NodeId, Is.EqualTo(dynamicNode.NodeId));
+        }
+
+        /// <summary>
         /// A staged federation Proxy has the local logical identity, not a local version of the remote Resource.
         /// </summary>
         [Test]
@@ -218,10 +246,12 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
                 Group = Context.CreateInstanceOfGroupType(parent);
                 Group.TypeDefinitionId = ConcreteGroup;
                 grouped.AddGroup(GroupKey, parent, Group, Id(3), new LocalizedText("Pump"));
-                Projection = new XRegistryResourceProjection(Context, root, key, Group, GroupKey);
+                Index(root);
+                Projection = new XRegistryResourceProjection(Context, root, key, Group, GroupKey, Nodes);
                 var resources = XRegistryCollectionKey.ForResources(GroupKey, "documents");
                 Collection = Projection.AddCollection(
                     resources, Id(4), new QualifiedName("Published documents", Domain));
+                Index(Collection);
                 Placement = XRegistryResourcePlacement.ForPayload(
                     resources, PortableResourceType, new ExpandedNodeId(103u, kDomainUri));
                 ResourceKey = Placement.CreateResource("leaf");
@@ -231,6 +261,7 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
             public ushort Domain { get; }
             public ushort Model { get; }
             public SystemContext Context { get; }
+            public Dictionary<NodeId, NodeState> Nodes { get; } = [];
             public NodeId ConcreteGroup { get; }
             public NodeId ResourceType { get; }
             public ExpandedNodeId PortableResourceType => new(102u, kDomainUri);
@@ -250,6 +281,15 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
                 ResourceState node = Context.CreateInstanceOfResourceType(parent);
                 node.TypeDefinitionId = ResourceType;
                 return node;
+            }
+
+            private void Index(NodeState node)
+            {
+                Nodes.Add(node.NodeId, node);
+                foreach (BaseInstanceState child in node.EnumerateChildren(Context))
+                {
+                    Index(child);
+                }
             }
 
             private NodeId AddConcrete(TypeTable types, ExpandedNodeId basis, NodeId parent, uint id)

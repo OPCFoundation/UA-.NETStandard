@@ -148,7 +148,7 @@ namespace Opc.Ua.OpenUsd.Tests
             int stage, ServedAsset asset, bool logical = false, CancellationToken ct = default)
         {
             XRegistryLocalPayloadResult result = await Owner.AdmitLocalPayloadAsync(new XRegistryLocalPayloadRequest(
-                Resources(stage), asset.Identifier, asset.MediaType, ByteString.From(asset.Bytes.AsSpan()))
+                Resources(stage), asset.Identifier, asset.MediaType, asset.Bytes)
             {
                 DomainKind = (int)asset.Kind
             }, ct).ConfigureAwait(false);
@@ -200,7 +200,7 @@ namespace Opc.Ua.OpenUsd.Tests
                     foreach (ServedAsset asset in m_definitions[i].Assets)
                     {
                         if (asset.Identifier == request.SourceIdentity && asset.MediaType == request.ContentType &&
-                            (int)asset.Kind == request.DomainKind && request.Content.Span.SequenceEqual(asset.Bytes))
+                            (int)asset.Kind == request.DomainKind && request.Content == asset.Bytes)
                         {
                             return new(new XRegistryLocalPayloadGrant(asset.Identifier, kRegistryId));
                         }
@@ -328,7 +328,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 {
                     using var digest = System.Security.Cryptography.IncrementalHash.CreateHash(
                         System.Security.Cryptography.HashAlgorithmName.SHA256);
-                    digest.AppendData(rootLayer.Bytes);
+                    digest.AppendData(rootLayer.Bytes.ToArray());
                     stage.AddRootLayerDigest(context).RootLayerDigest!.Value =
                         ByteString.From(digest.GetHashAndReset());
                     stage.AddRootLayerDigestAlgorithm(context).RootLayerDigestAlgorithm!.Value =

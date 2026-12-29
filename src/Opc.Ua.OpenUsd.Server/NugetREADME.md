@@ -23,6 +23,7 @@ Pair these APIs with **Opc.Ua.OpenUsd.Client** on the connector side.
 
 With the checked-in Binding/Scene and xRegistry RC, use
 `UsdAssetDelivery.AttachStageAssetAsync(owner, stage, resourceCollection, asset, ct)`.
+Supply the layer payload as a `ByteString` when constructing the `ServedAsset`.
 Register the facility, its typed `Artifacts` component and the Stage's
 `Assets` folder with the same native owner before calling. The host must configure
 a durable Registry store, an explicit domain provider, and an already admitted
@@ -47,17 +48,17 @@ authorization policy, handle session layers, or replace a published snapshot.
 
 The Pump, Generator, Site Composition, Minimal Robot, Robot Intent and
 Bin Picking servers use `IOpenUsdHostedStageProvider` instead of authoring a
-second Registry. Register a provider in the server's service collection and
-start its native Registry owner before the sample node manager. The owner
+second Registry. Each sample registers the shared `SampleOpenUsdStage` provider
+and starts its native Registry owner before the sample node manager. The owner
 must mount the generated facility, with its `Representations`, Registry
 Files, and a Stage with the sample's `RootLayerIdentifier` and qualified
 `Assets` folder. `FindMount` receives one of the sample scopes `pumps`,
 `generators`, `site`, `robots`, `intent-robots`, or `bin-picking` and returns
 the corresponding owner, Stage, and exact Group admission request. The
-owner's explicit domain policies must authorize that Group and the exact
-embedded asset definitions; the samples do not install a policy or grant.
-A missing scope or refused admission prevents the sample's OpenUSD bootstrap.
-Ordinary stock builds keep their original, self-contained sample behavior.
+sample provider authorizes only that Group and the exact embedded assets.
+It uses a separate file-backed journal for each run, removed at shutdown.
+A missing scope or refused admission fails startup. Production hosts supply
+their own retained store and admission policies; the SDK grants nothing by default.
 
 ## Scene materialization
 

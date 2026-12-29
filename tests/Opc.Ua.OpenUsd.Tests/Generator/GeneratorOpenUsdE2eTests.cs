@@ -245,7 +245,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 ?? throw new AssertionException($"The Generator sample does not embed '{name}'.");
             using var bytes = new MemoryStream();
             layer.CopyTo(bytes);
-            return new ServedAsset(name, kind, bytes.ToArray());
+            return new ServedAsset(name, kind, ByteString.From(bytes.ToArray()));
         }
     }
 }

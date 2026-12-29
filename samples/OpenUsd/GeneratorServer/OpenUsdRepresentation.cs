@@ -5,18 +5,36 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Generators;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Samples;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Hosting;
 
 namespace Generators
 {
+    /// <summary>
+    /// Registers the sample's embedded powerhouse before its device manager.
+    /// </summary>
+    public static class GeneratorOpenUsdHosting
+    {
+        /// <summary>
+        /// The powerhouse and the component composed for each set.
+        /// </summary>
+        internal static SampleOpenUsdStage Stage { get; } = new("generators", "PowerhouseStage",
+            [("Powerhouse.usda", ["generator.usda"]), ("generator.usda", [])]);
+
+        /// <summary>
+        /// Adds the sample's Registry and hosted stage.
+        /// </summary>
+        public static IOpcUaServerBuilder AddGeneratorOpenUsd(this IOpcUaServerBuilder builder) =>
+            Stage.Register(builder);
+    }
+
     /// <summary>
     /// The OpenUSD twin: one independent, live-driven 3D representation per
     /// configured generator set.
@@ -39,7 +57,6 @@ namespace Generators
     /// </remarks>
     public partial class GeneratorNodeManager
     {
-        private const string PowerhouseRootLayerIdentifier = "Powerhouse.usda";
         private const string GeneratorsScopePrimPath = "/Powerhouse/Generators";
         private const string GeneratorAssetReference = "@generator.usda@</Generator>";
         private const double BaySpacingMetres = 6.0;
@@ -56,55 +73,8 @@ namespace Generators
         /// <param name="cancellationToken">Cancellation token.</param>
         private async ValueTask MaterialiseOpenUsdFacilityAsync(CancellationToken cancellationToken)
         {
-            try
-            {
-                (m_openUsdRoot, m_powerhouseStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
-                    OpenUsdMounts, "generators", PowerhouseRootLayerIdentifier, LoadServedAssets(),
-                    [(PowerhouseRootLayerIdentifier, ["generator.usda"])], cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                m_powerhouseStage = null;
-                m_openUsdRoot = null;
-                m_logger.LogError(ex, "Failed to materialise the OpenUSD facility.");
-            }
-        }
-
-        /// <summary>
-        /// Loads the embedded USD layers this server serves.
-        /// </summary>
-        /// <returns>The served asset closure.</returns>
-        private static List<ServedAsset> LoadServedAssets()
-        {
-            return
-            [
-                new ServedAsset(
-                    "Powerhouse.usda",
-                    OpenUsdAssetKindEnum.RootLayer,
-                    ReadEmbeddedAsset("Powerhouse.usda")),
-                new ServedAsset(
-                    "generator.usda",
-                    OpenUsdAssetKindEnum.Reference,
-                    ReadEmbeddedAsset("generator.usda")),
-            ];
-        }
-
-        /// <summary>
-        /// Reads one embedded USD layer.
-        /// </summary>
-        /// <param name="resourceName">Logical resource name.</param>
-        /// <returns>The layer bytes, or an empty array when absent.</returns>
-        private static byte[] ReadEmbeddedAsset(string resourceName)
-        {
-            using Stream? s = typeof(GeneratorNodeManager).Assembly
-                .GetManifestResourceStream(resourceName);
-            if (s == null)
-            {
-                return [];
-            }
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
-            return ms.ToArray();
+            (m_openUsdRoot, m_powerhouseStage) = await GeneratorOpenUsdHosting.Stage
+                .PublishAsync(OpenUsdMounts, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

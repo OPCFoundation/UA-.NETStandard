@@ -3,6 +3,7 @@
 
 using System;
 using System.Threading;
+using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server
 {
@@ -51,6 +52,11 @@ namespace Opc.Ua.Server
         {
             Message = message ?? throw new ArgumentNullException(nameof(message));
             m_rented = rented;
+            if (rented.Items is { OptionalIndices: { Count: > 0 } indices } buffer)
+            {
+                OptionalIndices = indices.ToArray();
+                buffer.OptionalIndices = null;
+            }
             m_references = 1;
         }
 
@@ -65,37 +71,122 @@ namespace Opc.Ua.Server
         internal int References => Volatile.Read(ref m_references);
 
         /// <summary>
+        /// The eligible positions in this unsent message, including after durable restore.
+        /// </summary>
+        internal int[]? OptionalIndices { get; set; }
+
+        /// <summary>
         /// Chooses the representation once, while the queue is still the sole owner.
         /// Returns whether the retransmission mirror needs the reduced payload.
         /// </summary>
-        internal bool FitForFirstPublish(NotificationBudget budget, int sequenceCount)
+        internal bool FitForFirstPublish(NotificationBudget budget, int sequenceCount, ILogger logger)
         {
-            if (m_rented.Items is not { OptionalIndices: { Count: > 0 } indices } buffer)
+            if (OptionalIndices is not { Length: > 0 } indices)
             {
                 return false;
             }
-            buffer.OptionalIndices = null;
-            if (budget.Fits(Message, sequenceCount))
+            OptionalIndices = null;
+            try
             {
+                long limit = budget.GetLimit(sequenceCount);
+                return limit > 0 && FitOptionalValues(budget, limit, indices, logger);
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingError ||
+                ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded || ex.StatusCode == StatusCodes.BadDecodingError)
+            {
+                // The transport handles an unencodable message. Do not pin it at the
+                // front of the unsent queue by repeating the same failed measurement.
+                logger.NotificationSizingFailed(Message.SequenceNumber, ex);
                 return false;
             }
+        }
 
-            var original = new DataValue[indices.Count];
-            for (int i = 0; i < indices.Count; i++)
+        private bool FitOptionalValues(NotificationBudget budget, long limit, int[] indices, ILogger logger)
+        {
+            // A batch contains at most one DataChangeNotification. Restored messages
+            // have no rented array; detach a writable copy before changing the values.
+            DataChangeNotification? changes = null;
+            foreach (ExtensionObject data in Message.NotificationData)
             {
-                int index = indices[i];
-                original[i] = buffer.Items[index].Value;
-                buffer.Items[index].Value = ResponseSizeEstimator.OmitInlineValue(original[i]);
+                if (data.TryGetValue(out DataChangeNotification? candidate))
+                {
+                    if (changes != null)
+                    {
+                        logger.InvalidOptionalIndices(Message.SequenceNumber);
+                        return false;
+                    }
+                    changes = candidate;
+                }
             }
-            if (budget.Fits(Message, sequenceCount))
+            if (changes == null)
             {
-                return true;
+                logger.InvalidOptionalIndices(Message.SequenceNumber);
+                return false;
             }
-            for (int i = 0; i < indices.Count; i++)
+            int previous = -1;
+            foreach (int index in indices)
             {
-                buffer.Items[indices[i]].Value = original[i];
+                if (index <= previous || index >= changes.MonitoredItems.Count ||
+                    StatusCode.IsBad(changes.MonitoredItems[index].Value.StatusCode) ||
+                    changes.MonitoredItems[index].Value.WrappedValue.IsNull)
+                {
+                    logger.InvalidOptionalIndices(Message.SequenceNumber);
+                    return false;
+                }
+                previous = index;
             }
-            return false;
+            MonitoredItemNotification[] items = m_rented.Items?.Items ?? changes.MonitoredItems.ToArray()!;
+            if (m_rented.Items == null)
+            {
+                changes.MonitoredItems = items;
+            }
+            IServiceMessageContext context = ResponseSizeEstimator.BoundStrings(budget.Server.MessageContext, limit);
+            var candidates = new ResponseSizeEstimator.InlineValue[indices.Length];
+            long fullCost = 0;
+            for (int i = 0; i < indices.Length; i++)
+            {
+                DataValue original = items[indices[i]].Value;
+                long cost = ResponseSizeEstimator.InlineCost(original, context, limit);
+                candidates[i] = new ResponseSizeEstimator.InlineValue(indices[i], original, cost);
+                fullCost += Math.Max(0, cost);
+            }
+            bool changed = false;
+            try
+            {
+                for (int i = 0; i < indices.Length; i++)
+                {
+                    items[indices[i]].Value = candidates[i].Minimum;
+                }
+                long available = limit - ResponseSizeEstimator.Measure(
+                    Message, context, limit, budget.HeaderStrings);
+                if (available >= 0 && fullCost > available)
+                {
+                    Array.Sort(candidates, ResponseSizeEstimator.InlineValue.Compare);
+                    foreach (ResponseSizeEstimator.InlineValue candidate in candidates)
+                    {
+                        if (candidate.TryKeep(ref available))
+                        {
+                            items[candidate.Index].Value = candidate.Original;
+                        }
+                        else
+                        {
+                            changed = true;
+                        }
+                    }
+                }
+                return changed;
+            }
+            finally
+            {
+                // If even the required message cannot fit, leave the original intact.
+                if (!changed)
+                {
+                    for (int i = 0; i < indices.Length; i++)
+                    {
+                        items[candidates[i].Index].Value = candidates[i].Original;
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -166,16 +257,28 @@ namespace Opc.Ua.Server
         /// Counts the advertised sequence numbers and the final header strings in addition
         /// to the notification. Request framing and acknowledgement diagnostics are already reserved.
         /// </summary>
-        internal bool Fits(NotificationMessage message, int sequenceCount)
+        internal long GetLimit(int sequenceCount)
         {
             if (Context == null || Context.Execution.ResponseBytesRemaining < 0)
             {
-                return true;
+                return -1;
             }
             long limit = Context.Execution.ResponseBytesRemaining - (4L * sequenceCount);
-            return limit > 0 && ResponseSizeEstimator.Measure(
-                message, Server.MessageContext, limit, Context.Execution.CreatedStringTable) <= limit;
+            if (limit > 0 && Context.Execution.GetResponseHeader(Context) is { } header)
+            {
+                long size = ResponseSizeEstimator.Measure(header, Server.MessageContext,
+                    limit + ResponseSizeEstimator.EmptyHeaderSize);
+                limit -= size - ResponseSizeEstimator.EmptyHeaderSize;
+            }
+            return limit;
         }
+
+        /// <summary>
+        /// Only the default header still needs its table counted separately.
+        /// </summary>
+        internal StringTable? HeaderStrings => Context.Execution.GetResponseHeader(Context) == null
+            ? Context.Execution.CreatedStringTable
+            : null;
     }
 
     /// <summary>

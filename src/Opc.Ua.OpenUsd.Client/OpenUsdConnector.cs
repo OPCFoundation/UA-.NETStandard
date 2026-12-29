@@ -827,6 +827,13 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         public async Task StopAsync(CancellationToken ct)
         {
+            if (m_remotePeer != null)
+            {
+                lock (m_remoteAuthoringGate)
+                {
+                    m_remoteDestination = null;
+                }
+            }
             foreach (OpenUsdConnector remote in m_remoteConnectors)
             {
                 await remote.StopAsync(ct).ConfigureAwait(false);
@@ -851,26 +858,36 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         public async ValueTask DisposeAsync()
         {
-            await StopAsync(CancellationToken.None).ConfigureAwait(false);
-            foreach (OpenUsdConnector remote in m_remoteConnectors)
+            try
             {
-                await remote.DisposeAsync().ConfigureAwait(false);
+                await StopAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            m_remoteConnectors.Clear();
-            if (m_ownsSession)
+            catch (Exception ex) when (m_ownsSession && ex is not OperationCanceledException)
             {
-                try
-                {
-                    await m_session.CloseAsync(10000, closeChannel: true, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    // Best-effort close of the connector-owned (remote) session.
-                    m_logger.RemoteSessionCloseFailed(ex);
-                }
+                m_logger.RemoteSessionCloseFailed(ex);
             }
-            Dispose();
+            finally
+            {
+                foreach (OpenUsdConnector remote in m_remoteConnectors)
+                {
+                    await remote.DisposeAsync().ConfigureAwait(false);
+                }
+                m_remoteConnectors.Clear();
+                if (m_ownsSession)
+                {
+                    try
+                    {
+                        await m_session.CloseAsync(10000, closeChannel: true, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        m_logger.RemoteSessionCloseFailed(ex);
+                    }
+                    await DisposeRemoteSessionAsync(m_session).ConfigureAwait(false);
+                }
+                Dispose();
+            }
         }
 
         /// <summary>
@@ -891,13 +908,7 @@ namespace Opc.Ua.OpenUsd.Client
         {
             if (m_remotePeer != null)
             {
-                lock (m_remoteAuthoringGate)
-                {
-                    if (m_remoteAuthoringEnabled)
-                    {
-                        ApplyLiveValues(item);
-                    }
-                }
+                ApplyRemoteNotification(item);
                 return;
             }
             ApplyLiveValues(item);
@@ -905,7 +916,7 @@ namespace Opc.Ua.OpenUsd.Client
 
         private void ApplyLiveValues(MonitoredItem item)
         {
-            if (item.Handle is not BindingInfo b || m_remotePeer is { IsCurrent: false })
+            if (item.Handle is not BindingInfo b)
             {
                 return;
             }
@@ -914,10 +925,7 @@ namespace Opc.Ua.OpenUsd.Client
             using IDisposable batch = m_sink.BeginBatch();
             foreach (DataValue dv in item.DequeueValues())
             {
-                if (m_remotePeer is { IsCurrent: false })
-                {
-                    return;
-                }
+                m_remotePeer?.RequireCurrent();
                 if (StatusCode.IsNotGood(dv.StatusCode))
                 {
                     continue;

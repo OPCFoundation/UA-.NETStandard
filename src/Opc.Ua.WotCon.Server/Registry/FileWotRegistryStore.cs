@@ -649,10 +649,13 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
             if (manifest.SchemaVersion != CurrentSchemaVersion)
             {
+                string migration = manifest.SchemaVersion is >= 3 and <= 7
+                    ? $"Use {nameof(ExportMigratedManifestAsync)} on an offline copy. "
+                    : string.Empty;
                 throw new NotSupportedException(
                     $"WoT registry {manifestRole} '{manifestPath}' uses schema " +
                     $"{manifest.SchemaVersion}; expected schema {CurrentSchemaVersion}. " +
-                    "The registry was left unchanged.");
+                    migration + "The registry was left unchanged.");
             }
 
             List<string>? deferred = evidence is null ? null : [];
@@ -976,14 +979,14 @@ namespace Opc.Ua.WotCon.Server.Registry
                                     digestHex, manifestRole, cancellationToken)
                                 .ConfigureAwait(false);
                         }
-                        if (contentLength != version.ContentLength)
-                        {
-                            throw new InvalidDataException(
-                                $"Registry resource '{dto.GroupId}/{dto.ResourceId}' version " +
-                                $"'{version.VersionId}' records length {version.ContentLength}, " +
-                                $"but document '{digestHex}' has length {contentLength}.");
-                        }
                         loadedBlobs.Add(digestHex, contentLength);
+                    }
+                    if (contentLength != version.ContentLength)
+                    {
+                        throw new InvalidDataException(
+                            $"Registry resource '{dto.GroupId}/{dto.ResourceId}' version " +
+                            $"'{version.VersionId}' records length {version.ContentLength}, " +
+                            $"but document '{digestHex}' has length {contentLength}.");
                     }
                     var restoredVersion = new WotResourceVersion(
                         version.VersionId,

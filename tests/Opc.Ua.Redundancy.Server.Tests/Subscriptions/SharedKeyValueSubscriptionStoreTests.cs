@@ -170,21 +170,28 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await using var store = new SharedKeyValueSubscriptionStore(kv, CreateContext(), protector);
             store.StoreRetransmissionState(703, 2, [NewNotification(1)]);
             await store.FlushAsync().ConfigureAwait(false);
+            ByteString original = (await GetRetransmissionPayloadsAsync(kv, 703).ConfigureAwait(false)).Values.Single();
+            var replacement = new NotificationMessage { SequenceNumber = 1, NotificationData = [] };
+            store.CommitRetransmissionState(703, 3, [replacement, NewNotification(2)], [1], 0, null);
+            await store.FlushAsync().ConfigureAwait(false);
             (_, ByteString stateRecord) = await kv.TryGetAsync(
                 SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(703)).ConfigureAwait(false);
-            (_, ByteString messageRecord) = await kv.TryGetAsync(
-                SharedKeyValueSubscriptionStore.RetransmissionMessageKeyFor(703, 1)).ConfigureAwait(false);
+            Dictionary<string, ByteString> records =
+                await GetRetransmissionPayloadsAsync(kv, 703).ConfigureAwait(false);
+            string first = records.Keys.Single(key => key.EndsWith("/0000000001", StringComparison.Ordinal));
             await kv.SetAsync(SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(704), stateRecord)
                 .ConfigureAwait(false);
-            await kv.SetAsync(SharedKeyValueSubscriptionStore.RetransmissionMessageKeyFor(703, 2), messageRecord)
-                .ConfigureAwait(false);
+            await kv.SetAsync(first, original).ConfigureAwait(false);
 
             Assert.That(await store.LoadRetransmissionStateAsync(704).ConfigureAwait(false), Is.Null);
+            Assert.That(await store.LoadRetransmissionStateAsync(703).ConfigureAwait(false), Is.Null);
+            await kv.SetAsync(first, records[first]).ConfigureAwait(false);
             SubscriptionRetransmissionState? state = await store.LoadRetransmissionStateAsync(703)
                 .ConfigureAwait(false);
             Assert.That(state, Is.Not.Null);
-            Assert.That(state!.NextSequenceNumber, Is.EqualTo(2));
-            Assert.That(state.SentMessages.Memory.ToArray().Single().SequenceNumber, Is.EqualTo(1));
+            Assert.That(state!.NextSequenceNumber, Is.EqualTo(3));
+            Assert.That(state.SentMessages, Has.Count.EqualTo(2));
+            Assert.That(state.SentMessages[0].NotificationData, Has.Count.Zero);
         }
 
         /// <summary>
@@ -1233,15 +1240,212 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             store.StoreRetransmissionStateDelta(708, 4, [NewNotification(1), NewNotification(2)], []);
             await store.FlushAsync().ConfigureAwait(false);
+            Dictionary<string, ByteString> before = await GetRetransmissionPayloadsAsync(kv, 708).ConfigureAwait(false);
             store.StoreRetransmissionStateDelta(708, 5, [NewNotification(3)], [1]);
             await store.FlushAsync().ConfigureAwait(false);
+            Dictionary<string, ByteString> after = await GetRetransmissionPayloadsAsync(kv, 708).ConfigureAwait(false);
             SubscriptionRetransmissionState? state = await backup.LoadRetransmissionStateAsync(708).ConfigureAwait(false);
 
+            Assert.That(after, Has.Count.EqualTo(2));
+            Assert.That(before.Keys.Intersect(after.Keys).Single(), Does.EndWith("/0000000002"));
             Assert.That(state, Is.Not.Null);
             Assert.That(state!.NextSequenceNumber, Is.EqualTo(5));
             Assert.That(
                 state.SentMessages.Memory.ToArray().Select(m => m.SequenceNumber),
                 Is.EqualTo(new uint[] { 2, 3 }));
+        }
+
+        /// <summary>
+        /// Failover between staging and commit sees the exact prior queue, including
+        /// a pending eviction and an unsent message being replaced in place.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RetransmissionCommitExposesOnlyCompleteGenerationsAsync(bool promoteBackup)
+        {
+            const uint id = 731;
+            using var kv = new InMemorySharedKeyValueStore();
+            await using SharedKeyValueSubscriptionStore seed = CreateStore(kv);
+            seed.CommitRetransmissionState(
+                id, 3, [NewNotification(1), NewNotification(2)], [], 2,
+                new Dictionary<uint, ArrayOf<int>> { [2] = [0] });
+            await seed.FlushAsync().ConfigureAwait(false);
+            var paused = new BlockingRetransmissionStore(kv, id, operation: BlockAt.Commit);
+            await using var primary = new SharedKeyValueSubscriptionStore(paused, CreateContext());
+            await using SharedKeyValueSubscriptionStore backup = CreateStore(kv);
+            var projected = new NotificationMessage { SequenceNumber = 2, NotificationData = [] };
+            primary.CommitRetransmissionState(
+                id, 4, [projected, NewNotification(3)], [1, 2], 3, new Dictionary<uint, ArrayOf<int>> { [3] = [0] });
+            try
+            {
+                await paused.WaitForBlockAsync().ConfigureAwait(false);
+                Assert.That(await GetRetransmissionPayloadsAsync(kv, id).ConfigureAwait(false), Has.Count.EqualTo(4));
+                SubscriptionRetransmissionState? prior = await backup.LoadRetransmissionStateAsync(id)
+                    .ConfigureAwait(false);
+                Assert.That(prior, Is.Not.Null);
+                Assert.That(prior.NextSequenceNumber, Is.EqualTo(3u));
+                Assert.That(prior.FirstUnsentSequenceNumber, Is.EqualTo(2u));
+                Assert.That(prior.OptionalNotificationIndices, Is.Not.Null);
+                Assert.That(prior.OptionalNotificationIndices.Keys, Is.EqualTo(new uint[] { 2 }));
+                Assert.That(prior.OptionalNotificationIndices[2][0], Is.Zero);
+                Assert.That(
+                    prior.SentMessages.Memory.ToArray().Select(m => m.SequenceNumber), Is.EqualTo(new uint[] { 1, 2 }));
+                Assert.That(prior.SentMessages[1].NotificationData, Has.Count.EqualTo(1));
+                if (promoteBackup)
+                {
+                    // Reuse the uncommitted sequence, with a different payload and boundary.
+                    var alternate = new NotificationMessage { SequenceNumber = 3, NotificationData = [] };
+                    backup.CommitRetransmissionState(id, 4, [alternate], [1], 0, null);
+                    await backup.FlushAsync().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                paused.Release();
+            }
+            await primary.FlushAsync().ConfigureAwait(false);
+
+            SubscriptionRetransmissionState? committed = await backup.LoadRetransmissionStateAsync(id)
+                .ConfigureAwait(false);
+            Assert.That(committed, Is.Not.Null);
+            Assert.That(committed.NextSequenceNumber, Is.EqualTo(4u));
+            Assert.That(
+                committed.SentMessages.Memory.ToArray().Select(m => m.SequenceNumber), Is.EqualTo(new uint[] { 2, 3 }));
+            Assert.That(committed.SentMessages[0].NotificationData, Has.Count.EqualTo(promoteBackup ? 1 : 0));
+            Assert.That(committed.SentMessages[1].NotificationData, Has.Count.EqualTo(promoteBackup ? 0 : 1));
+            Assert.That(committed.FirstUnsentSequenceNumber, Is.EqualTo(promoteBackup ? 0u : 3u));
+            if (promoteBackup)
+            {
+                Assert.That(committed.OptionalNotificationIndices, Is.Null);
+            }
+            else
+            {
+                Assert.That(committed.OptionalNotificationIndices, Is.Not.Null);
+                Assert.That(committed.OptionalNotificationIndices.Keys, Is.EqualTo(new uint[] { 3 }));
+                Assert.That(committed.OptionalNotificationIndices[3][0], Is.Zero);
+            }
+            Assert.That(await GetRetransmissionPayloadsAsync(kv, id).ConfigureAwait(false), Has.Count.EqualTo(2));
+        }
+
+        /// <summary>
+        /// An acknowledgement from a fresh replica commits the removal before reclaiming
+        /// its payload, without resetting the next number or first-delivery metadata.
+        /// </summary>
+        [Test]
+        public async Task RetransmissionAcknowledgementCommitsBeforeReclaimingPayloadAsync()
+        {
+            const uint id = 732;
+            using var kv = new InMemorySharedKeyValueStore();
+            await using SharedKeyValueSubscriptionStore seed = CreateStore(kv);
+            seed.CommitRetransmissionState(
+                id, 3, [NewNotification(1), NewNotification(2)], [], 2,
+                new Dictionary<uint, ArrayOf<int>> { [2] = [0] });
+            await seed.FlushAsync().ConfigureAwait(false);
+            var paused = new BlockingRetransmissionStore(kv, id, operation: BlockAt.Commit);
+            await using var backup = new SharedKeyValueSubscriptionStore(paused, CreateContext());
+            backup.AcknowledgeNotification(id, 1);
+            try
+            {
+                await paused.WaitForBlockAsync().ConfigureAwait(false);
+                SubscriptionRetransmissionState? prior = await seed.LoadRetransmissionStateAsync(id)
+                    .ConfigureAwait(false);
+                Assert.That(prior, Is.Not.Null);
+                Assert.That(
+                    prior.SentMessages.Memory.ToArray().Select(m => m.SequenceNumber), Is.EqualTo(new uint[] { 1, 2 }));
+            }
+            finally
+            {
+                paused.Release();
+            }
+            await backup.FlushAsync().ConfigureAwait(false);
+
+            SubscriptionRetransmissionState? state = await seed.LoadRetransmissionStateAsync(id).ConfigureAwait(false);
+            Assert.That(state, Is.Not.Null);
+            Assert.That(state.NextSequenceNumber, Is.EqualTo(3u));
+            Assert.That(state.FirstUnsentSequenceNumber, Is.EqualTo(2u));
+            Assert.That(state.OptionalNotificationIndices, Is.Not.Null);
+            Assert.That(state.OptionalNotificationIndices[2][0], Is.Zero);
+            Assert.That(state.SentMessages.Memory.ToArray().Single().SequenceNumber, Is.EqualTo(2u));
+            Assert.That(await GetRetransmissionPayloadsAsync(kv, id).ConfigureAwait(false), Has.Count.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A reader whose captured version disappears retries from the new state
+        /// instead of returning a partial queue or treating it as missing.
+        /// </summary>
+        [Test]
+        public async Task RetransmissionRestoreRetriesRetiredGenerationAsync()
+        {
+            const uint id = 733;
+            using var kv = new InMemorySharedKeyValueStore();
+            await using SharedKeyValueSubscriptionStore writer = CreateStore(kv);
+            writer.CommitRetransmissionState(id, 2, [NewNotification(1)], [], 0, null);
+            await writer.FlushAsync().ConfigureAwait(false);
+            var paused = new BlockingRetransmissionStore(kv, id, operation: BlockAt.PayloadRead);
+            await using var reader = new SharedKeyValueSubscriptionStore(paused, CreateContext());
+            Task<SubscriptionRetransmissionState?> read = reader.LoadRetransmissionStateAsync(id).AsTask();
+            try
+            {
+                await paused.WaitForBlockAsync().ConfigureAwait(false);
+                writer.CommitRetransmissionState(id, 3, [NewNotification(2)], [1], 2, null);
+                await writer.FlushAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                paused.Release();
+            }
+
+            SubscriptionRetransmissionState? state = await read.ConfigureAwait(false);
+            Assert.That(state, Is.Not.Null);
+            Assert.That(state.NextSequenceNumber, Is.EqualTo(3u));
+            Assert.That(state.FirstUnsentSequenceNumber, Is.EqualTo(2u));
+            Assert.That(state.SentMessages.Memory.ToArray().Single().SequenceNumber, Is.EqualTo(2u));
+        }
+
+        /// <summary>
+        /// A replica sees the optional indices while a message is queued and only the
+        /// replacement payload after first Publish, whether mirrored by delta or snapshot.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RetransmissionReplacementSurvivesFailoverAsync(bool delta)
+        {
+            const uint subscriptionId = 730;
+            using var kv = new InMemorySharedKeyValueStore();
+            await using SharedKeyValueSubscriptionStore primary = CreateStore(kv);
+            await using SharedKeyValueSubscriptionStore backup = CreateStore(kv);
+            primary.StoreRetransmissionState(subscriptionId, 3, [NewNotification(1), NewNotification(2)]);
+            primary.StoreSendState(subscriptionId, 3, 2, new Dictionary<uint, ArrayOf<int>> { [2] = [0] });
+            await primary.FlushAsync().ConfigureAwait(false);
+
+            SubscriptionRetransmissionState? queued =
+                await backup.LoadRetransmissionStateAsync(subscriptionId).ConfigureAwait(false);
+            Assert.That(queued, Is.Not.Null);
+            Assert.That(queued.FirstUnsentSequenceNumber, Is.EqualTo(2u));
+            Assert.That(queued.OptionalNotificationIndices, Is.Not.Null);
+            Assert.That(queued.OptionalNotificationIndices[2], Has.Count.EqualTo(1));
+            Assert.That(queued.OptionalNotificationIndices[2][0], Is.Zero);
+
+            var replacement = new NotificationMessage { SequenceNumber = 2, NotificationData = [] };
+            if (delta)
+            {
+                primary.StoreRetransmissionStateDelta(subscriptionId, 3, [replacement], [2]);
+            }
+            else
+            {
+                primary.StoreRetransmissionState(subscriptionId, 3, [NewNotification(1), replacement]);
+            }
+            primary.StoreSendState(subscriptionId, 3, 0, null);
+            await primary.FlushAsync().ConfigureAwait(false);
+
+            SubscriptionRetransmissionState? sent =
+                await backup.LoadRetransmissionStateAsync(subscriptionId).ConfigureAwait(false);
+            Assert.That(sent, Is.Not.Null);
+            Assert.That(sent.FirstUnsentSequenceNumber, Is.Zero);
+            Assert.That(sent.OptionalNotificationIndices, Is.Null);
+            Assert.That(sent.SentMessages, Has.Count.EqualTo(2));
+            Assert.That(sent.SentMessages[1].SequenceNumber, Is.EqualTo(2u));
+            Assert.That(sent.SentMessages[1].NotificationData, Has.Count.Zero);
         }
 
         /// <summary>
@@ -1257,14 +1461,14 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await store.FlushAsync().ConfigureAwait(false);
             (bool stateFound, ByteString stateRaw) = await kv.TryGetAsync(
                 SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(709)).ConfigureAwait(false);
-            (bool messageFound, ByteString messageRaw) = await kv.TryGetAsync(
-                SharedKeyValueSubscriptionStore.RetransmissionMessageKeyFor(709, 1)).ConfigureAwait(false);
+            Dictionary<string, ByteString> messages =
+                await GetRetransmissionPayloadsAsync(kv, 709).ConfigureAwait(false);
 
             byte[] namespaceBytes = Encoding.UTF8.GetBytes("urn:test:subscriptions");
             Assert.That(stateFound, Is.True);
-            Assert.That(messageFound, Is.True);
+            Assert.That(messages, Has.Count.EqualTo(1));
             Assert.That(Contains(stateRaw.ToArray(), namespaceBytes), Is.True);
-            Assert.That(Contains(messageRaw.ToArray(), namespaceBytes), Is.False);
+            Assert.That(Contains(messages.Values.Single().ToArray(), namespaceBytes), Is.False);
         }
 
         /// <summary>
@@ -1326,25 +1530,30 @@ namespace Opc.Ua.Server.Tests.Redundancy
         /// <summary>
         /// Verifies that retransmission deletion is ordered after in-flight mirror writes.
         /// </summary>
-        [Test]
-        public async Task RetransmissionDeleteIsOrderedAfterInflightMirrorWritesAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RetransmissionDeleteIsOrderedAfterInflightMirrorWritesAsync(bool failWrite)
         {
             const uint subscriptionId = 706;
             using var inner = new InMemorySharedKeyValueStore();
-            var kv = new BlockingRetransmissionSetStore(inner, subscriptionId);
+            var kv = new BlockingRetransmissionStore(inner, subscriptionId, throwAfterRelease: failWrite);
             await using var store = new SharedKeyValueSubscriptionStore(kv, CreateContext());
             await store.StoreSubscriptionsAsync([NewSubscription(subscriptionId, 76)]).ConfigureAwait(false);
 
             store.StoreRetransmissionState(subscriptionId, 3, [NewNotification(1), NewNotification(2)]);
-            await kv.WaitForBlockedSetAsync().ConfigureAwait(false);
+            await kv.WaitForBlockAsync().ConfigureAwait(false);
             await store.StoreSubscriptionsAsync([]).ConfigureAwait(false);
-            kv.ReleaseBlockedSets();
+            kv.Release();
             await store.FlushAsync().ConfigureAwait(false);
 
-            SubscriptionRetransmissionState? state = await store.LoadRetransmissionStateAsync(subscriptionId).ConfigureAwait(false);
+            SubscriptionRetransmissionState? state = await store.LoadRetransmissionStateAsync(subscriptionId)
+                .ConfigureAwait(false);
 
             Assert.That(state, Is.Null);
-            Assert.That(await CountKeysAsync(inner, RetransmissionPrefixFor(subscriptionId)).ConfigureAwait(false), Is.Zero);
+            (bool found, _) = await inner.TryGetAsync(SharedKeyValueSubscriptionStore
+                .RetransmissionStateKeyFor(subscriptionId)).ConfigureAwait(false);
+            Assert.That(found, Is.False);
+            Assert.That(await GetRetransmissionPayloadsAsync(inner, subscriptionId).ConfigureAwait(false), Is.Empty);
         }
 
         /// <summary>
@@ -1646,12 +1855,15 @@ namespace Opc.Ua.Server.Tests.Redundancy
         /// Verifies that requeueing a failed batch does not overwrite a send state that was
         /// stored while the batch was in flight.
         /// </summary>
-        [Test]
-        public async Task RetransmissionRequeueKeepsNewerSendStateAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RetransmissionRequeueKeepsNewerSendStateAsync(bool failCommit)
         {
             const uint subscriptionId = 726;
             using var inner = new InMemorySharedKeyValueStore();
-            var kv = new BlockingRetransmissionSetStore(inner, subscriptionId, throwAfterRelease: true);
+            var kv = new BlockingRetransmissionStore(
+                inner, subscriptionId, throwAfterRelease: true,
+                operation: failCommit ? BlockAt.Commit : BlockAt.PayloadWrite);
             await using var store = new SharedKeyValueSubscriptionStore(kv, CreateContext());
 
             store.StoreRetransmissionStateDelta(
@@ -1659,9 +1871,12 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 4,
                 [NewNotification(1), NewNotification(2), NewNotification(3)],
                 []);
-            await kv.WaitForBlockedSetAsync().ConfigureAwait(false);
-            store.StoreFirstUnsentSequenceNumber(subscriptionId, 4, 3);
-            kv.ReleaseBlockedSets();
+            await kv.WaitForBlockAsync().ConfigureAwait(false);
+            var replacement = new NotificationMessage { SequenceNumber = 2, NotificationData = [] };
+            store.CommitRetransmissionState(
+                subscriptionId, 4, [replacement], [2], 3, new Dictionary<uint, ArrayOf<int>> { [3] = [0] });
+            store.AcknowledgeNotification(subscriptionId, 1);
+            kv.Release();
             await store.FlushAsync().ConfigureAwait(false);
 
             await using SharedKeyValueSubscriptionStore backup = CreateStore(inner);
@@ -1671,9 +1886,15 @@ namespace Opc.Ua.Server.Tests.Redundancy
             Assert.That(state, Is.Not.Null);
             Assert.That(state!.NextSequenceNumber, Is.EqualTo(4));
             Assert.That(state.FirstUnsentSequenceNumber, Is.EqualTo(3));
+            Assert.That(state.OptionalNotificationIndices, Is.Not.Null);
+            Assert.That(state.OptionalNotificationIndices[3], Has.Count.EqualTo(1));
+            Assert.That(state.OptionalNotificationIndices[3][0], Is.Zero);
+            Assert.That(state.SentMessages[0].NotificationData, Has.Count.Zero);
             Assert.That(
                 state.SentMessages.Memory.ToArray().Select(m => m.SequenceNumber),
-                Is.EqualTo(new uint[] { 1, 2, 3 }));
+                Is.EqualTo(new uint[] { 2, 3 }));
+            Assert.That(await GetRetransmissionPayloadsAsync(inner, subscriptionId).ConfigureAwait(false),
+                Has.Count.EqualTo(2));
         }
 
         /// <summary>
@@ -1686,7 +1907,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             const uint failingSubscriptionId = 728;
             const uint otherSubscriptionId = 729;
             using var inner = new InMemorySharedKeyValueStore();
-            var blocking = new BlockingRetransmissionSetStore(inner, blockedSubscriptionId);
+            var blocking = new BlockingRetransmissionStore(inner, blockedSubscriptionId);
             var kv = new ThrowOnceOnPrefixStore(
                 blocking,
                 SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(failingSubscriptionId));
@@ -1694,10 +1915,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             // Hold the drain so that the next two subscriptions are taken in one pass.
             store.StoreRetransmissionState(blockedSubscriptionId, 2, [NewNotification(1)]);
-            await blocking.WaitForBlockedSetAsync().ConfigureAwait(false);
+            await blocking.WaitForBlockAsync().ConfigureAwait(false);
             store.StoreRetransmissionState(failingSubscriptionId, 5, [NewNotification(4)]);
             store.StoreRetransmissionState(otherSubscriptionId, 8, [NewNotification(7)]);
-            blocking.ReleaseBlockedSets();
+            blocking.Release();
             await store.FlushAsync().ConfigureAwait(false);
 
             SubscriptionRetransmissionState? failing =
@@ -1744,26 +1965,40 @@ namespace Opc.Ua.Server.Tests.Redundancy
         }
 
         /// <summary>
-        /// Verifies that the fallback decoder reads legacy retransmission messages.
+        /// Verifies that both legacy formats restore and migrate on the first delta.
         /// </summary>
-        [Test]
-        public async Task LegacyRetransmissionMessageDecodesViaFallbackAsync()
+        [TestCase(1)]
+        [TestCase(2)]
+        public async Task LegacyRetransmissionMessageDecodesViaFallbackAsync(int version)
         {
             const uint subscriptionId = 722;
             using var kv = new InMemorySharedKeyValueStore();
             await using SharedKeyValueSubscriptionStore store = CreateStore(kv);
 
-            using var stateEncoder = new BinaryEncoder(CreateContext());
-            stateEncoder.WriteInt32(null, 1);
+            ServiceMessageContext messageContext = CreateContext();
+            using var stateEncoder = new BinaryEncoder(messageContext);
+            using var messageEncoder = new BinaryEncoder(messageContext);
+            stateEncoder.WriteInt32(null, version);
             stateEncoder.WriteUInt32(null, 7);
+            if (version == 2)
+            {
+                stateEncoder.WriteStringArray(null, messageContext.NamespaceUris.ToArrayOf());
+                stateEncoder.WriteStringArray(null, messageContext.ServerUris.ToArrayOf());
+                stateEncoder.WriteUInt32(null, 3);
+                stateEncoder.WriteInt32(null, 1);
+                stateEncoder.WriteUInt32(null, 3);
+                stateEncoder.WriteInt32Array(null, [0]);
+                messageEncoder.WriteInt32(null, 2);
+            }
+            else
+            {
+                messageEncoder.WriteStringArray(null, messageContext.NamespaceUris.ToArrayOf());
+                messageEncoder.WriteStringArray(null, messageContext.ServerUris.ToArrayOf());
+            }
             await kv.SetAsync(
                 SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(subscriptionId),
                 ByteString.From(stateEncoder.CloseAndReturnBuffer())).ConfigureAwait(false);
 
-            ServiceMessageContext messageContext = CreateContext();
-            using var messageEncoder = new BinaryEncoder(messageContext);
-            messageEncoder.WriteStringArray(null, messageContext.NamespaceUris.ToArrayOf());
-            messageEncoder.WriteStringArray(null, messageContext.ServerUris.ToArrayOf());
             messageEncoder.WriteEncodeable(null, NewNotification(3));
             await kv.SetAsync(
                 SharedKeyValueSubscriptionStore.RetransmissionMessageKeyFor(subscriptionId, 3),
@@ -1774,9 +2009,27 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             Assert.That(state, Is.Not.Null);
             Assert.That(state!.NextSequenceNumber, Is.EqualTo(7));
+            Assert.That(state.FirstUnsentSequenceNumber, Is.EqualTo(version == 2 ? 3u : 0u));
+            if (version == 2)
+            {
+                Assert.That(state.OptionalNotificationIndices, Is.Not.Null);
+                Assert.That(state.OptionalNotificationIndices[3][0], Is.Zero);
+            }
             Assert.That(
                 state.SentMessages.Memory.ToArray().Select(m => m.SequenceNumber),
                 Is.EqualTo(new uint[] { 3 }));
+
+            store.CommitRetransmissionState(subscriptionId, 8, [NewNotification(7)], [], 7, null);
+            await store.FlushAsync().ConfigureAwait(false);
+            await using SharedKeyValueSubscriptionStore backup = CreateStore(kv);
+            state = await backup.LoadRetransmissionStateAsync(subscriptionId).ConfigureAwait(false);
+            Assert.That(state, Is.Not.Null);
+            Assert.That(state.NextSequenceNumber, Is.EqualTo(8u));
+            Assert.That(state.FirstUnsentSequenceNumber, Is.EqualTo(7u));
+            Assert.That(
+                state.SentMessages.Memory.ToArray().Select(m => m.SequenceNumber), Is.EqualTo(new uint[] { 3, 7 }));
+            Assert.That(await GetRetransmissionPayloadsAsync(kv, subscriptionId).ConfigureAwait(false),
+                Has.Count.EqualTo(2));
         }
 
         /// <summary>
@@ -2075,24 +2328,21 @@ namespace Opc.Ua.Server.Tests.Redundancy
             };
         }
 
-        private static string RetransmissionPrefixFor(uint subscriptionId)
+        private static async Task<Dictionary<string, ByteString>> GetRetransmissionPayloadsAsync(
+            InMemorySharedKeyValueStore store,
+            uint subscriptionId)
         {
-            string messageKey = SharedKeyValueSubscriptionStore.RetransmissionMessageKeyFor(subscriptionId, 0);
-            return messageKey[..^10];
-        }
-
-        private static async Task<int> CountKeysAsync(InMemorySharedKeyValueStore store, string keyPrefix)
-        {
-            int count = 0;
-            await foreach (KeyValuePair<string, ByteString> pair in store.ScanAsync(keyPrefix))
+            string state = SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(subscriptionId);
+            var result = new Dictionary<string, ByteString>(StringComparer.Ordinal);
+            string prefix = state[..(state.LastIndexOf('/') + 1)];
+            await foreach (KeyValuePair<string, ByteString> pair in store.ScanAsync(prefix))
             {
-                _ = pair;
-                count++;
+                if (pair.Key != state)
+                {
+                    result.Add(pair.Key, pair.Value);
+                }
             }
-            (bool found, _) = await store.TryGetAsync(
-                SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(
-                    uint.Parse(keyPrefix.Split('/')[1], System.Globalization.CultureInfo.InvariantCulture))).ConfigureAwait(false);
-            return found ? count + 1 : count;
+            return result;
         }
 
         private static void AssertSubscription(StoredSubscription actual, StoredSubscription expected)
@@ -2363,50 +2613,54 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        private sealed class BlockingRetransmissionSetStore : ISharedKeyValueStore
+        private enum BlockAt
         {
-            public BlockingRetransmissionSetStore(
+            PayloadWrite,
+            Commit,
+            PayloadRead
+        }
+
+        private sealed class BlockingRetransmissionStore : ISharedKeyValueStore
+        {
+            public BlockingRetransmissionStore(
                 ISharedKeyValueStore inner,
                 uint subscriptionId,
-                bool throwAfterRelease = false)
+                bool throwAfterRelease = false,
+                BlockAt operation = BlockAt.PayloadWrite)
             {
                 m_inner = inner;
                 m_throwAfterRelease = throwAfterRelease;
+                m_operation = operation;
                 m_keyPrefix = "subscription-retransmission/" +
                     subscriptionId.ToString("D", System.Globalization.CultureInfo.InvariantCulture) +
                     "/";
             }
 
-            public ValueTask<(bool Found, ByteString Value)> TryGetAsync(
+            public async ValueTask<(bool Found, ByteString Value)> TryGetAsync(
                 string key,
                 CancellationToken ct = default)
             {
-                return m_inner.TryGetAsync(key, ct);
+                if (!key.EndsWith("/state", StringComparison.Ordinal))
+                {
+                    await PauseAsync(key, BlockAt.PayloadRead).ConfigureAwait(false);
+                }
+                return await m_inner.TryGetAsync(key, ct).ConfigureAwait(false);
             }
 
             public async ValueTask SetAsync(string key, ByteString value, CancellationToken ct = default)
             {
-                if (key.StartsWith(m_keyPrefix, StringComparison.Ordinal) &&
-                    Interlocked.Exchange(ref m_blockedSetCount, 1) == 0)
-                {
-                    m_blocked.SetResult(true);
-                    await m_release.Task.ConfigureAwait(false);
-                    if (m_throwAfterRelease)
-                    {
-                        throw new InvalidOperationException("Injected transient mirror failure.");
-                    }
-                }
-
+                await PauseAsync(key, BlockAt.PayloadWrite).ConfigureAwait(false);
                 await m_inner.SetAsync(key, value, ct).ConfigureAwait(false);
             }
 
-            public ValueTask<bool> CompareAndSwapAsync(
+            public async ValueTask<bool> CompareAndSwapAsync(
                 string key,
                 ByteString expected,
                 ByteString value,
                 CancellationToken ct = default)
             {
-                return m_inner.CompareAndSwapAsync(key, expected, value, ct);
+                await PauseAsync(key, BlockAt.Commit).ConfigureAwait(false);
+                return await m_inner.CompareAndSwapAsync(key, expected, value, ct).ConfigureAwait(false);
             }
 
             public ValueTask<bool> DeleteAsync(string key, CancellationToken ct = default)
@@ -2434,21 +2688,37 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 }
             }
 
-            public async Task WaitForBlockedSetAsync()
+            public async Task WaitForBlockAsync()
             {
                 Task completed = await Task.WhenAny(m_blocked.Task, Task.Delay(TimeSpan.FromSeconds(10)))
                     .ConfigureAwait(false);
                 Assert.That(completed, Is.SameAs(m_blocked.Task));
             }
 
-            public void ReleaseBlockedSets()
+            public void Release()
             {
                 m_release.SetResult(true);
+            }
+
+            private async ValueTask PauseAsync(string key, BlockAt operation)
+            {
+                if (operation == m_operation &&
+                    key.StartsWith(m_keyPrefix, StringComparison.Ordinal) &&
+                    Interlocked.Exchange(ref m_blockedCount, 1) == 0)
+                {
+                    m_blocked.SetResult(true);
+                    await m_release.Task.ConfigureAwait(false);
+                    if (m_throwAfterRelease)
+                    {
+                        throw new InvalidOperationException("Injected transient mirror failure.");
+                    }
+                }
             }
 
             private readonly ISharedKeyValueStore m_inner;
             private readonly string m_keyPrefix;
             private readonly bool m_throwAfterRelease;
+            private readonly BlockAt m_operation;
 
             private readonly TaskCompletionSource<bool> m_blocked =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2456,7 +2726,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            private int m_blockedSetCount;
+            private int m_blockedCount;
         }
 
         private sealed class ThrowOnceOnPrefixStore : ISharedKeyValueStore
@@ -2478,13 +2748,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             public ValueTask SetAsync(string key, ByteString value, CancellationToken ct = default)
             {
-                if (key.StartsWith(m_keyPrefix, StringComparison.Ordinal) &&
-                    Interlocked.Exchange(ref m_throwGate, 1) == 0)
-                {
-                    Interlocked.Increment(ref m_throwCount);
-                    throw new InvalidOperationException("Injected transient mirror failure.");
-                }
-
+                ThrowIfRequested(key);
                 return m_inner.SetAsync(key, value, ct);
             }
 
@@ -2494,6 +2758,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 ByteString value,
                 CancellationToken ct = default)
             {
+                ThrowIfRequested(key);
                 return m_inner.CompareAndSwapAsync(key, expected, value, ct);
             }
 
@@ -2514,6 +2779,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 CancellationToken ct = default)
             {
                 return m_inner.WatchAsync(keyPrefix, ct);
+            }
+
+            private void ThrowIfRequested(string key)
+            {
+                if (key.StartsWith(m_keyPrefix, StringComparison.Ordinal) &&
+                    Interlocked.Exchange(ref m_throwGate, 1) == 0)
+                {
+                    Interlocked.Increment(ref m_throwCount);
+                    throw new InvalidOperationException("Injected transient mirror failure.");
+                }
             }
 
             private readonly ISharedKeyValueStore m_inner;

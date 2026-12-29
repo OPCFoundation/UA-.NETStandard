@@ -39,7 +39,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 path = installed.LocalPath;
             }
             byte[] accepted = File.ReadAllBytes(path);
-            Assert.That(accepted, Is.EqualTo(prior.Bytes));
+            Assert.That(accepted, Is.EqualTo(prior.Bytes.ToArray()));
 
             ServedAsset next = Layer(prior.Identifier, "# replacement");
             var first = new HostedStage(next.Identifier, [next]);
@@ -109,7 +109,9 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             await using ISession session = await wire.ConnectAsync();
             OpenUsdStageState stage = await PublishAssemblyAsync(host, definition);
             ByteString correct = stage.RootLayerDigest!.Value;
-            stage.RootLayerDigest.Value = truncate ? ByteString.From(correct.Span[..^1]) : Sha256Of(definition.Assets[1].Bytes);
+            stage.RootLayerDigest.Value = truncate
+                ? ByteString.From(correct.Span[..^1])
+                : Sha256Of(definition.Assets[1].Bytes.ToArray()!);
             var sink = new MockUsdSink();
             await using var connector = new OpenUsdConnector(session, sink);
             InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -157,7 +159,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             await using var connector = new OpenUsdConnector(session, sink);
             Directory.CreateDirectory(m_cacheDir);
             string cached = Path.Combine(m_cacheDir, definition.Root!);
-            byte[] prior = Layer(definition.Root!, "# preceding revision").Bytes;
+            byte[] prior = Layer(definition.Root!, "# preceding revision").Bytes.ToArray()!;
             File.WriteAllBytes(cached, prior);
 
             string marker = await ReadMarkerAsync(session, stage);
@@ -188,7 +190,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(files, Has.Count.EqualTo(2));
             foreach (ServedAsset asset in definition.Assets)
             {
-                Assert.That(File.ReadAllBytes(Path.Combine(m_cacheDir, asset.Identifier)), Is.EqualTo(asset.Bytes));
+                Assert.That(File.ReadAllBytes(Path.Combine(m_cacheDir, asset.Identifier)),
+                    Is.EqualTo(asset.Bytes.ToArray()));
             }
             await connector.StartAsync(CancellationToken.None);
             Assert.That(sink.ComposedPrimCount, Is.EqualTo(1));
@@ -258,9 +261,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         private static HostedStage AssemblyStage()
         {
             var root = new ServedAsset("assembly.usda", OpenUsdAssetKindEnum.RootLayer,
-                Encoding.UTF8.GetBytes("#usda 1.0\n(\n subLayers = [@./parts/rotor.usda@]\n)\ndef Xform \"Fixture\" {}\n"));
+                ByteString.From(Encoding.UTF8.GetBytes(
+                    "#usda 1.0\n(\n subLayers = [@./parts/rotor.usda@]\n)\ndef Xform \"Fixture\" {}\n")));
             var leaf = new ServedAsset("parts/rotor.usda", OpenUsdAssetKindEnum.SubLayer,
-                Encoding.UTF8.GetBytes("#usda 1.0\nover \"Fixture\" {\n def Xform \"Rotor\" {}\n}\n"));
+                ByteString.From(Encoding.UTF8.GetBytes("#usda 1.0\nover \"Fixture\" {\n def Xform \"Rotor\" {}\n}\n")));
             return new HostedStage(root.Identifier, [root, leaf]);
         }
 

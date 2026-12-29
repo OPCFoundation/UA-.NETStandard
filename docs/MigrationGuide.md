@@ -29,6 +29,7 @@ migrations, is
   - [Custom history continuation stores](#custom-history-continuation-stores)
   - [One session type, one session manager](#one-session-type-one-session-manager)
   - [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager)
+  - [Subscription snapshots and retransmission mirrors](#subscription-snapshots-and-retransmission-mirrors)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
   - [Node manager service contract](#node-manager-service-contract)
   - [Variable value sources and method binding](#variable-value-sources-and-method-binding)
@@ -77,9 +78,12 @@ not apply to this RC. The connector always verifies each downloaded asset
 digest; remove any use of `RequireAssetDigests`. Terminal Robot Intent missions
 provide failure and message in `MissionResultDataType`, not as standalone
 `FinalResultData` children. Mission transitions use the model's condition
-profile instead of a `ConditionEvaluator` override. WoT Registry stores
-require schema 8 with collection-qualified identities; migrate earlier
-manifests explicitly.
+profile instead of a `ConditionEvaluator` override.
+
+WoT Registry stores require schema 8 with collection-qualified identities.
+For schemas 3–7, stop all writers and run `FileWotRegistryStore.ExportMigratedManifestAsync`
+on a complete offline copy. Follow the [conversion and verification procedure](WotCon.md#offline-wot-registry-migration)
+before switching the server to that copy. Changing `SchemaVersion` alone does not migrate Xids or dependency graphs.
 
 In AI 0.7.0, `AIModelSnapshot.Publisher` replaces `PublisherId`: it is a string,
 not a NodeId. `ImportedVersionId` replaces `SourceId` and identifies an exact
@@ -173,6 +177,7 @@ Every other row concerns servers.
 | History continuation point stores receive the `OperationContext`; the history members are asynchronous only; `IContinuationPointStore` mirrors Browse points only | implements `ISessionContinuationPoints` or `IContinuationPointStore`, uses `ContinuationPointKind` or `ContinuationPointEnvelope.Kind`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
 | The server runs only `Subscription` objects created by a `SubscriptionManager`; `ISubscription` and `ISubscriptionManager` are read-only views | implements `ISubscription` or `ISubscriptionManager`, overrides `SubscriptionManager.CreateSubscription` or `RestoreSubscriptionAsync`, calls a subscription service through `ISubscription` or `ISubscriptionManager`, or calls `IServerInternal.ConditionRefresh` | [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager) |
+| First Publish can replace a queued message under the same sequence number | persists `IStoredSubscription` or implements `ISubscriptionRetransmissionStore` | [Subscription snapshots and retransmission mirrors](#subscription-snapshots-and-retransmission-mirrors) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -502,6 +507,42 @@ makes that explicit and narrows the public interfaces to read-only views:
 | A custom `ISubscriptionManager` | a class that derives from `SubscriptionManager` |
 | `using` / `Dispose()` on an `ISubscription` or `ISubscriptionManager` | nothing: the manager disposes its subscriptions, and the server disposes the manager it created |
 
+### Subscription snapshots and retransmission mirrors
+
+The server can queue several messages before it knows the response size
+limit for each Publish request. First Publish may omit optional values to
+fit that limit. Republish must return the message the client received.
+
+- **Delta mirrors:** in `StoreRetransmissionStateDelta`, apply
+  `removedSequenceNumbers` **before** `addedMessages`. A sequence number
+  in both lists replaces the payload at its original queue position.
+  Snapshot mirrors must also replace known payloads. Finish the replacement
+  before exposing the new first-unsent sequence number, including on retry.
+- **Durable stores:** persist `IStoredSubscriptionOmissions.OptionalNotificationIndices`
+  with `SentMessages` and `LastSentMessage`. Each entry maps an unsent
+  sequence number to the increasing, zero-based positions of optional
+  values in `DataChangeNotification.MonitoredItems`.
+- **Live mirrors:** implement `ISubscriptionRetransmissionCommitStore` to
+  receive the delta, next sequence number, first-unsent boundary and
+  complete index map in one `CommitRetransmissionState` call. Make them
+  recoverable together. Return the boundary and map in
+  `SubscriptionRetransmissionState`. A null map clears previous entries.
+  `ISubscriptionRetransmissionOmissionStore` alone still receives
+  `StoreSendState` separately, so a crash can split the two updates.
+
+`SharedKeyValueSubscriptionStore` reads retransmission formats 1 and 2
+and upgrades each queue on its next write. **Upgrade all replicas before
+resuming writes.** Older replicas cannot read format 3. The backend must
+support atomic `CompareAndSwapAsync` on the state key. The store stages
+changed payloads under unique keys, then commits their exact versions
+with the sequence and send state. It reclaims superseded payloads after
+commit. A crash can leave unreferenced keys; restore ignores them. Only
+remove those keys while writers are stopped.
+
+Without the map, restored values are required; a smaller Publish response
+may not fit. The Quickstarts durable store writes version 5 and still reads
+versions 1, 3 and 4.
+
 ### Behaviour changes in 2.1
 
 These changes come with the removals above and can affect code that already
@@ -620,6 +661,14 @@ uses the replacements:
   and reported as an event queue overflow, even when a queue holds fewer events
   than its revised queue size. Durable subscriptions are not limited. See
   [Server scalability](ServerScalability.md#configuration).
+- **Certificate downloads.** The certificate validator downloads missing issuer
+  certificates only if `CertificateValidationOptions.AllowCertificateDownload` is
+  `true`. This default now applies on .NET Framework as well. On .NET 10 and
+  later, HTTPS and WSS connections checked by the OPC UA certificate validator do
+  not download them during the TLS handshake either, regardless of that option.
+  Configure TLS peers to send their intermediate certificates, or add them to the
+  issuer store of the application or to a certificate store of the operating
+  system. See [Transports](Transports.md#security-configuration).
 - **Event filters of monitored items.** CreateMonitoredItems and
   ModifyMonitoredItems answer an invalid `EventFilter` with
   `Bad_MonitoredItemFilterInvalid` instead of `Bad_EventFilterInvalid`

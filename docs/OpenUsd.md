@@ -156,8 +156,11 @@ trusted, secured session. The connector verifies the peer identity, resolves the
 Object by namespace URI, and selects an attached, registered representation.
 Only static `Child` placements with root telemetry are supported. The connector
 does not import remote asset arcs, descendants, or dynamic placements. If the
-remote selector cannot be resolved, the connector logs that the remote component
-is `Unresolved` and leaves the layer unchanged.
+remote selector cannot be resolved or its assets fail verification, the connector
+logs the failure and continues with the other components. On the first live update
+after a reconnect, the connector checks the new session and channel against the
+original `ComponentServerUri` and the selected namespace mappings. If verification
+fails, it logs a warning and marks the prim inactive. Rejected values are discarded.
 
 ### Values cross the boundary as `Variant`
 
@@ -349,10 +352,15 @@ resolve a Descriptor, or prove wire admission.
 discovers `Server/OpenUSD/Representations`, subscribes, optionally fetches the served asset closure, and authors a live
 `live.usda` override layer. It is the end-to-end reference for the client library.
 
+Asset downloads require a trusted `Sign` or `SignAndEncrypt` channel. This applies
+to `--fetch-assets` and to `--view` without a local `--stage`. The examples use
+`--trust-server` to store the sample server's certificate on first use. Use this
+option only when you trust the endpoint, and omit it on subsequent runs.
+
 ```
 dotnet run --project tools/Opc.Ua.OpenUsd.Connector -- \
     --server opc.tcp://localhost:62830/MinimalRobotServer \
-    --fetch-assets ./stage --insecure --seconds 30
+    --fetch-assets ./stage --trust-server --seconds 30
 ```
 
 | Option | Meaning |
@@ -361,7 +369,7 @@ dotnet run --project tools/Opc.Ua.OpenUsd.Connector -- \
 | `--out <live.usda>` | Override layer to author. Defaults to `live.usda` in the working directory. |
 | `--seconds N` | Stop after `N` seconds instead of waiting for Ctrl+C. |
 | `--fetch-assets <dir>` | Download the served USD layer closure (§5.15) and compose a self-contained `stage.usda`. |
-| `--insecure` | Demo only: unsecured endpoint and blanket certificate acceptance. |
+| `--insecure` | Demo only: unsecured endpoint and blanket certificate acceptance. Cannot fetch assets or verify a served stage digest. |
 | `--trust-server` | Trust the `--server` certificate on first use and store it; endpoint security is selected as without the flag (signed at least). |
 | `--pki <dir>` | PKI root. Defaults to a stable per-user directory, so a trusted server stays trusted across runs. |
 | `--enable-commands` | Opt in to actuating `UsdToUaCommand` bindings (fail-closed by default). |
@@ -380,10 +388,10 @@ the stage being rendered, so the twin animates in one process:
 ```
 dotnet run --project tools/Opc.Ua.OpenUsd.Connector -- \
     --server opc.tcp://localhost:62830/MinimalRobotServer \
-    --insecure --view
+    --trust-server --view
 ```
 
-Without `--fetch-assets` or `--stage`, `--view` fetches the asset closure into a temporary directory, because a
+Without `--fetch-assets` or `--stage`, `--view` fetches the asset closure into a per-user cache, because a
 renderer needs geometry it can resolve. Closing the window stops the session; `--seconds` closes it automatically.
 
 For fetched stages, the connector resolves and writes structural component composition before the viewport opens.

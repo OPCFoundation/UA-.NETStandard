@@ -2,18 +2,36 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Samples;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Hosting;
 
 namespace Robotics
 {
+    /// <summary>
+    /// Registers the hosted cell stage for the robotics sample.
+    /// </summary>
+    public static class RobotOpenUsdHosting
+    {
+        /// <summary>
+        /// The cell, its robot and the attached tool.
+        /// </summary>
+        internal static SampleOpenUsdStage Stage { get; } = new("robots", "RobotCellStage",
+            [("Cell.usda", ["robot.usda"]), ("robot.usda", ["tool.usda"]), ("tool.usda", [])]);
+
+        /// <summary>
+        /// Adds the sample's Registry and hosted stage.
+        /// </summary>
+        public static IOpcUaServerBuilder AddRobotOpenUsd(this IOpcUaServerBuilder builder) =>
+            Stage.Register(builder);
+    }
+
     /// <summary>
     /// Wires the draft OPC UA — OpenUSD Bindings companion model onto the Robotics
     /// server: the well-known OpenUSD facility (stage + representation registries),
@@ -25,75 +43,12 @@ namespace Robotics
         private OpenUsdRootState? m_openUsdRoot;
         private OpenUsdStageState? m_cellStage;
 
-        private const string CellRootLayerIdentifier = "Cell.usda";
-
         private async ValueTask MaterialiseOpenUsdFacilityAsync(
             CancellationToken cancellationToken)
         {
-            try
-            {
-                (m_openUsdRoot, m_cellStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
-                    m_openUsdMounts, "robots", CellRootLayerIdentifier, LoadServedAssets(),
-                    [(CellRootLayerIdentifier, ["robot.usda"]), ("robot.usda", ["tool.usda"])],
-                    cancellationToken).ConfigureAwait(false);
-                m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
-            }
-            catch (Exception ex)
-            {
-                m_cellStage = null;
-                m_openUsdRoot = null;
-                m_logger.OpenUsdFacilityFailed(ex);
-            }
-        }
-
-        /// <summary>
-        /// Allows the sample's anonymous viewers to stream its bundled layers, without
-        /// enabling anonymous Call on other Objects or changing command permissions.
-        /// </summary>
-        private static void AllowReadOnlyAssetCalls(ArrayOf<OpenUsdAssetState> assets)
-        {
-            ArrayOf<RolePermissionType> permissions = ServerDefaultRolePermissions.AnonymousReadOnly;
-            foreach (RolePermissionType permission in permissions)
-            {
-                if (permission.RoleId == Opc.Ua.ObjectIds.WellKnownRole_Anonymous)
-                {
-                    permission.Permissions |= (uint)PermissionType.Call;
-                }
-            }
-
-            foreach (OpenUsdAssetState asset in assets)
-            {
-                asset.RolePermissions = permissions;
-                asset.Open!.RolePermissions = permissions;
-                asset.Read!.RolePermissions = permissions;
-                asset.Close!.RolePermissions = permissions;
-            }
-        }
-
-        /// <summary>
-        /// Loads the embedded artist-authored USD layers this server serves (spec §5.15).
-        /// </summary>
-        /// <returns></returns>
-        private static List<ServedAsset> LoadServedAssets()
-        {
-            return
-            [
-                new("Cell.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Cell.usda")),
-                new("robot.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("robot.usda")),
-                new("tool.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("tool.usda"))
-            ];
-        }
-
-        private static byte[] ReadEmbeddedAsset(string resourceName)
-        {
-            using Stream? s = typeof(RobotCell).Assembly.GetManifestResourceStream(resourceName);
-            if (s == null)
-            {
-                return [];
-            }
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
-            return ms.ToArray();
+            (m_openUsdRoot, m_cellStage) = await RobotOpenUsdHosting.Stage
+                .PublishAsync(m_openUsdMounts, cancellationToken).ConfigureAwait(false);
+            m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
         }
 
         /// <summary>
@@ -218,13 +173,5 @@ namespace Robotics
             Message = "Materialised OpenUSD facility (root {RootId}, RobotCellStage {StageId}).")]
         public static partial void MaterialisedOpenUsdFacility(
             this ILogger logger, NodeId rootId, NodeId stageId);
-
-        [LoggerMessage(EventId = MinimalRobotServerEventIds.OpenUsdRepresentation + 2,
-            Level = LogLevel.Error,
-            Message = "Failed to materialise the OpenUSD facility.")]
-        public static partial void OpenUsdFacilityFailed(
-            this ILogger logger,
-            Exception exception);
-
     }
 }

@@ -136,6 +136,9 @@ namespace Opc.Ua.Server
             m_indexRanges = null;
             m_methods = null;
             m_callCompletions = null;
+            m_retainedBytes = 0;
+            m_inlineCosts = null;
+            m_retainedReads = null;
 
             OperationBatch<TRequest, TResult>?[] pool = s_pool;
             uint start = (uint)Environment.CurrentManagedThreadId;
@@ -236,6 +239,95 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Bounds retained optional payloads across concurrently executing owners. Mandatory
+        /// results are budgeted separately so a later required value can displace an earlier one.
+        /// </summary>
+        internal bool TryRetain(long bytes, long limit)
+        {
+            long current = Volatile.Read(ref m_retainedBytes);
+            while (bytes <= limit - current)
+            {
+                long observed = Interlocked.CompareExchange(ref m_retainedBytes, current + bytes, current);
+                if (observed == current)
+                {
+                    return true;
+                }
+                current = observed;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The extra encoded bytes per optional read. A negative entry marks a payload already
+        /// omitted or a method projection already attempted during dispatch.
+        /// </summary>
+        internal long[]? InlineCosts => Volatile.Read(ref m_inlineCosts);
+
+        /// <summary>
+        /// Records the representation decision by index without retaining the node.
+        /// </summary>
+        internal void RecordInlineCost(int index, long cost)
+        {
+            long[]? costs = InlineCosts;
+            if (costs == null)
+            {
+                costs = new long[Requests.Count];
+                costs = Interlocked.CompareExchange(ref m_inlineCosts, costs, null) ?? costs;
+            }
+            costs[index] = cost;
+        }
+
+        /// <summary>
+        /// Keeps the least expensive optional reads across all owners. An evicted value
+        /// cannot re-enter the cheapest prefix when later results consume more space.
+        /// </summary>
+        internal void RetainRead(DataValue[] values, int index, long cost, long limit)
+        {
+            if (cost > limit)
+            {
+                values[index] = ResponseSizeEstimator.OmitInlineValue(values[index]);
+                RecordInlineCost(index, -1);
+                return;
+            }
+            ReadRetention? retention = Volatile.Read(ref m_retainedReads);
+            if (retention == null)
+            {
+                retention = new ReadRetention();
+                retention = Interlocked.CompareExchange(ref m_retainedReads, retention, null) ?? retention;
+            }
+            retention.Add(this, values, index, cost, limit);
+        }
+
+        /// <summary>
+        /// Serializes only optional-read accounting. No application code runs under this lock.
+        /// </summary>
+        private sealed class ReadRetention
+        {
+            public void Add(
+                OperationBatch<TRequest, TResult> batch, DataValue[] values, int index, long cost, long limit)
+            {
+                lock (m_gate)
+                {
+                    batch.RecordInlineCost(index, cost);
+                    m_total += cost;
+                    m_costs.Add((cost, index));
+                    while (m_total > limit)
+                    {
+                        (long largest, int position) = m_costs.Max;
+                        m_costs.Remove((largest, position));
+                        m_total -= largest;
+                        values[position] = ResponseSizeEstimator.OmitInlineValue(values[position]);
+                        batch.RecordInlineCost(position, -1);
+                    }
+                }
+            }
+
+            private readonly Lock m_gate = new();
+            private readonly SortedSet<(long Cost, int Index)> m_costs = [];
+            private long m_total;
+        }
+
+        /// <summary>
         /// Gets the handle of an operation.
         /// </summary>
         /// <param name="index">The index of the operation in the request.</param>
@@ -291,5 +383,8 @@ namespace Opc.Ua.Server
         private NumericRange[]? m_indexRanges;
         private MethodState?[]? m_methods;
         private Action<bool>?[]? m_callCompletions;
+        private long m_retainedBytes;
+        private long[]? m_inlineCosts;
+        private ReadRetention? m_retainedReads;
     }
 }

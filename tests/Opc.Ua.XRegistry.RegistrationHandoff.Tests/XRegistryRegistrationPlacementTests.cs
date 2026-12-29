@@ -91,6 +91,40 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
         }
 
         /// <summary>
+        /// Adding a sibling must not enumerate descendants of any previously published Version.
+        /// </summary>
+        [Test]
+        public async Task AddingResourcesDoesNotRevisitPublishedVersions()
+        {
+            using RegistrationOwner manager = CreateOwner();
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            (GroupState group, _) = await CreatePumpAsync(manager).ConfigureAwait(false);
+            var call = new NodeCallbackContext(manager.SystemContext);
+            int visits = 0;
+            int revisits = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                int before = visits;
+                CreateResourceMethodStateResult created = await CreateResourceAsync(group, call, $"Pump{i}", "v1")
+                    .ConfigureAwait(false);
+                Assert.That(created.ServiceResult, Is.EqualTo(ServiceResult.Good));
+                revisits += visits - before;
+                var version = (ResourceState)manager.Find(created.ResourceNodeId)!;
+                ushort ns = version.NodeId.NamespaceIndex;
+                var probe = new EnumerationProbe(version, () => visits++)
+                {
+                    NodeId = new NodeId($"Probe{i}", ns),
+                    BrowseName = new QualifiedName("Probe", ns),
+                    ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                    TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
+                };
+                version.AddChild(probe);
+                await manager.AddressSpace.AddNodeAsync(probe).ConfigureAwait(false);
+            }
+            Assert.That(revisits, Is.Zero);
+        }
+
+        /// <summary>
         /// Invalid exact identifiers and foreign Group ownership cannot create a logical node.
         /// </summary>
         [Test]
@@ -199,6 +233,15 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             var children = new List<BaseInstanceState>();
             parent.GetChildren(context, children);
             return children;
+        }
+
+        private sealed class EnumerationProbe(NodeState parent, Action onEnumerated) : BaseObjectState(parent)
+        {
+            public override void GetChildren(ISystemContext context, IList<BaseInstanceState> children)
+            {
+                onEnumerated();
+                base.GetChildren(context, children);
+            }
         }
 
         private sealed class RegistrationOwner(IServerInternal server, XRegistryServerOptions options)

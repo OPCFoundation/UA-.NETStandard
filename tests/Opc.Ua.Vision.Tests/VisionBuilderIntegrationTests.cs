@@ -638,6 +638,9 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(clip.LatestClip!.StatusCode, Is.EqualTo(status));
                 Assert.That(clip.LatestClipMetadata!.StatusCode, Is.EqualTo(StatusCodes.BadNoDataAvailable));
                 Assert.That(clip.LatestClipEnvelope?.StatusCode, Is.EqualTo(status));
+                Assert.That(clip.LatestClip.OmitValueOnResponseOverflow, Is.True);
+                Assert.That(clip.LatestClipEnvelope!.OmitValueOnResponseOverflow, Is.True);
+                Assert.That(clip.LatestClipMetadata.OmitValueOnResponseOverflow, Is.False);
             });
         }
 

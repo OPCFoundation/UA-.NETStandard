@@ -116,7 +116,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 "#usda 1.0\n\ndef Xform \"World\"\n{\n    def Xform \"Target\"\n    {\n    }\n}\n");
             DateTime time = new(2026, 10, 19, 12, 0, 0, DateTimeKind.Utc);
             await using var hosted = new StagedOpenUsdHost([new HostedStage("initial.usda",
-                [new ServedAsset("initial.usda", OpenUsdAssetKindEnum.RootLayer, initialStage)])]);
+                [new ServedAsset("initial.usda", OpenUsdAssetKindEnum.RootLayer, ByteString.From(initialStage))])]);
             hosted.ConfigureRepresentation = (context, rep, stage) =>
                 ConfigureHostedViewport(context, rep, stage, hosted, time);
             await hosted.StartAsync().ConfigureAwait(false);

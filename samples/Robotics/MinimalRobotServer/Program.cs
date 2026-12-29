@@ -80,6 +80,7 @@ IPositioningServerBuilder positioning = builder.Services
             }
             o.EndpointUrls.Add(new UriBuilder("opc.tcp", host, port, "/MinimalRobotServer").Uri.AbsoluteUri);
         })
+    .AddRobotOpenUsd()
     .AddRobotics()
     .AddRoboticsModel<OpenUsdModelProvider>()
     .AddRoboticsModel<RslModelProvider>()
