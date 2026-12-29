@@ -4,10 +4,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Identity;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
 
@@ -1653,9 +1656,117 @@ namespace Opc.Ua.Server.Tests
             Assert.That(created.Result.Session.Activated, Is.True);
         }
 
+        /// <summary>
+        /// With mutual TLS a client is its certificate, with and without a Session and from
+        /// any address: attempts with one of the two sign-ins count for the other.
+        /// </summary>
+        [Test]
+        public async Task LockoutIsSharedBySessionsAndBasicCredentialsWithMutualTlsAsync([Values] bool sessionFirst)
+        {
+            EndpointDescription endpoint = CreateEndpoint(
+                MessageSecurityMode.None, includeUserName: true, SecurityPolicies.None);
+            endpoint.EndpointUrl = "https://localhost:4843/SessionSecurity";
+            using SecuritySessionManager manager = CreateManager(
+                maxFailedAuthenticationAttempts: 2, httpsMutualTls: true);
+            manager.SessionlessInvocation = new SessionlessInvocationOptions { AcceptBasicAuthentication = true };
+            m_server.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry(
+                new UserNamePasswordAuthenticator((token, _) =>
+                    Encoding.UTF8.GetString(token.DecryptedPassword!) == "password"
+                        ? new ValueTask<IUserIdentity>(new UserIdentity(token))
+                        : throw new ServiceResultException(StatusCodes.BadUserAccessDenied))));
+            byte peers = 0;
+            CreateSessionResult created = await manager.CreateSessionAsync(
+                new OperationContext(
+                    new RequestHeader(),
+                    Channel(m_clientCertificate),
+                    RequestType.CreateSession,
+                    RequestLifetime.None),
+                m_serverCertificate, "MutualTls", default,
+                new ApplicationDescription
+                {
+                    ApplicationUri = "urn:test:session-security-client",
+                    ApplicationType = ApplicationType.Client
+                },
+                endpoint.EndpointUrl, null, [], 60_000, 64 * 1024, default).ConfigureAwait(false);
+            Assert.That(created.Session.ClientCertificate, Is.Null);
+
+            for (int ii = 0; ii < 2; ii++)
+            {
+                await SignInAsync(sessionFirst, valid: false).ConfigureAwait(false);
+            }
+
+            foreach (bool session in new[] { true, false })
+            {
+                ServiceResultException? locked = await Assert.ThrowsAsync<ServiceResultException>(
+                    () => SignInAsync(session, valid: true));
+                Assert.That(locked!.Message, Does.Contain("Too many failed authentication attempts"));
+            }
+            await BasicAsync(m_otherClientCertificate, valid: true).ConfigureAwait(false);
+
+            manager.ClearAuthenticationLockouts();
+            await SignInAsync(session: true, valid: true).ConfigureAwait(false);
+            await SignInAsync(session: false, valid: true).ConfigureAwait(false);
+
+            async Task SignInAsync(bool session, bool valid)
+            {
+                try
+                {
+                    await (session ? ActivateAsync(valid) : BasicAsync(m_clientCertificate, valid))
+                        .ConfigureAwait(false);
+                    Assert.That(valid, Is.True);
+                }
+                catch (ServiceResultException e) when (!valid)
+                {
+                    Assert.That(e.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                }
+            }
+
+            async Task ActivateAsync(bool valid)
+            {
+                if (!valid)
+                {
+                    manager.FailNextAuthentication(new ServiceResultException(StatusCodes.BadUserAccessDenied));
+                }
+                await manager.ActivateSessionAsync(
+                    new OperationContext(
+                        new RequestHeader(),
+                        Channel(m_clientCertificate),
+                        RequestType.ActivateSession,
+                        RequestLifetime.None),
+                    created.AuthenticationToken, null, CreateUserNameToken("alice"), null, [], default)
+                    .ConfigureAwait(false);
+            }
+
+            async Task BasicAsync(Certificate certificate, bool valid)
+            {
+                using OperationContext context = await manager.ValidateRequestAsync(
+                    new RequestHeader(),
+                    Channel(certificate, valid ? "password" : "wrong"),
+                    RequestType.Read,
+                    RequestLifetime.None).ConfigureAwait(false);
+            }
+
+            SecureChannelContext Channel(Certificate certificate, string? password = null)
+            {
+                return new SecureChannelContext(
+                    "https",
+                    endpoint,
+                    RequestEncoding.Json,
+                    certificate.RawData,
+                    m_serverCertificate.RawData,
+                    peerAddress: new IPAddress([192, 0, 2, ++peers]))
+                {
+                    BasicCredentials = password == null
+                        ? null
+                        : new UserNameIdentityTokenHandler("alice", Encoding.UTF8.GetBytes(password))
+                };
+            }
+        }
+
         private SecuritySessionManager CreateManager(
             Func<IUserIdentityTokenHandler, string>? canonicalize = null,
-            int maxFailedAuthenticationAttempts = 0)
+            int maxFailedAuthenticationAttempts = 0,
+            bool httpsMutualTls = false)
         {
             var configuration = new ApplicationConfiguration
             {
@@ -1665,6 +1776,7 @@ namespace Opc.Ua.Server.Tests
                     MaxSessionTimeout = 60_000,
                     MaxSessionCount = 20,
                     MaxFailedAuthenticationAttempts = maxFailedAuthenticationAttempts,
+                    HttpsMutualTls = httpsMutualTls,
                     MaxRequestAge = 60_000,
                     MaxBrowseContinuationPoints = 10,
                     MaxHistoryContinuationPoints = 10

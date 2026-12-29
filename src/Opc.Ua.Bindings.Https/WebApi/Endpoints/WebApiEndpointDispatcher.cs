@@ -162,7 +162,8 @@ namespace Opc.Ua.Bindings.WebApi.Endpoints
                 ClientCertificate = context.Connection.ClientCertificate?.RawData,
                 ServerCertificate = null,
                 PeerAddress = context.Connection.RemoteIpAddress,
-                Identity = identityProvider?.Resolve(context)
+                Identity = identityProvider?.Resolve(context),
+                LocaleIds = HttpsRequestHeaders.GetLocaleIds(request)
             };
 
             IServiceResponse dispatched = await server

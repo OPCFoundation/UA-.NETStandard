@@ -1102,6 +1102,7 @@ Per-call validation behaviour can be overridden via
 | `RejectUnknownRevocationStatus` | Override the global revocation-unknown rejection policy. |
 | `MinimumCertificateKeySize` | Override the minimum acceptable RSA key size. |
 | `AutoAcceptUntrustedCertificates` | Override the global auto-accept policy. |
+| `AllowCertificateDownload` | Allow the platform to download missing issuer certificates while it builds the chain (default `false`, on every target framework). Does not control TLS handshakes. |
 | `AcceptError` | `Func<Certificate, ServiceResult, bool>` — invoked for each suppressible error encountered. Returning `true` accepts the specific error and validation continues. Structured replacement for the legacy `CertificateValidator.CertificateValidation += handler` + mutable `e.Accept = true` pattern. |
 
 ### ICertificateLifecycle
