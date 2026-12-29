@@ -222,11 +222,7 @@ namespace Opc.Ua.AI.Tests
             CallMethodResult completed = CreateIncompatibleUsageResult();
             List<CallMethodRequest> calls = SetupCallResults(
                 harness, CallResult(StatusCodes.BadMethodInvalid), completed);
-            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(async () =>
-                await harness.Client.Deployment(harness.DeploymentNodeId)
-                    .InvokeAsync(ByteString.Empty, "application/json", [], 10).ConfigureAwait(false))
-                .ConfigureAwait(false);
-            Assert.That(failure!.Response.Results[0], Is.SameAs(completed));
+            await AssertInvokeProjectionFailsAsync(harness, completed).ConfigureAwait(false);
             AssertInvokeRouting(harness, calls, translations: 1, instanceMethodId: method);
         }
 
@@ -634,12 +630,13 @@ namespace Opc.Ua.AI.Tests
             var harness = new AISessionHarness();
             NodeId instanceMethodId = new(4700u, 3);
             harness.AddChild(harness.DeploymentNodeId, BrowseNames.Invoke, instanceMethodId);
+            CallMethodResult completed = CallResult(StatusCodes.Good, []);
             List<CallMethodRequest> calls = SetupCallResults(
                 harness,
                 CallResult(StatusCodes.BadMethodInvalid),
-                CallResult(StatusCodes.Good, []));
+                completed);
 
-            await AssertInvokeFailsAsync(harness, StatusCodes.BadUnexpectedError).ConfigureAwait(false);
+            await AssertInvokeProjectionFailsAsync(harness, completed).ConfigureAwait(false);
 
             AssertInvokeRouting(harness, calls, translations: 1, instanceMethodId: instanceMethodId);
         }
@@ -648,23 +645,22 @@ namespace Opc.Ua.AI.Tests
         public async Task InvokeAsyncLegacyNineOutputsThrowsBadUnexpectedErrorAsync()
         {
             var harness = new AISessionHarness();
-            List<CallMethodRequest> calls = SetupCallResults(
-                harness,
-                CallResult(
-                    StatusCodes.Good,
-                    [
-                        Variant.From(ByteString.From([1, 2, 3])),
-                        Variant.From("application/json"),
-                        Variant.From(new NodeId(4501u, 3)),
-                        Variant.FromStructure(new UsageDataType { InputUnits = 23, OutputUnits = 11, TotalUnits = 34 }),
-                        Variant.From((int)FinishReasonEnum.Filtered),
-                        Variant.FromStructure(ArrayOf<SafetyAssessmentDataType>.Empty),
-                        Variant.From(0.25),
-                        Variant.From(true),
-                        Variant.From(new NodeId(4502u, 3))
-                    ]));
+            CallMethodResult completed = CallResult(
+                StatusCodes.Good,
+                [
+                    Variant.From(ByteString.From([1, 2, 3])),
+                    Variant.From("application/json"),
+                    Variant.From(new NodeId(4501u, 3)),
+                    Variant.FromStructure(new UsageDataType { InputUnits = 23, OutputUnits = 11, TotalUnits = 34 }),
+                    Variant.From((int)FinishReasonEnum.Filtered),
+                    Variant.FromStructure(ArrayOf<SafetyAssessmentDataType>.Empty),
+                    Variant.From(0.25),
+                    Variant.From(true),
+                    Variant.From(new NodeId(4502u, 3))
+                ]);
+            List<CallMethodRequest> calls = SetupCallResults(harness, completed);
 
-            await AssertInvokeFailsAsync(harness, StatusCodes.BadUnexpectedError).ConfigureAwait(false);
+            await AssertInvokeProjectionFailsAsync(harness, completed).ConfigureAwait(false);
 
             AssertInvokeRouting(harness, calls);
         }
@@ -737,13 +733,26 @@ namespace Opc.Ua.AI.Tests
                     identity,
                     Variant.From(false),
                     Variant.From(timestamp),
-                    usage.IsNull ? Variant.FromStructure(new UsageDataType()) : usage,
+                    usage.IsNull
+                        ? Variant.FromStructure(
+                            new UsageDataType { InputUnits = 23, OutputUnits = 11, TotalUnits = 34 })
+                        : usage,
                     Variant.From((int)FinishReasonEnum.Filtered),
                     Variant.FromStructure(ArrayOf<SafetyAssessmentDataType>.Empty),
                     Variant.From(0.25),
                     Variant.From(true),
                     Variant.From(new NodeId(4502u, 3))
                 ]);
+        }
+
+        private static async Task AssertInvokeProjectionFailsAsync(AISessionHarness harness, CallMethodResult completed)
+        {
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(async () =>
+                await harness.Client.Deployment(harness.DeploymentNodeId)
+                    .InvokeAsync(ByteString.From([9]), "application/json", [], 5.0).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(failure.Response.Results[0], Is.SameAs(completed));
         }
 
         private static async Task AssertInvokeFailsAsync(AISessionHarness harness, StatusCode status)

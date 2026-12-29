@@ -88,7 +88,7 @@ namespace Opc.Ua.Robotics.Tests
             using TransportHarness owner = TransportHarness.Create(SubmitAccepted("id", node));
             if (mission)
             {
-                owner.SetupChildValue("Mission", new MissionDataType { MissionId = "id" });
+                owner.SetupMission(new MissionDataType { MissionId = "id" }, ["entry"]);
             }
             else
             {
@@ -106,6 +106,7 @@ namespace Opc.Ua.Robotics.Tests
                     .ConfigureAwait(false);
                 Assert.That(handle.Current.MissionNode, Is.EqualTo(node));
                 Assert.That(handle.Current.Mission.MissionId, Is.EqualTo("id"));
+                Assert.That(handle.Current.ActiveStepIds.ToArray(), Is.EqualTo((string[])["entry"]));
                 MissionUpdateOutcome update = await controller.UpdateMissionAsync("id", 7, []).ConfigureAwait(false);
                 Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Outdated));
             }
@@ -140,8 +141,8 @@ namespace Opc.Ua.Robotics.Tests
             using TransportHarness second = TransportHarness.Create([Variant.From(true)]);
             if (mission)
             {
-                first.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 1 });
-                second.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 2 });
+                first.SetupMission(new MissionDataType { MissionUpdateId = 1 }, ["first"]);
+                second.SetupMission(new MissionDataType { MissionUpdateId = 2 }, ["second"]);
             }
             else
             {
@@ -164,9 +165,11 @@ namespace Opc.Ua.Robotics.Tests
                     ? await controller.SubmitAndTrackMissionAsync(new MissionDataType()).ConfigureAwait(false)
                     : await controller.TrackMissionAsync("id", node).ConfigureAwait(false);
                 Assert.That(handle.Current.Mission.MissionUpdateId, Is.EqualTo(1));
+                Assert.That(handle.Current.ActiveStepIds.ToArray(), Is.EqualTo((string[])["first"]));
                 active = second.Session.Object;
                 MissionWaitResult wait = await handle.WaitForCompletionAsync(TimeSpan.Zero).ConfigureAwait(false);
                 Assert.That(wait.Current.Mission.MissionUpdateId, Is.EqualTo(2));
+                Assert.That(wait.Current.ActiveStepIds.ToArray(), Is.EqualTo((string[])["second"]));
                 IntentCommandOutcome cancel = await handle.CancelAsync(StopModeEnum.QuickStop).ConfigureAwait(false);
                 Assert.That(cancel.Accepted, Is.True);
                 AssertMethod(second.SingleCall(), second.MethodNode(RiMethodIds.IntentControllerType_CancelMission), 2);
@@ -755,19 +758,33 @@ namespace Opc.Ua.Robotics.Tests
                 return BrowsePaths[0];
             }
 
+            public void SetupMission(MissionDataType mission, ArrayOf<string> activeStepIds)
+            {
+                SetupChildValue("Mission", mission);
+                SetupChild("ActiveStepIds", Variant.From(activeStepIds));
+            }
+
             public void SetupChildValue(string name, IEncodeable value)
             {
-                NodeId child = new(name, 2);
                 Session
                     .Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
                         It.IsAny<RequestHeader>(),
                         It.IsAny<ArrayOf<BrowsePath>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<RequestHeader, ArrayOf<BrowsePath>, CancellationToken>((_, paths, _) =>
-                        new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
-                            paths[0].RelativePath.Elements[0].TargetName.Name == name
-                                ? CreateTranslateResponse(new BrowsePathTarget { TargetId = new ExpandedNodeId(child) })
-                                : CreateTranslateMissResponse()));
+                    .Returns(new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(CreateTranslateMissResponse()));
+                SetupChild(name, Variant.FromStructure(value));
+            }
+
+            private void SetupChild(string name, Variant value)
+            {
+                NodeId child = new(name, 2);
+                Session
+                    .Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                        It.IsAny<RequestHeader>(),
+                        It.Is<ArrayOf<BrowsePath>>(paths => paths[0].RelativePath.Elements[0].TargetName.Name == name),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
+                        CreateTranslateResponse(new BrowsePathTarget { TargetId = new ExpandedNodeId(child) })));
                 Session.Setup(s => s.ReadAsync(
                     It.IsAny<RequestHeader>(),
                     It.IsAny<double>(),
@@ -776,7 +793,7 @@ namespace Opc.Ua.Robotics.Tests
                     It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ReadResponse>(new ReadResponse
                     {
-                        Results = [new DataValue(Variant.FromStructure(value))]
+                        Results = [new DataValue(value)]
                     }));
             }
 

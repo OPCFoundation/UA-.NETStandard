@@ -220,7 +220,7 @@ namespace Opc.Ua.AI.Server
         /// </remarks>
         private NodeId RefType(ExpandedNodeId referenceTypeId)
         {
-            return ExpandedNodeId.ToNodeId(referenceTypeId, Server.NamespaceUris);
+            return ExpandedNodeId.ToNodeId(referenceTypeId, Context.NamespaceUris);
         }
 
         private DeploymentState CreateDeployment(

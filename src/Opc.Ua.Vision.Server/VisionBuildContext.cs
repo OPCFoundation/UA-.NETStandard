@@ -172,8 +172,9 @@ namespace Opc.Ua.Vision.Server
             {
                 if (Manager.FindPredefinedNode<CoordinateFrameState>(frameId) != null)
                 {
-                    await Manager.AddReferenceFromNodeAsync(
-                        sensor, frameId, referenceTypeId, isInverse: true, cancellationToken).ConfigureAwait(false);
+                    await Manager.AddressSpace.AddReferenceAsync(
+                        frameId, referenceTypeId, isInverse: true, sensor.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
             m_pendingMounts.Clear();
