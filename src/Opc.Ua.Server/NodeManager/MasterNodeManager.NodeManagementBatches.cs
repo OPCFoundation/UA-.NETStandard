@@ -498,8 +498,9 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <param name="ownerTimeout">
         /// The time each owner has for its changes instead of <paramref name="cancellationToken"/>,
-        /// or <c>null</c> for no limit. An owner that exceeds it fails its own changes only; the
-        /// remaining owners are still called.
+        /// or <c>null</c> for no limit. An owner that exceeds it fails its own changes only. The
+        /// remaining owners are called even when it ignores the cancellation; the method returns
+        /// when every call has ended.
         /// </param>
         /// <returns>
         /// The cancellation of the request, or <c>null</c>. An owner can report the result of every
@@ -522,6 +523,7 @@ namespace Opc.Ua.Server
 
             var owners = OwnerPartition.Create(changes.Count);
             TOperation[]? operations = null;
+            List<(IAsyncNodeManager Owner, Task Running)>? late = null;
             try
             {
                 for (int ii = 0; ii < changes.Count; ii++)
@@ -545,8 +547,26 @@ namespace Opc.Ua.Server
                         try
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            await InvokeOwnerAsync(owner, new ReadOnlyMemory<TOperation>(
-                                operations, owners.GetStart(group), owners.GetLength(group))).ConfigureAwait(false);
+                            ValueTask call = InvokeOwnerAsync(owner, new ReadOnlyMemory<TOperation>(
+                                operations, owners.GetStart(group), owners.GetLength(group)));
+                            if (ownerTimeout is { } limit && !call.IsCompleted)
+                            {
+                                Task running = call.AsTask();
+                                try
+                                {
+                                    await running.WaitAsync(limit, GetClock()).ConfigureAwait(false);
+                                }
+                                catch (TimeoutException)
+                                {
+                                    // the owner ignores its cancellation: the next owners do not wait for it.
+                                    (late ??= []).Add((owner, running));
+                                    continue;
+                                }
+                            }
+                            else
+                            {
+                                await call.ConfigureAwait(false);
+                            }
 
                             // the owner can return normally although the request was cancelled meanwhile.
                             cancellationToken.ThrowIfCancellationRequested();
@@ -565,12 +585,22 @@ namespace Opc.Ua.Server
                     }
                     if (failure != null)
                     {
-                        foreach (NodeManagementChange<TItem> change in changes)
+                        Fail(owner, failure);
+                    }
+                }
+
+                if (late != null)
+                {
+                    // the request keeps the operations and its node managers until these calls end.
+                    foreach ((IAsyncNodeManager owner, Task running) in late)
+                    {
+                        try
                         {
-                            if (ReferenceEquals(change.Owner, owner) && !change.HasOutcome)
-                            {
-                                change.SetException(failure);
-                            }
+                            await running.ConfigureAwait(false);
+                        }
+                        catch (Exception exception) when (exception is not OutOfMemoryException)
+                        {
+                            Fail(owner, exception);
                         }
                     }
                 }
@@ -578,8 +608,27 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                OwnerPartition.ReturnOperations(operations);
+                if (late == null)
+                {
+                    OwnerPartition.ReturnOperations(operations);
+                }
                 owners.Return();
+            }
+
+            TimeProvider GetClock()
+            {
+                return (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            }
+
+            void Fail(IAsyncNodeManager owner, Exception failure)
+            {
+                foreach (NodeManagementChange<TItem> change in changes)
+                {
+                    if (ReferenceEquals(change.Owner, owner) && !change.HasOutcome)
+                    {
+                        change.SetException(failure);
+                    }
+                }
             }
 
             async ValueTask InvokeOwnerAsync(IAsyncNodeManager owner, ReadOnlyMemory<TOperation> slice)
@@ -590,8 +639,7 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                TimeProvider clock = (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
-                using CancellationTokenSource timeout = clock.CreateCancellationTokenSource(limit);
+                using CancellationTokenSource timeout = GetClock().CreateCancellationTokenSource(limit);
                 await InvokeSliceAsync(owner, slice, timeout.Token).ConfigureAwait(false);
                 timeout.Token.ThrowIfCancellationRequested();
             }

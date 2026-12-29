@@ -208,6 +208,57 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        [CancelAfter(60000)]
+        public async Task RollbackThatIgnoresItsCancellationDoesNotBlockTheNextOwnerAsync(
+            [Values] bool delete, [Values] bool fails, CancellationToken ct)
+        {
+            var clock = new FakeTimeProvider();
+            using var harness = new Harness(timeProvider: clock);
+            harness.AllowNodeManagement();
+            harness.C.FailAt = "object-bad";
+            string undo = delete ? "AddReferences" : "DeleteReferences";
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            harness.A.BeforeService = () => harness.A.Calls(undo).Length == 0 ? Task.CompletedTask : release.Task;
+            NodeId[] sources = [harness.A.Node("object-1"), harness.B.Node("object-1")];
+            NodeId[] targets = [harness.C.Node("object-bad"), harness.C.Node("object-bad")];
+
+            Task<ArrayOf<StatusCode>> request = delete
+                ? harness.DeleteReferencesAsync(sources.Zip(targets, Harness.DeleteReference).ToArray())
+                : harness.AddReferencesAsync(sources.Zip(targets, Harness.AddReference).ToArray());
+            try
+            {
+                while (harness.B.Calls(undo).Length == 0)
+                {
+                    clock.Advance(TimeSpan.FromMinutes(1));
+                    await Task.Delay(10, ct).ConfigureAwait(false);
+                }
+
+                // the request holds the operations and the node managers until the call ends.
+                await Task.Delay(50, ct).ConfigureAwait(false);
+                Assert.That(request.IsCompleted, Is.False);
+            }
+            finally
+            {
+                if (fails)
+                {
+                    release.SetException(new InvalidOperationException("Rollback failed."));
+                }
+                else
+                {
+                    release.SetResult(true);
+                }
+            }
+
+            ArrayOf<StatusCode> results = await request.ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results), Is.All.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(harness.A.Calls(undo), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.B.Calls(undo), Is.EqualTo(new[] { new[] { 1 } }));
+            });
+        }
+
+        [Test]
         public async Task ReferencesThatDependOnEachOtherAreChangedInRequestOrderAsync()
         {
             using var harness = new Harness();
