@@ -43,24 +43,55 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates the change that subscribes an existing item of one notifier again, at the source
-        /// the item has now. The change notices when the item moves to another source.
+        /// Creates the change of an item of one notifier at the source the item has now. The change
+        /// notices when the item moves to another source.
         /// </summary>
         /// <param name="index">The index of the operation in the request.</param>
+        /// <param name="subscriptionId">The subscription that owns the monitored item.</param>
         /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="unsubscribe">Whether to stop reporting the events.</param>
         /// <returns>The change, or <c>null</c> when the item has no source.</returns>
-        public static EventSubscriptionChange? Resubscribe(int index, IEventMonitoredItem monitoredItem)
+        public static EventSubscriptionChange? AtCurrentSource(
+            int index,
+            uint subscriptionId,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe)
         {
-            // read first: a source that is bound after it makes the change outdated.
-            long sourceRevision = GetSourceRevision(monitoredItem);
-            if (monitoredItem.NodeManager is not { } owner || monitoredItem.ManagerHandle is not { } handle)
+            var source = EventItemSource.Capture(monitoredItem);
+            if (source.Owner is not { } owner || source.Handle is not { } handle)
             {
                 return null;
             }
             return new EventSubscriptionChange(
-                index, owner, handle, monitoredItem.SubscriptionId, monitoredItem, unsubscribe: false)
+                index, owner, handle, subscriptionId, monitoredItem, unsubscribe)
             {
-                m_sourceRevision = sourceRevision
+                m_source = source
+            };
+        }
+
+        /// <summary>
+        /// Creates the change that subscribes a new item to the notifier it was routed to. The
+        /// change notices when the item moved to another source.
+        /// </summary>
+        /// <param name="index">The index of the operation in the request.</param>
+        /// <param name="owner">The node manager of the notifier.</param>
+        /// <param name="handle">The notifier.</param>
+        /// <param name="subscriptionId">The subscription that owns the monitored item.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        public static EventSubscriptionChange AtRoutedSource(
+            int index,
+            IAsyncNodeManager owner,
+            NodeHandle handle,
+            uint subscriptionId,
+            IEventMonitoredItem monitoredItem)
+        {
+            return new EventSubscriptionChange(
+                index, owner, handle, subscriptionId, monitoredItem, unsubscribe: false)
+            {
+                // only the items of the server can be bound to another source.
+                m_source = MonitoredItemBinding.Find(monitoredItem) is { } binding
+                    ? new EventItemSource(owner, handle, binding.SourceRevision)
+                    : null
             };
         }
 
@@ -111,12 +142,9 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Whether the monitored item still has the source the change was created for. Always
-        /// <c>true</c> for a change that was not created by <see cref="Resubscribe"/>.
+        /// <c>true</c> for a change without a tracked source.
         /// </summary>
-        public bool IsSourceCurrent => m_sourceRevision is not { } sourceRevision ||
-            (ReferenceEquals(MonitoredItem.NodeManager, Owner) &&
-                ReferenceEquals(MonitoredItem.ManagerHandle, Handle) &&
-                GetSourceRevision(MonitoredItem) == sourceRevision);
+        public bool IsSourceCurrent => m_source is not { } source || source.IsCurrent(MonitoredItem);
 
         /// <summary>
         /// Whether the node manager reported a result.
@@ -177,15 +205,7 @@ namespace Opc.Ua.Server
             return change.Result;
         }
 
-        /// <summary>
-        /// Gets the revision of the source of an item; an item of another implementation has none.
-        /// </summary>
-        private static long GetSourceRevision(IEventMonitoredItem monitoredItem)
-        {
-            return MonitoredItemBinding.Find(monitoredItem)?.SourceRevision ?? 0;
-        }
-
         private ServiceResult? m_result;
-        private long? m_sourceRevision;
+        private EventItemSource? m_source;
     }
 }

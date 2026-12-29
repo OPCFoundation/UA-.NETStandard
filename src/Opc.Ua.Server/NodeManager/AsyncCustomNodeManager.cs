@@ -10025,7 +10025,7 @@ namespace Opc.Ua.Server
                     {
                         foreach (NodeState root in RootNotifiers.Values)
                         {
-                            nodesToRefresh.Add((root, FindRefreshNotifier(root, monitoredItem)));
+                            nodesToRefresh.Add((root, FindRefreshNotifier(root, monitoredItem, monitoredItem.ManagerHandle)));
                         }
                     }
                     else
@@ -10039,7 +10039,7 @@ namespace Opc.Ua.Server
                         // get the refresh events.
                         if (operation.Handle is { } handle)
                         {
-                            nodesToRefresh.Add((handle.Node, FindRefreshNotifier(handle.Node, monitoredItem)));
+                            nodesToRefresh.Add((handle.Node, FindRefreshNotifier(handle.Node, monitoredItem, handle)));
                         }
                     }
                 }
@@ -10076,9 +10076,12 @@ namespace Opc.Ua.Server
         /// on that notifier (as <see cref="IMonitoredItemManager.SubscribeToEvents"/> makes it
         /// for a Server subscription), else the notifier its handle links, else null.
         /// </summary>
-        private MonitoredNode2? FindRefreshNotifier(NodeState node, IEventMonitoredItem monitoredItem)
+        private MonitoredNode2? FindRefreshNotifier(
+            NodeState node,
+            IEventMonitoredItem monitoredItem,
+            NodeHandle? handle)
         {
-            return FindEventNotifier(node.NodeId, monitoredItem.Id) ?? monitoredItem.ManagerHandle?.MonitoredNode;
+            return FindEventNotifier(node.NodeId, monitoredItem.Id) ?? handle?.MonitoredNode;
         }
 
         /// <summary>

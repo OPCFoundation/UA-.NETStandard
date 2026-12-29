@@ -15,12 +15,23 @@ namespace Opc.Ua.Server
     public readonly struct ConditionRefreshOperation
     {
         /// <summary>
-        /// Creates the operation of one monitored item.
+        /// Creates the operation of one monitored item at the notifier it has now.
         /// </summary>
         /// <param name="monitoredItem">The monitored item to refresh.</param>
         internal ConditionRefreshOperation(IEventMonitoredItem monitoredItem)
+            : this(monitoredItem, monitoredItem.ManagerHandle)
+        {
+        }
+
+        /// <summary>
+        /// Creates the operation of one monitored item at the notifier it was routed by.
+        /// </summary>
+        /// <param name="monitoredItem">The monitored item to refresh.</param>
+        /// <param name="handle">The handle of the notifier; ignored for an all-events item.</param>
+        internal ConditionRefreshOperation(IEventMonitoredItem monitoredItem, NodeHandle? handle)
         {
             MonitoredItem = monitoredItem;
+            Handle = monitoredItem.MonitoringAllEvents ? null : handle;
         }
 
         /// <summary>
@@ -37,6 +48,6 @@ namespace Opc.Ua.Server
         /// The handle of the notifier whose conditions to refresh, or <c>null</c> for all event
         /// sources of the node manager.
         /// </summary>
-        public NodeHandle? Handle => IsAllEvents ? null : MonitoredItem.ManagerHandle;
+        public NodeHandle? Handle { get; }
     }
 }

@@ -22,6 +22,41 @@ namespace Opc.Ua.Server
         {
             using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             IAsyncNodeManager[] activeNodeManagers = [.. GetRouting(context).VisibleNodeManagers];
+            IList<IEventMonitoredItem> remaining = monitoredItems;
+            for (int attempt = 1; ; attempt++)
+            {
+                HashSet<IEventMonitoredItem> refreshed = await RefreshConditionsOnceAsync(
+                    context, activeNodeManagers, remaining, cancellationToken).ConfigureAwait(false);
+
+                // an item that moved to another source meanwhile is refreshed there.
+                var moved = new List<IEventMonitoredItem>();
+                foreach (IEventMonitoredItem item in remaining)
+                {
+                    if (item is { MonitoringAllEvents: false, NodeManager: not null } && !refreshed.Contains(item))
+                    {
+                        moved.Add(item);
+                    }
+                }
+                if (moved.Count == 0 || attempt == MaxSourceAttempts || cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                remaining = moved;
+                activeNodeManagers = [.. m_nodeManagers.Revision.VisibleNodeManagers];
+            }
+        }
+
+        /// <summary>
+        /// Refreshes the conditions of the items at the sources they have now.
+        /// </summary>
+        /// <returns>The items of single notifiers that kept their source until their owner was done.</returns>
+        private async ValueTask<HashSet<IEventMonitoredItem>> RefreshConditionsOnceAsync(
+            OperationContext context,
+            IAsyncNodeManager[] activeNodeManagers,
+            IList<IEventMonitoredItem> monitoredItems,
+            CancellationToken cancellationToken)
+        {
+            var refreshed = new HashSet<IEventMonitoredItem>();
             NotificationDispatchLease[] dispatches =
                 m_eventSources.GetConditionRefreshDispatches(
                     activeNodeManagers,
@@ -32,12 +67,13 @@ namespace Opc.Ua.Server
                 {
                     try
                     {
-                        await dispatch.NodeManager
-                            .ConditionRefreshAsync(
-                                context,
-                                dispatch.CreateRefreshOperations(context),
-                                cancellationToken)
-                            .ConfigureAwait(false);
+                        ConditionRefreshOperation[] operations = dispatch.CreateRefreshOperations(context);
+                        if (operations.Length > 0)
+                        {
+                            await dispatch.NodeManager
+                                .ConditionRefreshAsync(context, operations, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
                     }
                     catch (Exception e)
                     {
@@ -47,12 +83,20 @@ namespace Opc.Ua.Server
                     {
                         dispatch.Dispose();
                     }
+                    for (int ii = 0; ii < dispatch.MonitoredItems.Length; ii++)
+                    {
+                        if (dispatch.HasRoutedSource(ii))
+                        {
+                            refreshed.Add(dispatch.MonitoredItems[ii]);
+                        }
+                    }
                 }
             }
             finally
             {
                 NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
             }
+            return refreshed;
         }
 
         /// <summary>
@@ -159,15 +203,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Subscribes existing items of single notifiers again. A node manager can be replaced
+        /// Subscribes new or existing items of single notifiers. A node manager can be replaced
         /// meanwhile, also by the callback of another owner. An item that moved to another source is
         /// released from the owner it left and passed to its new one, which replaces its entry in
         /// <paramref name="changes"/>.
         /// </summary>
         /// <param name="context">The context of the request.</param>
-        /// <param name="changes">The changes, created by <see cref="EventSubscriptionChange.Resubscribe"/>.</param>
+        /// <param name="changes">
+        /// The changes, created by <see cref="EventSubscriptionChange.AtRoutedSource"/> or
+        /// <see cref="EventSubscriptionChange.AtCurrentSource"/>.
+        /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask ResubscribeNotifierItemsAsync(
+        private async ValueTask SubscribeNotifierItemsAsync(
             OperationContext context,
             List<EventSubscriptionChange> changes,
             CancellationToken cancellationToken)
@@ -191,15 +238,15 @@ namespace Opc.Ua.Server
                 }
 
                 await ReleaseMovedItemsAsync(context, moved).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
 
                 var retries = new List<EventSubscriptionChange>();
                 foreach (EventSubscriptionChange change in moved)
                 {
-                    var retry = EventSubscriptionChange.Resubscribe(change.Index, change.MonitoredItem);
+                    var retry = EventSubscriptionChange.AtCurrentSource(
+                        change.Index, change.SubscriptionId, change.MonitoredItem, unsubscribe: false);
                     if (retry == null)
                     {
-                        // an item that lost its source is modified without an owner.
+                        // an item that lost its source needs no owner.
                         retry = new EventSubscriptionChange(
                             change.Index,
                             change.Owner,
@@ -212,7 +259,11 @@ namespace Opc.Ua.Server
                                 ? ServiceResult.Good
                                 : StatusCodes.BadNodeIdUnknown);
                     }
-                    else if (attempt == MaxResubscribeAttempts)
+                    else if (cancellationToken.IsCancellationRequested)
+                    {
+                        retry.SetException(new OperationCanceledException(cancellationToken));
+                    }
+                    else if (attempt == MaxSourceAttempts)
                     {
                         retry.SetResult(StatusCodes.BadInvalidState);
                     }
@@ -257,14 +308,89 @@ namespace Opc.Ua.Server
             foreach (EventSubscriptionChange release in releases)
             {
                 // the item works at its new source, so a failure is only logged.
-                Exception? failure = release.Exception ??
-                    (IsEventReleaseFailure(release.Result)
-                        ? new ServiceResultException(release.Result)
-                        : null);
-                if (failure != null)
+                LogReleaseFailure(release);
+            }
+        }
+
+        /// <summary>
+        /// Releases withdrawn items of single notifiers from their owners. An item that lost its
+        /// source meanwhile is released already; one that moved to another source is released there,
+        /// and that change replaces its entry in <paramref name="changes"/>.
+        /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="changes">
+        /// The changes, created by <see cref="EventSubscriptionChange.AtCurrentSource"/>.
+        /// </param>
+        private async ValueTask ReleaseNotifierItemsAsync(
+            OperationContext context,
+            List<EventSubscriptionChange> changes)
+        {
+            List<EventSubscriptionChange> dispatched = changes;
+            for (int attempt = 1; ; attempt++)
+            {
+                await ChangeEventSubscriptionsAsync(context, dispatched, CancellationToken.None).ConfigureAwait(false);
+
+                var retries = new List<EventSubscriptionChange>();
+                List<EventSubscriptionChange> completed = [.. dispatched];
+                foreach (EventSubscriptionChange change in completed)
                 {
-                    m_logger.MonitoredItemOwnerDispatchFailed(failure, release.Owner.GetType().Name);
+                    if (change.IsDispatched && change.IsSourceCurrent)
+                    {
+                        if (attempt > 1 && change.Exception == null && !IsEventReleaseFailure(change.Result))
+                        {
+                            // released at this source before the item was bound to it again.
+                            change.SetResult(ServiceResult.Good);
+                        }
+                        continue;
+                    }
+                    if (change.IsDispatched)
+                    {
+                        LogReleaseFailure(change);
+                    }
+
+                    var retry = EventSubscriptionChange.AtCurrentSource(
+                        change.Index, change.SubscriptionId, change.MonitoredItem, unsubscribe: true);
+                    if (retry == null)
+                    {
+                        retry = new EventSubscriptionChange(
+                            change.Index,
+                            change.Owner,
+                            change.Handle,
+                            change.SubscriptionId,
+                            change.MonitoredItem,
+                            unsubscribe: true);
+                        retry.SetResult(ServiceResult.Good);
+                    }
+                    else if (attempt == MaxSourceAttempts)
+                    {
+                        retry.SetResult(StatusCodes.BadInvalidState);
+                    }
+                    else
+                    {
+                        retries.Add(retry);
+                    }
+                    changes[changes.FindIndex(entry => entry.Index == change.Index)] = retry;
                 }
+                if (retries.Count == 0)
+                {
+                    return;
+                }
+                dispatched = retries;
+            }
+        }
+
+        /// <summary>
+        /// Logs the failed release of an item from a source it no longer has.
+        /// </summary>
+        private void LogReleaseFailure(EventSubscriptionChange release)
+        {
+            Exception? failure = release.Exception ??
+                (IsEventReleaseFailure(release.Result)
+                    ? new ServiceResultException(release.Result)
+                    : null);
+            if (failure != null)
+            {
+                m_logger.MonitoredItemOwnerDispatchFailed(failure, release.Owner.GetType().Name);
             }
         }
 
@@ -305,7 +431,7 @@ namespace Opc.Ua.Server
             IList<IMonitoredItem> monitoredItems,
             CancellationToken cancellationToken)
         {
-            await ChangeEventSubscriptionsAsync(context, created, cancellationToken).ConfigureAwait(false);
+            await SubscribeNotifierItemsAsync(context, created, cancellationToken).ConfigureAwait(false);
 
             List<EventSubscriptionChange>? releases = null;
             foreach (EventSubscriptionChange change in created)
@@ -400,6 +526,6 @@ namespace Opc.Ua.Server
         /// <summary>
         /// How often an item is passed to an owner while its source is replaced again and again.
         /// </summary>
-        private const int MaxResubscribeAttempts = 3;
+        private const int MaxSourceAttempts = 3;
     }
 }

@@ -230,14 +230,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             trigger.BeforeService = () =>
             {
                 trigger.BeforeService = null;
-                IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(items[1]);
-                Assert.That(
-                    binding.TryBindSource(
-                        binding.SourceRevision,
-                        harness.C.Object,
-                        new NodeHandle { NodeId = harness.C.Node("object-1") },
-                        out _),
-                    Is.True);
+                harness.MoveToC(items[1]);
                 return Task.CompletedTask;
             };
 
@@ -253,6 +246,166 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(harness.C.Calls("Unsubscribe"), Is.Empty);
                 Assert.That(items.Select(item => item.ClientHandle), Is.EqualTo(new uint[] { 100, 101 }));
                 harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
+        /// A new item whose source is replaced while the request runs is subscribed at its new
+        /// owner only.
+        /// </summary>
+        /// <param name="whileCalled">Whether the owner is replaced during its own call.</param>
+        [Test]
+        public async Task CreatedEventItemFollowsItsReplacedOwnerAsync([Values] bool whileCalled)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            FakeOwner trigger = whileCalled ? harness.B : harness.A;
+            trigger.BeforeService = () =>
+            {
+                trigger.BeforeService = null;
+                harness.MoveToC(harness.Events!.GetMonitoredItems()
+                    .Single(item => ReferenceEquals(item.NodeManager, harness.B.Object)));
+                return Task.CompletedTask;
+            };
+
+            (ServiceResult[] errors, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-1")).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(items, Has.None.Null);
+                Assert.That(harness.B.Calls("Subscribe"), Has.Length.EqualTo(whileCalled ? 1 : 0));
+                Assert.That(harness.B.Calls("Unsubscribe"), Has.Length.EqualTo(whileCalled ? 1 : 0));
+                Assert.That(harness.C.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 1 } }));
+                Assert.That(harness.C.Calls("Unsubscribe"), Is.Empty);
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
+        /// An item whose creation is cancelled while it moves to another owner is not left behind.
+        /// </summary>
+        [Test]
+        public async Task CancelledMoveOfCreatedEventItemLeavesNothingBehindAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            using var cancellation = new CancellationTokenSource();
+            harness.B.BeforeService = () =>
+            {
+                harness.B.BeforeService = null;
+                harness.MoveToC(harness.Events!.GetMonitoredItems().Single());
+                cancellation.Cancel();
+                return Task.CompletedTask;
+            };
+
+            (ServiceResult[] errors, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                cancellation.Token, harness.B.Node("object-1")).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadRequestCancelledByClient));
+                Assert.That(items[0], Is.Null);
+                Assert.That(harness.B.Calls("Unsubscribe"), Has.Length.EqualTo(1));
+                Assert.That(harness.C.Calls("Subscribe"), Is.Empty);
+                Assert.That(harness.Events!.GetMonitoredItems(), Is.Empty);
+            });
+        }
+
+        /// <summary>
+        /// A deleted item whose source is replaced while the request runs is released at its new owner.
+        /// </summary>
+        /// <param name="whileCalled">Whether the owner is replaced during its own call.</param>
+        [Test]
+        public async Task DeletedEventItemIsReleasedAtItsReplacedOwnerAsync([Values] bool whileCalled)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-1")).ConfigureAwait(false);
+            FakeOwner trigger = whileCalled ? harness.B : harness.A;
+            harness.B.ReleaseResult = StatusCodes.BadNodeIdUnknown;
+            trigger.BeforeService = () =>
+            {
+                trigger.BeforeService = null;
+                harness.MoveToC(items[1]);
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors = await harness.DeleteEventItemsAsync(items).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(harness.B.Calls("Unsubscribe"), Has.Length.EqualTo(whileCalled ? 1 : 0));
+                Assert.That(harness.C.Calls("Unsubscribe"), Is.EqualTo(new[] { new[] { 1 } }));
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
+        /// The deletion of an item succeeds when its node is deleted while the request runs. While
+        /// the item has its source, an error of the owner is reported.
+        /// </summary>
+        /// <param name="sourceLost">Whether the item loses its source.</param>
+        [Test]
+        public async Task DeletedEventItemThatLostItsSourceSucceedsAsync([Values] bool sourceLost)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(harness.A.Node("object-1"))
+                .ConfigureAwait(false);
+            harness.A.ReleaseResult = StatusCodes.BadNodeIdUnknown;
+            harness.A.BeforeService = () =>
+            {
+                IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(items[0]);
+                Assert.That(!sourceLost || binding.TryClearSource(binding.SourceRevision), Is.True);
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors = await harness.DeleteEventItemsAsync(items).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    errors[0].StatusCode,
+                    Is.EqualTo(sourceLost ? StatusCodes.Good : StatusCodes.BadNodeIdUnknown));
+                Assert.That(harness.A.Calls("Unsubscribe"), Has.Length.EqualTo(1));
+            });
+        }
+
+        /// <summary>
+        /// An item whose source is replaced during a refresh is refreshed at its new owner. The
+        /// replaced owner never gets the handle of another node manager.
+        /// </summary>
+        /// <param name="whileCalled">Whether the owner is replaced during its own call.</param>
+        [Test]
+        public async Task ConditionRefreshFollowsAReplacedOwnerAsync([Values] bool whileCalled)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-2")).ConfigureAwait(false);
+            FakeOwner trigger = whileCalled ? harness.B : harness.A;
+            trigger.BeforeRefresh = () =>
+            {
+                trigger.BeforeRefresh = null;
+                harness.MoveToC(items[1]);
+            };
+
+            await harness.Master.ConditionRefreshAsync(
+                harness.Client(RequestType.Call),
+                [.. items.Cast<IEventMonitoredItem>()]).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(harness.A.Refreshed, Is.EqualTo(new[] { "object-1" }));
+                Assert.That(harness.B.Refreshed, Is.EqualTo(whileCalled ? new[] { "object-2" } : []));
+                Assert.That(harness.C.Refreshed, Is.EqualTo(new[] { "object-1" }));
             });
         }
 
@@ -390,7 +543,37 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 return errors;
             }
 
+            /// <summary>
+            /// Binds an item to a notifier of the third owner.
+            /// </summary>
+            public void MoveToC(IMonitoredItem item)
+            {
+                IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(item);
+                Assert.That(
+                    binding.TryBindSource(
+                        binding.SourceRevision,
+                        C.Object,
+                        new NodeHandle { NodeId = C.Node("object-1") },
+                        out _),
+                    Is.True);
+            }
+
+            public async Task<ServiceResult[]> DeleteEventItemsAsync(IMonitoredItem[] items)
+            {
+                var errors = new ServiceResult[items.Length];
+                await Master.DeleteMonitoredItemsAsync(
+                    Client(RequestType.DeleteMonitoredItems), 1, items, errors).ConfigureAwait(false);
+                return errors;
+            }
+
+            public Task<(ServiceResult[] Errors, IMonitoredItem[] Items)> CreateEventItemsAsync(
+                params NodeId[] nodeIds)
+            {
+                return CreateEventItemsAsync(CancellationToken.None, nodeIds);
+            }
+
             public async Task<(ServiceResult[] Errors, IMonitoredItem[] Items)> CreateEventItemsAsync(
+                CancellationToken cancellationToken,
                 params NodeId[] nodeIds)
             {
                 MonitoredItemCreateRequest[] requests = nodeIds.Select(nodeId => new MonitoredItemCreateRequest
@@ -403,8 +586,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var items = new IMonitoredItem[requests.Length];
                 await Master.CreateMonitoredItemsAsync(
                     Client(RequestType.CreateMonitoredItems), 1, 1000, TimestampsToReturn.Both,
-                    requests.ToArrayOf(), errors, new MonitoringFilterResult[requests.Length], items, false)
-                    .ConfigureAwait(false);
+                    requests.ToArrayOf(), errors, new MonitoringFilterResult[requests.Length], items, false,
+                    cancellationToken).ConfigureAwait(false);
                 return (errors, items);
             }
         }
@@ -420,6 +603,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// The names of the notifiers of every condition refresh.
             /// </summary>
             public string[] Refreshed => [.. m_refreshed];
+
+            /// <summary>
+            /// The result of releasing an item of a single notifier.
+            /// </summary>
+            public StatusCode ReleaseResult { get; set; } = StatusCodes.Good;
+
+            /// <summary>
+            /// Called when the owner is asked to refresh conditions.
+            /// </summary>
+            public Action? BeforeRefresh { get; set; }
 
             public void SetupEvents()
             {
@@ -450,7 +643,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                                 !operation.Unsubscribe &&
                                 Name(operation.Handle!.NodeId).Equals(FailAt, StringComparison.Ordinal)
                                     ? StatusCodes.BadServerNotConnected
-                                    : ServiceResult.Good);
+                                    : operation.Unsubscribe ? ReleaseResult : StatusCodes.Good);
                         }
                     });
                 m_mock.Setup(m => m.ConditionRefreshAsync(
@@ -460,6 +653,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns((OperationContext _, ReadOnlyMemory<ConditionRefreshOperation> operations,
                         CancellationToken _) =>
                     {
+                        BeforeRefresh?.Invoke();
                         m_refreshed.Enqueue(string.Join(
                             ",", operations.ToArray().Select(o => o.Handle is { } handle ? Name(handle.NodeId) : "*")));
                         return default;

@@ -2573,8 +2573,8 @@ namespace Opc.Ua.Server
 
                     if (!monitoredItem.MonitoringAllEvents)
                     {
-                        pending.Add(new EventSubscriptionChange(
-                            ii, nodeManager, handle, subscriptionId, monitoredItem, unsubscribe: false));
+                        pending.Add(EventSubscriptionChange.AtRoutedSource(
+                            ii, nodeManager, handle, subscriptionId, monitoredItem));
                         continue;
                     }
 
@@ -3342,7 +3342,8 @@ namespace Opc.Ua.Server
                 // only subscribe to the node manager that owns the node.
                 else if (!MonitoredItemBinding.IsDetached(monitoredItem))
                 {
-                    if (EventSubscriptionChange.Resubscribe(ii, monitoredItem) is { } change)
+                    if (EventSubscriptionChange.AtCurrentSource(
+                        ii, monitoredItem.SubscriptionId, monitoredItem, unsubscribe: false) is { } change)
                     {
                         pending.Add(change);
                         pendingItems.Add(monitoredItem.Id);
@@ -3358,7 +3359,7 @@ namespace Opc.Ua.Server
 
             async ValueTask SubscribePendingAsync()
             {
-                await ResubscribeNotifierItemsAsync(context, pending, cancellationToken).ConfigureAwait(false);
+                await SubscribeNotifierItemsAsync(context, pending, cancellationToken).ConfigureAwait(false);
                 foreach (EventSubscriptionChange change in pending)
                 {
                     CommitModification(
@@ -3726,7 +3727,6 @@ namespace Opc.Ua.Server
                 }
 
                 IAsyncNodeManager? owningNodeManager = monitoredItem.NodeManager;
-                NodeHandle? sourceHandle = monitoredItem.ManagerHandle;
                 int index = ii;
                 done[ii] = true;
                 ServiceResult result = ServiceResult.Good;
@@ -3785,10 +3785,10 @@ namespace Opc.Ua.Server
                         }
                     }
                     // only unsubscribe to the node manager that owns the node.
-                    else if (owningNodeManager is not null && sourceHandle is not null)
+                    else if (EventSubscriptionChange.AtCurrentSource(
+                        ii, subscriptionId, monitoredItem, unsubscribe: true) is { } change)
                     {
-                        pending.Add(new EventSubscriptionChange(
-                            ii, owningNodeManager, sourceHandle, subscriptionId, monitoredItem, unsubscribe: true));
+                        pending.Add(change);
                     }
 
                     retiredGenerationDrained |= owningNodeManager is not null &&
@@ -3816,7 +3816,7 @@ namespace Opc.Ua.Server
 
             async ValueTask ReleasePendingAsync()
             {
-                await ChangeEventSubscriptionsAsync(context, pending, CancellationToken.None).ConfigureAwait(false);
+                await ReleaseNotifierItemsAsync(context, pending).ConfigureAwait(false);
                 foreach (EventSubscriptionChange change in pending)
                 {
                     errors[change.Index] = GetEventSubscriptionResult(change, CancellationToken.None);
