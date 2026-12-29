@@ -17,6 +17,10 @@ namespace Opc.Ua.Server.Historian
         /// Returns the historian of a node, selected as the History services select it: the one
         /// of the node manager that owns the node, or else the one of the registry.
         /// </summary>
+        /// <returns>
+        /// The historian; null when there is none, or when the node manager does not have the node.
+        /// </returns>
+        /// <exception cref="ServiceResultException">The node manager cannot provide the node.</exception>
         public static async ValueTask<IHistorianProvider?> ResolveAsync(
             IServerInternal server,
             OperationContext context,
@@ -28,15 +32,12 @@ namespace Opc.Ua.Server.Historian
                 (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await nodeManager
                     .ResolveNodeAsync(context, nodeId, cancellationToken)
                     .ConfigureAwait(false);
-                if (owner is AsyncCustomNodeManager manager)
+                if (owner is AsyncCustomNodeManager manager && handle != null)
                 {
-                    IHistorianProvider? provider = (node ?? handle?.Node) is { } state
-                        ? manager.ResolveHistorianProvider(state)
-                        : manager.DefinedHistorian;
-                    if (provider != null)
-                    {
-                        return provider;
-                    }
+                    // the manager can leave it to the operation to look up the node of its handle.
+                    node ??= (await manager.ResolveHandleAsync(context, handle, cancellationToken)
+                        .ConfigureAwait(false)).Node;
+                    return node == null ? null : manager.ResolveHistorianProvider(node);
                 }
             }
             return (server as IHistorianRegistryProvider)?.HistorianRegistry.Resolve(nodeId);

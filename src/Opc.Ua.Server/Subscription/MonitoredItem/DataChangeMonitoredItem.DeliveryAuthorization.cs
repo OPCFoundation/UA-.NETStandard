@@ -262,10 +262,11 @@ namespace Opc.Ua.Server
             Report? first = batch.Reported.Reports.First?.Value;
             if (!ServiceResult.IsBad(access.Status))
             {
+                DataValue value = ToReportedValue(access.Value, null);
                 if (first is { } report &&
-                    !TrySelect(selection, report with { Value = access.Value, Error = null }))
+                    !TrySelect(selection, report with { Value = value, Error = null }))
                 {
-                    ServerUtils.ReportFilteredValue(NodeId, Id, access.Value);
+                    ServerUtils.ReportFilteredValue(NodeId, Id, value);
                 }
                 return selection;
             }
@@ -487,8 +488,11 @@ namespace Opc.Ua.Server
                             report.Error,
                             ignoreFilters: true,
                             report.InitialValue,
-                            tooSoon: report.TooSoon);
+                            tooSoon: report.TooSoon,
+                            isReportedValue: true);
                     }
+                    // the values after the first one follow the discard policy.
+                    isRecovered = false;
                 }
                 if (!NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization))
                 {
@@ -515,6 +519,8 @@ namespace Opc.Ua.Server
         /// Keeps a report until the queue has room. An entry that is never discarded can take the room
         /// of the status of a denied access, or of the first value of a subscriber who regained the
         /// access. The source does not know that the client was not told, so it need not report again.
+        /// That value also must not replace the status, which is the last entry of a queue that discards
+        /// the newest one.
         /// </summary>
         /// <returns><c>false</c> when the report goes to the queue at once.</returns>
         private bool TryKeepLocked(StagedDeliveries staged, in Report report, bool isDenied, bool isRecovered)
@@ -526,7 +532,9 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            bool isBlocked = queue.HasRequiredValues && (isDenied || (isRecovered && queue.IsFull));
+            bool isBlocked =
+                (isDenied && queue.HasRequiredValues) ||
+                (isRecovered && queue.IsFull && (queue.HasRequiredValues || !m_discardOldest));
             // what is kept already comes first.
             if (!isBlocked && !staged.HasKept)
             {
@@ -578,7 +586,7 @@ namespace Opc.Ua.Server
         private readonly record struct KeptReport(DataValue Value, ServiceResult? Error, bool Overflow);
 
         /// <summary>
-        /// Something the source reported.
+        /// Something the source reported, with a value of <see cref="ToReportedValue"/>.
         /// </summary>
         private readonly record struct Report(
             DataValue Value,

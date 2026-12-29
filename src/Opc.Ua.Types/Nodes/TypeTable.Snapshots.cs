@@ -121,6 +121,7 @@ namespace Opc.Ua
                     BrowseName = original.BrowseName,
                     Deleted = original.Deleted,
                     IsBorrowed = original.IsBorrowed,
+                    RemovedSubTypes = original.RemovedSubTypes,
                     RegistrationVersion = original.RegistrationVersion,
                     Encodings = original.Encodings is null ? null : [.. original.Encodings]
                 };
@@ -275,8 +276,14 @@ namespace Opc.Ua
                             ? new OptimisticPublicationConflictException(missing)
                             : new InvalidOperationException(missing);
                     }
+                    TypeInfo? previousSuperType = target.SuperType;
                     target.SuperType = superType;
                     superType.AddSubType(target);
+                    if (!ReferenceEquals(previousSuperType, superType))
+                    {
+                        // the supertype was removed and registered again.
+                        _ = previousSuperType?.Unlink(target.NodeId);
+                    }
                 }
                 if (!candidate.BrowseName.IsNull)
                 {
@@ -565,6 +572,11 @@ namespace Opc.Ua
             /// <summary>Whether a borrowed type is kept without subtypes. The caller holds the gate.</summary>
             internal bool IsKept(NodeId typeId) => m_kept?.ContainsKey(typeId) == true;
 
+            /// <summary>
+            /// The borrowed types that were released while a publication reserved the table.
+            /// </summary>
+            internal readonly HashSet<NodeId> Released = [];
+
             /// <summary>Checks whether this storage still uses the specified graph.</summary>
             /// <param name="graph">The graph to check.</param>
             internal bool UsesGraph(RegistrationGraph graph) => ReferenceEquals(m_graph, graph);
@@ -701,6 +713,12 @@ namespace Opc.Ua
                     lock (current.m_lock)
                     {
                         current.m_publicationPending = false;
+                        NodeId[] released = [.. current.m_storage.Released];
+                        current.m_storage.Released.Clear();
+                        foreach (NodeId typeId in released)
+                        {
+                            current.RemoveReleased(typeId);
+                        }
                     }
                 }
             }

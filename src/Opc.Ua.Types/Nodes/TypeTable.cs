@@ -616,11 +616,7 @@ namespace Opc.Ua
                 // add reference type.
                 if (((int)node.NodeClass & (int)NodeClass.ReferenceType) != 0)
                 {
-                    if (!typeInfo.BrowseName.IsNull)
-                    {
-                        m_referenceTypes.Remove(typeInfo.BrowseName);
-                    }
-
+                    RemoveReferenceName(typeInfo);
                     typeInfo.BrowseName = node.BrowseName;
 
                     m_referenceTypes[node.BrowseName] = typeInfo;
@@ -886,6 +882,11 @@ namespace Opc.Ua
             m_revision++;
             m_nodes.Remove(typeId);
             typeInfo.Deleted = true;
+            if (typeInfo is { HasSubTypes: true, SuperType: { } superType })
+            {
+                // it still links its subtypes to its supertypes.
+                superType.RemovedSubTypes++;
+            }
             DetachFrom(typeInfo.SuperType, typeId);
             if (typeInfo.Encodings != null)
             {
@@ -894,7 +895,17 @@ namespace Opc.Ua
                     m_encodings.Remove(typeInfo.Encodings[ii]);
                 }
             }
-            if (!typeInfo.BrowseName.IsNull)
+            RemoveReferenceName(typeInfo);
+        }
+
+        /// <summary>
+        /// Removes the name of a ReferenceType, unless another type has taken it over.
+        /// </summary>
+        private void RemoveReferenceName(TypeInfo typeInfo)
+        {
+            if (!typeInfo.BrowseName.IsNull &&
+                m_referenceTypes.TryGetValue(typeInfo.BrowseName, out TypeInfo? named) &&
+                ReferenceEquals(named, typeInfo))
             {
                 m_referenceTypes.Remove(typeInfo.BrowseName);
             }
@@ -954,41 +965,35 @@ namespace Opc.Ua
         /// </summary>
         private void DetachFrom(TypeInfo? superType, NodeId typeId)
         {
-            superType?.RemoveSubType(typeId);
-            // a type that was removed still links its subtypes to its supertypes.
-            while (superType is { Deleted: true })
+            if (superType?.Unlink(typeId) is { } remaining)
             {
-                superType = superType.SuperType;
-            }
-            if (superType != null)
-            {
-                RemoveUnusedBorrowed(superType);
+                RemoveUnusedBorrowed(remaining);
             }
         }
 
         private void RemoveUnusedBorrowed(TypeInfo typeInfo)
         {
-            if (typeInfo is { IsBorrowed: true, Deleted: false, SubTypes: null } &&
-                !m_storage.IsKept(typeInfo.NodeId) &&
-                !HasSubtypes(typeInfo.NodeId))
+            if (typeInfo is { IsBorrowed: true, Deleted: false, HasSubTypes: false } &&
+                !m_storage.IsKept(typeInfo.NodeId))
             {
                 RemoveRegistration(typeInfo.NodeId);
             }
         }
 
         /// <summary>
-        /// Whether any type derives from another one, also through types that were removed.
+        /// Removes a type nothing keeps any more once no type derives from it. The table does not change
+        /// while a publication reserves it, so the type is removed when the reservation ends.
         /// </summary>
-        private bool HasSubtypes(NodeId typeId)
+        private void RemoveReleased(NodeId typeId)
         {
-            foreach (TypeInfo typeInfo in m_nodes.Values)
+            if (m_publicationPending)
             {
-                if (typeInfo.IsTypeOf(typeId))
-                {
-                    return true;
-                }
+                m_storage.Released.Add(typeId);
             }
-            return false;
+            else if (m_nodes.TryGetValue(typeId, out TypeInfo? typeInfo))
+            {
+                RemoveUnusedBorrowed(typeInfo);
+            }
         }
 
         /// <summary>
@@ -1021,11 +1026,7 @@ namespace Opc.Ua
                 // a staging table can share the storage of the serving one by now.
                 lock (m_table.m_lock)
                 {
-                    if (!m_table.m_publicationPending &&
-                        m_table.m_nodes.TryGetValue(m_typeId, out TypeInfo? typeInfo))
-                    {
-                        m_table.RemoveUnusedBorrowed(typeInfo);
-                    }
+                    m_table.RemoveReleased(m_typeId);
                 }
             }
 
@@ -1053,6 +1054,17 @@ namespace Opc.Ua
             public TypeInfo? SuperType;
             public NodeId[]? Encodings;
             public NodeIdDictionary<TypeInfo>? SubTypes;
+
+            /// <summary>
+            /// The number of its subtypes that were removed while other types derived from them. Those
+            /// types still derive from this one.
+            /// </summary>
+            public int RemovedSubTypes;
+
+            /// <summary>
+            /// Whether any type derives from this one, also through types that were removed.
+            /// </summary>
+            public bool HasSubTypes => SubTypes != null || RemovedSubTypes != 0;
 
             /// <summary>
             /// Checks if the type is a subtype of the specified node.
@@ -1107,6 +1119,29 @@ namespace Opc.Ua
                         SubTypes = null;
                     }
                 }
+            }
+
+            /// <summary>
+            /// Removes a subtype. A removed type without any subtypes left links nothing to its own
+            /// supertype any more.
+            /// </summary>
+            /// <returns>
+            /// The next supertype that is still registered; or a removed one that other types still derive
+            /// from, or null.
+            /// </returns>
+            public TypeInfo? Unlink(NodeId subtypeId)
+            {
+                RemoveSubType(subtypeId);
+                TypeInfo? typeInfo = this;
+                while (typeInfo is { Deleted: true, HasSubTypes: false })
+                {
+                    typeInfo = typeInfo.SuperType;
+                    if (typeInfo != null)
+                    {
+                        typeInfo.RemovedSubTypes--;
+                    }
+                }
+                return typeInfo;
             }
 
             /// <summary>

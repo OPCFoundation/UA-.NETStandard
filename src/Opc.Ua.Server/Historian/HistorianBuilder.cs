@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -369,9 +370,15 @@ namespace Opc.Ua.Server.Historian
                     notifier.EventNotifier |
                     historyBits);
             }
+            if (capture != null &&
+                TryGetCandidate(
+                    out InMemoryHistorianProvider? historian, out StagedHistorianProviderRegistry? candidate))
+            {
+                candidate.ApplyWhenPublished(
+                    historian, notifier.NodeId, effectiveCapabilities, capture.ReplaceCapabilities);
+            }
             AdjustWhenPublished(systemContext, notifier, notifier.NodeId, effectiveCapabilities, (current, _) =>
             {
-                capture?.ReplaceCapabilities(current);
                 if (!eventNotifier.HasValue)
                 {
                     notifier.EventNotifier = (byte)(
@@ -449,9 +456,8 @@ namespace Opc.Ua.Server.Historian
             HistorianNodeCapabilities capabilities,
             Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> adjust)
         {
-            if (!m_provisionNodes ||
-                Provider is not InMemoryHistorianProvider historian ||
-                Registry is not StagedHistorianProviderRegistry candidate)
+            if (!TryGetCandidate(
+                out InMemoryHistorianProvider? historian, out StagedHistorianProviderRegistry? candidate))
             {
                 return;
             }
@@ -477,6 +483,18 @@ namespace Opc.Ua.Server.Historian
                     }
                 }
             });
+        }
+
+        /// <summary>
+        /// Whether the builder registers nodes that wait for the publication of their node manager.
+        /// </summary>
+        private bool TryGetCandidate(
+            [NotNullWhen(true)] out InMemoryHistorianProvider? historian,
+            [NotNullWhen(true)] out StagedHistorianProviderRegistry? candidate)
+        {
+            historian = m_provisionNodes ? Provider as InMemoryHistorianProvider : null;
+            candidate = Registry as StagedHistorianProviderRegistry;
+            return historian != null && candidate != null;
         }
 
         /// <summary>

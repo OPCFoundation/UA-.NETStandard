@@ -423,6 +423,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Derive("Flows", ReferenceTypeIds.NonHierarchicalReferences);
             Add("Circular", NodeClass.ReferenceType, NodeId.Null, default);
             Link("Circular", ReferenceTypeIds.HasSubtype, "Circular");
+            Add("Measurement", NodeClass.DataType, NodeId.Null, default);
+            Add("Temperature", NodeClass.DataType, NodeId.Null, default);
+            Link("Measurement", ReferenceTypeIds.HasSubtype, "Temperature");
+            Derive("Measurement", DataTypeIds.Double);
+            Add("Label", NodeClass.DataType, NodeId.Null, default);
+            Derive("Label", DataTypeIds.String);
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(

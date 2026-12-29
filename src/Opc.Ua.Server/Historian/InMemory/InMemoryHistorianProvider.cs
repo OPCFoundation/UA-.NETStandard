@@ -145,7 +145,7 @@ namespace Opc.Ua.Server.Historian.InMemory
 
         /// <summary>
         /// Prepares what <see cref="Register"/> does for the time the returned function runs. It
-        /// leaves a node alone whose capabilities were set in the meantime, also to the ones it had,
+        /// keeps the capabilities that were set in the meantime, also to the ones the node had,
         /// because those are newer, and returns the capabilities the node then has.
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="nodeId"/> is null.</exception>
@@ -166,6 +166,10 @@ namespace Opc.Ua.Server.Historian.InMemory
                     {
                         Register(nodeId, capabilities);
                         current = m_capabilities[nodeId];
+                    }
+                    else
+                    {
+                        _ = GetOrCreateArchive(nodeId);
                     }
                     return current.Capabilities;
                 }

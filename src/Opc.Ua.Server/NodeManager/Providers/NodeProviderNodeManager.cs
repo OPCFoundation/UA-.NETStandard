@@ -918,9 +918,16 @@ namespace Opc.Ua.Server
                     DataType = node.DataType,
                     ValueRank = node.ValueRank
                 };
-                if (deadband.DeadbandType == (uint)DeadbandType.Percent)
+                try
                 {
-                    try
+                    if (deadband.DeadbandType != (uint)DeadbandType.None)
+                    {
+                        // a deadband needs a number, and the type tree knows no type of a raw provider.
+                        variable.DataType = await ProviderTypeHierarchy
+                            .FindKnownTypeAsync(m_context.GetServer(), context, node.DataType, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    if (deadband.DeadbandType == (uint)DeadbandType.Percent)
                     {
                         variable.AddChild(new PropertyState(variable)
                         {
@@ -930,14 +937,14 @@ namespace Opc.Ua.Server
                                 .ConfigureAwait(false)
                         });
                     }
-                    catch (ServiceResultException exception)
+                }
+                catch (ServiceResultException exception)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return new AsyncCustomNodeManager.ValidateMonitoringFilterResult
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        return new AsyncCustomNodeManager.ValidateMonitoringFilterResult
-                        {
-                            StatusCode = exception.StatusCode
-                        };
-                    }
+                        StatusCode = exception.StatusCode
+                    };
                 }
             }
             return MonitoredItemFilterValidation.Validate(

@@ -527,7 +527,9 @@ the address space, and `new HistorianConformanceContributor(server)` claims its
 profiles. `Historize()` of the fluent builder captures values into it; another provider
 for a variable of the manager throws an `InvalidOperationException`. An
 `InMemoryHistorianProvider` gets the historized nodes and their capabilities when the
-manager is published, so a reload that fails leaves the historian unchanged.
+manager is published, so a reload that fails leaves the historian unchanged. The events
+reported until then are recorded with the event types and fields the notifier has at that
+time.
 
 ### Raw provider contract
 
@@ -617,7 +619,8 @@ manager is published, so a reload that fails leaves the historian unchanged.
 - An item on an attribute that the `NodeClass` of the metadata does not have answers
   `Bad_AttributeIdInvalid` before the provider gets the request.
 - The host validates the filter of a monitored item before the provider gets the
-  request, and the item applies it. A percent deadband needs an `EURange` property
+  request, and the item applies it. A deadband needs a numeric `DataType`: a number, or a
+  type of a provider that derives from one. A percent deadband needs an `EURange` property
   that the provider returns with `HasProperty`. The host reads it like a Read of the
   user: another node manager can own or replace the property, and a user who may not
   read it gets `Bad_DeadbandFilterInvalid`. An `AggregateFilter` answers
