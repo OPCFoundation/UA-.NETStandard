@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -141,8 +142,12 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 [SecurityPolicies.Basic256Sha256] = shared,
                 [SecurityPolicies.Aes256_Sha256_RsaPss] = shared
             };
-            ICertificateRegistry registry = CreateRegistry(slots);
             await using var listener = new TcpTransportListener(m_telemetry);
+            FieldInfo listenerRegistry = typeof(TcpTransportListener)
+                .GetField("m_serverCertificates", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            listenerRegistry.SetValue(listener, CreateRegistry(slots));
+            ICertificateRegistry registry = CurrentCertificateRegistry.Create(
+                () => (ICertificateRegistry)listenerRegistry.GetValue(listener)!);
             using RotationTestChannel rotated = CreateChannel(1, SecurityPolicies.Basic256Sha256, registry);
             using RotationTestChannel other = CreateChannel(2, SecurityPolicies.Aes256_Sha256_RsaPss, registry);
             typeof(TcpTransportListener)
@@ -152,17 +157,13 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     [1] = rotated,
                     [2] = other
                 });
-            FieldInfo listenerRegistry = typeof(TcpTransportListener)
-                .GetField("m_serverCertificates", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            listenerRegistry.SetValue(listener, registry);
 
             Assert.That(
                 await CallCloseChannelsForCertificateAsync(listener, shared).ConfigureAwait(false),
                 Is.Empty,
                 "The certificate is current for both slots.");
 
-            // The listener gets a new registry; the one the channels were created
-            // with still holds the old certificate.
+            // The listener gets a new registry after the channels were created.
             listenerRegistry.SetValue(listener, CreateRegistry(new Dictionary<string, Certificate>
             {
                 [SecurityPolicies.Basic256Sha256] = renewed,
@@ -223,6 +224,75 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(newAccepted.CurrentState, Is.EqualTo(TcpChannelState.Open));
             Assert.That(newOutbound.CurrentState, Is.EqualTo(TcpChannelState.Open));
             Assert.That(pinned.GetValue(listener), Is.SameAs(pinnedBefore), "The host was not restarted.");
+        }
+
+        /// <summary>
+        /// The registry of the listener is replaced while the cut waits for a busy
+        /// channel: the cut compares with the new registry and closes the channel.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CutWaitingForABusyChannelComparesWithTheReplacedRegistryAsync(bool webSocket)
+        {
+            using Certificate tls = CreateSelfSigned("CN=Tls");
+            using Certificate replaced = CreateSelfSigned("CN=Replaced");
+            using Certificate current = CreateSelfSigned("CN=Current");
+            await using ITransportListener listener = webSocket
+                ? new HttpsTransportListener(Utils.UriSchemeWss, m_telemetry)
+                : new TcpTransportListener(m_telemetry);
+            FieldInfo listenerRegistry = webSocket
+                ? GetHttpsField("m_serverCertProvider")
+                : typeof(TcpTransportListener)
+                    .GetField("m_serverCertificates", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            listenerRegistry.SetValue(listener, CreateRegistry(new Dictionary<string, Certificate>
+            {
+                [SecurityPolicies.Https] = tls,
+                [SecurityPolicies.Basic256Sha256] = replaced
+            }));
+            using RotationTestChannel channel = CreateChannel(
+                1,
+                SecurityPolicies.Basic256Sha256,
+                CurrentCertificateRegistry.Create(
+                    () => (ICertificateRegistry)listenerRegistry.GetValue(listener)!));
+            if (webSocket)
+            {
+                GetHttpsField("m_descriptions").SetValue(listener, new List<EndpointDescription>());
+                GetHttpsField("m_pinnedServerCert").SetValue(listener, tls.AddRef());
+                ((ConcurrentDictionary<uint, TcpListenerChannel>)
+                    GetHttpsField("m_wssChannels").GetValue(listener)!)[1] = channel;
+            }
+            else
+            {
+                typeof(TcpTransportListener)
+                    .GetField("m_channels", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .SetValue(listener, new ConcurrentDictionary<uint, TcpListenerChannel> { [1] = channel });
+            }
+
+            Task<IReadOnlyList<string>> cut;
+            using (await channel.Gate.EnterAsync().ConfigureAwait(false))
+            {
+                cut = Task.Run(() => CallCloseChannelsForCertificateAsync(listener, replaced));
+                Assert.That(
+                    SpinWait.SpinUntil(() => IsWaitedFor(channel.Gate), TimeSpan.FromSeconds(30)),
+                    Is.True,
+                    "The cut waits for the channel.");
+                listenerRegistry.SetValue(listener, CreateRegistry(new Dictionary<string, Certificate>
+                {
+                    [SecurityPolicies.Https] = tls,
+                    [SecurityPolicies.Basic256Sha256] = current
+                }));
+            }
+
+            Assert.That(await cut.ConfigureAwait(false), Is.EqualTo([channel.GlobalChannelId]));
+            Assert.That(channel.CurrentState, Is.EqualTo(TcpChannelState.Faulted));
+        }
+
+        private static bool IsWaitedFor(ChannelGate gate)
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+            return Equals(
+                typeof(ChannelGate).GetField("m_state", flags)!.GetValue(gate),
+                typeof(ChannelGate).GetField("kContended", flags)!.GetRawConstantValue());
         }
 
         private static FieldInfo GetHttpsField(string name)

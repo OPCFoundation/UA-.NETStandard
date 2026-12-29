@@ -1122,7 +1122,7 @@ namespace Opc.Ua.Bindings
                 try
                 {
                     if (channel.TryCloseForCertificateRotation(
-                            oldThumbprint, m_serverCertificates, out string? globalChannelId) &&
+                            oldThumbprint, out string? globalChannelId) &&
                         !string.IsNullOrEmpty(globalChannelId))
                     {
                         closed.Add(globalChannelId!);
