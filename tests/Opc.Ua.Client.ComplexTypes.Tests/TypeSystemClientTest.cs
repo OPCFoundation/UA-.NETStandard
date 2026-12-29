@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -205,8 +206,10 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         [CancelAfter(60_000)]
         public async Task FullDiscoveryRunsOncePerServerSessionAsync(CancellationToken ct)
         {
+            var loads = new ConcurrentQueue<(NodeId SessionId, IEncodeableFactory Factory)>();
             var loader = new Mock<IComplexTypeSystemFactory>(MockBehavior.Strict);
             loader.Setup(f => f.Create(It.IsAny<ISession>()))
+                .Callback<ISession>(owner => loads.Enqueue((owner.SessionId, owner.Factory)))
                 .Returns((ISession session) => ComplexTypeSystem.Create(session, m_telemetry));
             var factory = new DefaultSessionFactory(m_telemetry)
             {
@@ -221,10 +224,20 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 new UserIdentity(), default, ct).ConfigureAwait(false);
             NodeId original = client.SessionId;
             loader.Verify(f => f.Create(client), Times.Once);
-            await ((Session)client).RecreateInPlaceAsync(ct: ct).ConfigureAwait(false);
+            IEncodeableFactory originalFactory = client.Factory;
+            var session = (Session)client;
+            await session.RecreateInPlaceAsync(ct: ct).ConfigureAwait(false);
             Assert.That(client.SessionId, Is.Not.EqualTo(original));
+            // Recovery lends the loader a generation-bound session and returns before discovery finishes.
+            await TestPolling.WaitUntilAsync(() => session.BackgroundWork.PendingCount == 0,
+                timeoutMessage: "Full discovery did not finish after session recreation.").ConfigureAwait(false);
+            loader.Verify(f => f.Create(It.IsAny<ISession>()), Times.Exactly(2));
+            (NodeId SessionId, IEncodeableFactory Factory)[] observed = loads.ToArray();
+            Assert.That(observed[0].SessionId, Is.EqualTo(original));
+            Assert.That(observed[0].Factory, Is.SameAs(originalFactory));
+            Assert.That(observed[1].SessionId, Is.EqualTo(client.SessionId));
+            Assert.That(observed[1].Factory, Is.SameAs(client.Factory));
             Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector), Is.True);
-            loader.Verify(f => f.Create(client), Times.Exactly(2));
         }
 
         /// <summary>
