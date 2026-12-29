@@ -261,7 +261,8 @@ namespace Opc.Ua.Server
         /// <param name="context">The context of the request.</param>
         /// <param name="items">Creates the items of the request.</param>
         /// <param name="operations">
-        /// The items to create; set an error on those the provider does not create.
+        /// The items to create; set an error on those the provider does not create. The host answers an
+        /// operation the provider reports as Good without an item with <c>Bad_NotSupported</c>.
         /// </param>
         /// <param name="cancellationToken">Cancels the request.</param>
         ValueTask CreateMonitoredItemsAsync(

@@ -647,8 +647,9 @@ time.
   status before the next Publish replaces it. Pass the
   cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
   when the item is disabled or deleted. The result of an operation has to be the item
-  the factory created for it: the host refuses any other one with `Bad_NotSupported`
-  and has the provider delete the items of the request that are not a result.
+  the factory created for it: the host refuses any other one, and a Good result without
+  an item, with `Bad_NotSupported` and has the provider delete the items of the request
+  that are not a result.
 - `UserRolePermissions`, `UserAccessLevel`, `UserExecutable` and `UserWriteMask` depend
   on the user, whom an `IMonitoringNodeProvider` does not know when it reports a
   value. For an item on one of them, `QueueValue` only tells that the attribute

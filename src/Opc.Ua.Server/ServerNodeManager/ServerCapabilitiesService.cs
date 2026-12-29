@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -51,25 +52,46 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Reports what a refresh changed to the monitored items and the other observers of the nodes.
-        /// They can use the address space, so the caller must not hold the access to it. An observer of the
-        /// capabilities that fails does not keep the change of the Server object from its observers.
+        /// They can use the address space, so the caller must not hold the access to it. An observer that
+        /// fails does not keep the change of another node from its observers.
         /// </summary>
         private async ValueTask ReportChangesAsync(
             HistoryServerCapabilitiesState capabilities,
             ServerObjectState? serverObject,
             CancellationToken cancellationToken)
         {
-            try
+            var children = new List<BaseInstanceState>();
+            capabilities.GetChildren(m_host.SystemContext, children);
+            List<Exception>? failures = null;
+            foreach (BaseInstanceState child in children)
             {
-                await capabilities.ClearChangeMasksAsync(m_host.SystemContext, true, cancellationToken)
-                    .ConfigureAwait(false);
+                await ReportAsync(child, includeChildren: true).ConfigureAwait(false);
             }
-            finally
+            await ReportAsync(capabilities, includeChildren: false).ConfigureAwait(false);
+            if (serverObject != null)
             {
-                if (serverObject != null)
+                await ReportAsync(serverObject, includeChildren: false).ConfigureAwait(false);
+            }
+            if (failures != null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (failures.Count == 1)
                 {
-                    await serverObject.ClearChangeMasksAsync(m_host.SystemContext, false, cancellationToken)
+                    ExceptionDispatchInfo.Capture(failures[0]).Throw();
+                }
+                throw new AggregateException("Changes of the history capabilities were not reported.", failures);
+            }
+
+            async ValueTask ReportAsync(NodeState node, bool includeChildren)
+            {
+                try
+                {
+                    await node.ClearChangeMasksAsync(m_host.SystemContext, includeChildren, cancellationToken)
                         .ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    (failures ??= []).Add(exception);
                 }
             }
         }
@@ -150,7 +172,24 @@ namespace Opc.Ua.Server
             // an observer that fails does not leave the Server object outdated.
             HistoryServerCapabilitiesState capabilities = await RefreshHistoryCapabilitiesAsync(cancellationToken)
                 .ConfigureAwait(false);
-            ServerObjectState? serverObject;
+            ServerObjectState? serverObject = null;
+            try
+            {
+                serverObject = await RefreshServerEventNotifierAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                // also when the historian of the Server object fails: the capabilities have changed.
+                await ReportChangesAsync(capabilities, serverObject, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Updates the EventNotifier of the Server object without reporting the change.
+        /// </summary>
+        /// <returns>The Server object, or null when the server has none.</returns>
+        private async ValueTask<ServerObjectState?> RefreshServerEventNotifierAsync(CancellationToken cancellationToken)
+        {
             Historian.HistorianNodeCapabilities? serverHistory = null;
             if (m_host.Server is Historian.IHistorianRegistryProvider registry)
             {
@@ -172,7 +211,7 @@ namespace Opc.Ua.Server
             try
             {
                 // Find the Server object
-                serverObject = m_host.FindPredefinedNode<ServerObjectState>(
+                ServerObjectState? serverObject = m_host.FindPredefinedNode<ServerObjectState>(
                     ObjectIds.Server);
 
                 if (serverObject != null)
@@ -203,12 +242,12 @@ namespace Opc.Ua.Server
 
                     serverObject.EventNotifier = eventNotifier;
                 }
+                return serverObject;
             }
             finally
             {
                 m_host.ExitAddressSpace();
             }
-            await ReportChangesAsync(capabilities, serverObject, cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>

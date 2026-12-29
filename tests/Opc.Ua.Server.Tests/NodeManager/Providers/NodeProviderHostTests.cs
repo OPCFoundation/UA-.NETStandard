@@ -432,7 +432,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The result of an operation has to be the item the factory created for it. The items of the
-        /// request that are no result are deleted, also when the provider reports an error for them.
+        /// request that are no result are deleted, also when the provider reports an error for them. A client
+        /// does not get an item the provider reports without creating it.
         /// </summary>
         [Test]
         public async Task ItemsAreAcceptedForTheirOwnOperationOnlyAsync()
@@ -477,6 +478,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             };
             await ExpectAsync([StatusCodes.Good, StatusCodes.BadTooManyMonitoredItems], [0, null], [1])
                 .ConfigureAwait(false);
+
+            // the provider reports an item that it did not create.
+            create = (items, operations) =>
+            {
+                created.Add(items.Create(operations[0], 100, 5));
+                operations[1].SetError(null);
+            };
+            await ExpectAsync([StatusCodes.Good, StatusCodes.BadNotSupported], [0, null], []).ConfigureAwait(false);
 
             void CreateAll(IProviderMonitoredItemFactory items, MonitoredItemCreateOperation[] operations)
             {

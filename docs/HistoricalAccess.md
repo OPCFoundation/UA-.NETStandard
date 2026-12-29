@@ -1549,7 +1549,10 @@ failed node does not prevent the remaining nodes from being flushed. Provider ba
 Unexpected consumer termination remains an explicit error, and later discarded samples are still counted.
 
 Values and events captured while a node manager is activated wait in the queue until it becomes part of the address
-space. When the activation fails, they are dropped, so a failed reload leaves nothing in the historian.
+space. When the activation fails, they are dropped, so a failed reload leaves nothing in the historian. Such an event
+is copied when it is reported. An event class that keeps values in members of its own has to override `CreateCopy` and
+`CopyTo`; otherwise only the fields known when the event is reported have those values. An event whose fields cannot be
+read is dropped and counted in `DroppedEventCount`; the code that reports it does not see the exception.
 
 Each capture pump owns one consumer task and a bounded channel; it does not spawn work per sample. Disposal closes
 the writer and drains the consumer for up to five seconds. A timeout cancels the pump and surfaces an error without

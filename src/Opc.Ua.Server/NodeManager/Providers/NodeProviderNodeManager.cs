@@ -812,7 +812,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reports the status of the items the subscriber has no access to. Only the item the factory
         /// created for an operation is bound to its node, filter and subscription, so any other one is
-        /// refused. The items of the request that are no result are deleted.
+        /// refused, and so is a good result without an item. The items of the request that are no result
+        /// are deleted.
         /// </summary>
         private async ValueTask CompleteCreationAsync(
             OperationContext context,
@@ -827,6 +828,11 @@ namespace Opc.Ua.Server
                 MonitoredItemCreateOperation operation = operations.Span[ii];
                 if (operation.MonitoredItem is not { } item)
                 {
+                    if (!ServiceResult.IsBad(operation.Error))
+                    {
+                        // the client would wait for the values of an item that does not exist.
+                        operation.SetError(CreateItemNotCreatedError());
+                    }
                     continue;
                 }
                 var native = item as DataChangeMonitoredItem;
@@ -842,9 +848,7 @@ namespace Opc.Ua.Server
                     native.ReportDeniedAccess();
                     continue;
                 }
-                operation.SetResult(null!, ServiceResult.Create(
-                    StatusCodes.BadNotSupported,
-                    "A provider has to create its monitored items with the factory of the request."));
+                operation.SetResult(null!, CreateItemNotCreatedError());
 
                 // an item of another request or subscription stays as it is.
                 if (native is not { ChecksDeliveries: true } &&
@@ -888,6 +892,13 @@ namespace Opc.Ua.Server
                 {
                     m_logger.RefusedMonitoredItemCleanupFailed(exception);
                 }
+            }
+
+            static ServiceResult CreateItemNotCreatedError()
+            {
+                return ServiceResult.Create(
+                    StatusCodes.BadNotSupported,
+                    "A provider has to create its monitored items with the factory of the request.");
             }
         }
 
