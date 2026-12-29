@@ -1164,6 +1164,11 @@ handle is `IMonitoredItem.ManagerHandle`.
 and evaluate its alarms. The server library does that now. See
 [Evaluating alarms](AlarmsAndConditions.md#evaluating-alarms).
 
+This is an explicit exception to the rule that replaced API stays available as
+`[Obsolete]` for one version. These classes were the implementation of a sample, and
+forwarders would keep the second alarm implementation that the server library
+replaces. The exception covers only the classes in this table.
+
 | Removed or changed | Use instead |
 | --- | --- |
 | `AlarmHolder`, `ConditionTypeHolder`, `AlarmConditionTypeHolder` and the other holder classes | `CreateAlarm`, `CreateExclusiveLimitAlarm` or `AsAlarm` with an `Evaluate…` method |
