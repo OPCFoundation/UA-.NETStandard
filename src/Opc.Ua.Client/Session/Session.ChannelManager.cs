@@ -615,18 +615,51 @@ namespace Opc.Ua.Client
 
         /// <summary>
         /// Closes <paramref name="retired"/>, unless the channel it is bound to is being
-        /// recovered by now: the request would wait for a Server that may be gone, so the
-        /// session is left to time out there.
+        /// recovered or its recovery starts before the response: the request would wait for a
+        /// Server that may be gone, so the session is left to time out there.
         /// </summary>
         private async Task RetireServerSessionAsync(RetiredServerSession retired, bool disposeChannel)
         {
-            if (retired.Channel is not ManagedTransportChannelLease { Entry.RecoveryInProgress: true })
+            if (retired.Channel is not ManagedTransportChannelLease lease)
             {
                 await CloseServerSessionAsync(retired, disposeChannel).ConfigureAwait(false);
+                return;
             }
-            else if (disposeChannel)
+
+            using var recoveryStarted = new CancellationTokenSource();
+            void OnStateChanged(IManagedTransportChannel channel, ChannelStateChange change)
             {
-                await CloseRetainedChannelAsync(retired.Channel).ConfigureAwait(false);
+                if (change.NewState != ChannelState.Ready)
+                {
+                    try
+                    {
+                        // Not on this thread, which belongs to the channel manager.
+                        recoveryStarted.CancelAfter(TimeSpan.Zero);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // The request completed in the meantime.
+                    }
+                }
+            }
+
+            // Subscribed before the check, so a recovery that starts in between is not missed.
+            lease.StateChanged += OnStateChanged;
+            try
+            {
+                if (!lease.Entry.RecoveryInProgress)
+                {
+                    await CloseServerSessionAsync(retired, disposeChannel: false, recoveryStarted.Token)
+                        .ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                lease.StateChanged -= OnStateChanged;
+                if (disposeChannel)
+                {
+                    await CloseRetainedChannelAsync(lease).ConfigureAwait(false);
+                }
             }
         }
 

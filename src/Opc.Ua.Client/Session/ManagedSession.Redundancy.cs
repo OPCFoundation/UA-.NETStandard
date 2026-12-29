@@ -61,7 +61,7 @@ namespace Opc.Ua.Client
             ct.ThrowIfCancellationRequested();
             IServerRedundancyHandler handler = m_redundancyHandler ?? throw new ServiceResultException(
                 StatusCodes.BadNotSupported, "A failover requires a server redundancy handler.");
-            if (StateMachine.State is not (ConnectionState.Connected or ConnectionState.Reconnecting))
+            if (!StateMachine.CanInterruptForFailover)
             {
                 throw CreateFailoverStateException();
             }

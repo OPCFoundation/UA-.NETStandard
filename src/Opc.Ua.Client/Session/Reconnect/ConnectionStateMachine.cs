@@ -437,10 +437,7 @@ namespace Opc.Ua.Client
             CancellationTokenSource? reconnectCycle;
             lock (m_lock)
             {
-                if (m_worker == null ||
-                    m_disposed != 0 ||
-                    (m_state != ConnectionState.Connected &&
-                        !(interruptReconnect && m_hasConnected && m_state == ConnectionState.Reconnecting)))
+                if (!CanFailOverLocked(interruptReconnect))
                 {
                     return false;
                 }
@@ -471,6 +468,30 @@ namespace Opc.Ua.Client
             m_trigger.Set();
             DispatchStateChanges();
             return true;
+        }
+
+        /// <summary>
+        /// Whether <see cref="RequestFailover"/> would accept a failover that may interrupt a
+        /// reconnect. A session that is reconnecting because its first connect failed has
+        /// nothing to fail over.
+        /// </summary>
+        internal bool CanInterruptForFailover
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return CanFailOverLocked(interruptReconnect: true);
+                }
+            }
+        }
+
+        private bool CanFailOverLocked(bool interruptReconnect)
+        {
+            return m_worker != null &&
+                m_disposed == 0 &&
+                (m_state == ConnectionState.Connected ||
+                    (interruptReconnect && m_hasConnected && m_state == ConnectionState.Reconnecting));
         }
 
         /// <summary>

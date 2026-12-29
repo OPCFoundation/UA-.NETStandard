@@ -1136,6 +1136,69 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// The channel to the Server being left is recovered while the request that closes the
+        /// session there is under way: the failover completes without the response.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncStopsWaitingForCloseWhenChannelRecoveryStartsAsync()
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            // Keeps the recovery waiting, as for a Server that is not reachable. An attempt that
+            // reaches the Server would end the request on the previous transport.
+            var recoveryDelay = new Mock<IChannelReconnectPolicy> { CallBase = true };
+            recoveryDelay.Setup(p => p.GetDelay(It.IsAny<int>())).Returns(TimeSpan.FromMinutes(10));
+            await using var channels = new ClientChannelManager(
+                set.Client.Config, set.Telemetry, reconnectPolicy: recoveryDelay.Object);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup) { Active = set.Backup })
+                .ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            IManagedTransportChannel previousChannel = inner.ManagedChannel!;
+            // Both limit the close request, which must not end by its timeout here.
+            inner.KeepAliveInterval = 600_000;
+            previousChannel.OperationTimeout = 600_000;
+            var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var answer = new ManualResetEventSlim();
+            using var stopRecovery = new CancellationTokenSource();
+            Task? recovery = null;
+            set.Primary.OnSessionClosing(() =>
+            {
+                closing.TrySetResult(true);
+                answer.Wait(TimeSpan.FromMinutes(2));
+            });
+            try
+            {
+                Task failover = session.FailoverAsync(ct: timeout.Token);
+                await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(failover.IsCompleted, Is.False);
+                recovery = channels.ReconnectAsync(previousChannel, stopRecovery.Token).AsTask();
+
+                // Without a response the request ends when the recovery gives up, after about
+                // half a minute.
+                await failover.WaitAsync(TimeSpan.FromSeconds(15), timeout.Token).ConfigureAwait(false);
+
+                Assert.That(answer.IsSet, Is.False);
+                Assert.That(inner.RedundantPeerUri, Is.EqualTo(set.Backup.ApplicationUri));
+                Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+            }
+            finally
+            {
+                answer.Set();
+                await stopRecovery.CancelAsync().ConfigureAwait(false);
+                if (recovery != null)
+                {
+                    await Task.WhenAny(recovery).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
         /// Sessions that share one channel fail over while the channel manager recovers it:
         /// all at once from a lost Server, or one of them from a Server that still runs, which
         /// leaves the other sessions where they are.
@@ -1871,6 +1934,14 @@ namespace Opc.Ua.Client.Tests
             public void SetServiceLevel(byte level)
             {
                 m_setServiceLevel(level);
+            }
+
+            /// <summary>
+            /// Runs <paramref name="callback"/> before the server closes a session.
+            /// </summary>
+            public void OnSessionClosing(Action callback)
+            {
+                m_server.CurrentInstance.SessionManager.SessionClosing += (_, _) => callback();
             }
 
             public void SetEstimatedReturnTime(DateTime time)
