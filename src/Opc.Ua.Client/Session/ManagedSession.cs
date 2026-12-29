@@ -575,7 +575,9 @@ namespace Opc.Ua.Client
                 await connected.ConfigureAwait(false);
                 // A forwarding factory can reveal its policy only after connecting. A settings
                 // conflict is a local initialization failure, not a reason to reconnect.
-                if (complexTypes != null && !complexTypes.Matches(managed.m_complexTypeOptions))
+                if (complexTypes != null &&
+                    !complexTypes.ForChannel(managed.InnerSession.TransportChannel)
+                        .Matches(managed.m_complexTypeOptions))
                 {
                     throw new ArgumentException(
                         "The session and its factory specify different complex type settings.",
@@ -586,6 +588,7 @@ namespace Opc.Ua.Client
                     await managed.EnableModelChangeTrackingAsync(ct).ConfigureAwait(false);
                 }
                 await managed.InnerSession.InitializeComplexTypesAsync(managed, ct).ConfigureAwait(false);
+                managed.m_initialConnectionComplete = true;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -1446,7 +1449,8 @@ namespace Opc.Ua.Client
         {
             try
             {
-                await InnerSession.CompleteSessionRecoveryAsync(ct).ConfigureAwait(false);
+                await InnerSession.CompleteSessionRecoveryAsync(ct, initialConnect: !m_initialConnectionComplete)
+                    .ConfigureAwait(false);
                 if (StateMachine.State == ConnectionState.Reconnecting &&
                     m_redundancyInfo?.Mode == RedundancySupport.Transparent)
                 {
@@ -1833,11 +1837,7 @@ namespace Opc.Ua.Client
                             "The replacement session changed the complex type policy.");
                     }
                     session.ConfigureComplexTypes(policy, this);
-                    m_complexTypeOptions = policy;
-                    if (m_initialServerEndpoint != null)
-                    {
-                        await session.InitializeComplexTypesAsync(session, ct).ConfigureAwait(false);
-                    }
+                    m_complexTypeOptions = session.ConfiguredComplexTypes;
                     session.ConfigureChannelReconnectTimeout(m_channelReconnectTimeout, m_sessionTimeout);
                     WireSessionEvents(session);
                     m_publicationTarget = source;
@@ -4042,6 +4042,7 @@ namespace Opc.Ua.Client
         private IDisposable? m_ownedTransportResources;
         private readonly AsyncReaderWriterLock m_serviceLock = new();
         private ClientComplexTypeOptions? m_complexTypeOptions;
+        private volatile bool m_initialConnectionComplete;
         private readonly ApplicationConfiguration m_configuration;
         private readonly ConfiguredEndpoint m_configuredEndpoint;
         private readonly string? m_configuredRedundancyPeerUri;

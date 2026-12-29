@@ -121,7 +121,7 @@ namespace Opc.Ua.Client
             ArrayOf<EndpointDescription> availableEndpoints = default,
             ArrayOf<string> discoveryProfileUris = default)
         {
-            ComplexTypes?.ValidateChannel(channel);
+            ClientComplexTypeOptions? policy = ComplexTypes?.ForChannel(channel);
             var session = (Session)m_innerFactory.Create(
                 channel,
                 configuration,
@@ -130,7 +130,7 @@ namespace Opc.Ua.Client
                 clientCertificateChain,
                 availableEndpoints.IsEmpty ? endpoint.DiscoveryEndpoints : availableEndpoints,
                 discoveryProfileUris);
-            session.ConfigureComplexTypes(ComplexTypes);
+            session.ConfigureComplexTypes(policy);
             return session;
         }
 

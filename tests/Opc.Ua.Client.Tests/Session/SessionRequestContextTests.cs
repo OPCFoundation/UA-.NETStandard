@@ -657,7 +657,7 @@ namespace Opc.Ua.Client.Tests.SessionContexts
             transport.RequestHandler = (request, _) =>
             {
                 if (request is ReadRequest { NodesToRead.Count: 1 } read && read.NodesToRead[0].NodeId == id &&
-                    Interlocked.Increment(ref reads) == 1)
+                    Interlocked.Increment(ref reads) == 2)
                 {
                     throw new ServiceResultException(StatusCodes.BadConnectionClosed);
                 }
@@ -685,7 +685,14 @@ namespace Opc.Ua.Client.Tests.SessionContexts
             await recovery.ConfigureAwait(false);
             ReadResponse result = await pending.ConfigureAwait(false);
             Assert.That(result.Results.Count, Is.EqualTo(1));
-            Assert.That(reads, Is.EqualTo(2));
+            Assert.That(reads, Is.EqualTo(1));
+
+            // Ready is signalled before the recovery cycle releases ownership. Inject the drop
+            // on a separate read after completion so it cannot join the first reconnect.
+            ReadResponse retried = await owner.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                [new ReadValueId { NodeId = id, AttributeId = Attributes.Value }], ct).ConfigureAwait(false);
+            Assert.That(retried.Results.Count, Is.EqualTo(1));
+            Assert.That(reads, Is.EqualTo(3));
             Assert.That(transport.ReconnectCount, Is.EqualTo(2));
             await Assert.ThatAsync(async () => await owner.CallAsync(
                 null, [new CallMethodRequest { ObjectId = id, MethodId = new NodeId(123457u) }], ct)

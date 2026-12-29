@@ -357,10 +357,12 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         /// An optional failover endpoint for managed-session recovery.
         /// </param>
         /// <param name="modelChangeTracking">Whether to enable model-change tracking after connect.</param>
+        /// <param name="complexTypes">Optional discovery policy for the initial and recovered sessions.</param>
         public async Task ConnectAsync(
             bool transferSubscriptionsOnRecreate,
             ConfiguredEndpoint? alternateEndpoint = null,
-            bool modelChangeTracking = false)
+            bool modelChangeTracking = false,
+            ClientComplexTypeOptions? complexTypes = null)
         {
             Session = await UaManagedSession.CreateAsync(
                 new ManagedSessionOptions
@@ -370,6 +372,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                     SubscriptionEngineFactory = EngineFactory,
                     TransferSubscriptionsOnRecreate = transferSubscriptionsOnRecreate,
                     ModelChangeTracking = modelChangeTracking,
+                    ComplexTypes = complexTypes,
                     TimeProvider = Clock,
                     ChannelReconnectTimeout = ChannelReconnectTimeout,
                     NetworkRedundancy = new NetworkRedundancyOptions

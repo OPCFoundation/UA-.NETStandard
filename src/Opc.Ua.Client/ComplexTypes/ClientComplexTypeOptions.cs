@@ -17,7 +17,8 @@ namespace Opc.Ua.Client
         Manual,
 
         /// <summary>
-        /// Load the server's type system before returning the connected session, then decode normally.
+        /// Load the server's type system on initial connection. After recreation, restore subscriptions
+        /// before reloading types in the background. Unknown values can remain encoded during the reload.
         /// </summary>
         Full,
 
@@ -85,6 +86,17 @@ namespace Opc.Ua.Client
         internal static ClientComplexTypeOptions Manual { get; } = new();
 
         /// <summary>
+        /// Prefers on-demand discovery on supported channels when the application did not select a mode.
+        /// </summary>
+        internal static ClientComplexTypeOptions ManagedDefault { get; } = new()
+        {
+            Mode = ComplexTypeMode.OnDemand,
+            IsManagedDefault = true
+        };
+
+        private bool IsManagedDefault { get; init; }
+
+        /// <summary>
         /// Gets the loader supplied by the host for full discovery.
         /// </summary>
         internal IComplexTypeSystemFactory? SystemFactory { get; init; }
@@ -101,7 +113,7 @@ namespace Opc.Ua.Client
         };
 
         /// <summary>
-        /// Gets the application representation, independent of which codecs are cached.
+        /// Gets the application representation, independent of which types are cached.
         /// </summary>
         internal ComplexTypeDelivery Delivery => Mode switch
         {
@@ -125,6 +137,10 @@ namespace Opc.Ua.Client
                 ManagedSessionFactory wrapper => wrapper.ComplexTypes,
                 _ => null
             };
+            if (options is { IsManagedDefault: true } && configured != null)
+            {
+                options = configured;
+            }
             if (options != null && configured != null && !options.Matches(configured))
             {
                 throw new ArgumentException(
@@ -145,16 +161,27 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Rejects an incompatible transport before a session acquires any resources.
+        /// Selects the effective policy before a session acquires any resources. A managed lease
+        /// forwards decoding to its physical channel, which may be supplied by the application.
         /// </summary>
-        internal void ValidateChannel(ITransportChannel channel)
+        internal ClientComplexTypeOptions ForChannel(ITransportChannel channel)
         {
             Validate();
-            if (Discovery == ComplexTypeDiscovery.OnDemand && channel is not IResponsePolicyChannel)
+            if (Discovery == ComplexTypeDiscovery.OnDemand)
             {
-                throw new ServiceResultException(StatusCodes.BadNotSupported,
-                    "The session transport does not support per-request application value delivery.");
+                ITransportChannel transport = channel is ManagedTransportChannelLease lease
+                    ? lease.Entry.Underlying ?? channel : channel;
+                if (transport is not IResponsePolicyChannel)
+                {
+                    if (IsManagedDefault && Mode == ComplexTypeMode.OnDemand)
+                    {
+                        return Manual;
+                    }
+                    throw new ServiceResultException(StatusCodes.BadNotSupported,
+                        "The session transport does not support per-request application value delivery.");
+                }
             }
+            return this;
         }
 
         /// <summary>

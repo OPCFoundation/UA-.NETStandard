@@ -65,6 +65,7 @@ namespace Opc.Ua.Client
         /// </summary>
         internal void ConfigureComplexTypes(ClientComplexTypeOptions? options, ManagedSession? managedOwner = null)
         {
+            options = options?.ForChannel(TransportChannel);
             if (managedOwner != null && options?.Discovery == ComplexTypeDiscovery.OnDemand)
             {
                 m_complexTypeOwner = managedOwner;
@@ -73,7 +74,6 @@ namespace Opc.Ua.Client
             {
                 return;
             }
-            options.ValidateChannel(TransportChannel);
             if (ConfiguredComplexTypes != null)
             {
                 throw new InvalidOperationException("The session already has a different complex type policy.");
@@ -91,14 +91,13 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Runs full discovery once per open session. A factory may already have initialized
-        /// the physical session before its managed owner attached the policy.
+        /// Waits for the first full load on open. The factory may already have completed it.
         /// </summary>
-        internal async ValueTask InitializeComplexTypesAsync(ISession owner, CancellationToken ct)
+        internal ValueTask InitializeComplexTypesAsync(ISession owner, CancellationToken ct)
         {
             if (ComplexTypes.Discovery != ComplexTypeDiscovery.Full)
             {
-                return;
+                return default;
             }
             long generation;
             lock (m_requestContextIdentity)
@@ -106,13 +105,29 @@ namespace Opc.Ua.Client
                 generation = m_requestContextGeneration;
                 if (m_fullLoadGeneration == generation)
                 {
-                    return;
+                    return default;
                 }
             }
+            return LoadFullTypeSystemAsync(owner, generation, ct);
+        }
+
+        private async ValueTask LoadFullTypeSystemAsync(ISession owner, long generation, CancellationToken ct)
+        {
             IComplexTypeSystemFactory factory = ComplexTypes.SystemFactory ??
                 new DefaultComplexTypeSystemFactory(m_telemetry);
             using ComplexTypeSystem system = factory.Create(owner);
-            bool complete = await system.LoadAsync(ct: ct).ConfigureAwait(false);
+            bool complete;
+            try
+            {
+                // With throwOnError, false means the traversal finished but not every type was supported.
+                complete = await system.LoadAsync(throwOnError: true, ct: ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ct.ThrowIfCancellationRequested();
+                m_logger.FullTypeLoadInterrupted(ex);
+                return;
+            }
             ct.ThrowIfCancellationRequested();
             if (!complete)
             {
@@ -124,6 +139,60 @@ namespace Opc.Ua.Client
                 if (generation == m_requestContextGeneration)
                 {
                     m_fullLoadGeneration = generation;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Queues discovery after publishing resumes. It must not consume the channel participant's
+        /// deadline or send metadata requests through a later session generation.
+        /// </summary>
+        private void ScheduleFullTypeReload()
+        {
+            if (ComplexTypes.Discovery != ComplexTypeDiscovery.Full)
+            {
+                return;
+            }
+            lock (m_requestContextIdentity)
+            {
+                long generation = m_requestContextGeneration;
+                if (m_disposeAsyncCalled || m_fullLoadGeneration == generation || m_fullReloadGeneration == generation)
+                {
+                    return;
+                }
+                if (BackgroundWork.Run(nameof(ScheduleFullTypeReload), ct => ReloadAsync(generation, ct)))
+                {
+                    m_fullReloadGeneration = generation;
+                }
+            }
+        }
+
+        private async ValueTask ReloadAsync(long generation, CancellationToken ct)
+        {
+            try
+            {
+                SessionRequestContext context;
+                lock (m_requestContextIdentity)
+                {
+                    if (generation != m_requestContextGeneration || m_disposeAsyncCalled || Closing || !Connected)
+                    {
+                        return;
+                    }
+                    context = CreateRequestContext(owner: null);
+                }
+                await using (context.ConfigureAwait(false))
+                {
+                    await LoadFullTypeSystemAsync(context.Session, generation, ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                lock (m_requestContextIdentity)
+                {
+                    if (m_fullReloadGeneration == generation)
+                    {
+                        m_fullReloadGeneration = -1;
+                    }
                 }
             }
         }
@@ -329,7 +398,7 @@ namespace Opc.Ua.Client
             {
                 throw new ArgumentNullException(nameof(channel));
             }
-            options?.ValidateChannel(channel);
+            options?.ForChannel(channel);
             return channel;
         }
 
@@ -410,6 +479,7 @@ namespace Opc.Ua.Client
         private ManagedSession? m_complexTypeOwner;
         private BatchClient? m_batchClient;
         private long m_fullLoadGeneration = -1;
+        private long m_fullReloadGeneration = -1;
         private ComplexValueOrigin? m_borrowedTypes;
         private ComplexTypeCoordinator? m_complexTypes;
         private SessionRequestContext? m_applicationClient;
@@ -450,5 +520,12 @@ namespace Opc.Ua.Client
         [LoggerMessage(EventId = ClientEventIds.SessionContinued + 3, Level = LogLevel.Error,
             Message = "Error retiring complex type discovery during session disposal.")]
         public static partial void ComplexTypeRetirementFailed(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// A traversal that did not reach the registration commit can run again on recovery.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.SessionContinued + 4, Level = LogLevel.Warning,
+            Message = "Full complex type loading was interrupted. The next session recovery will retry it.")]
+        public static partial void FullTypeLoadInterrupted(this ILogger logger, Exception exception);
     }
 }

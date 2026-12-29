@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client.ComplexTypes;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.MonitoredItems;
 using Opc.Ua.Client.Tests.Stack.Client.Fakes;
@@ -934,6 +935,81 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             Assert.That(harness.OuterRecoveryCompleted.IsCompleted, Is.False);
             Assert.That(async () => await recovery.WaitAsync(PhaseTimeout).ConfigureAwait(false),
                 Throws.InstanceOf<ServiceResultException>());
+        }
+
+        /// <summary>
+        /// Full discovery on a new server session must not hold up subscription recreation or the ready signal.
+        /// A failed initial load also needs another attempt after reactivation of the same server session.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task FullReloadDoesNotBlockSubscriptionRecoveryAsync(bool reactivate, bool outer)
+        {
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                RecoveryActivationStatus = reactivate ? StatusCodes.Good : StatusCodes.BadSessionIdInvalid
+            };
+            var reload = new AsyncOperationGate();
+            int attempts = 0;
+            int subscriptionsAtReload = 0;
+            IEncodeableFactory? reloadTarget = null;
+            var factory = new Mock<IComplexTypeSystemFactory>();
+            factory.Setup(f => f.Create(It.IsAny<ISession>())).Returns((ISession owner) =>
+            {
+                int attempt = Interlocked.Increment(ref attempts);
+                if (attempt > 1)
+                {
+                    subscriptionsAtReload = harness.Requests.ToList().OfType<CreateSubscriptionRequest>().Count();
+                    reloadTarget = owner.Factory;
+                }
+                var resolver = new Mock<IComplexTypeResolver>();
+                resolver.SetupGet(r => r.FactoryBuilder).Returns(owner.Factory.Builder);
+                resolver.SetupGet(r => r.NamespaceUris).Returns(owner.NamespaceUris);
+                resolver.Setup(r => r.LoadDataTypesAsync(It.IsAny<ExpandedNodeId>(), It.IsAny<bool>(),
+                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                    .Returns(async (ExpandedNodeId _, bool _, bool _, bool _, CancellationToken token) =>
+                    {
+                        if (attempt == 1 && reactivate)
+                        {
+                            throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                        }
+                        if (attempt > 1)
+                        {
+                            await reload.WaitAsync(token).ConfigureAwait(false);
+                        }
+                        return ArrayOf<INode>.Empty;
+                    });
+                return new ComplexTypeSystem(resolver.Object, harness.Telemetry);
+            });
+            await harness.ConnectAsync(false, complexTypes: new ClientComplexTypeOptions
+            {
+                Mode = ComplexTypeMode.Full,
+                SystemFactory = factory.Object
+            }).ConfigureAwait(false);
+            Assert.That(attempts, Is.EqualTo(1));
+            harness.AddSubscription();
+            await WaitForPhaseAsync(harness.NextMonitoredItemsAsync().AsTask(), "initial monitored item")
+                .ConfigureAwait(false);
+            harness.TransportReconnect.Release();
+            harness.RecoveryActivation.Release();
+            harness.ReplacementSession.Release();
+            try
+            {
+                Task recovery = outer ? harness.StartOuterRecoveryAsync() : harness.StartRecoveryAsync();
+                await WaitForPhaseAsync(recovery, "recovery with full reload held").ConfigureAwait(false);
+                await WaitForPhaseAsync(reload.Entered, "background type reload").ConfigureAwait(false);
+                Assert.That(subscriptionsAtReload, Is.EqualTo(reactivate ? 1 : 2));
+                Assert.That(reloadTarget, Is.SameAs(harness.Session.Factory));
+                Assert.That(attempts, Is.EqualTo(2));
+                Assert.That(reload.Cancelled.IsCompleted, Is.False);
+            }
+            finally
+            {
+                reload.Release();
+            }
+            await WaitForPhaseAsync(reload.Exited, "background type reload released").ConfigureAwait(false);
         }
 
         /// <summary>

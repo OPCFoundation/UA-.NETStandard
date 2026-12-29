@@ -22,6 +22,43 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
     public sealed class ComplexTypeDiscoveryTests
     {
         /// <summary>
+        /// A failed traversal is retryable. A completed pass that reports unsupported types is not a failure.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FullLoadOnlyMarksCompletedTraversalsAsync(bool interrupt)
+        {
+            await using var session = SessionMock.Create();
+            session.SetConnected();
+            var resolver = new Mock<IComplexTypeResolver>();
+            resolver.SetupGet(r => r.FactoryBuilder).Returns(session.Factory.Builder);
+            resolver.SetupGet(r => r.NamespaceUris).Returns(session.NamespaceUris);
+            int reads = 0;
+            resolver.Setup(r => r.LoadDataTypesAsync(It.IsAny<ExpandedNodeId>(), It.IsAny<bool>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(() => ++reads == 1 && interrupt
+                    ? Task.FromException<ArrayOf<INode>>(new ServiceResultException(StatusCodes.BadConnectionClosed))
+                    : Task.FromResult(ArrayOf<INode>.Empty));
+            var factory = new Mock<IComplexTypeSystemFactory>();
+            factory.Setup(f => f.Create(session)).Returns(() => new ComplexTypeSystem(
+                resolver.Object, session.MessageContext.Telemetry)
+            {
+                DisableDataTypeDefinition = true,
+                DisableDataTypeDictionary = true
+            });
+            session.ConfigureComplexTypes(new ClientComplexTypeOptions
+            {
+                Mode = ComplexTypeMode.Full,
+                SystemFactory = factory.Object
+            });
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                await session.InitializeComplexTypesAsync(session, CancellationToken.None).ConfigureAwait(false);
+            }
+            Assert.That(reads, Is.EqualTo(interrupt ? 3 : 2));
+        }
+
+        /// <summary>
         /// An unmapped namespace contributes no references and must not hide a valid sibling.
         /// </summary>
         [Test]

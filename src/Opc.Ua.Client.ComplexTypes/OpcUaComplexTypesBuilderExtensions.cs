@@ -64,8 +64,8 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
-        /// Registers client services and reconnect defaults. Selects on-demand type loading
-        /// unless the caller provided a complex type policy.
+        /// Registers client services and reconnect defaults. Without a configured policy,
+        /// uses on-demand discovery on supported transports and manual discovery on others.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -90,7 +90,8 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
-        /// Registers a managed client from the default section with on-demand type loading by default.
+        /// Registers a managed client from the default section. Defaults to on-demand discovery
+        /// on supported transports and manual discovery on others.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -111,7 +112,8 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
-        /// Registers a managed client from configuration with on-demand type loading by default.
+        /// Registers a managed client from configuration. Defaults to on-demand discovery
+        /// on supported transports and manual discovery on others.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -137,7 +139,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 options.Session = options.Session with
                 {
-                    ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.OnDemand }
+                    ComplexTypes = ClientComplexTypeOptions.ManagedDefault
                 };
             }
         }

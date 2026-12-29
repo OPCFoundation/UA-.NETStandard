@@ -437,15 +437,22 @@ item is application data.
 | `Explicit` | Fetch missing definitions when `ResolveAsync` needs them. | Encoded bodies even for registered types. |
 
 Unconfigured sessions and `AddClient()` use `Manual` unless the session factory specifies a policy.
-`WithComplexTypes()` and `AddManagedClient()` default to `OnDemand`. Use
+`WithComplexTypes()` selects `OnDemand`. `AddManagedClient()` defaults to `OnDemand` when the
+transport supports per-request decoding and to `Manual` otherwise. Use
 `WithComplexTypes(ComplexTypeMode.Manual)` to turn off automatic discovery, or
 `WithComplexTypes(ComplexTypeMode.Full)` to [preload the model](#1-loading-all-custom-types-from-a-server).
 If only part of the model loads in `Full` mode, the client logs a warning and keeps the types it loaded.
 You can still call `ComplexTypeSystem.LoadAsync()` and `LoadTypeAsync()` directly.
 
+`Full` waits for discovery on the initial connection. When the server session is recreated, the client
+restores subscriptions and resumes publishing before it reloads types in the background. The reload
+does not consume the subscription recovery timeout. A value received before its type is registered
+can remain encoded. If discovery was interrupted, the next recovery retries it even when the same
+server session is reactivated. A completed load with unsupported types does not trigger that retry.
+
 Each `WithComplexTypes` call replaces the previous selection and its limits. An explicitly configured
 session and its factory must agree. The session exposes the effective policy as `ComplexTypes`.
-Only `OnDemand` and `Explicit` require a transport that supports per-request delivery policies.
+If you request `OnDemand` or `Explicit` on an unsupported transport, the client returns `BadNotSupported`.
 
 On a legacy server, the first missing `DataTypeDefinition` can require loading **all** supported types from
 the OPC Binary Schema dictionaries because the dictionaries can reference each other. This happens during
@@ -649,7 +656,7 @@ These `ClientComplexTypeOptions` settings apply to `OnDemand` and `Explicit`.
 | `MaxPendingTypes` | 1,024 | Pending keys. Demand can displace speculative work. |
 | `MaxTypesPerLoad` | 256 | Counts dependencies and custom ancestors together. Also caps legacy dictionary entries. |
 | `MaxBodiesPerDelivery` | 65,536 | Maximum opaque bodies across all rounds of one conversion. |
-| `TypeIdleTimeout` | 5 minutes | Sliding expiry for roots not used again. |
+| `TypeIdleTimeout` | 5 minutes | Sliding expiry for unused roots. Set to `null` to disable it. |
 | `MaxCachedTypes` | `null` | Optional capacity. Set it to bound retained registrations independently of time. |
 
 The client can use a registered type on the first read. It reuses a discovered type while it remains cached.

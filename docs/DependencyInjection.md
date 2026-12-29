@@ -1587,7 +1587,12 @@ or use `ManagedSessionBuilder.WithUserIdentity` for a fixed identity. The `Manag
 
 Choose [one client mode](ComplexTypes.md#lazy-complex-types-in-the-client) with
 `ManagedSessionOptions.ComplexTypes`. `AddClient` defaults to `Manual`. `AddManagedClient`
-defaults to `OnDemand` and respects an explicit `Manual`, `Full`, `OnDemand` or `Explicit` selection.
+defaults to `OnDemand` on transports that can select a decoder context per request. On other
+transports it defaults to `Manual`. An explicit `OnDemand` or `Explicit` selection still requires
+that capability.
+
+The policy applies to managed connections, not to the shared `ISessionFactory`. Clients such as
+GDS and server push use that factory with `Manual` and register their own generated types.
 
 ```csharp
 services.AddOpcUa().AddClient(/* … */).AddComplexTypes();
@@ -1629,7 +1634,8 @@ For example, to decode only the required types before delivery:
         "ComplexTypes": {
           "Mode": "OnDemand",
           "MaxCachedTypes": 512,
-          "ResolutionTimeout": "00:00:05"
+          "ResolutionTimeout": "00:00:05",
+          "TypeIdleTimeout": null
         }
       }
     }
@@ -1637,11 +1643,13 @@ For example, to decode only the required types before delivery:
 }
 ```
 
-Supply `Mode` when the `ComplexTypes` section is present. A per-connection
-`builder.WithComplexTypes(...)` replaces the registered policy for that connection.
+Supply `Mode` when the `ComplexTypes` section is present. Omitting `TypeIdleTimeout` selects
+the five-minute default. A null or empty setting disables idle expiry, as in the example above.
+Calling `builder.WithComplexTypes(...)` replaces the registered policy for that connection.
 `Full` uses `IComplexTypeSystemFactory`. `OnDemand` and `Explicit` use a fresh
 `IComplexTypeFactory` per discovery batch. Register `Func<IComplexTypeFactory>` in code to
-customize that builder. Both paths have built-in implementations if none are registered.
+provide a host default. An explicit `TypeBuilderFactory` on the session or connection takes
+precedence. Both paths have built-in implementations if none are registered.
 
 The direct constructor fallback remains available:
 

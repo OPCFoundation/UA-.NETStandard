@@ -1496,7 +1496,8 @@ namespace Opc.Ua.Client
             bool closeChannel,
             CancellationToken ct,
             ArrayOf<EndpointDescription> refreshedEndpoints = default,
-            bool probeOnly = false)
+            bool probeOnly = false,
+            bool deferTypeLoad = false)
         {
             ThrowIfDisposed();
             using Activity? activity = CachedActivitySource.StartActivity();
@@ -1922,8 +1923,7 @@ namespace Opc.Ua.Client
                 // fetch operation limits
                 await FetchOperationLimitsAsync(serviceClient, ct).ConfigureAwait(false);
 
-                // During channel recovery ordinary requests must wait until the channel is ready.
-                if (ReferenceEquals(serviceClient, this))
+                if (!deferTypeLoad)
                 {
                     await InitializeComplexTypesAsync(this, ct).ConfigureAwait(false);
                 }
@@ -3592,19 +3592,23 @@ namespace Opc.Ua.Client
                 UserIdentity? tempIdentity = session.Identity == null ? new UserIdentity() : null;
                 // open the session.
                 await session
-                    .OpenAsync(
+                    .OpenCoreAsync(
+                        session,
                         SessionName,
                         (uint)SessionTimeout,
                         session.Identity ?? tempIdentity!,
                         PreferredLocales,
                         m_checkDomain,
-                        ct)
+                        closeChannel: true,
+                        ct,
+                        deferTypeLoad: true)
                     .ConfigureAwait(false);
 
                 await session.RecreateSubscriptionsAsync(
                     TransferSubscriptionsOnReconnect,
                     Subscriptions,
                     ct).ConfigureAwait(false);
+                session.ScheduleFullTypeReload();
             }
             catch (Exception e)
             {
@@ -3655,19 +3659,23 @@ namespace Opc.Ua.Client
                 UserIdentity? tempIdentity = session.Identity == null ? new UserIdentity() : null;
                 // open the session.
                 await session
-                    .OpenAsync(
+                    .OpenCoreAsync(
+                        session,
                         SessionName,
                         (uint)SessionTimeout,
                         session.Identity ?? tempIdentity!,
                         PreferredLocales,
                         CheckDomain,
-                        ct)
+                        closeChannel: true,
+                        ct,
+                        deferTypeLoad: true)
                     .ConfigureAwait(false);
 
                 await session.RecreateSubscriptionsAsync(
                     TransferSubscriptionsOnReconnect,
                     Subscriptions,
                     ct).ConfigureAwait(false);
+                session.ScheduleFullTypeReload();
             }
             catch (Exception e)
             {
@@ -3701,14 +3709,16 @@ namespace Opc.Ua.Client
                 session.RecreateRenewUserIdentity();
                 // open the session.
                 await session
-                    .OpenAsync(
+                    .OpenCoreAsync(
+                        session,
                         SessionName,
                         (uint)SessionTimeout,
                         session.Identity ?? new UserIdentity(),
                         PreferredLocales,
                         CheckDomain,
-                        false,
-                        ct)
+                        closeChannel: false,
+                        ct,
+                        deferTypeLoad: true)
                     .ConfigureAwait(false);
 
                 // create the subscriptions.
@@ -3716,6 +3726,7 @@ namespace Opc.Ua.Client
                     false,
                     Subscriptions,
                     ct).ConfigureAwait(false);
+                session.ScheduleFullTypeReload();
             }
             catch (Exception e)
             {
@@ -4289,7 +4300,8 @@ namespace Opc.Ua.Client
                             m_checkDomain,
                             ownsChannel,
                             ct,
-                            refreshedEndpoints)
+                            refreshedEndpoints,
+                            deferTypeLoad: true)
                         .ConfigureAwait(false);
                 }
 
@@ -4409,7 +4421,7 @@ namespace Opc.Ua.Client
 
             if (recoveryClient == null)
             {
-                ScheduleRecoveredSubscriptionValues();
+                SchedulePostRecoveryWork();
             }
 
             void AuthenticateTarget(ITransportChannel candidate)
@@ -4427,7 +4439,7 @@ namespace Opc.Ua.Client
         /// Restores subscriptions only after their session and ordinary service path are available.
         /// </summary>
         /// <exception cref="ServiceResultException">The subscription recovery deadline expires.</exception>
-        internal async Task CompleteSessionRecoveryAsync(CancellationToken ct)
+        internal async Task CompleteSessionRecoveryAsync(CancellationToken ct, bool initialConnect = false)
         {
             if (Volatile.Read(ref m_subscriptionRecoveryDeferrals) != 0)
             {
@@ -4435,7 +4447,7 @@ namespace Opc.Ua.Client
             }
             if (m_pendingSubscriptionRecovery == null)
             {
-                ScheduleRecoveredSubscriptionValues();
+                SchedulePostRecoveryWork(initialConnect);
                 return;
             }
 
@@ -4450,17 +4462,25 @@ namespace Opc.Ua.Client
             {
                 m_subscriptionRecoveryGate.Release();
             }
-            ScheduleRecoveredSubscriptionValues();
+            SchedulePostRecoveryWork(initialConnect);
         }
 
         private Subscriptions.SubscriptionManager? ValueRefreshManager =>
             (m_engine as DefaultSubscriptionEngine)?.SubscriptionManager as Subscriptions.SubscriptionManager;
 
-        private void ScheduleRecoveredSubscriptionValues()
+        private void SchedulePostRecoveryWork(bool initialConnect = false)
         {
-            if (ValueRefreshManager is { HasValueRefresh: true } manager && IsSessionAvailable())
+            if (!IsSessionAvailable())
+            {
+                return;
+            }
+            if (ValueRefreshManager is { HasValueRefresh: true } manager)
             {
                 manager.ScheduleValueRefresh(this, IsSessionAvailable);
+            }
+            if (!initialConnect)
+            {
+                ScheduleFullTypeReload();
             }
 
             bool IsSessionAvailable()
@@ -4497,10 +4517,6 @@ namespace Opc.Ua.Client
                         StatusCodes.BadSecureChannelClosed, "The subscription recovery deadline expired.");
                 }
                 recoveryToken.ThrowIfCancellationRequested();
-                if (!pending.ReusedSession)
-                {
-                    await InitializeComplexTypesAsync(this, recoveryToken).ConfigureAwait(false);
-                }
 #if OPCUA_V1_CLIENT
                 await RecreateSubscriptionsAsync(
                     TransferSubscriptionsOnReconnect && !pending.ReusedSession,
@@ -5226,7 +5242,7 @@ namespace Opc.Ua.Client
                     IndicateSessionConfigurationChanged();
                     if (recoveryClient == null)
                     {
-                        ScheduleRecoveredSubscriptionValues();
+                        SchedulePostRecoveryWork();
                     }
                 }
                 catch (OperationCanceledException)

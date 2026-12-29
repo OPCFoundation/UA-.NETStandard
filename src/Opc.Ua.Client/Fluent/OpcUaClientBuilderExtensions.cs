@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
@@ -1000,9 +1001,10 @@ namespace Microsoft.Extensions.DependencyInjection
                 ITelemetryContext telemetry = sp.GetRequiredService<ITelemetryContext>();
                 OpcUaClientOptions options = sp.GetRequiredService<OpcUaClientOptions>();
                 TimeProvider? timeProvider = sp.GetService<TimeProvider>();
+                // Discovery and registrar clients also use this factory. Their generated types
+                // must not inherit the managed application's discovery or delivery mode.
                 return new DefaultSessionFactory(telemetry)
                 {
-                    ComplexTypes = BindTypeFactories(sp, options.Session.ComplexTypes),
                     SubscriptionEngineFactory =
                         options.Session.SubscriptionEngineFactory
                         ?? new DefaultSubscriptionEngineFactory(timeProvider),
@@ -1098,11 +1100,14 @@ namespace Microsoft.Extensions.DependencyInjection
             // The source-generated binder skips init-only properties. Read the scalar settings
             // explicitly so NativeAOT and the reflection binder construct the same immutable policy.
             ClientComplexTypeOptions defaults = ClientComplexTypeOptions.Manual;
+            const string idleTimeout = nameof(ClientComplexTypeOptions.TypeIdleTimeout);
+            bool hasIdleTimeout = types.GetChildren().Any(
+                child => string.Equals(child.Key, idleTimeout, StringComparison.OrdinalIgnoreCase));
             var policy = new ClientComplexTypeOptions
             {
                 Mode = types.GetValue<ComplexTypeMode?>(nameof(defaults.Mode)) ??
                     throw new InvalidOperationException("Session.ComplexTypes.Mode is required."),
-                TypeIdleTimeout = types.GetValue(nameof(defaults.TypeIdleTimeout), defaults.TypeIdleTimeout),
+                TypeIdleTimeout = hasIdleTimeout ? types.GetValue<TimeSpan?>(idleTimeout) : defaults.TypeIdleTimeout,
                 MaxCachedTypes = types.GetValue<int?>(nameof(defaults.MaxCachedTypes)),
                 ResolutionTimeout = types.GetValue(nameof(defaults.ResolutionTimeout), defaults.ResolutionTimeout),
                 MaxPendingTypes = types.GetValue(nameof(defaults.MaxPendingTypes), defaults.MaxPendingTypes),
@@ -1121,7 +1126,9 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 ComplexTypeDiscovery.Full when sp.GetService<IComplexTypeSystemFactory>() is { } system =>
                     policy with { SystemFactory = system },
-                ComplexTypeDiscovery.OnDemand when sp.GetService<Func<IComplexTypeFactory>>() is { } builder =>
+                ComplexTypeDiscovery.OnDemand when
+                    policy.TypeBuilderFactory == ClientComplexTypeOptions.Manual.TypeBuilderFactory &&
+                    sp.GetService<Func<IComplexTypeFactory>>() is { } builder =>
                     policy with { TypeBuilderFactory = builder },
                 _ => policy
             };

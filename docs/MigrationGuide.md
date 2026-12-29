@@ -330,8 +330,10 @@ public sealed class AuditingContinuationPoints(ISessionContinuationPoints inner)
 
 **Breaking change:** replace the client's boolean loading switch with a
 [single session policy](ComplexTypes.md#lazy-complex-types-in-the-client). `AddManagedClient()`
-now discovers types on demand instead of preloading the server's model. Choose `Full` if your
-application needs the registered definitions as soon as the session connects.
+now discovers types on demand instead of preloading the server's model. If a custom transport
+cannot select a decoder context per request, the managed default is `Manual`. Choose `Full` if
+your application needs the registered definitions on initial connection. After a server session
+is recreated, `Full` restores subscriptions before reloading types in the background.
 
 | Previous setting | Replacement |
 |---|---|

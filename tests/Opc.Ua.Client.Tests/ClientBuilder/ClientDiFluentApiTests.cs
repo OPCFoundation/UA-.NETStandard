@@ -15,10 +15,12 @@ using NUnit.Framework;
 using Opc.Ua.Bindings;
 using Opc.Ua.Client.Alarms;
 using Opc.Ua.Client.AliasNames;
+using Opc.Ua.Client.ComplexTypes;
 using Opc.Ua.Client.Discovery;
 using Opc.Ua.Client.FileSystem;
 using Opc.Ua.Client.Historian;
 using Opc.Ua.Client.Roles;
+using Opc.Ua.Client.Tests.Stack.Client.Fakes;
 using Opc.Ua.Client.WebApi;
 using Opc.Ua.Identity;
 using Opc.Ua.Tests;
@@ -207,6 +209,56 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 () => factory.ConnectAsync(CreateEndpoint(), builder => builder.UseSessionFactory(lazy),
                     cancellation.Token),
                 Throws.ArgumentException.With.Message.Contains("different complex type settings"));
+        }
+
+        /// <summary>
+        /// A channel manager wraps the transport in a policy-aware lease, even for a custom transport.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ManagedDefaultUsesThePhysicalChannelCapabilityAsync(bool supported)
+        {
+            await using var channels = new SessionChannelHarness { UseResponsePolicy = supported };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await using Client.ManagedSession session = await Client.ManagedSession.CreateAsync(
+                new ManagedSessionOptions
+                {
+                    Endpoint = SessionChannelHarness.CreateEndpoint(),
+                    ComplexTypes = ClientComplexTypeOptions.ManagedDefault
+                },
+                channels.Configuration, new DefaultSessionFactory(channels.Telemetry),
+                channelManager: channels.Manager, updateBeforeConnect: false, ct: timeout.Token).ConfigureAwait(false);
+            Assert.That(session.ComplexTypes.Mode, Is.EqualTo(
+                supported ? ComplexTypeMode.OnDemand : ComplexTypeMode.Manual));
+            ReadResponse response = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                [new ReadValueId { NodeId = VariableIds.Server_ServerStatus_State, AttributeId = Attributes.Value }],
+                timeout.Token).ConfigureAwait(false);
+            Assert.That(response.Results.Count, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A connection's choice of type builder takes precedence over the host default.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PerConnectionTypeBuilderOverridesTheHostAsync(bool replace)
+        {
+            await using var channels = new SessionChannelHarness { UseResponsePolicy = true };
+            var host = new DefaultComplexTypeFactory();
+            var local = new DefaultComplexTypeFactory();
+            var services = new ServiceCollection();
+            services.AddSingleton<Func<IComplexTypeFactory>>(() => host);
+            services.AddSingleton<IClientChannelManager>(channels.Manager);
+            services.AddOpcUa().AddClient(options => options.Configuration = channels.Configuration);
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            IManagedSessionFactory factory = provider.GetRequiredService<IManagedSessionFactory>();
+            await using Client.ManagedSession session = await factory.ConnectAsync(
+                SessionChannelHarness.CreateEndpoint(),
+                builder => builder.WithComplexTypes(ComplexTypeMode.Explicit,
+                    policy => replace ? policy with { TypeBuilderFactory = () => local } : policy),
+                timeout.Token).ConfigureAwait(false);
+            Assert.That(session.ComplexTypes.TypeBuilderFactory(), Is.SameAs(replace ? local : host));
         }
 
         [Test]

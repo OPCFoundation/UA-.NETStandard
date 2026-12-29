@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 using Opc.Ua.Bindings;
 using Opc.Ua.Client.Alarms;
+using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Client.WebApi;
 using Opc.Ua.Tests;
 
@@ -90,9 +91,67 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
             ManagedSessionOptions session = sp.GetRequiredService<OpcUaClientOptions>().Session;
             Assert.That(session.ComplexTypes, Is.SameAs(policy));
-            var direct = (DefaultSessionFactory)sp.GetRequiredService<ISessionFactory>();
-            Assert.That(direct.ComplexTypes!.Mode, Is.EqualTo(mode));
+            // GDS and other auxiliary clients use this factory and register their own generated types.
+            ISessionFactory direct = sp.GetRequiredService<ISessionFactory>();
+            using var source = SessionMock.Create();
+            using ISession auxiliary = direct.Create(
+                source.TransportChannel, CreateConfig(), source.ConfiguredEndpoint);
+            Assert.That(((Session)auxiliary).ComplexTypes.Mode, Is.EqualTo(ComplexTypeMode.Manual));
+            Assert.That(ObjectTypeClient.RequireTypedOutputs(auxiliary), Is.SameAs(auxiliary));
             Assert.That(sp.GetRequiredService<ManagedSessionFactory>().ComplexTypes!.Mode, Is.EqualTo(mode));
+        }
+
+        /// <summary>
+        /// Only the implicit managed default may fall back on a transport without per-response decoding.
+        /// </summary>
+        [TestCase(null)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        public void CustomChannelFallsBackOnlyForTheManagedDefault(ComplexTypeMode? mode)
+        {
+            var services = new ServiceCollection();
+            services.AddOpcUa().AddManagedClient(options =>
+            {
+                ConfigureValidClient(options);
+                if (mode.HasValue)
+                {
+                    options.Session = options.Session with { ComplexTypes = new() { Mode = mode.Value } };
+                }
+            });
+            using ServiceProvider sp = services.BuildServiceProvider();
+            using var source = SessionMock.Create();
+            var factory = sp.GetRequiredService<ManagedSessionFactory>();
+            ISession Create() => factory.Create(source.TransportChannel, CreateConfig(), source.ConfiguredEndpoint);
+            if (mode.HasValue)
+            {
+                Assert.That(Create, Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+                return;
+            }
+            using ISession session = Create();
+            Assert.That(((Session)session).ComplexTypes.Mode, Is.EqualTo(ComplexTypeMode.Manual));
+        }
+
+        /// <summary>
+        /// An omitted idle timeout inherits the default. An explicitly empty or null setting disables expiry.
+        /// </summary>
+        [TestCase(false, null, 300)]
+        [TestCase(true, null, null)]
+        [TestCase(true, "", null)]
+        [TestCase(true, "00:00:19", 19)]
+        public void IdleTimeoutDistinguishesAnAbsentKeyFromNull(bool present, string? value, int? seconds)
+        {
+            const string prefix = "OpcUa:Client:Session:ComplexTypes:";
+            var settings = new Dictionary<string, string?> { [prefix + "Mode"] = "OnDemand" };
+            if (present)
+            {
+                settings[prefix + "TypeIdleTimeout"] = value;
+            }
+            var services = new ServiceCollection();
+            services.AddOpcUa().AddManagedClient(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
+            using ServiceProvider sp = services.BuildServiceProvider();
+            ClientComplexTypeOptions policy = sp.GetRequiredService<OpcUaClientOptions>().Session.ComplexTypes!;
+            Assert.That(policy.TypeIdleTimeout?.TotalSeconds, Is.EqualTo(seconds));
         }
 
         /// <summary>
